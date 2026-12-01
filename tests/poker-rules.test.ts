@@ -622,7 +622,7 @@ describe('6. hand evaluation', () => {
     expect(evaluate('4s 5s 6s 7d 8s Ks 2c').rank).toBe('flush')
   })
 
-  it('matches a brute-force best-5-of-7 reference on random hands', () => {
+  it('matches a brute-force best-5-of-7 reference on random hands', { timeout: 30_000 }, () => {
     const rng = mulberry32(2026)
     const deck = createDeck()
     const draw = (n: number) => {

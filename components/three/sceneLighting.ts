@@ -6,25 +6,262 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js'
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
+import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
+import { startCompile, startOverrideCompile } from './shaderWarmup'
+
+// ---------------------------------------------------------------------------
+// Environment (image-based lighting)
+
+/** Which procedural environment a theme reflects. */
+export type EnvironmentKind = 'room' | 'basement'
 
 /**
- * Image-based lighting from three's built-in RoomEnvironment. It gives brass,
- * leather and cards something soft to reflect without shipping an HDRI.
+ * Basement probe, in linear HDR radiance (multiplied by the theme's
+ * environmentIntensity). The probe sits at face height over the table centre:
+ * a dark wood-panelled room, a felt pool lit by the bulb below, a warm ceiling
+ * pool around the bulb, the bare bulb itself (where the visible prop hangs, so
+ * chips, cards and the rail reflect the bulb you can see), and a broad dim
+ * warm panel on the camera side that soft-fills the opponents' faces.
  */
-export function applyEnvironmentLighting(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
-  const pmrem = new THREE.PMREMGenerator(renderer)
-  const environment = new RoomEnvironment()
-  const target = pmrem.fromScene(environment, 0.035)
-  scene.environment = target.texture
-  scene.environmentIntensity = 0.3
-  environment.traverse(object => {
+export const BASEMENT_ENV = {
+  wall: [0.22, 0.14, 0.085],
+  floor: [0.075, 0.05, 0.032],
+  ceiling: [0.09, 0.066, 0.046],
+  ceilingPool: [0.62, 0.4, 0.21],
+  // Desaturated: a saturated green disc here tinted the ceiling and every
+  // downward-facing surface (chins, jaw shadows) teal through the irradiance.
+  felt: [0.1, 0.15, 0.1],
+  /** Bare bulb radiance (HDR) and its soft halo. */
+  bulb: [42, 27, 14],
+  bulbHalo: [2.2, 1.45, 0.76],
+  /** Bulb direction from the probe: the themed bulb prop hangs at (0, 4.5, -3.2). */
+  bulbPosition: [0, 3.1, -3.2],
+  /** Camera-side face fill (the rest of the lit basement behind the hero). */
+  frontFill: [0.5, 0.36, 0.24],
+  /** Faint cool and warm side cards (fridge glow left, lamp-lit wall right). */
+  sideCool: [0.09, 0.115, 0.14],
+  sideWarm: [0.24, 0.15, 0.085],
+} as const
+
+/** Blur of the PMREM source (all kinds use the same cube size, so a swap never recompiles a shader). */
+const ENV_SIGMA = 0.035
+
+function basicMaterial(rgb: readonly number[], side: THREE.Side = THREE.FrontSide) {
+  const material = new THREE.MeshBasicMaterial({ side, fog: false, toneMapped: false })
+  material.color.setRGB(rgb[0]!, rgb[1]!, rgb[2]!, THREE.LinearSRGBColorSpace)
+  return material
+}
+
+function createBasementEnvironment(): THREE.Scene {
+  const env = BASEMENT_ENV
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color().setRGB(env.wall[0], env.wall[1], env.wall[2], THREE.LinearSRGBColorSpace)
+  const add = (geometry: THREE.BufferGeometry, rgb: readonly number[], side?: THREE.Side) => {
+    const mesh = new THREE.Mesh(geometry, basicMaterial(rgb, side))
+    scene.add(mesh)
+    return mesh
+  }
+  // Room shell: floor 1.4 below the probe, ceiling 3.2 above, walls 8 away.
+  const room = add(new THREE.BoxGeometry(16, 4.6, 16), env.wall, THREE.BackSide)
+  room.position.y = 0.9
+  const floor = add(new THREE.PlaneGeometry(15.9, 15.9), env.floor)
+  floor.rotation.x = -Math.PI / 2
+  floor.position.y = -1.39
+  const ceiling = add(new THREE.PlaneGeometry(15.9, 15.9), env.ceiling)
+  ceiling.rotation.x = Math.PI / 2
+  ceiling.position.y = 3.19
+  const [bx, by, bz] = env.bulbPosition
+  const pool = add(new THREE.CircleGeometry(2.4, 32), env.ceilingPool)
+  pool.rotation.x = Math.PI / 2
+  pool.position.set(bx, 3.18, bz)
+  // The felt under the bulb: the brightest broad surface below the probe.
+  const felt = add(new THREE.CircleGeometry(4.2, 40), env.felt)
+  felt.rotation.x = -Math.PI / 2
+  felt.position.y = -1.0
+  // The halo wraps the bulb: it writes no depth and draws first, so the bulb shows through it.
+  const halo = add(new THREE.SphereGeometry(0.7, 16, 12), env.bulbHalo)
+  halo.position.set(bx, by, bz)
+  ;(halo.material as THREE.Material).depthWrite = false
+  halo.renderOrder = 1
+  const bulb = add(new THREE.SphereGeometry(0.16, 16, 12), env.bulb)
+  bulb.position.set(bx, by, bz)
+  bulb.renderOrder = 2
+  const front = add(new THREE.PlaneGeometry(9, 3.4), env.frontFill)
+  front.position.set(0, 0.9, 7.9)
+  front.rotation.y = Math.PI
+  const left = add(new THREE.PlaneGeometry(4, 2.6), env.sideCool)
+  left.position.set(-7.9, 0.4, 2)
+  left.rotation.y = Math.PI / 2
+  const right = add(new THREE.PlaneGeometry(5, 2.2), env.sideWarm)
+  right.position.set(7.9, 1.2, -1.5)
+  right.rotation.y = -Math.PI / 2
+  return scene
+}
+
+function disposeEnvironmentScene(scene: THREE.Scene) {
+  scene.traverse(object => {
     const mesh = object as THREE.Mesh
     mesh.geometry?.dispose()
     const material = mesh.material as THREE.Material | undefined
     material?.dispose()
   })
-  pmrem.dispose()
-  return target
+}
+
+const ENV_PROBE_CAMERA = new THREE.PerspectiveCamera()
+
+export interface EnvironmentLibrary {
+  kind: EnvironmentKind
+  /** Points scene.environment at `kind`, baking its PMREM on first use (a few ms, cached). */
+  use: (kind: EnvironmentKind) => void
+  dispose: () => void
+}
+
+/**
+ * Image-based lighting without an HDRI: three's generic RoomEnvironment for the
+ * lounge-style themes and a procedural basement that matches the real room.
+ * Every map is baked at the same PMREM size, so swapping one for another only
+ * changes a texture uniform (no shader recompiles).
+ *
+ * `initial` is the map baked up front (a bake is a few hundred blocking
+ * milliseconds): pass the one the room will open with, so the other is only
+ * baked if the player switches to a theme that uses it.
+ */
+export function applyEnvironmentLighting(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  initial: EnvironmentKind = 'room'
+): EnvironmentLibrary {
+  const targets = new Map<EnvironmentKind, THREE.WebGLRenderTarget>()
+  const bake = (kind: EnvironmentKind) => {
+    const pmrem = new THREE.PMREMGenerator(renderer)
+    const source = kind === 'basement' ? createBasementEnvironment() : new RoomEnvironment()
+    // The bake draws the little environment scene at once, and every program
+    // it needs would link one after the other as it is first drawn. Start all
+    // of those links together first (the bake draws into a linear buffer, so
+    // compile against one): the driver then links them side by side.
+    const probeTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType })
+    try {
+      startCompile(renderer, source, ENV_PROBE_CAMERA, source, probeTarget)
+    } catch {
+      // The bake links them itself.
+    } finally {
+      probeTarget.dispose()
+    }
+    try {
+      return pmrem.fromScene(source, ENV_SIGMA)
+    } finally {
+      disposeEnvironmentScene(source)
+      pmrem.dispose()
+    }
+  }
+  const library: EnvironmentLibrary = {
+    kind: 'room',
+    use(kind) {
+      let target = targets.get(kind)
+      if (!target) {
+        try {
+          target = bake(kind)
+        } catch (error) {
+          console.warn(`Environment '${kind}' could not be baked; keeping the current one.`, error)
+          return
+        }
+        targets.set(kind, target)
+      }
+      library.kind = kind
+      scene.environment = target.texture
+    },
+    dispose() {
+      targets.forEach(target => target.dispose())
+      targets.clear()
+    },
+  }
+  library.use(initial)
+  // Shaders are compiled against whichever map is set: never leave it empty.
+  if (!scene.environment && initial !== 'room') library.use('room')
+  scene.environmentIntensity = 0.3
+  return library
+}
+
+// ---------------------------------------------------------------------------
+// Per-theme render profile (everything the theme data does not carry)
+
+export interface RenderProfile {
+  environment: EnvironmentKind
+  /** renderer.toneMappingExposure (ACES). */
+  exposure: number
+  grade: GradeSettings
+  /** Warm bulb spill on the back wall (StageLights.wash intensity), 0 = off. */
+  wash: number
+  /** Anamorphic streak strength on the brightest sources (top tier only), 0 = off. */
+  streak: number
+  /** Edge chromatic aberration + distortion, 0..1 (top tier only). */
+  edges: number
+}
+
+/** Basement: brighter exposure (the room is dim), gentler contrast so faces keep their mids, warm-neutral shadows. */
+export const BASEMENT_EXPOSURE = 1.22
+export const BASEMENT_GRADE: Readonly<GradeSettings> = {
+  lift: 0.018,
+  contrast: 0.16,
+  warmth: 0.03,
+  shadowTint: '#dcdcd6',
+}
+/** The bare bulb's spill on the panelled back wall, posters and dartboard. */
+export const BASEMENT_WASH_INTENSITY = 12
+/** Range of the wash light (the back wall is ~2.5 away, the felt's far edge ~6.3). */
+export const WASH_DISTANCE = 5.5
+export const BASEMENT_STREAK = 0.16
+
+export function getRenderProfile(themeId: string | null | undefined): RenderProfile {
+  if (themeId === 'basement') {
+    return { environment: 'basement', exposure: BASEMENT_EXPOSURE, grade: BASEMENT_GRADE, wash: BASEMENT_WASH_INTENSITY, streak: BASEMENT_STREAK, edges: 1 }
+  }
+  return { environment: 'room', exposure: 1.0, grade: DEFAULT_GRADE, wash: 0, streak: 0, edges: 0 }
+}
+
+/** Applies a theme's render profile: uniforms and a texture swap only, never a recompile. */
+export function applyRenderProfile(
+  themeId: string | null | undefined,
+  renderer: THREE.WebGLRenderer,
+  environment: EnvironmentLibrary,
+  postFx: PostFx | null,
+  lights?: Pick<StageLights, 'wash'> | null
+) {
+  const profile = getRenderProfile(themeId)
+  renderer.toneMappingExposure = profile.exposure
+  environment.use(profile.environment)
+  postFx?.setGrade(profile.grade)
+  postFx?.setLens({ streak: profile.streak, edges: profile.edges })
+  if (lights) lights.wash.intensity = profile.wash
+}
+
+// ---------------------------------------------------------------------------
+// Key light shadow
+
+/** Key shadow map size per quality tier (0 = top). */
+export const KEY_SHADOW_MAP_SIZE = [2048, 1024, 1024] as const
+/** PCF blur radius in texels at 2048; scaled with the map so the world-space softness stays put (~0.02 units). */
+export const KEY_SHADOW_RADIUS_2048 = 3
+export const KEY_SHADOW_BIAS = -0.00015
+/** World units along the normal: small, so 0.04-tall chips and flat cards still meet their shadows. */
+export const KEY_SHADOW_NORMAL_BIAS = 0.008
+/** Shadow frustum = 0.92 of the spot cone: still covers the outer seats (x = +-5.3). */
+export const KEY_SHADOW_FOCUS = 0.92
+
+/** Resizes the key shadow map for a quality tier (the map is reallocated on the next shadow pass). */
+export function setKeyShadowQuality(key: THREE.SpotLight, quality: RenderQuality) {
+  const size = KEY_SHADOW_MAP_SIZE[quality]
+  key.shadow.radius = KEY_SHADOW_RADIUS_2048 * (size / 2048)
+  // Bigger texels need a proportionally bigger normal offset to stay acne-free.
+  key.shadow.normalBias = KEY_SHADOW_NORMAL_BIAS * (2048 / size)
+  if (key.shadow.mapSize.x === size && key.shadow.mapSize.y === size) return false
+  key.shadow.mapSize.set(size, size)
+  if (key.shadow.map) {
+    key.shadow.map.dispose()
+    key.shadow.map = null
+  }
+  return true
 }
 
 export interface StageLights {
@@ -37,6 +274,29 @@ export interface StageLights {
   accent: THREE.PointLight
   /** Soft warm fill from behind the camera so the near rail and hands never go muddy. */
   front: THREE.PointLight
+  /** Warm bulb spill on the back wall (themes set it through their render profile; 0 elsewhere). */
+  wash: THREE.PointLight
+  /** Where the key sits with no sway (see applyKeySway). */
+  keyBase: THREE.Vector3
+}
+
+/**
+ * Key-light motion per unit of bulb sway. The key spot hangs ~11 units up (far
+ * above the 4.5-high bulb prop), so it needs a bigger swing for the same tilt
+ * of light; 4x the bulb's ~0.022 swing tilts the light ~0.008 rad, enough for
+ * the shadows of heads and arms to breathe by a few millimetres.
+ */
+export const KEY_SWAY_FOLLOW = 4
+
+/**
+ * Moves the key with the swaying bulb (offset in world units on x/z, already
+ * scaled by the caller's gain). Call only on frames that also refresh the
+ * shadow map, so light and shadow stay in lock-step and the budget is unchanged.
+ */
+export function applyKeySway(lights: Pick<StageLights, 'key' | 'keyBase'>, offsetX: number, offsetZ: number) {
+  const x = Number.isFinite(offsetX) ? offsetX : 0
+  const z = Number.isFinite(offsetZ) ? offsetZ : 0
+  lights.key.position.set(lights.keyBase.x + x, lights.keyBase.y, lights.keyBase.z + z)
 }
 
 /**
@@ -54,12 +314,14 @@ export function createStageLights(scene: THREE.Scene): StageLights {
   key.position.set(0.6, 11, 2.4)
   key.target.position.set(0, 0.2, -0.2)
   key.castShadow = true
-  key.shadow.mapSize.set(1024, 1024)
-  key.shadow.bias = -0.00012
-  key.shadow.normalBias = 0.03
-  key.shadow.radius = 6
-  key.shadow.camera.near = 4
-  key.shadow.camera.far = 22
+  key.shadow.mapSize.set(KEY_SHADOW_MAP_SIZE[0], KEY_SHADOW_MAP_SIZE[0])
+  key.shadow.radius = KEY_SHADOW_RADIUS_2048
+  key.shadow.bias = KEY_SHADOW_BIAS
+  key.shadow.normalBias = KEY_SHADOW_NORMAL_BIAS
+  key.shadow.focus = KEY_SHADOW_FOCUS
+  // Tight depth range around the table (the key is ~11 units above the felt).
+  key.shadow.camera.near = 5
+  key.shadow.camera.far = 17
   scene.add(key, key.target)
 
   const rimLeft = new THREE.SpotLight('#7fb6ff', 74, 22, 0.7, 0.8, 1.5)
@@ -84,7 +346,14 @@ export function createStageLights(scene: THREE.Scene): StageLights {
   front.position.set(0, 3.4, 6.2)
   scene.add(front)
 
-  return { key, fill, rimLeft, rimRight, bounce, accent, front }
+  // Sits just off the basement's back wall: lights the panelling, posters and
+  // dartboard and the far players' hair; its range ends before the felt (no
+  // unshadowed card wash, the key's shadows keep their shape).
+  const wash = new THREE.PointLight('#ffc48a', 0, WASH_DISTANCE, 1.5)
+  wash.position.set(0, 5.2, -7)
+  scene.add(wash)
+
+  return { key, fill, rimLeft, rimRight, bounce, accent, front, wash, keyBase: key.position.clone() }
 }
 
 const VignetteShader = {
@@ -95,6 +364,14 @@ const VignetteShader = {
     softness: { value: 0.62 },
     warmth: { value: 0.06 },
     time: { value: 0 },
+    /** 0 = off (lower tiers): edge-only chromatic aberration and lens distortion. */
+    lensAmount: { value: 0 },
+    lensDistortion: { value: 0.0008 },
+    lensAberration: { value: 0.0012 },
+    /** Horizontal streak buffer (StreakPass) and its strength; 0 skips the tap. */
+    tStreak: { value: null as THREE.Texture | null },
+    streakStrength: { value: 0 },
+    streakTint: { value: new THREE.Vector3(0.85, 0.9, 1.15) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -109,6 +386,12 @@ const VignetteShader = {
     uniform float softness;
     uniform float warmth;
     uniform float time;
+    uniform float lensAmount;
+    uniform float lensDistortion;
+    uniform float lensAberration;
+    uniform sampler2D tStreak;
+    uniform float streakStrength;
+    uniform vec3 streakTint;
     varying vec2 vUv;
     float hash(vec2 p) {
       vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -119,7 +402,22 @@ const VignetteShader = {
       vec2 centered = vUv - vec2(0.5, 0.52);
       centered.x *= 1.15;
       float distanceFromCenter = length(centered);
-      vec4 color = texture2D(tDiffuse, vUv);
+      // Real-lens edges: the centre ~60% of the frame samples the exact texel
+      // (cards and faces stay pixel-sharp); only the outer ring is pulled in a
+      // hair and splits red/blue (green unshifted).
+      vec2 lensOffset = vUv - 0.5;
+      float lensEdge = lensAmount * smoothstep(0.4, 0.68, length(lensOffset * vec2(1.0, 0.75)));
+      vec4 color;
+      if (lensEdge > 0.0) {
+        vec2 lensUv = vUv - lensOffset * lensEdge * lensDistortion * 4.0;
+        vec2 split = lensOffset * lensEdge * lensAberration * 2.0;
+        color = texture2D(tDiffuse, lensUv);
+        color.r = texture2D(tDiffuse, lensUv - split).r;
+        color.b = texture2D(tDiffuse, lensUv + split).b;
+      } else {
+        color = texture2D(tDiffuse, vUv);
+      }
+      if (streakStrength > 0.0) color.rgb += texture2D(tStreak, vUv).rgb * streakTint * streakStrength;
       float vignette = smoothstep(0.78, 0.78 - softness, distanceFromCenter);
       color.rgb *= mix(1.0 - strength, 1.0, vignette);
       color.rgb += vec3(warmth, warmth * 0.55, 0.0) * vignette * 0.12;
@@ -191,10 +489,390 @@ export function injectGrade(fragmentShader: string): string {
     .replace(/\}\s*$/, `${GRADE_GLSL}\n\t\t}`)
 }
 
+// ---------------------------------------------------------------------------
+// Contact shadows (ground-truth ambient occlusion)
+
+/**
+ * GTAO tuned for the table's scale (chips ~0.04 units tall, felt ~8 wide,
+ * seated avatars ~1.5): a short world-space radius with samples bunched near
+ * the pixel, so chips, cards, hands and arms on the rail get tight contact
+ * shading and nothing halos across the room.
+ */
+export const AO_RADIUS = 0.22
+export const AO_DISTANCE_EXPONENT = 1.6
+/** View-space depth gap beyond which a sample no longer occludes (stops halos behind heads and hands). */
+export const AO_THICKNESS = 0.2
+export const AO_DISTANCE_FALLOFF = 1
+export const AO_SCALE = 1
+export const AO_SAMPLES = 16
+/** Below 1 so faces and felt keep their brightness; AO only grounds contacts. */
+export const AO_BLEND = 0.7
+/** AO buffers never exceed one sample per CSS pixel (HiDPI screens get a cheaper AO, upsampled). */
+export const AO_MAX_PIXEL_RATIO = 1
+
+function materialSkipsAmbientOcclusion(material: THREE.Material | undefined) {
+  return !material
+    || !material.depthWrite
+    || !material.depthTest
+    || !material.colorWrite
+    || material.blending !== THREE.NormalBlending
+    || material.alphaTest > 0
+    || (material.transparent && material.opacity < 0.98)
+}
+
+function skipsAmbientOcclusion(object: THREE.Object3D) {
+  if ((object as THREE.Sprite).isSprite) return true
+  const mesh = object as THREE.Mesh
+  if (!mesh.isMesh) return false
+  const material = mesh.material
+  if (!Array.isArray(material)) return materialSkipsAmbientOcclusion(material)
+  for (const item of material) if (materialSkipsAmbientOcclusion(item)) return true
+  return false
+}
+
+/**
+ * GTAOPass that (1) leaves glows, haze, sprites, decals, glass and alpha-cut
+ * cards out of its depth/normal buffer (it draws everything with one opaque
+ * normal material, so they would stamp AO boxes), and (2) always restores the
+ * scene's override material and visibility, even if a draw throws, so the
+ * direct-render fallback can never inherit a normal-coloured scene.
+ */
+class ContactShadowPass extends GTAOPass {
+  resolutionScale = 1
+  private readonly skipped: THREE.Object3D[] = []
+
+  override setSize(width: number, height: number) {
+    super.setSize(
+      Math.max(1, Math.round(width * this.resolutionScale)),
+      Math.max(1, Math.round(height * this.resolutionScale))
+    )
+  }
+
+  override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+    deltaTime: number,
+    maskActive: boolean
+  ) {
+    const skipped = this.skipped
+    this.scene.traverseVisible(object => {
+      if (skipsAmbientOcclusion(object)) skipped.push(object)
+    })
+    for (const object of skipped) object.visible = false
+    // The scene pass just before this one already brought every world matrix
+    // up to date for this frame: do not walk the whole graph a second time.
+    const autoUpdate = this.scene.matrixWorldAutoUpdate
+    this.scene.matrixWorldAutoUpdate = false
+    try {
+      super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive)
+    } finally {
+      this.scene.matrixWorldAutoUpdate = autoUpdate
+      this.scene.overrideMaterial = null
+      for (const object of skipped) object.visible = true
+      skipped.length = 0
+      // GTAOPass's own Points/Lines cache, in case its render threw halfway.
+      const cache = (this as unknown as { _visibilityCache?: THREE.Object3D[] })._visibilityCache
+      if (cache?.length) {
+        for (const object of cache) object.visible = true
+        cache.length = 0
+      }
+    }
+  }
+
+  /** Frees the GPU buffers (they are reallocated on the next render). */
+  releaseTargets() {
+    this.gtaoRenderTarget.dispose()
+    this.pdRenderTarget.dispose()
+    const normalTarget = (this as unknown as { normalRenderTarget?: THREE.WebGLRenderTarget }).normalRenderTarget
+    normalTarget?.dispose()
+    this.depthTexture?.dispose()
+  }
+
+  override dispose() {
+    super.dispose()
+    // GTAOPass.dispose misses these.
+    this.gtaoMaterial.dispose()
+    this.blendMaterial.dispose()
+    this.depthTexture?.dispose()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lens: focus pull (far-field depth of field) and an anamorphic streak
+
+/**
+ * View-space depth (from the camera) where the background starts to soften.
+ * The seated camera sits at z = 6.05: the far seat's cards and face are at
+ * ~10.5, the outer seats ~9, the basement back wall ~15. Everything nearer than
+ * this (the table, every shown card, the hero's hands) is never touched.
+ */
+export const DOF_FOCUS_FAR = 12
+/**
+ * The live focus distance is the view depth of the farthest of these points
+ * (each seat's head and cards, a little behind the seat) plus the margin, so
+ * the table stays sharp from any camera (seated, spectator, debug).
+ */
+export const FOCUS_SEAT_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 1.6, -4.7],
+  [-2.3, 1.6, -4.3],
+  [2.3, 1.6, -4.3],
+  [-4.2, 1.6, -3.3],
+  [4.2, 1.6, -3.3],
+  [-5.4, 1.6, -1.7],
+  [5.4, 1.6, -1.7],
+]
+export const FOCUS_FAR_MARGIN = 1.6
+/** Depth over which the background ramps to full blur. */
+export const DOF_BLUR_RANGE = 4.5
+/** Full blur radius as a fraction of the frame height (~5px at 1080p): gentle. */
+export const DOF_MAX_RADIUS = 0.0048
+/** How fast the focus pull eases in and out (per second). */
+export const DOF_EASE_IN = 1.6
+export const DOF_EASE_OUT = 1.1
+
+const FocusPullShader = {
+  name: 'PokerFocusPullShader',
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    tDepth: { value: null as THREE.Texture | null },
+    cameraNear: { value: 0.1 },
+    cameraFar: { value: 60 },
+    focusFar: { value: DOF_FOCUS_FAR },
+    blurRange: { value: DOF_BLUR_RANGE },
+    amount: { value: 0 },
+    radius: { value: new THREE.Vector2(DOF_MAX_RADIUS, DOF_MAX_RADIUS) },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    #include <packing>
+    uniform sampler2D tDiffuse;
+    uniform sampler2D tDepth;
+    uniform float cameraNear;
+    uniform float cameraFar;
+    uniform float focusFar;
+    uniform float blurRange;
+    uniform float amount;
+    uniform vec2 radius;
+    varying vec2 vUv;
+    float blurOf(vec2 uv) {
+      float viewZ = -perspectiveDepthToViewZ(texture2D(tDepth, uv).x, cameraNear, cameraFar);
+      return clamp((viewZ - focusFar) / blurRange, 0.0, 1.0) * amount;
+    }
+    void main() {
+      vec4 base = texture2D(tDiffuse, vUv);
+      float blur = blurOf(vUv);
+      // In focus: the exact texel, untouched.
+      if (blur < 0.02) { gl_FragColor = base; return; }
+      vec3 sum = base.rgb;
+      float weight = 1.0;
+      for (int i = 0; i < 16; i++) {
+        float fi = float(i);
+        float ring = sqrt((fi + 0.5) / 16.0);
+        float angle = fi * 2.39996;
+        vec2 uv = vUv + vec2(cos(angle), sin(angle)) * ring * radius * blur;
+        // A sample only spreads here if its own blur reaches this far: sharp
+        // cards and faces never bleed into the soft background behind them.
+        float w = clamp((blurOf(uv) - ring * blur) * 10.0 + 1.0, 0.0, 1.0);
+        sum += texture2D(tDiffuse, uv).rgb * w;
+        weight += w;
+      }
+      gl_FragColor = vec4(sum / weight, base.a);
+    }
+  `,
+}
+
+/**
+ * Far-field depth of field, drawn right after the scene render: it reads the
+ * scene's own depth (a DepthTexture on the composer targets, so alpha-cut
+ * cards are in it, unlike the AO depth). Disabled (zero cost) whenever the
+ * focus pull is at rest.
+ */
+class FocusPullPass extends Pass {
+  readonly material: THREE.ShaderMaterial
+  private readonly quad: FullScreenQuad
+
+  constructor(private readonly camera: THREE.Camera) {
+    super()
+    this.material = new THREE.ShaderMaterial({
+      name: FocusPullShader.name,
+      uniforms: THREE.UniformsUtils.clone(FocusPullShader.uniforms),
+      vertexShader: FocusPullShader.vertexShader,
+      fragmentShader: FocusPullShader.fragmentShader,
+      depthTest: false,
+      depthWrite: false,
+    })
+    this.quad = new FullScreenQuad(this.material)
+    this.enabled = false
+  }
+
+  override setSize(width: number, height: number) {
+    const aspect = height > 0 ? width / height : 1
+    ;(this.material.uniforms.radius!.value as THREE.Vector2).set(DOF_MAX_RADIUS / Math.max(aspect, 1e-3), DOF_MAX_RADIUS)
+  }
+
+  override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
+    const uniforms = this.material.uniforms
+    uniforms.tDiffuse!.value = readBuffer.texture
+    uniforms.tDepth!.value = readBuffer.depthTexture
+    const camera = this.camera as THREE.PerspectiveCamera
+    if (camera.isPerspectiveCamera) {
+      uniforms.cameraNear!.value = camera.near
+      uniforms.cameraFar!.value = camera.far
+    }
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer)
+    this.quad.render(renderer)
+  }
+
+  override dispose() {
+    this.material.dispose()
+    this.quad.dispose()
+  }
+}
+
+/**
+ * The streak smears the bloom's second blurred mip (already ~20px soft, so
+ * the taps below never show as dots). Only its brighter blobs streak (the
+ * bulb, neon cores), not faint chip and brass glints.
+ */
+export const STREAK_LUMA_START = 0.08
+export const STREAK_LUMA_FULL = 0.6
+/** Bloom mip the streak reads (UnrealBloomPass.renderTargetsVertical index). */
+export const STREAK_BLOOM_MIP = 1
+/** Half-width of the streak as a fraction of the frame width. */
+export const STREAK_SPREAD = 0.2
+
+const StreakShader = {
+  name: 'PokerStreakShader',
+  uniforms: {
+    tBright: { value: null as THREE.Texture | null },
+    spread: { value: STREAK_SPREAD },
+    lumaStart: { value: STREAK_LUMA_START },
+    lumaFull: { value: STREAK_LUMA_FULL },
+  },
+  vertexShader: FocusPullShader.vertexShader,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tBright;
+    uniform float spread;
+    uniform float lumaStart;
+    uniform float lumaFull;
+    varying vec2 vUv;
+    void main() {
+      vec3 sum = vec3(0.0);
+      for (int i = -24; i <= 24; i++) {
+        float t = float(i) / 24.0;
+        vec3 c = texture2D(tBright, vec2(vUv.x + t * spread, vUv.y)).rgb;
+        float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        sum += c * smoothstep(lumaStart, lumaFull, luma) * exp(-abs(t) * 3.2);
+      }
+      gl_FragColor = vec4(sum / 12.0, 1.0);
+    }
+  `,
+}
+
+/**
+ * A wide, thin horizontal smear of the bloom's bright pass, drawn into a tiny
+ * buffer (1/4 width, 1/16 height) and added in the vignette pass. Costs one
+ * small draw; disabled when the theme has no streak or below the top tier.
+ */
+class StreakPass extends Pass {
+  readonly target: THREE.WebGLRenderTarget
+  readonly material: THREE.ShaderMaterial
+  private readonly quad: FullScreenQuad
+
+  constructor(private readonly bloom: UnrealBloomPass) {
+    super()
+    this.needsSwap = false
+    this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false })
+    this.target.texture.name = 'PokerStreak'
+    this.material = new THREE.ShaderMaterial({
+      name: StreakShader.name,
+      uniforms: THREE.UniformsUtils.clone(StreakShader.uniforms),
+      vertexShader: StreakShader.vertexShader,
+      fragmentShader: StreakShader.fragmentShader,
+      depthTest: false,
+      depthWrite: false,
+    })
+    this.quad = new FullScreenQuad(this.material)
+    this.enabled = false
+  }
+
+  override setSize(width: number, height: number) {
+    this.target.setSize(Math.max(1, Math.round(width / 4)), Math.max(1, Math.round(height / 16)))
+  }
+
+  override render(renderer: THREE.WebGLRenderer) {
+    const mip = this.bloom.renderTargetsVertical[STREAK_BLOOM_MIP] ?? this.bloom.renderTargetBright
+    this.material.uniforms.tBright!.value = mip.texture
+    renderer.setRenderTarget(this.target)
+    this.quad.render(renderer)
+  }
+
+  override dispose() {
+    this.target.dispose()
+    this.material.dispose()
+    this.quad.dispose()
+  }
+}
+
+/** OutputPass's define per tone-mapping mode (mirrors three's OutputPass.render). */
+const OUTPUT_TONE_MAPPING_DEFINES: Partial<Record<THREE.ToneMapping, string>> = {
+  [THREE.LinearToneMapping]: 'LINEAR_TONE_MAPPING',
+  [THREE.ReinhardToneMapping]: 'REINHARD_TONE_MAPPING',
+  [THREE.CineonToneMapping]: 'CINEON_TONE_MAPPING',
+  [THREE.ACESFilmicToneMapping]: 'ACES_FILMIC_TONE_MAPPING',
+  [THREE.AgXToneMapping]: 'AGX_TONE_MAPPING',
+  [THREE.NeutralToneMapping]: 'NEUTRAL_TONE_MAPPING',
+  [THREE.CustomToneMapping]: 'CUSTOM_TONE_MAPPING',
+}
+
+export interface LensSettings {
+  /** Edge chromatic aberration + distortion, 0..1 (0 = off). */
+  edges: number
+  /** Anamorphic streak strength (0 = off). */
+  streak: number
+}
+
 export interface PostFx {
+  /** Top quality tier only: focus pull, edge aberration/distortion and the streak may run. */
+  setLensEnabled: (enabled: boolean) => void
+  /** Per-theme lens look; omitted fields keep their value. */
+  setLens: (lens: Partial<LensSettings>) => void
+  /**
+   * Focus pull target, 0..1 (0 = everything sharp). Call every frame with the
+   * frame delta; it eases, and the pass switches itself off at rest.
+   */
+  setFocusPull: (target: number, delta: number, focusFar?: number) => void
+  /** Current eased focus pull (0 at rest), for tests and debugging. */
+  readonly focusPull: number
   composer: EffectComposer
   bloom: UnrealBloomPass
   fxaa: ShaderPass
+  /** Contact-shadow AO pass (null when it could not be created). */
+  ambientOcclusion: GTAOPass | null
+  /** Top quality tier only: AO on. Off frees its buffers. */
+  setAmbientOcclusion: (enabled: boolean) => void
+  /**
+   * Load-time warm-up: draws the idle lens passes once, and (unless
+   * `drawAmbientOcclusion` is false) the AO pass, so its override-normal
+   * programs (one per mesh kind: plain, skinned, instanced) link now, not
+   * mid-hand. Call that form while the hidden objects are temporarily visible.
+   * After startCompile the AO programs are already linking in the background
+   * and the (blocking, whole-scene) AO draw is not needed: pass false.
+   */
+  precompile: (drawAmbientOcclusion?: boolean) => void
+  /**
+   * Starts (and never waits for) the shader links `root` needs through this
+   * chain: its materials' composer-target variants and the AO pass's normal
+   * programs. Pair with ProgramGate (shaderWarmup.ts) to know when they are done.
+   */
+  startCompile: (root: THREE.Object3D) => void
   /** Retunes the display grade (see GradeSettings); omitted fields keep their value. */
   setGrade: (grade: Partial<GradeSettings>) => void
   /** Live grade uniforms, for tests and debugging. */
@@ -208,6 +886,15 @@ export interface PostFx {
    * tiers keep single-sample targets + FXAA.
    */
   setMultisample: (samples: number) => void
+  /**
+   * Lowest quality tier: false leaves only the scene render and the output
+   * pass (tone mapping, sRGB, grade). The scene still draws into the
+   * composer's target, so every tier uses the same shader programs and a tier
+   * change never compiles one.
+   */
+  setEffectsEnabled: (enabled: boolean) => void
+  /** Whether bloom, vignette and the lens may run (see setEffectsEnabled). */
+  readonly effectsEnabled: boolean
   dispose: () => void
 }
 
@@ -222,6 +909,36 @@ export function createPostFx(
 ): PostFx {
   const composer = new EffectComposer(renderer)
   composer.addPass(new RenderPass(scene, camera))
+  // The scene render keeps its depth (MSAA depth is resolved into it) for the
+  // focus pull, which reads it right after the scene pass and before anything
+  // else draws into that target.
+  for (const target of [composer.renderTarget1, composer.renderTarget2]) {
+    target.depthTexture = new THREE.DepthTexture(1, 1)
+  }
+  const focusPull = new FocusPullPass(camera)
+  composer.addPass(focusPull)
+  // Contact shadows on the HDR scene colour, before bloom and tone mapping.
+  let ambientOcclusion: ContactShadowPass | null = null
+  try {
+    ambientOcclusion = new ContactShadowPass(scene, camera, 1, 1)
+    ambientOcclusion.output = GTAOPass.OUTPUT.Default
+    ambientOcclusion.blendIntensity = AO_BLEND
+    ambientOcclusion.updateGtaoMaterial({
+      radius: AO_RADIUS,
+      distanceExponent: AO_DISTANCE_EXPONENT,
+      thickness: AO_THICKNESS,
+      distanceFallOff: AO_DISTANCE_FALLOFF,
+      scale: AO_SCALE,
+      samples: AO_SAMPLES,
+      screenSpaceRadius: false,
+    })
+    ambientOcclusion.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 })
+    composer.addPass(ambientOcclusion)
+  } catch (error) {
+    console.warn('Contact shadows (GTAO) unavailable.', error)
+    ambientOcclusion?.dispose()
+    ambientOcclusion = null
+  }
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.24, 0.32, 0.97)
   // One NaN/Inf pixel from any shader would otherwise be blurred by the bloom
   // mips across the whole frame and composited back: the table goes black until
@@ -233,7 +950,10 @@ export function createPostFx(
   )
   highPass.needsUpdate = true
   composer.addPass(bloom)
+  const streak = new StreakPass(bloom)
+  composer.addPass(streak)
   const vignettePass = new ShaderPass(VignetteShader)
+  vignettePass.uniforms.tStreak!.value = streak.target.texture
   // Drives the grain: the pass owns its uniforms, so stamp the clock as it renders.
   const renderVignette = vignettePass.render.bind(vignettePass)
   vignettePass.render = (...args: Parameters<ShaderPass['render']>) => {
@@ -273,10 +993,171 @@ export function createPostFx(
     )
   }
 
+  const lens: LensSettings = { edges: 0, streak: 0 }
+  let lensEnabled = false
+  let effectsEnabled = true
+  let multisampled = false
+  let focusAmount = 0
+  /**
+   * The focus pull is the only reader of the scene depth. With multisampled
+   * targets that depth has to be resolved (a full-frame blit) after every scene
+   * render: skip it whenever the pull is at rest.
+   */
+  const setDepthResolve = (wanted: boolean) => {
+    for (const target of [composer.renderTarget1, composer.renderTarget2]) {
+      if (target.resolveDepthBuffer !== wanted) target.resolveDepthBuffer = wanted
+    }
+  }
+  const applyLens = () => {
+    const lensOn = lensEnabled && effectsEnabled
+    vignettePass.uniforms.lensAmount!.value = lensOn ? lens.edges : 0
+    const streakOn = lensOn && lens.streak > 0
+    vignettePass.uniforms.streakStrength!.value = streakOn ? lens.streak : 0
+    streak.enabled = streakOn
+    if (!lensOn) {
+      focusAmount = 0
+      focusPull.enabled = false
+      setDepthResolve(false)
+    }
+  }
+  const applyPasses = () => {
+    bloom.enabled = effectsEnabled
+    vignettePass.enabled = effectsEnabled
+    fxaa.enabled = effectsEnabled && !multisampled
+    applyLens()
+  }
+  setDepthResolve(false)
+
   return {
     composer,
     bloom,
     fxaa,
+    ambientOcclusion,
+    setLensEnabled(enabled) {
+      if (enabled === lensEnabled) return
+      lensEnabled = enabled
+      applyLens()
+    },
+    setLens(next) {
+      if (next.edges !== undefined && Number.isFinite(next.edges)) lens.edges = THREE.MathUtils.clamp(next.edges, 0, 1)
+      if (next.streak !== undefined && Number.isFinite(next.streak)) lens.streak = THREE.MathUtils.clamp(next.streak, 0, 1)
+      applyLens()
+    },
+    setFocusPull(target, delta, focusFar) {
+      if (focusFar !== undefined && Number.isFinite(focusFar)) {
+        focusPull.material.uniforms.focusFar!.value = THREE.MathUtils.clamp(focusFar, 2, 50)
+      }
+      const goal = lensEnabled && effectsEnabled && Number.isFinite(target) ? THREE.MathUtils.clamp(target, 0, 1) : 0
+      const step = Number.isFinite(delta) ? Math.max(0, delta) : 0
+      focusAmount = goal > focusAmount
+        ? Math.min(goal, focusAmount + step * DOF_EASE_IN)
+        : Math.max(goal, focusAmount - step * DOF_EASE_OUT)
+      // Smoothstep the linear ramp: the pull starts and settles softly.
+      focusPull.material.uniforms.amount!.value = focusAmount * focusAmount * (3 - 2 * focusAmount)
+      focusPull.enabled = focusAmount > 0.001
+      setDepthResolve(focusPull.enabled)
+    },
+    get focusPull() {
+      return focusAmount
+    },
+    setAmbientOcclusion(enabled) {
+      if (!ambientOcclusion || ambientOcclusion.enabled === enabled) return
+      ambientOcclusion.enabled = enabled
+      if (!enabled) ambientOcclusion.releaseTargets()
+    },
+    startCompile(root) {
+      startCompile(renderer, root, camera, scene, composer.readBuffer)
+      if (ambientOcclusion) {
+        startOverrideCompile(renderer, root, camera, scene, composer.readBuffer, ambientOcclusion.normalMaterial, skipsAmbientOcclusion)
+      }
+      if (root !== scene) return
+      // The passes' own full-screen programs, in every form a quality tier
+      // draws them (into a buffer, or onto the canvas when last in the chain).
+      // A pass draws its quad as its own lightless scene: compile it the same way.
+      const quadOf = (material: THREE.Material) => (new FullScreenQuad(material) as unknown as { _mesh: THREE.Mesh })._mesh
+      const link = (material: THREE.Material | undefined, target: THREE.WebGLRenderTarget | null) => {
+        if (!material) return
+        const quad = quadOf(material)
+        try {
+          startCompile(renderer, quad, camera, quad as unknown as THREE.Scene, target)
+        } catch {
+          // Links on first draw instead.
+        }
+      }
+      // The output pass picks its tone-mapping defines on first render: set
+      // them now (exactly as it would), or the program linked here is not the
+      // one it draws with.
+      const output = outputPass as unknown as { _outputColorSpace: string | null; _toneMapping: number | null }
+      if (output._outputColorSpace !== renderer.outputColorSpace || output._toneMapping !== renderer.toneMapping) {
+        const defines: Record<string, string> = {}
+        if (THREE.ColorManagement.getTransfer(renderer.outputColorSpace) === THREE.SRGBTransfer) defines.SRGB_TRANSFER = ''
+        const toneDefine = OUTPUT_TONE_MAPPING_DEFINES[renderer.toneMapping]
+        if (toneDefine) defines[toneDefine] = ''
+        outputPass.material.defines = defines
+        outputPass.material.needsUpdate = true
+        output._outputColorSpace = renderer.outputColorSpace
+        output._toneMapping = renderer.toneMapping
+      }
+      const toBuffer: Array<THREE.Material | undefined> = [
+        focusPull.material,
+        streak.material,
+        vignettePass.material,
+        outputPass.material,
+        bloom.materialHighPassFilter,
+        ...bloom.separableBlurMaterials,
+        bloom.compositeMaterial,
+        bloom.blendMaterial,
+      ]
+      if (ambientOcclusion) {
+        toBuffer.push(
+          ambientOcclusion.gtaoMaterial,
+          ambientOcclusion.pdMaterial,
+          ambientOcclusion.depthRenderMaterial,
+          ambientOcclusion.copyMaterial,
+          ambientOcclusion.blendMaterial
+        )
+      }
+      for (const material of toBuffer) link(material, composer.readBuffer)
+      link(outputPass.material, null)
+      link(fxaa.material, null)
+    },
+    precompile(drawAmbientOcclusion = true) {
+      const previous = renderer.getRenderTarget()
+      // The lens passes are idle at load: draw each once so their programs
+      // link now, not on the first all-in.
+      try {
+        focusPull.render(renderer, composer.writeBuffer, composer.readBuffer)
+        streak.render(renderer)
+        // Below the top tier FXAA is the last pass (drawn to the canvas) and the
+        // output pass draws into a buffer instead: two programs the top tier
+        // never uses. Link them now, not on the first step down. (The canvas is
+        // not on screen yet at load, so the stray FXAA draw is never seen.)
+        const fxaaToScreen = fxaa.renderToScreen
+        const outputToScreen = outputPass.renderToScreen
+        try {
+          fxaa.renderToScreen = true
+          fxaa.render(renderer, composer.writeBuffer, composer.readBuffer, 0, false)
+          outputPass.renderToScreen = false
+          outputPass.render(renderer, composer.writeBuffer, composer.readBuffer, 0, false)
+        } finally {
+          fxaa.renderToScreen = fxaaToScreen
+          outputPass.renderToScreen = outputToScreen
+        }
+      } catch (error) {
+        console.warn('Lens pass warm-up failed; it compiles on first draw.', error)
+      } finally {
+        renderer.setRenderTarget(previous)
+      }
+      if (!drawAmbientOcclusion || !ambientOcclusion?.enabled) return
+      try {
+        ambientOcclusion.render(renderer, composer.writeBuffer, composer.readBuffer, 0, false)
+        for (const program of renderer.info.programs ?? []) program.getUniforms()
+      } catch (error) {
+        console.warn('Contact shadow warm-up failed; it compiles on first draw.', error)
+      } finally {
+        renderer.setRenderTarget(previous)
+      }
+    },
     grade: {
       lift: gradeUniforms.gradeLift,
       contrast: gradeUniforms.gradeContrast,
@@ -293,6 +1174,8 @@ export function createPostFx(
       size.width = width
       size.height = height
       size.pixelRatio = pixelRatio
+      // composer.setSize resizes every pass (the AO pass applies this scale).
+      if (ambientOcclusion) ambientOcclusion.resolutionScale = Math.min(1, AO_MAX_PIXEL_RATIO / Math.max(pixelRatio, 1e-3))
       composer.setPixelRatio(pixelRatio)
       composer.setSize(width, height)
       applyBloomSize()
@@ -312,16 +1195,38 @@ export function createPostFx(
         // Reallocated with the new sample count on next use.
         target.dispose()
       }
-      fxaa.enabled = wanted === 0
+      multisampled = wanted > 0
+      applyPasses()
+    },
+    setEffectsEnabled(enabled) {
+      if (enabled === effectsEnabled) return
+      effectsEnabled = enabled
+      applyPasses()
+    },
+    get effectsEnabled() {
+      return effectsEnabled
     },
     dispose() {
       composer.dispose()
       bloom.dispose()
+      // EffectComposer.dispose does not dispose its passes.
+      ambientOcclusion?.dispose()
+      focusPull.dispose()
+      streak.dispose()
+      composer.renderTarget1.depthTexture?.dispose()
+      composer.renderTarget2.depthTexture?.dispose()
     },
   }
 }
 
-/** 0 = full post (bloom, vignette, FXAA); 1 = half-res bloom, lower pixel ratio; 2 = no post. */
+/**
+ * 0 = everything (contact-shadow AO, bloom, vignette, lens and focus pull,
+ * MSAA, smoke) and a 2048 key shadow;
+ * 1 = no AO, no lens or focus pull, no smoke, half-res bloom, FXAA, lower pixel
+ * ratio, 1024 shadow;
+ * 2 = no post effects: the scene still goes through the composer (scene pass +
+ * output pass only), so no tier needs its own shader variants.
+ */
 export type RenderQuality = 0 | 1 | 2
 
 /**

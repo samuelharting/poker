@@ -1,0 +1,271 @@
+/* ============================================================
+   Calm UI: transient banners, toasts and hints
+
+   Each kind keeps one fixed home; arrivals are quick fades (150-200 ms)
+   instead of slams, bounces, shakes and pops, and nothing bobs or breathes
+   forever. Keyframes are redefined under the same names (the last
+   definition wins), so every element that used the bouncy version gets the
+   calm one without touching its own rules. Loaded after the older sheets.
+   ============================================================ */
+
+/* ---- ALL IN banner: a fade with a hold, no slam / shake / flare ---- */
+@keyframes allInSlam {
+  0% { opacity: 0; }
+  8%, 86% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes allInSubIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes allInNotice {
+  0% { opacity: 0; }
+  8%, 86% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.all-in-announcement,
+[data-layout='2d'] .mobile-board-notices .all-in-announcement {
+  animation-duration: 2000ms !important;
+}
+
+.all-in-announcement .all-in-flare,
+.all-in-announcement .all-in-shockwave,
+.all-in-announcement .all-in-chip-burst {
+  display: none;
+}
+
+/* ---- Showdown / hand result / winner cards: fade in place ---- */
+@keyframes showdownTableCueIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes showdownTablePayout {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes handResultEnter {
+  from { opacity: 0; transform: translate(-50%, -50%); }
+  to { opacity: 1; transform: translate(-50%, -50%); }
+}
+
+@keyframes winner-toast-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes seat-winner-pop {
+  from { transform: none; }
+  to { transform: none; }
+}
+
+/* ---- Toasts (top lane): fade, no drop / scale / clink ---- */
+@keyframes bounty-slam {
+  from { opacity: 0; transform: translateX(-50%); }
+  to { opacity: 1; transform: translateX(-50%); }
+}
+
+@keyframes bounty-leave {
+  from { opacity: 1; transform: translateX(-50%); }
+  to { opacity: 0; transform: translateX(-50%); }
+}
+
+@keyframes lady-luck-toast {
+  0% { opacity: 0; }
+  5%, 90% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes drink-toast-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes drink-toast-out {
+  to { opacity: 0; }
+}
+
+@keyframes drink-toast-clink {
+  from { opacity: 1; }
+  to { opacity: 1; }
+}
+
+@keyframes promptDrop {
+  from { opacity: 0; transform: translateX(-50%); }
+  to { opacity: 1; transform: translateX(-50%); }
+}
+
+@keyframes reconnectBannerIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.bounty-toast,
+.lady-luck-toast,
+.drink-toast,
+.membership-notice,
+.mobile-reconnect-banner,
+.run-it-twice-prompt,
+.card-reveal-consent {
+  animation-duration: 180ms;
+}
+
+/* The lady-luck line keeps its read time, just without the motion. */
+.lady-luck-toast {
+  animation-duration: 3s;
+}
+
+/* ---- Panels and docks: fade, no slide-up / pop ---- */
+@keyframes traySlideUp {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes tray-rise {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes dockPop {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes pre-action-note-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes odds-pill-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes hand-odds-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes statusIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---- Things that moved forever: hold still ---- */
+@keyframes peekHintBob {
+  from { transform: translate(-50%, 0); }
+  to { transform: translate(-50%, 0); }
+}
+
+@keyframes bannerFloat {
+  from { transform: translate(-50%, -50%); }
+  to { transform: translate(-50%, -50%); }
+}
+
+@keyframes act-now-bob {
+  to { transform: none; }
+}
+
+@keyframes primary-action-call {
+  from { transform: none; }
+  to { transform: none; }
+}
+
+@keyframes timer-tick {
+  from { transform: none; }
+  to { transform: none; }
+}
+
+/* Your-turn edge glow: one quick fade in, then steady (no breathing). */
+@keyframes turn-edge-in {
+  from { opacity: 0; }
+  to { opacity: 0.8; }
+}
+
+@keyframes turn-edge-breathe {
+  from { opacity: 0.8; }
+  to { opacity: 0.8; }
+}
+
+.turn-edge-glow {
+  animation-duration: 200ms, 1ms;
+}
+
+/* ---- Fixed homes ---- */
+
+/* Desktop: the show-cards choice sits left of your cards, clear of the action area. */
+.table-scene[data-layout='desktop'] .own-hand-show-cards {
+  left: auto;
+  right: calc(100% + 14px);
+}
+
+/* One toast lane at the top: later arrivals wait their turn (see lib/bannerLane). */
+
+@media (prefers-reduced-motion: reduce) {
+  .all-in-announcement,
+  .bounty-toast,
+  .lady-luck-toast,
+  .drink-toast,
+  .membership-notice,
+  .turn-edge-glow,
+  .table-waiting-banner,
+  .own-hand-peek-hint,
+  .showdown-table-sequence-copy,
+  .mobile-between-hands-dock,
+  .rabbit-hunt-dock {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Desktop ALL IN: a compact plate in the top lane, clear of the board,
+   the pot, your cards and the action area. */
+.table-scene[data-layout='desktop'] .all-in-announcement {
+  top: 80px;
+  translate: -50% 0;
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 20px;
+  border-radius: 999px;
+}
+
+.table-scene[data-layout='desktop'] .all-in-announcement .all-in-kicker {
+  font-size: 30px;
+  line-height: 1;
+}
+
+.table-scene[data-layout='desktop'] .all-in-announcement .all-in-player {
+  font-size: 18px;
+  animation: none;
+}
+
+.table-scene[data-layout='desktop'] .all-in-announcement .all-in-amount {
+  font-size: 13px;
+  animation: none;
+}
+
+/* Seat plates keep one width while status chips (CALLED, RAISED, ACTING,
+   AWAY) and bet chips come and go, and digits don't jiggle. */
+.desktop-3d-stage .cinematic-seat .cinematic-seat-panel {
+  min-width: 168px;
+}
+
+.desktop-3d-stage .cinematic-seat .cinematic-seat-meta b,
+.desktop-3d-stage .cinematic-seat .cinematic-seat-in-bet,
+.hero-bottom-summary-stack,
+.pot-display-value,
+.mobile-seat-stack,
+.room-hud {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Shown cards above a seat plate fade in (no pop). */
+@keyframes seat-cards-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

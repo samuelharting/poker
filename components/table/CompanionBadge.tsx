@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { LadyLuckCompanionState } from '@/lib/poker/types'
+import { useBannerLane } from '@/lib/bannerLane'
 import {
   describeLadyLuckChange,
   getLadyLuckMoodLine,
@@ -243,7 +244,9 @@ export function CompanionToast({
     if (timerRef.current !== null) window.clearTimeout(timerRef.current)
   }, [])
 
-  if (!toast) return null
+  const hasLane = useBannerLane(toast ? `luck:${toast.key}` : null)
+
+  if (!toast || !hasLane) return null
   return (
     <div className="lady-luck-toast" data-kind={toast.kind} role="status" aria-live="polite" key={toast.key}>
       {toast.text}

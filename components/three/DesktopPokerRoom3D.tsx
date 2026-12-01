@@ -10,7 +10,7 @@ import {
   type ThreeActionPlaybackState,
 } from './actionPlayback'
 import {
-  createAvatarAssetInstance,
+  createAvatarAssetInstanceForSeat,
   disposeAvatarAssetInstance,
   type AvatarAssetInstance,
 } from './avatarAssetLoader'
@@ -33,6 +33,7 @@ import {
   createAvatarAnimatorState,
   FLIP_OFF_SECONDS,
   getFlipOffHand,
+  setAvatarCalmMode,
   updateAvatarAnimator,
   type AvatarAnchors,
   type AvatarAnimatorState,
@@ -44,16 +45,23 @@ import { solveAvatarArms, type ArmSolveContext } from './avatarBodyArms'
 import { updateHatSecondary } from './avatarBodySecondary'
 import { applyAvatarAccessoryFabrics, applyBlink, getBlinkAmount, stylizeAvatar, type StylizedAvatar } from './avatarStyle'
 import { disposeStickyNoteFx, syncStickyNoteFx, type StickyNoteFx } from './stickyNote'
+import { isRealisticAvatarRig } from './avatarRigAdapter'
+import { ROCKETBOX_AVATAR_MODELS } from './avatarModelCatalog'
 import { createAvatarFace, disposeAvatarFace, updateAvatarFace, type AvatarFaceRig } from './avatarFace'
 import { buildFaceInput, setFaceViewer, triggerFaceEmote } from './avatarFaceDirector'
 import {
   createDealerPose,
   DEAL_POSE_LEAD_FIRST_PERSON_SECONDS,
   DEAL_POSE_LEAD_SECONDS,
+  createDealtCardSample,
+  createFoldTossSample,
+  FOLD_RELEASE_AT,
   getDealFlightSeconds,
   getDealerPose,
   getHoleCardDelay,
   getHoleDealTiming,
+  sampleDealtCard,
+  sampleFoldToss,
   type DealerPose,
   type DealTiming,
 } from './dealerDeal'
@@ -88,6 +96,7 @@ import {
 import { getHeroPushStyle } from './firstPersonHandPose'
 import { CHILL_BLOOM_SCALE, applySceneMode, type SceneMode } from './sceneMode'
 import { applyTableTheme, disposeTableTheme, getThemeBloomScale, setThemeQuality, type ThemeState } from './themeApply'
+import { readStoredTableTheme } from './tableThemes'
 import { useTableThemeId } from './useTableTheme'
 import { ensureSafeCamera, getSafePixelRatio, getSafeViewportSize } from './cameraSafety'
 import {
@@ -109,19 +118,30 @@ import {
   disposeLightCone,
   disposeShockwave,
   triggerShockwave,
+  applyBulbSway,
+  createBasementAir,
+  disposeBasementAir,
+  findBulbRig,
+  setBasementAirAnchor,
+  setThemeAirReplaced,
+  updateBasementAir,
+  type BulbRig,
   type Confetti,
   type LightCone,
   type Shockwave,
 } from './sceneEffects'
+import { BulbSway } from './roomLifeMotion'
 import {
   createCompanion,
   disposeCompanion,
   getCompanionBubbleAnchor,
   getCompanionLine,
+  resolveCompanionDevState,
+  sparkleTextureData,
   updateCompanion,
   type CompanionRuntime,
 } from './companion3D'
-import { DESKTOP_CAMERA_FRAMING } from './cameraFraming'
+import { CAMERA_DIRECTION, CameraDirector, DESKTOP_CAMERA_FRAMING, easeWeight, getHandheldSway } from './cameraFraming'
 import { PERSONAL_STACK_MAX_CHIPS, PersonalChipStack, StackSparkles } from './personalChipStack'
 import {
   createPrankRuntime,
@@ -137,6 +157,7 @@ import { popIconSvg } from './popIcons'
 import type { PrankEvent } from '@/lib/pranks'
 import { SHOT_DOWN_AT, SHOT_SHUDDER_END } from './prankTimeline'
 import type { DrinkEvent } from '@/lib/drinks'
+import { claimTableSoundRoom, emitDrinkSound, emitHoleDealSound, emitSeatActionSound, emitSweepSound, emitTableSound, emitWagerSound, noteSeatBody } from '@/lib/audio/tableSoundBus'
 import {
   animateBoardRuntime,
   createBoardRuntime,
@@ -150,21 +171,32 @@ import {
   syncBoardRuntime,
   type BoardRuntime,
   type CardMesh,
+  disposeCardTextures,
+  getCardPlacementJitter,
 } from './cardMeshes'
 import {
   applyEnvironmentLighting,
+  applyKeySway,
+  applyRenderProfile,
+  getRenderProfile,
   createPostFx,
   createStageLights,
+  FOCUS_FAR_MARGIN,
+  FOCUS_SEAT_POINTS,
   FrameBudget,
+  KEY_SWAY_FOLLOW,
+  setKeyShadowQuality,
   type PostFx,
   type RenderQuality,
   type StageLights,
 } from './sceneLighting'
+import { collectTextures, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
+import { setPbrWorkerBaker } from './themeTextures'
+import { bakePbrInWorker, prewarmPbrWorkers } from './themeTextureWorkerClient'
+import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from './texturePaintQueue'
 import {
   disposeSceneTextures,
   drawSuit,
-  getChipEdgeTexture,
-  getChipFaceTexture,
   CHIP_DENOMINATIONS,
   type SuitColorMode,
 } from './sceneTextures'
@@ -199,14 +231,39 @@ import type {
   ThreeTableViewModel,
 } from './tableViewModel'
 import { getThreeVisibleCardSlots } from './tableViewModel'
-import { createBeveledChipGeometry, createContactShadowMaterial, getContactShadowStrength } from './tableChipGeometry'
 import {
+  createBeveledChipGeometry,
+  createContactShadowMaterial,
+  createDealerPuckGeometry,
+  disposeChipTextures,
+  getChipEdgeNormalTexture,
+  getChipEdgeTexture,
+  getChipFaceNormalTexture,
+  getChipFaceRoughnessTexture,
+  getChipFaceTexture,
+  getContactShadowStrength,
+  getDealerPuckBumpTexture,
+  getDealerPuckFaceTexture,
+} from './tableChipGeometry'
+import {
+  CHIP_SETTLE_SECONDS,
+  createChipPose,
+  getFeltHopLift,
+  getPotPileLayout,
+  getSegmentRectSpan,
   getTableWagerAnchor,
   getTableWagerStartPoint,
   getWagerChipCount,
-  getWagerChipLayout,
+  getWagerSplashLayout,
+  hashMotionSeed,
   interpolateWagerArc,
   MAX_WAGER_CHIPS,
+  motionUnit,
+  sampleChipNudge,
+  sampleChipSlump,
+  sampleChipToss,
+  type ChipPose,
+  type FeltRect,
   TABLE_POT_POSITION,
   TABLE_SEAT_POSITIONS,
   TABLE_SEAT_SCALES,
@@ -257,6 +314,8 @@ interface DesktopPokerRoom3DProps {
 interface SeatRuntime {
   playerId: string
   root: THREE.Group
+  /** A seat added mid-session stays hidden until the shaders it needs are linked (see ShaderLinks). */
+  linkHold?: boolean
   body: THREE.Group
   fallbackAvatar: THREE.Group
   avatarMount: THREE.Group
@@ -382,6 +441,23 @@ interface WagerRuntime {
   layoutCount: number
   /** The hero's own hands push this flight (first person): a low glide the hand follows, never a throw. */
   handPushed?: boolean
+  /** Flight plan of the bet in progress, WAGER_MOTION_STRIDE floats per chip: the pose it starts from, its delay, its kind. */
+  motion: Float32Array
+  /** Each chip's place (x, y, z) in the tidy stack that is pushed out, before it slumps to rest. */
+  neat: Float32Array
+  /** Scene time the bet in progress has completely settled. */
+  motionEndsAt: number
+  /** The rest layout is seeded per player, hand and street (it holds while a bet grows); each flight per action. */
+  restKey: string
+  flightSeed: number
+  /** Shoved all-in: the pile rests slumped the way it was pushed. */
+  slump: boolean
+  /** Chips on the felt after the last sync (0 once they have been swept). */
+  shownCount: number
+  /** The sweep's straight line crosses the board between these fractions of its way (when collectHops). */
+  collectHop: [number, number]
+  collectHops: boolean
+  collectSeed: number
 }
 
 interface PotRuntime {
@@ -405,6 +481,11 @@ interface PotRuntime {
   /** Chip count the mound grows to once the swept-in bets land (and when). */
   pendingCount?: number
   pendingGrowAt?: number
+  /** Chips that were already in the pile when it last grew: the rest are dropping in. */
+  growFrom: number
+  /** Per payout target: where its straight line crosses the board (in, out); in > out when it does not. */
+  payoutHops: number[]
+  payoutSeed: number
 }
 
 interface SceneRuntime {
@@ -418,6 +499,8 @@ interface SceneRuntime {
   board: BoardRuntime
   lights: StageLights
   postFx: PostFx | null
+  /** Background shader links (shaderWarmup.ts): nothing here ever waits on the GPU. */
+  shaders: ShaderLinks
   frameBudget: FrameBudget
   neonMaterials: THREE.MeshStandardMaterial[]
   overlayElements: Map<string, HTMLElement>
@@ -882,7 +965,9 @@ function setSeatPosition(seat: SeatRuntime, visualSeat: number) {
   // Forearms rest on the padded rail; hole cards sit on the felt just inside it.
   // The wrist target sits a forearm's thickness above the padding so arms lie
   // on the rail instead of sinking into it.
-  const railRest = at(RAIL_WIDTH * 0.86, RAIL_PEAK_Y + 0.07)
+  // Wrists on the crown, fingers draping down its felt side, so the hands lie on top of the
+  // cushion where the other players can see them, not behind the hump on the player's side.
+  const railRest = at(RAIL_WIDTH * 0.6, RAIL_PEAK_Y + 0.06)
   seat.anchors.railR = [HAND_SPREAD / scale, railRest[1], railRest[2]]
   seat.anchors.railL = [-HAND_SPREAD / scale, railRest[1], railRest[2]]
   const cardSpot = at(-0.42, FELT_TOP_Y + 0.012)
@@ -957,9 +1042,22 @@ function measureRigAnchors(seat: SeatRuntime) {
     // on every model; kept in head space so drinks follow the head's tilt.
     const headLocal = seat.root.worldToLocal(head.getWorldPosition(new THREE.Vector3()))
     const mouthWorld = seat.root.localToWorld(headLocal.add(new THREE.Vector3(0, 0.05, -0.24)))
-    seat.mouthInHead = head.worldToLocal(mouthWorld)
+    // Realistic heads know where their lips are (see avatarFace createMorphFace).
+    seat.mouthInHead = seat.face?.mouthInHead?.clone() ?? head.worldToLocal(mouthWorld)
   }
   seat.anchorsFromRig = true
+}
+
+let winnerSparkleTexture: THREE.DataTexture | null = null
+/** Soft four-point glint for the winner sparkles (untextured points drew as hard white squares). */
+function getWinnerSparkleTexture() {
+  if (!winnerSparkleTexture) {
+    winnerSparkleTexture = new THREE.DataTexture(sparkleTextureData(32), 32, 32, THREE.RGBAFormat)
+    winnerSparkleTexture.magFilter = THREE.LinearFilter
+    winnerSparkleTexture.minFilter = THREE.LinearFilter
+    winnerSparkleTexture.needsUpdate = true
+  }
+  return winnerSparkleTexture
 }
 
 function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
@@ -1044,9 +1142,12 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
   for (const [index, x] of [-0.17, 0.17].entries()) {
     const card = createCardMesh(HOLE_CARD_WIDTH)
     // Face down by default; showdown flips each card over its long edge.
-    card.group.rotation.set(0, index === 0 ? -0.16 : 0.12, Math.PI)
-    card.group.position.set(x, index * 0.014, 0)
+    // Each player squares their cards a little differently (fixed per player and card).
+    const slop = getCardPlacementJitter(`${player.id}:${index}`)
+    card.group.rotation.set(0, (index === 0 ? -0.16 : 0.12) + slop.yaw * 2, Math.PI)
+    card.group.position.set(x, index * 0.014, slop.z)
     card.group.userData.baseX = x
+    card.group.userData.baseZ = slop.z
     card.group.userData.baseYaw = card.group.rotation.y
     card.group.userData.baseRoll = 0
     cards.add(card.group)
@@ -1054,25 +1155,39 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
     holeCards.push(card)
   }
 
-  // Dark edge band with a faint warm glow so the puck reads at any seat, even
-  // in the rail's shadow; ivory face (not paper white) under the key light.
-  const dealerMaterial = new THREE.MeshStandardMaterial({
-    color: '#23262c',
-    roughness: 0.45,
-    metalness: 0.2,
-    emissive: '#d9a441',
-    emissiveIntensity: 0.16,
-  })
-  const dealerFace = new THREE.MeshStandardMaterial({
-    map: getDealerPuckTexture(),
-    roughness: 0.55,
-    emissive: '#fff1d6',
-    emissiveIntensity: 0.06,
-  })
+  // A thick white acrylic puck: polished (clearcoat) with a faint milky glow
+  // standing in for light scattering inside it, so it also reads in the rail's
+  // shadow. Off-white and soft-clipped like the chips, never a blown-out blob.
+  const dealerMaterial = softClipChipLighting(new THREE.MeshPhysicalMaterial({
+    color: '#e6e1d3',
+    roughness: 0.2,
+    metalness: 0,
+    clearcoat: 1,
+    clearcoatRoughness: 0.06,
+    ior: 1.49,
+    emissive: '#fff3dc',
+    emissiveIntensity: 0.07,
+    envMapIntensity: 0.9,
+  }))
+  const dealerFace = softClipChipLighting(new THREE.MeshPhysicalMaterial({
+    map: getDealerPuckFaceTexture(),
+    // DEALER is cut into the face and ink-filled.
+    bumpMap: getDealerPuckBumpTexture(),
+    bumpScale: 1.6,
+    roughness: 0.2,
+    metalness: 0,
+    clearcoat: 1,
+    clearcoatRoughness: 0.06,
+    ior: 1.49,
+    emissive: '#fff3dc',
+    emissiveIntensity: 0.05,
+    emissiveMap: getDealerPuckFaceTexture(),
+    envMapIntensity: 0.9,
+  }))
   materials.push(dealerMaterial, dealerFace)
   const dealerButton = addMesh(
     root,
-    new THREE.CylinderGeometry(DEALER_PUCK_RADIUS, DEALER_PUCK_RADIUS * 1.04, DEALER_PUCK_HEIGHT, 40),
+    createDealerPuckGeometry(DEALER_PUCK_RADIUS, DEALER_PUCK_HEIGHT, 48),
     [dealerMaterial, dealerFace, dealerMaterial],
     [-0.7, 0.5, -1.4]
   )
@@ -1123,7 +1238,8 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
     sparkleGeometry,
     new THREE.PointsMaterial({
       color: '#ffe8a0',
-      size: 0.065,
+      map: getWinnerSparkleTexture(),
+      size: 0.14,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -1337,7 +1453,7 @@ async function requestRiggedAvatar(
   if (modelChanged) seat.avatarFailureCount = 0
 
   try {
-    const avatar = await createAvatarAssetInstance(modelKey)
+    const avatar = await createAvatarAssetInstanceForSeat(modelKey, playerId, seat.avatarProfile.realisticPerson)
     const isCurrent = !runtime.disposed &&
       seat.avatarGeneration === generation &&
       seat.requestedAvatarKey === modelKey &&
@@ -1374,12 +1490,30 @@ async function requestRiggedAvatar(
     seat.fallbackAvatar.visible = false
     applySeatFoldVisualState(seat)
     startAvatarIdle(seat)
-    // Only the new avatar's programs: recompiling the whole room (twice, every
-    // hidden prop flipped on) on each join was a long synchronous GPU stall,
-    // enough on weak integrated GPUs to trip a driver reset (a black canvas).
-    precompileObject(runtime.renderer, seat.root, runtime.scene, runtime.camera, runtime.postFx)
-    // The load + compile is a one-off stall; keep it out of the frame budget.
-    runtime.frameBudget.settle((performance.now() - runtime.startTime) / 1000)
+    if (runtime.shaders.deferred) {
+      // The avatar shaders take seconds to link (2-4 s each on Windows). Start
+      // the links, keep the stand-in mannequin up, and show the person on the
+      // first frame after they are done: nobody's table freezes when a player
+      // sits down.
+      const avatarRoot = avatar.root
+      avatarRoot.visible = false
+      seat.fallbackAvatar.visible = true
+      runtime.shaders.start(seat.root)
+      runtime.shaders.whenLinked(() => {
+        if (runtime.disposed || seat.avatar?.root !== avatarRoot) return
+        avatarRoot.visible = true
+        seat.fallbackAvatar.visible = false
+        // First draw uploads the model's textures: keep that out of the frame budget.
+        runtime.frameBudget.settle((performance.now() - runtime.startTime) / 1000)
+      })
+    } else {
+      // Only the new avatar's programs: recompiling the whole room (every
+      // hidden prop flipped on) on each join was a long synchronous GPU stall,
+      // enough on weak integrated GPUs to trip a driver reset (a black canvas).
+      precompileObject(runtime.renderer, seat.root, runtime.scene, runtime.camera, runtime.postFx)
+      // The load + compile is a one-off stall; keep it out of the frame budget.
+      runtime.frameBudget.settle((performance.now() - runtime.startTime) / 1000)
+    }
     updateAvatarDiagnostics(runtime)
   } catch (error) {
     if (runtime.disposed || seat.avatarGeneration !== generation) return
@@ -1453,7 +1587,7 @@ function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal:
   // Desktop is framed from the local player's chair. Their physical avatar would
   // sit between the camera and their DOM-rendered hole cards, so keep that seat
   // out of the 3D scene while retaining its readable fixed hand and stack HUD.
-  seat.root.visible = !player.isHero
+  seat.root.visible = !player.isHero && !seat.linkHold
   seat.isHero = player.isHero
 
   seat.acting = player.isActing
@@ -1471,6 +1605,7 @@ function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal:
   if (lastDrink && lastDrink.id !== seat.drinkId) {
     seat.drinkId = lastDrink.id
     seat.drinkStartedAt = now
+    emitDrinkSound(lastDrink.kind, seat.root.position.x, seat.root.position.z)
     if (!seat.drinkProp || seat.drinkProp.kind !== lastDrink.kind) {
       disposeDrinkProp(seat.drinkProp)
       seat.drinkProp = createDrinkProp(lastDrink.kind)
@@ -1484,6 +1619,8 @@ function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal:
     player.actionCue,
     now * 1000
   )
+  // Heard as it is seen: a fold's cards hit the felt, a check's knuckles knock (lib/audio/tableSoundBus.ts).
+  if (player.actionKey && seat.actionKey !== player.actionKey) emitSeatActionSound(player.actionCue, seat.root.position.x, seat.root.position.z, getPokerActionMotionProfile(player.actionCue, { actionKey: player.actionKey, playerId: player.id, wagerIntensity: player.wagerIntensity }).checkStyle === 'double')
   seat.actionKey = player.actionKey
 
   // A fresh deal: first cards, or a new hand while last hand's cards are still
@@ -1501,9 +1638,12 @@ function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal:
     seat.dealOrder = deal.order
     seat.dealCount = deal.count
     seat.dealOrigins = [null, null]
+    // Which way (and how much) each card spins as it is pitched: the same on every client.
+    seat.cards.userData.dealSeed = hashMotionSeed(`${seat.playerId}:${deal.handNumber ?? 0}`)
     seat.dealFlight = deal.dealer
       ? getDealFlightSeconds(Math.hypot(seat.root.position.x - deal.dealer.x, seat.root.position.z - deal.dealer.z), DEAL_FLIGHT_SECONDS)
       : DEAL_FLIGHT_SECONDS
+    emitHoleDealSound(seat.dealDelays[0], seat.dealDelays[1], seat.root.position.x, seat.root.position.z, seat.dealFlight)
     // The new cards arrive face down; never flip the old faces in place.
     seat.flipAnim = undefined
     seat.cardMeshes.forEach(card => { card.userData.flip = Math.PI })
@@ -1605,6 +1745,22 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       runtime.seats.set(player.id, seat)
       runtime.scene.add(seat.root)
       runtime.scene.add(seat.stack.group)
+      if (runtime.shaders.deferred) {
+        // The first seat brings shaders the room may not have linked yet (the
+        // stand-in mannequin's): start them now. While the room is still
+        // warming up that is all it takes (nothing is drawn until every link
+        // is done). Once it is drawing, keep the new seat undrawn for the
+        // moment its links take; later seats appear on the next frame.
+        const heldSeat = seat
+        runtime.shaders.start(heldSeat.root)
+        if (runtime.shaders.warm) {
+          heldSeat.linkHold = true
+          runtime.shaders.whenLinked(() => {
+            heldSeat.linkHold = false
+            if (runtime.seats.get(heldSeat.playerId) === heldSeat) heldSeat.root.visible = !heldSeat.isHero
+          })
+        }
+      }
     }
     syncSeat(seat, player, now, {
       handNumber: view.handNumber,
@@ -1636,7 +1792,11 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     // Anyone who reached the showdown and didn't win reacts to the loss.
     seat.loser = hasWinner && !player.isWinner && !player.isOutOfHand && player.hasCards
 
-    const avatarKeyChanged = seat.requestedAvatarKey !== player.avatarProfile.modelKey
+    // A realistic body also reloads when the player's person changes (a new pick, or a twin resolved).
+    const wantPerson = player.avatarProfile.realisticPerson
+    const personChanged = Boolean(wantPerson) && seat.avatarLoadStatus === 'loaded' && Boolean(seat.avatar) &&
+      isRealisticAvatarRig(seat.avatar!.root) && seat.avatar!.path !== ROCKETBOX_AVATAR_MODELS[wantPerson!].path
+    const avatarKeyChanged = seat.requestedAvatarKey !== player.avatarProfile.modelKey || personChanged
     const retryReady = seat.avatarLoadStatus === 'failed' && performance.now() >= seat.avatarRetryAt
     if (
       !player.isHero &&
@@ -1742,17 +1902,25 @@ function softClipChipLighting(material: THREE.MeshStandardMaterial) {
 
 function getSharedChipMaterials() {
   sharedChipMaterials ??= CHIP_DENOMINATIONS.flatMap((_, index) => [
+    // Pressed clay: matte, no metal, with the insert seams, parting line and
+    // moulded rim in shared normal maps (one upload for all denominations).
     softClipChipLighting(new THREE.MeshStandardMaterial({
       map: getChipEdgeTexture(index),
-      roughness: 0.48,
-      metalness: 0.02,
-      envMapIntensity: 0.55,
+      normalMap: getChipEdgeNormalTexture(),
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughness: 0.78,
+      metalness: 0,
+      envMapIntensity: 0.4,
     })),
     softClipChipLighting(new THREE.MeshStandardMaterial({
       map: getChipFaceTexture(index),
-      roughness: 0.52,
-      metalness: 0.02,
-      envMapIntensity: 0.5,
+      normalMap: getChipFaceNormalTexture(),
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      // The roughness map carries the values (matte clay, smoother printed inlay).
+      roughnessMap: getChipFaceRoughnessTexture(),
+      roughness: 1,
+      metalness: 0,
+      envMapIntensity: 0.4,
     })),
   ])
   sharedChipMaterials.forEach(material => { material.userData.shared = true })
@@ -1918,7 +2086,7 @@ function createChipSet(maxChips: number, layout: 'mound' | 'stack' = 'mound') {
     const angle = column * 2.4
     const radius = neat ? 0 : column === 0 ? 0 : 0.24 + Math.floor((column - 1) / 6) * 0.2
     const neatX = neat ? column * (CHIP_RADIUS * 2 + 0.012) : 0
-    const jitter = neat ? 0.004 : 0.012
+    const jitter = neat ? 0.012 : 0.02
     const chip = addMesh(
       group,
       chipBodyGeometry,
@@ -2001,6 +2169,8 @@ function createWagerRuntime(
   chips.group.position.copy(target)
   const yaw = Math.atan2(target.x, target.z)
   chips.group.rotation.set(0, yaw, 0)
+  // Spin about the chip's own axis first, then the lean (see ChipPose).
+  chips.chipMeshes.forEach(chip => { chip.rotation.order = 'XZY' })
   scene.add(chips.group)
 
   return {
@@ -2018,6 +2188,16 @@ function createWagerRuntime(
     collectStartedAt: Number.NEGATIVE_INFINITY,
     collectCount: 0,
     collectDest: null,
+    motion: new Float32Array(chips.chipMeshes.length * WAGER_MOTION_STRIDE),
+    neat: new Float32Array(chips.chipMeshes.length * 3),
+    motionEndsAt: Number.NEGATIVE_INFINITY,
+    restKey: '',
+    flightSeed: 0,
+    slump: false,
+    shownCount: 0,
+    collectHop: [0, 0],
+    collectHops: false,
+    collectSeed: 0,
     motionProfile: getPokerActionMotionProfile(player.actionCue, {
       actionKey: player.actionKey,
       playerId: player.id,
@@ -2057,7 +2237,10 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     // into the pot when the next hand zeroes the bets.
     const bet = view.phase === 'in_hand' ? player.bet : 0
     const amountIncreased = bet > wager.amount
+    const previousAmount = wager.amount
     let blindPost = false
+    // New chips go out this sync (the rest layout and the flight are planned below).
+    let launch = false
     wager.visualSeat = visualSeat
     const ownerSeat = runtime.seats.get(player.id)
     if (ownerSeat) {
@@ -2069,10 +2252,12 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     }
     wager.target.copy(toVector3(getTableWagerAnchor(visualSeat)))
     wager.yaw = Math.atan2(wager.target.x, wager.target.z)
+    // The group never leaves the betting spot: every chip flies, slides and settles on its own inside it.
+    wager.group.position.copy(wager.target)
+    wager.group.rotation.set(0, wager.yaw, 0)
 
     if (seatChanged) {
       wager.animating = false
-      wager.group.position.copy(wager.target)
       resetChipTransforms(wager.chipMeshes, wager.chipBasePositions)
     } else if (amountIncreased && (wager.amount === 0 || (actionChanged && isWagerAction(player.actionCue)))) {
       // The street's first chips (blinds included) always slide out; later
@@ -2082,10 +2267,9 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       wager.handPushed = !blindPost && Boolean(ownerSeat?.isHero) && runtime.firstPersonHands.root.visible && !runtime.reducedMotion
       wager.startedAt = now + (blindPost ? 0.05 : 0.25)
       wager.animating = true
-      wager.group.position.copy(wager.start)
-      resetChipTransforms(wager.chipMeshes, wager.chipBasePositions)
-    } else if (!wager.animating) {
-      wager.group.position.copy(wager.target)
+      launch = true
+      // (A bet that somehow lands mid-sweep ends the sweep.)
+      wager.collectStartedAt = Number.NEGATIVE_INFINITY
     }
 
     if (wager.amount > 0 && bet === 0) {
@@ -2102,7 +2286,12 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       }
       wager.collectStartedAt = now
       wager.collectCount = getWagerChipCount(wager.amount, view.bigBlind, wager.chipMeshes.length)
-      wager.animating = false
+      emitSweepSound(wager.target.x, wager.target.z, wager.collectCount, WAGER_COLLECT_SECONDS)
+      if (wager.animating) settleWager(wager)
+      // Raked along the felt; only a line that crosses the propped board has to hop it.
+      const sweepTo = wager.collectDest ?? runtime.pot.group.position
+      wager.collectHops = getSegmentRectSpan(wager.target.x, wager.target.z, sweepTo.x, sweepTo.z, BOARD_KEEP_OUT, wager.collectHop)
+      wager.collectSeed = hashMotionSeed(`sweep:${player.id}:${view.handNumber ?? 0}:${view.communityCards.length}`)
     }
     wager.amount = bet
     wager.actionKey = player.actionKey
@@ -2119,10 +2308,33 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     const chipCount = collecting
       ? wager.collectCount
       : getWagerChipCount(bet, view.bigBlind, wager.chipMeshes.length)
-    if (chipCount > 0 && chipCount !== wager.layoutCount) {
-      layoutWagerChips(wager, chipCount)
-      if (!wager.animating && !collecting) resetChipTransforms(wager.chipMeshes, wager.chipBasePositions)
+    // How the pile rests is fixed for the street (a growing bet keeps the chips already out where
+    // they are) and only re-seeded as new chips go out; a shove rests slumped the way it was pushed.
+    const fresh = launch || previousAmount === 0
+    const restKey = fresh ? `${player.id}:${view.handNumber ?? 0}:${view.communityCards.length}` : wager.restKey
+    const slump = launch ? player.actionCue === 'all_in' : wager.slump
+    const relay = chipCount > 0 && (chipCount !== wager.layoutCount || (!collecting && (restKey !== wager.restKey || slump !== wager.slump)))
+    // Chips already resting on the felt, which the new ones join.
+    const resting = launch && previousAmount > 0 ? Math.min(wager.shownCount, chipCount) : 0
+    if (launch) captureWagerPoses(wager, resting)
+    if (relay) {
+      const calm = runtime.chill ? WAGER_CHILL_CALM : 1
+      const mess = THREE.MathUtils.clamp(
+        WAGER_MESS_BASE + (chipCount / MAX_WAGER_CHIPS) * WAGER_MESS_PER_SIZE + player.wagerIntensity * WAGER_MESS_PER_INTENSITY + (slump ? WAGER_MESS_SHOVE : 0),
+        0,
+        1
+      ) * calm
+      wager.restKey = restKey
+      wager.slump = slump
+      layoutWagerChips(wager, chipCount, hashMotionSeed(restKey), mess, slump)
+      if (!launch && !wager.animating && !collecting) resetChipTransforms(wager.chipMeshes, wager.chipBasePositions)
     }
+    if (launch && chipCount > 0) {
+      wager.flightSeed = hashMotionSeed(`${player.id}:${player.actionKey}:${bet}`)
+      planWagerMotion(wager, resting, chipCount)
+      emitWagerSound(getWagerStyle(wager), wager.startedAt - now, wager.target.x, wager.target.z, chipCount - resting, wager.motionProfile.wagerIntensity, getWagerPushSeconds(getWagerStyle(wager), wager.motionProfile.wagerIntensity), slump, runtime.reducedMotion)
+    }
+    wager.shownCount = collecting ? 0 : chipCount
     wager.group.visible = chipCount > 0
     wager.chipMeshes.forEach((chip, index) => {
       chip.visible = index < chipCount
@@ -2139,15 +2351,64 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
   }
 }
 
+/** Puts every chip back in its resting pose (position, yaw and the lean it came to rest with). */
 function resetChipTransforms(chips: THREE.Mesh[], basePositions: THREE.Vector3[]) {
   chips.forEach((chip, index) => {
     const base = basePositions[index]
     if (base) chip.position.copy(base)
-    chip.rotation.set(0, Number(chip.userData.baseYaw ?? 0), 0)
+    chip.rotation.set(Number(chip.userData.restTiltX ?? 0), Number(chip.userData.baseYaw ?? 0), Number(chip.userData.restTiltZ ?? 0))
   })
 }
 
 const WAGER_COLLECT_SECONDS = 0.55
+/** Share of the sweep over which the chips set off one after another (the rest is each chip's own slide). */
+const WAGER_SWEEP_TRAIL = 0.32
+/** Swept chips spread over this radius as they join the pot (less when they go straight to a winner's stack). */
+const WAGER_SWEEP_SCATTER = 0.26
+/** How high swept and paid-out chips hop where their line crosses the propped board. */
+const WAGER_SWEEP_HOP = 0.95
+/** Clearance kept around the board cards by chips sliding past. */
+const BOARD_KEEP_OUT_MARGIN = 0.16
+
+/**
+ * How messy a bet rests (0 = hand-squared, 1 = chips everywhere): a floor, plus
+ * its size, how hard it was put in, and a shove. The chill room keeps
+ * WAGER_CHILL_CALM of the mess and of the bounce.
+ */
+const WAGER_MESS_BASE = 0.2
+const WAGER_MESS_PER_SIZE = 0.45
+const WAGER_MESS_PER_INTENSITY = 0.2
+const WAGER_MESS_SHOVE = 0.3
+const WAGER_CHILL_CALM = 0.45
+
+/** Floats per chip in WagerRuntime.motion: start pose (x, y, z, rx, ry, rz), delay (s), kind. */
+const WAGER_MOTION_STRIDE = 8
+const CHIP_MOTION_REST = 0
+/** Thrown: an arc from the stack, a bounce, a short skid and a rattle. */
+const CHIP_MOTION_TOSS = 1
+/** Pushed out in a tidy stack that slumps into its resting mess as it stops. */
+const CHIP_MOTION_PUSH = 2
+/** Already on the felt: bumped into its new place as the new chips arrive. */
+const CHIP_MOTION_NUDGE = 3
+/** A tossed chip's time in the air, the window a toss's chips leave the hand over, and how high they are let go. */
+const WAGER_TOSS_FLIGHT_SECONDS = 0.4
+const WAGER_TOSS_STAGGER_SECONDS = 0.3
+const WAGER_TOSS_RELEASE_HEIGHT = 0.09
+/** A pushed stack starts to slump this far through the push; each chip then takes this long to come to rest. */
+const WAGER_SLUMP_AT = 0.74
+const WAGER_SLUMP_SECONDS = 0.34
+const WAGER_NUDGE_SECONDS = 0.3
+
+/**
+ * The propped board (from the cards' feet back to under their leaning tops)
+ * plus room for a chip: nothing slides through here, it hops over.
+ */
+const BOARD_KEEP_OUT: FeltRect = {
+  minX: BOARD_XS[0]! - BOARD_CARD_WIDTH / 2 - BOARD_KEEP_OUT_MARGIN,
+  maxX: BOARD_XS[4]! + BOARD_CARD_WIDTH / 2 + BOARD_KEEP_OUT_MARGIN,
+  minZ: BOARD_Z - (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT) - BOARD_KEEP_OUT_MARGIN,
+  maxZ: BOARD_Z + (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT) + BOARD_KEEP_OUT_MARGIN,
+}
 
 /** When the chips currently being swept off the betting line land (-inf if none). */
 function getWagerCollectEndsAt(runtime: SceneRuntime, now: number, potOnly = false) {
@@ -2160,181 +2421,337 @@ function getWagerCollectEndsAt(runtime: SceneRuntime, now: number, potOnly = fal
   return endsAt
 }
 
-function animateWagers(runtime: SceneRuntime, time: number, reducedMotion: boolean) {
-  for (const wager of runtime.wagers.values()) {
-    const collectProgress = (time - wager.collectStartedAt) / WAGER_COLLECT_SECONDS
-    if (collectProgress >= 0 && collectProgress < 1 && !reducedMotion) {
-      const potPosition = wager.collectDest ?? runtime.pot.group.position
-      const position = interpolateWagerArc(
-        [wager.target.x, wager.target.y, wager.target.z],
-        [potPosition.x, potPosition.y, potPosition.z],
-        collectProgress,
-        // High enough to clear the propped board cards when sweeping across the felt.
-        0.95
-      )
-      wager.group.position.set(position[0], position[1], position[2])
-      wager.group.visible = true
+/** Seconds the hand takes to carry a bet from the stack to the betting spot (the hands' gestures are timed to it). */
+function getWagerPushSeconds(style: PokerActionMotionProfile['wagerStyle'], intensity: number) {
+  return style === 'flick' ? 0.78 - intensity * 0.08 : style === 'shove' ? 0.62 - intensity * 0.06 : 0.72
+}
+
+function getWagerStyle(wager: WagerRuntime) {
+  // The hero's own chips are pushed by the hands on screen (see poseWager): a flick becomes a slide.
+  if (wager.handPushed) return getHeroPushStyle(wager.motionProfile.wagerStyle)
+  // An all-in is always shoved in as a stack (and slumps), whatever the player's usual way of betting.
+  return wager.slump ? 'shove' : wager.motionProfile.wagerStyle
+}
+
+/** Remembers where the first `count` chips are right now: they are nudged from there to their new resting places. */
+function captureWagerPoses(wager: WagerRuntime, count: number) {
+  for (let index = 0; index < count; index += 1) {
+    const chip = wager.chipMeshes[index]
+    if (!chip) break
+    const offset = index * WAGER_MOTION_STRIDE
+    wager.motion[offset] = chip.position.x
+    wager.motion[offset + 1] = chip.position.y
+    wager.motion[offset + 2] = chip.position.z
+    wager.motion[offset + 3] = chip.rotation.x
+    wager.motion[offset + 4] = chip.rotation.y
+    wager.motion[offset + 5] = chip.rotation.z
+  }
+}
+
+/**
+ * Plans the bet that has just gone in: the `resting` chips already out are
+ * nudged into their new places (a bigger bet rests a little messier, and its
+ * columns close up), the new ones leave the player's stack and are
+ * thrown (flick) or pushed out as a stack that slumps (slide, shove). A raise
+ * that cannot add chips (the count is log-scaled and capped) puts the top of
+ * the pile in again. Everything is laid down here; animateWagers only samples it.
+ */
+function planWagerMotion(wager: WagerRuntime, resting: number, count: number) {
+  const style = getWagerStyle(wager)
+  const duration = getWagerPushSeconds(style, wager.motionProfile.wagerIntensity)
+  // The hero's hand pushes the whole pile (it rides the pile's trailing edge). Otherwise only the
+  // new chips go in; a pile that cannot grow has its top third or so put in again.
+  const firstNew = wager.handPushed
+    ? 0
+    : count > resting
+      ? resting
+      : Math.max(0, count - Math.min(count, 3 + Math.floor(count * 0.3)))
+  const thrown = count - firstNew
+  const stagger = thrown > 1 ? Math.min(0.05, WAGER_TOSS_STAGGER_SECONDS / (thrown - 1)) : 0
+  // Where the stack is, in the wager group's own space (the group sits on the betting spot, turned by yaw).
+  const cos = Math.cos(wager.yaw)
+  const sin = Math.sin(wager.yaw)
+  const dx = wager.start.x - wager.target.x
+  const dz = wager.start.z - wager.target.z
+  const startX = dx * cos - dz * sin
+  const startZ = dx * sin + dz * cos
+  let ends = duration
+  for (let index = 0; index < wager.chipMeshes.length; index += 1) {
+    const offset = index * WAGER_MOTION_STRIDE
+    if (index >= count) {
+      wager.motion[offset + 7] = CHIP_MOTION_REST
       continue
     }
-    if (collectProgress >= 1 && wager.amount === 0 && wager.group.visible) {
+    if (index < firstNew) {
+      wager.motion[offset + 6] = duration * 0.6
+      wager.motion[offset + 7] = CHIP_MOTION_NUDGE
+      ends = Math.max(ends, duration * 0.6 + WAGER_NUDGE_SECONDS)
+      continue
+    }
+    const seed = (wager.flightSeed + Math.imul(index + 1, 977)) >>> 0
+    if (style === 'flick') {
+      wager.motion[offset] = startX + (motionUnit(seed, 11) - 0.5) * 0.1
+      wager.motion[offset + 1] = CHIP_HEIGHT / 2 + WAGER_TOSS_RELEASE_HEIGHT
+      wager.motion[offset + 2] = startZ + (motionUnit(seed, 12) - 0.5) * 0.1
+      // Bottom chips first, so each lands on the ones it rests on.
+      wager.motion[offset + 6] = (index - firstNew) * stagger
+      wager.motion[offset + 7] = CHIP_MOTION_TOSS
+      ends = Math.max(ends, wager.motion[offset + 6]! + WAGER_TOSS_FLIGHT_SECONDS + CHIP_SETTLE_SECONDS)
+    } else {
+      wager.motion[offset + 6] = motionUnit(seed, 13) * 0.06
+      wager.motion[offset + 7] = CHIP_MOTION_PUSH
+      ends = Math.max(ends, duration * WAGER_SLUMP_AT + wager.motion[offset + 6]! + WAGER_SLUMP_SECONDS)
+    }
+  }
+  wager.motionEndsAt = wager.startedAt + ends
+}
+
+/** The bet is down: every chip in its resting pose. */
+function settleWager(wager: WagerRuntime) {
+  wager.animating = false
+  resetChipTransforms(wager.chipMeshes, wager.chipBasePositions)
+  for (let index = 0; index < wager.chipMeshes.length; index += 1) {
+    wager.chipMeshes[index]!.visible = index < wager.shownCount
+  }
+}
+
+const wagerPose = createChipPose()
+const wagerArcStart: [number, number, number] = [0, 0, 0]
+const wagerArcEnd: [number, number, number] = [0, 0, 0]
+const wagerArcPoint: [number, number, number] = [0, 0, 0]
+
+function applyChipPose(chip: THREE.Object3D, pose: ChipPose) {
+  chip.position.set(pose.x, pose.y, pose.z)
+  chip.rotation.set(pose.rx, pose.ry, pose.rz)
+}
+
+/**
+ * End of a street: the bet is raked off the line into the pot (or straight to
+ * the winner when everyone else folded), the chips setting off one after
+ * another, sliding flat on the felt and spreading as they arrive.
+ */
+function animateWagerSweep(wager: WagerRuntime, potPosition: THREE.Vector3, elapsed: number) {
+  const destination = wager.collectDest ?? potPosition
+  const cos = Math.cos(wager.yaw)
+  const sin = Math.sin(wager.yaw)
+  const dx = destination.x - wager.target.x
+  const dz = destination.z - wager.target.z
+  const destX = dx * cos - dz * sin
+  const destZ = dx * sin + dz * cos
+  const scatter = wager.collectDest ? WAGER_SWEEP_SCATTER * 0.4 : WAGER_SWEEP_SCATTER
+  const count = Math.min(wager.collectCount, wager.chipMeshes.length)
+  const slide = WAGER_COLLECT_SECONDS * (1 - WAGER_SWEEP_TRAIL)
+  for (let index = 0; index < count; index += 1) {
+    const chip = wager.chipMeshes[index]!
+    const base = wager.chipBasePositions[index]!
+    const seed = (wager.collectSeed + Math.imul(index + 1, 977)) >>> 0
+    // Off the top first, with a little disorder.
+    const order = count > 1 ? (count - 1 - index) / (count - 1) : 0
+    const delay = WAGER_COLLECT_SECONDS * WAGER_SWEEP_TRAIL * (order * 0.65 + motionUnit(seed, 1) * 0.35)
+    const progress = THREE.MathUtils.clamp((elapsed - delay) / slide, 0, 1)
+    const eased = progress * progress * (3 - 2 * progress)
+    const angle = motionUnit(seed, 2) * Math.PI * 2
+    const radius = scatter * Math.sqrt(motionUnit(seed, 3))
+    const toX = destX + Math.cos(angle) * radius
+    const toZ = destZ + Math.sin(angle) * radius * 0.8
+    const hop = wager.collectHops ? getFeltHopLift(eased, wager.collectHop[0], wager.collectHop[1], WAGER_SWEEP_HOP) : 0
+    chip.position.set(
+      base.x + (toX - base.x) * eased,
+      base.y + (CHIP_HEIGHT / 2 - base.y) * eased + hop + Math.sin(progress * Math.PI) * 0.018,
+      base.z + (toZ - base.z) * eased
+    )
+    chip.rotation.set(
+      Number(chip.userData.restTiltX ?? 0) * (1 - eased),
+      Number(chip.userData.baseYaw ?? 0) + eased * (motionUnit(seed, 4) - 0.5) * 5,
+      Number(chip.userData.restTiltZ ?? 0) * (1 - eased)
+    )
+  }
+  wager.group.visible = true
+}
+
+function animateWagers(runtime: SceneRuntime, time: number, reducedMotion: boolean) {
+  const calm = runtime.chill ? WAGER_CHILL_CALM : 1
+  for (const wager of runtime.wagers.values()) {
+    const collectElapsed = time - wager.collectStartedAt
+    if (collectElapsed >= 0 && collectElapsed < WAGER_COLLECT_SECONDS && !reducedMotion) {
+      animateWagerSweep(wager, runtime.pot.group.position, collectElapsed)
+      continue
+    }
+    if (collectElapsed >= WAGER_COLLECT_SECONDS && wager.amount === 0 && wager.group.visible) {
       wager.group.visible = false
-      wager.group.position.copy(wager.target)
+      resetChipTransforms(wager.chipMeshes, wager.chipBasePositions)
     }
     if (!wager.animating) continue
 
-    if (reducedMotion) {
-      wager.animating = false
-      wager.group.position.copy(wager.target)
-      wager.group.rotation.set(0, wager.yaw, 0)
-      resetChipTransforms(wager.chipMeshes, wager.chipBasePositions)
+    if (reducedMotion || time >= wager.motionEndsAt) {
+      settleWager(wager)
       continue
     }
 
-    const { wagerIntensity, variant } = wager.motionProfile
-    // The hero's own chips are pushed by the hands on screen (see poseWager): a flick becomes a slide, and the
-    // pile stays low so the fingers on its trailing edge never lose it.
-    const wagerStyle = wager.handPushed ? getHeroPushStyle(wager.motionProfile.wagerStyle) : wager.motionProfile.wagerStyle
-    const duration = wagerStyle === 'flick'
-      ? 0.78 - wagerIntensity * 0.08
+    const { wagerIntensity } = wager.motionProfile
+    const wagerStyle = getWagerStyle(wager)
+    const elapsed = time - wager.startedAt
+    const duration = getWagerPushSeconds(wagerStyle, wagerIntensity)
+    const progress = THREE.MathUtils.clamp(elapsed / duration, 0, 1)
+    // A pushed stack rides this path from the player's stack to the betting spot: a shove never
+    // leaves the felt, a slide is carried just clear of it, and the hero's pile stays low so the
+    // fingers on its trailing edge never lose it.
+    const carryLift = wager.handPushed
+      ? (0.035 + wagerIntensity * 0.025) * 0.72
       : wagerStyle === 'shove'
-        ? 0.62 - wagerIntensity * 0.06
-        : 0.72
-    const progress = THREE.MathUtils.clamp((time - wager.startedAt) / duration, 0, 1)
-    const arcHeight = wager.handPushed
-      ? 0.035 + wagerIntensity * 0.025
-      : wagerStyle === 'flick'
-        ? 0.42 + wagerIntensity * 0.2
-        : wagerStyle === 'shove'
-          ? 0.16 + wagerIntensity * 0.08
-          : 0.1 + wagerIntensity * 0.07
-    const leaderProgress = THREE.MathUtils.clamp(progress * 1.04, 0, 1)
-    const position = interpolateWagerArc(
-      [wager.start.x, wager.start.y, wager.start.z],
-      [wager.target.x, wager.target.y, wager.target.z],
-      leaderProgress,
-      arcHeight * 0.72
-    )
-    wager.group.position.set(position[0], position[1], position[2])
-    wager.group.rotation.set(0, wager.yaw, 0)
-    // Chip offsets are computed in world space; the columns' group is turned
-    // to face along the betting line, so rotate each offset into it.
+        ? 0
+        : 0.05
+    wagerArcStart[0] = wager.start.x
+    wagerArcStart[1] = wager.start.y
+    wagerArcStart[2] = wager.start.z
+    wagerArcEnd[0] = wager.target.x
+    wagerArcEnd[1] = wager.target.y
+    wagerArcEnd[2] = wager.target.z
+    interpolateWagerArc(wagerArcStart, wagerArcEnd, THREE.MathUtils.clamp(progress * 1.04, 0, 1), carryLift, wagerArcPoint)
+    // Offsets are worked out in world space; the group is turned to face along the betting line.
     const yawCos = Math.cos(wager.yaw)
     const yawSin = Math.sin(wager.yaw)
-
-    // The stagger spans the chips actually thrown (a big bet's pile lands in
-    // the same time as a blind, just in a denser stream).
-    const thrown = Math.max(1, Math.min(wager.chipMeshes.length, wager.layoutCount))
-    const baseStagger = wagerStyle === 'flick'
-      ? 0.038 + wagerIntensity * 0.008
-      : wagerStyle === 'shove'
-        ? 0.009
-        : 0.015
-    const staggerStep = baseStagger * Math.min(1, 11 / Math.max(1, thrown - 1))
-    const progressBoost = 1 + staggerStep * Math.max(0, thrown - 1)
-    wager.chipMeshes.forEach((chip, index) => {
-      const base = wager.chipBasePositions[index]
-      if (!base) return
-      if (index >= thrown) return
-      const orderedIndex = variant === 1
-        ? (index * 5) % thrown
-        : variant === 2
-          ? thrown - index - 1
-          : index
-      const chipProgress = THREE.MathUtils.clamp(
-        progress * progressBoost - orderedIndex * staggerStep,
-        0,
-        1
-      )
-      const chipWorld = interpolateWagerArc(
-        [wager.start.x, wager.start.y, wager.start.z],
-        [wager.target.x, wager.target.y, wager.target.z],
-        chipProgress,
-        arcHeight + (index % 3) * 0.025
-      )
-      const landingBounce = chipProgress > 0.82
-        ? Math.sin((chipProgress - 0.82) / 0.18 * Math.PI) * 0.035 * (1 - wagerIntensity * 0.35)
-        : 0
-      const offsetX = chipWorld[0] - position[0]
-      const offsetZ = chipWorld[2] - position[2]
-      chip.position.set(
-        base.x + offsetX * yawCos - offsetZ * yawSin,
-        base.y + chipWorld[1] - position[1] + landingBounce,
-        base.z + offsetX * yawSin + offsetZ * yawCos
-      )
-      const spinDirection = (index + variant) % 2 === 0 ? 1 : -1
-      const spinRate = wagerStyle === 'flick' ? 5.4 : wagerStyle === 'shove' ? 1.25 : 2.1
-      chip.rotation.x = spinDirection * chipProgress * Math.PI * (wagerStyle === 'flick' ? 1.8 : 0.24)
-      chip.rotation.y = spinDirection * chipProgress * Math.PI * spinRate
-      chip.rotation.z = spinDirection * Math.sin(chipProgress * Math.PI) * (
-        wagerStyle === 'flick' ? 0.32 : wagerStyle === 'shove' ? 0.08 : 0.15
-      )
-    })
-
-    if (progress >= 1) {
-      wager.animating = false
-      wager.group.position.copy(wager.target)
-      wager.group.rotation.set(0, wager.yaw, 0)
-      resetChipTransforms(wager.chipMeshes, wager.chipBasePositions)
+    const offsetX = wagerArcPoint[0] - wager.target.x
+    const offsetZ = wagerArcPoint[2] - wager.target.z
+    const carryX = offsetX * yawCos - offsetZ * yawSin
+    const carryY = wagerArcPoint[1] - wager.target.y
+    const carryZ = offsetX * yawSin + offsetZ * yawCos
+    // Harder bets land harder; the chill room takes the edge off.
+    const energy = (0.7 + wagerIntensity * 0.5) * calm
+    const tossArc = 0.42 + wagerIntensity * 0.2
+    const slumpAt = duration * WAGER_SLUMP_AT
+    const count = Math.min(wager.chipMeshes.length, wager.layoutCount)
+    for (let index = 0; index < count; index += 1) {
+      const offset = index * WAGER_MOTION_STRIDE
+      const kind = wager.motion[offset + 7]!
+      if (kind === CHIP_MOTION_REST) continue
+      const chip = wager.chipMeshes[index]!
+      const base = wager.chipBasePositions[index]!
+      const restRx = Number(chip.userData.restTiltX ?? 0)
+      const restRy = Number(chip.userData.baseYaw ?? 0)
+      const restRz = Number(chip.userData.restTiltZ ?? 0)
+      const seed = (wager.flightSeed + Math.imul(index + 1, 977)) >>> 0
+      const since = elapsed - wager.motion[offset + 6]!
+      if (kind === CHIP_MOTION_TOSS) {
+        // Still in the hand until it is let go.
+        chip.visible = since >= 0
+        sampleChipToss(
+          wagerPose, since, WAGER_TOSS_FLIGHT_SECONDS,
+          wager.motion[offset]!, wager.motion[offset + 1]!, wager.motion[offset + 2]!,
+          base.x, base.y, base.z, restRx, restRy, restRz,
+          tossArc + (index % 3) * 0.025, 1, energy, seed
+        )
+      } else if (kind === CHIP_MOTION_PUSH) {
+        sampleChipSlump(
+          wagerPose, (since - slumpAt) / WAGER_SLUMP_SECONDS,
+          wager.neat[index * 3]!, wager.neat[index * 3 + 1]!, wager.neat[index * 3 + 2]!,
+          base.x, base.y, base.z, restRx, restRy, restRz,
+          Boolean(chip.userData.loose), seed
+        )
+        wagerPose.x += carryX
+        wagerPose.y += carryY
+        wagerPose.z += carryZ
+      } else {
+        sampleChipNudge(
+          wagerPose, since / WAGER_NUDGE_SECONDS,
+          wager.motion[offset]!, wager.motion[offset + 1]!, wager.motion[offset + 2]!,
+          wager.motion[offset + 3]!, wager.motion[offset + 4]!, wager.motion[offset + 5]!,
+          base.x, base.y, base.z, restRx, restRy, restRz
+        )
+      }
+      applyChipPose(chip, wagerPose)
     }
   }
 }
 
-/** Lays a wager's chips out as columns along the betting line (see getWagerChipLayout). */
-function layoutWagerChips(wager: WagerRuntime, count: number) {
+/**
+ * Lays a wager's chips out the way they come to rest (see getWagerSplashLayout):
+ * columns along the betting line with the odd chip slid off or leaning, never
+ * outside the betting spot and never back toward the player's cards.
+ */
+function layoutWagerChips(wager: WagerRuntime, count: number, seed: number, mess: number, slump: boolean) {
   wager.layoutCount = count
-  const slots = getWagerChipLayout(count, CHIP_RADIUS * 2 + 0.014)
+  // The way the stack is pushed, in the group's own space: a shove slumps along it.
+  const cos = Math.cos(wager.yaw)
+  const sin = Math.sin(wager.yaw)
+  const dx = wager.target.x - wager.start.x
+  const dz = wager.target.z - wager.start.z
+  const slots = getWagerSplashLayout(count, {
+    pitch: CHIP_RADIUS * 2 + 0.014,
+    chipRadius: CHIP_RADIUS,
+    chipHeight: CHIP_HEIGHT,
+    levelHeight: CHIP_HEIGHT + 0.002,
+    seed,
+    mess,
+    slump,
+    pushX: dx * cos - dz * sin,
+    pushZ: dx * sin + dz * cos,
+  })
   slots.forEach((slot, index) => {
     const chip = wager.chipMeshes[index]
     const base = wager.chipBasePositions[index]
     if (!chip || !base) return
-    // A millimetre of hand-stacked slop per chip, fixed so it never shimmers.
-    const jitter = ((index * 37) % 11) / 11 - 0.5
-    base.set(
-      slot.x + jitter * 0.005,
-      CHIP_HEIGHT / 2 + slot.level * (CHIP_HEIGHT + 0.002),
-      slot.z - jitter * 0.004
-    )
+    base.set(slot.x, slot.y, slot.z)
+    chip.userData.baseYaw = slot.ry
+    chip.userData.restTiltX = slot.rx
+    chip.userData.restTiltZ = slot.rz
+    chip.userData.loose = slot.loose
     chip.userData.denomination = slot.denomination
+    // Level 0 is on the felt and grounded by a contact shadow (loose chips included).
     chip.userData.level = slot.level
+    wager.neat[index * 3] = slot.neatX
+    wager.neat[index * 3 + 1] = slot.neatY
+    wager.neat[index * 3 + 2] = slot.neatZ
   })
 }
 
 /**
- * Pot mound column spots (x, z, levels): a low, wide pile rather than a tower,
- * so it never rises into the board from the seated camera. Filled in order,
- * so a small pot is one neat stack that spreads out as it grows.
+ * The pot is a loose pile, not a set of columns: chips lie where they were
+ * raked, flat on the felt, on each other, or leaning off one another's edges
+ * (getPotPileLayout). Chip centres stay inside this ellipse (the old mound's
+ * reach), so the pile is low and wide and never rises into the board from the
+ * seated camera; it is filled in order, so the pile only ever grows.
  */
-const POT_MOUND_COLUMNS: ReadonlyArray<readonly [number, number, number]> = (() => {
-  const columns: Array<readonly [number, number, number]> = [[0, 0, 4]]
-  const ring = [0.3, 1.35, 2.4, 3.45, 4.5, 5.55]
-  ring.forEach(angle => columns.push([Math.cos(angle) * 0.3, Math.sin(angle) * 0.25, 3]))
-  // Outer spill on the side away from the board and the hero's bet.
-  for (const angle of [3.0, 3.75, 2.25, 4.5]) columns.push([Math.cos(angle) * 0.56, Math.sin(angle) * 0.44, 2])
-  return columns
-})()
+const POT_PILE_RADIUS_X = 0.56
+const POT_PILE_RADIUS_Z = 0.44
+/** Every client piles the pot the same way. */
+const POT_PILE_SEED = 0x706f7421
+/**
+ * Swept-in chips arrive spread around the pile on the felt and are gathered onto it: each
+ * hops this far, this high, in this long, one after another over the stagger window.
+ */
+const POT_GATHER_SECONDS = 0.16
+const POT_GATHER_SPREAD = 0.3
+const POT_GATHER_HOP = 0.05
+const POT_GATHER_STAGGER_SECONDS = 0.2
+/** The pile takes this long to take the new chips and go still again. */
+const POT_SETTLE_SECONDS = 0.76
 
 function createPotRuntime(scene: THREE.Scene): PotRuntime {
   const pot = createChipSet(MAX_WAGER_CHIPS)
   pot.group.name = 'table-pot-chip-mound'
   pot.group.position.set(...TABLE_POT_POSITION)
   pot.group.position.y = FELT_TOP_Y
-  let chipIndex = 0
-  POT_MOUND_COLUMNS.forEach(([x, z, levels], column) => {
-    for (let level = 0; level < levels && chipIndex < pot.chipMeshes.length; level += 1) {
-      const chip = pot.chipMeshes[chipIndex]!
-      const jitter = ((chipIndex * 53) % 13) / 13 - 0.5
-      pot.chipBasePositions[chipIndex]!.set(
-        x + jitter * 0.014,
-        CHIP_HEIGHT / 2 + level * (CHIP_HEIGHT + 0.002),
-        z - jitter * 0.01
-      )
-      chip.position.copy(pot.chipBasePositions[chipIndex]!)
-      // Mostly one denomination per column, the odd contrasting chip on top.
-      chip.userData.denomination = (column + (level === levels - 1 && column % 3 === 1 ? 2 : 0)) % CHIP_DENOMINATIONS.length
-      chip.userData.level = level
-      chipIndex += 1
-    }
+  const pile = getPotPileLayout(pot.chipMeshes.length, {
+    chipRadius: CHIP_RADIUS,
+    chipHeight: CHIP_HEIGHT,
+    radiusX: POT_PILE_RADIUS_X,
+    radiusZ: POT_PILE_RADIUS_Z,
+    seed: POT_PILE_SEED,
   })
+  pile.forEach((slot, index) => {
+    const chip = pot.chipMeshes[index]!
+    // Spin about the chip's own axis first, then the lean (see ChipPose).
+    chip.rotation.order = 'XZY'
+    pot.chipBasePositions[index]!.set(slot.x, slot.y, slot.z)
+    chip.userData.baseYaw = slot.ry
+    chip.userData.restTiltX = slot.rx
+    chip.userData.restTiltZ = slot.rz
+    chip.userData.denomination = slot.denomination % CHIP_DENOMINATIONS.length
+    // Level 0 lies on the felt and is grounded by a contact shadow.
+    chip.userData.level = slot.level
+  })
+  resetChipTransforms(pot.chipMeshes, pot.chipBasePositions)
   scene.add(pot.group)
   return {
     ...pot,
@@ -2347,6 +2764,9 @@ function createPotRuntime(scene: THREE.Scene): PotRuntime {
     paidKey: '',
     payoutAmount: 0,
     lastPotAmount: 0,
+    growFrom: 0,
+    payoutHops: [],
+    payoutSeed: 0,
   }
 }
 
@@ -2354,8 +2774,13 @@ function createPotRuntime(scene: THREE.Scene): PotRuntime {
 const POT_PAYOUT_STAGGER_SECONDS = 0.32
 const CHIP_FLIGHT_SECONDS = 0.5
 const POT_PAYOUT_SECONDS = POT_PAYOUT_STAGGER_SECONDS + CHIP_FLIGHT_SECONDS + 0.05
-/** Payout chips peak this high above the felt so they clear the board cards. */
+/** Payout chips slide along the felt; where their line crosses the board they hop this high to clear the cards. */
 const PAYOUT_ARC_PEAK = 1.05
+/** They stop this far short of the winner's stack (on the pot's side of it), spread over this radius. */
+const PAYOUT_STOP_SHORT = 0.24
+const PAYOUT_SPREAD = 0.11
+/** How hard the felt brakes them: higher = a quicker shove that dies sooner. */
+const PAYOUT_FRICTION = 2.4
 
 function getPayoutChipDelay(index: number, count: number) {
   return count <= 1 ? 0 : (index / (count - 1)) * POT_PAYOUT_STAGGER_SECONDS
@@ -2369,23 +2794,41 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
   const winnerKey = winners.map(player => player.id).join(',')
   const payoutRunning = pot.payoutKey !== '' && now - pot.payoutStartedAt < POT_PAYOUT_SECONDS
   if (winners.length > 0 && winnerKey !== pot.payoutKey && winnerKey !== pot.paidKey) {
-    // Payout: the pot's chips arc high over the board and land on each
-    // winner's own stack, while the pot readout counts down.
+    // Payout: the pot is pushed across the felt to each winner, its chips
+    // trailing out behind and stopping at the foot of the winner's own stack
+    // (which takes them in), while the pot readout counts down.
     pot.payoutKey = winnerKey
     pot.payoutStartedAt = now
     pot.payoutCount = Math.min(pot.chipMeshes.length, Math.max(pot.visibleChipCount, count, 6))
     pot.payoutAmount = Math.max(view.pot, pot.lastPotAmount)
+    pot.payoutSeed = hashMotionSeed(`payout:${winnerKey}:${view.handNumber ?? 0}`)
     pot.payoutTargets = winners.map(winner => {
       const winnerSeat = runtime.seats.get(winner.id)
+      let target: THREE.Vector3
       if (winnerSeat) {
-        // Land on top of the winner's tallest column.
         winnerSeat.stack.group.updateWorldMatrix(true, false)
-        return winnerSeat.stack.group.localToWorld(winnerSeat.stackFx.getLandingPoint(new THREE.Vector3()))
+        target = winnerSeat.stack.group.localToWorld(winnerSeat.stackFx.getLandingPoint(new THREE.Vector3()))
+        // Short of the stack, on the side the pot comes from.
+        const towardX = pot.group.position.x - target.x
+        const towardZ = pot.group.position.z - target.z
+        const distance = Math.hypot(towardX, towardZ)
+        if (distance > PAYOUT_STOP_SHORT * 2) {
+          target.x += (towardX / distance) * PAYOUT_STOP_SHORT
+          target.z += (towardZ / distance) * PAYOUT_STOP_SHORT
+        }
+      } else {
+        target = toVector3(getTableWagerStartPoint(toVisualSeat(winner.visualSeat)))
       }
-      const fallback = toVector3(getTableWagerStartPoint(toVisualSeat(winner.visualSeat)))
-      fallback.y = FELT_TOP_Y + CHIP_HEIGHT / 2
-      return fallback
+      target.y = FELT_TOP_Y + CHIP_HEIGHT / 2
+      return target
     })
+    pot.payoutHops = []
+    for (const target of pot.payoutTargets) {
+      const span: [number, number] = [1, 0]
+      getSegmentRectSpan(pot.group.position.x, pot.group.position.z, target.x, target.z, BOARD_KEEP_OUT, span)
+      pot.payoutHops.push(span[0], span[1])
+    }
+    emitTableSound('chips_payout', 0, pot.payoutTargets[0]?.x ?? pot.group.position.x, pot.payoutTargets[0]?.z ?? pot.group.position.z, pot.payoutCount, 0, POT_PAYOUT_SECONDS)
   } else if (winners.length === 0) {
     pot.paidKey = ''
     if (!payoutRunning) {
@@ -2407,6 +2850,7 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
   } else {
     if (count > pot.visibleChipCount && !pot.payoutKey) {
       pot.bounceStartedAt = now
+      pot.growFrom = pot.visibleChipCount
     }
     pot.visibleChipCount = count
     pot.pendingGrowAt = undefined
@@ -2428,6 +2872,7 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
 const payoutStart = new THREE.Vector3()
 const payoutEnd = new THREE.Vector3()
 const payoutPoint = new THREE.Vector3()
+const potPose = createChipPose()
 
 /** Formats a chip amount like the DOM pot label ($1,600 / $12.5K). */
 function formatPotAmount(amount: number) {
@@ -2474,27 +2919,34 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
         return
       }
       chip.visible = true
+      const restRx = Number(chip.userData.restTiltX ?? 0)
+      const restRy = Number(chip.userData.baseYaw ?? 0)
+      const restRz = Number(chip.userData.restTiltZ ?? 0)
       if (progress <= 0) {
         chip.position.copy(base)
-        chip.rotation.set(0, Number(chip.userData.baseYaw ?? 0), 0)
+        chip.rotation.set(restRx, restRy, restRz)
         return
       }
+      const targetIndex = index % pot.payoutTargets.length
+      const seed = (pot.payoutSeed + Math.imul(index + 1, 977)) >>> 0
       payoutStart.copy(base)
       pot.group.localToWorld(payoutStart)
-      // Chips fan out a little so they stack beside each other on arrival.
-      const spread = ((index * 7) % 5 - 2) * 0.018
-      payoutEnd.set(target.x + spread, target.y + (order % 3) * 0.004, target.z - spread * 0.6)
-      const eased = progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2
+      // They spread out as they stop, the way a pushed pile does.
+      const angle = motionUnit(seed, 1) * Math.PI * 2
+      const radius = PAYOUT_SPREAD * Math.sqrt(motionUnit(seed, 2))
+      payoutEnd.set(target.x + Math.cos(angle) * radius, target.y, target.z + Math.sin(angle) * radius)
+      // Shoved off, then dragged to a stop by the felt.
+      const eased = 1 - Math.pow(1 - progress, PAYOUT_FRICTION)
       payoutPoint.lerpVectors(payoutStart, payoutEnd, eased)
-      // A high arc that always clears the (tilted, lifted) board cards.
-      const peak = FELT_TOP_Y + PAYOUT_ARC_PEAK + (order % 4) * 0.03
-      const arcBase = Math.max(payoutStart.y, payoutEnd.y)
-      payoutPoint.y += 4 * eased * (1 - eased) * Math.max(0, peak - arcBase)
+      // Flat on the felt all the way, except over the propped board cards.
+      const hopIn = pot.payoutHops[targetIndex * 2] ?? 1
+      const hopOut = pot.payoutHops[targetIndex * 2 + 1] ?? 0
+      if (hopOut > hopIn) payoutPoint.y += getFeltHopLift(eased, hopIn, hopOut, PAYOUT_ARC_PEAK + (order % 4) * 0.03)
+      payoutPoint.y += Math.sin(progress * Math.PI) * 0.016
       pot.group.worldToLocal(payoutPoint)
       chip.position.copy(payoutPoint)
-      // One clean flip in flight, flat again on landing.
-      const direction = index % 2 === 0 ? 1 : -1
-      chip.rotation.set(eased * Math.PI * 2 * direction, Number(chip.userData.baseYaw ?? 0) + eased * 1.4, 0)
+      // Lies down flat and turns a little as it skids.
+      chip.rotation.set(restRx * (1 - eased), restRy + eased * (motionUnit(seed, 3) - 0.5) * 6, restRz * (1 - eased))
     })
     const remaining = elapsed >= POT_PAYOUT_SECONDS ? 0 : pot.payoutAmount * (1 - landed / Math.max(1, count))
     // Fades out on the last chip's landing (never parks on "$0").
@@ -2515,6 +2967,7 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
   updatePayoutReadout(host, null)
   if (pot.pendingGrowAt !== undefined && time >= pot.pendingGrowAt) {
     pot.pendingGrowAt = undefined
+    pot.growFrom = pot.visibleChipCount
     pot.visibleChipCount = pot.pendingCount ?? pot.visibleChipCount
     pot.bounceStartedAt = time
     pot.group.visible = pot.visibleChipCount > 0
@@ -2522,24 +2975,48 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
   }
   if (pot.bounceStartedAt === Number.POSITIVE_INFINITY) return
 
+  const elapsed = time - pot.bounceStartedAt
   const progress = reducedMotion
     ? 1
-    : THREE.MathUtils.clamp((time - pot.bounceStartedAt) / 0.72, 0, 1)
+    : THREE.MathUtils.clamp(elapsed / POT_SETTLE_SECONDS, 0, 1)
+  const shown = Math.min(pot.visibleChipCount, pot.chipMeshes.length)
   if (progress >= 1) {
     resetChipTransforms(pot.chipMeshes, pot.chipBasePositions)
-    // Settled: skip the per-chip work until the next bounce.
+    for (let index = 0; index < pot.chipMeshes.length; index += 1) pot.chipMeshes[index]!.visible = index < shown
+    // Settled: skip the per-chip work until the pile next grows.
     pot.bounceStartedAt = Number.POSITIVE_INFINITY
     return
   }
 
-  pot.chipMeshes.forEach((chip, index) => {
-    const base = pot.chipBasePositions[index]
-    if (!base) return
-    const delayed = THREE.MathUtils.clamp(progress * 1.35 - index * 0.025, 0, 1)
-    const bounce = Math.sin(delayed * Math.PI) * 0.095 * (1 - delayed * 0.35)
-    chip.position.set(base.x, base.y + bounce, base.z)
-    chip.rotation.z = (index % 2 === 0 ? 1 : -1) * Math.sin(delayed * Math.PI) * 0.06
-  })
+  // The swept-in chips are gathered onto the pile one after another (a short hop from where
+  // they stopped on the felt) and rattle still; the chips already there are jostled as they land.
+  const added = Math.max(0, shown - pot.growFrom)
+  const step = added > 1 ? Math.min(0.022, POT_GATHER_STAGGER_SECONDS / (added - 1)) : 0
+  const energy = runtime.chill ? WAGER_CHILL_CALM : 1
+  const jostle = Math.sin(THREE.MathUtils.clamp(progress * 2.4 - 0.2, 0, 1) * Math.PI) * energy
+  for (let index = 0; index < shown; index += 1) {
+    const chip = pot.chipMeshes[index]!
+    const base = pot.chipBasePositions[index]!
+    const restRx = Number(chip.userData.restTiltX ?? 0)
+    const restRy = Number(chip.userData.baseYaw ?? 0)
+    const restRz = Number(chip.userData.restTiltZ ?? 0)
+    const seed = (POT_PILE_SEED + Math.imul(index + 1, 977)) >>> 0
+    if (index >= pot.growFrom) {
+      const since = elapsed - (index - pot.growFrom) * step
+      chip.visible = since >= 0
+      sampleChipToss(
+        potPose, since, POT_GATHER_SECONDS,
+        base.x + (motionUnit(seed, 11) - 0.5) * POT_GATHER_SPREAD, CHIP_HEIGHT / 2, base.z + (motionUnit(seed, 12) - 0.5) * POT_GATHER_SPREAD,
+        base.x, base.y, base.z, restRx, restRy, restRz,
+        POT_GATHER_HOP, 0, 0.8 * energy, seed
+      )
+      applyChipPose(chip, potPose)
+    } else {
+      const phase = motionUnit(seed, 13) * Math.PI * 2
+      chip.position.set(base.x, base.y + jostle * 0.006, base.z)
+      chip.rotation.set(restRx + jostle * 0.045 * Math.cos(phase), restRy, restRz + jostle * 0.045 * Math.sin(phase))
+    }
+  }
 }
 
 const armContexts = new WeakMap<SeatRuntime, ArmSolveContext>()
@@ -2593,36 +3070,6 @@ function getFlipOffInput(seat: SeatRuntime, time: number, seats: ReadonlyMap<str
   }
   const local = seat.root.worldToLocal(flipTargetWorld.clone())
   return { elapsed, target: [local.x, local.y, local.z] as Vec3 }
-}
-
-let dealerPuckTexture: THREE.CanvasTexture | null = null
-
-/** Cream puck face with a bold "D" (shared across seats). */
-function getDealerPuckTexture() {
-  if (dealerPuckTexture) return dealerPuckTexture
-  dealerPuckTexture = createCanvasTexture(256, 256, context => {
-    const font = getComputedStyle(document.documentElement).getPropertyValue('--font-unbounded').trim()
-    // Dark bevelled edge, gold ring, ivory face: reads against green felt and
-    // never clips to a white blob under the key light.
-    context.fillStyle = '#1f2228'
-    context.fillRect(0, 0, 256, 256)
-    context.fillStyle = '#efe5cd'
-    context.beginPath()
-    context.arc(128, 128, 112, 0, Math.PI * 2)
-    context.fill()
-    context.strokeStyle = '#c8923a'
-    context.lineWidth = 10
-    context.beginPath()
-    context.arc(128, 128, 98, 0, Math.PI * 2)
-    context.stroke()
-    context.fillStyle = '#16191c'
-    context.textAlign = 'center'
-    context.textBaseline = 'middle'
-    context.font = `800 176px ${font ? `${font}, ` : ''}'Arial Black', sans-serif`
-    context.fillText('D', 128, 144)
-  })
-  dealerPuckTexture.userData.shared = true
-  return dealerPuckTexture
 }
 
 const IDENTITY_QUATERNION = new THREE.Quaternion()
@@ -2826,6 +3273,8 @@ function animateSeat(
     tableHeat,
     idleTell: seat.avatarProfile.idleTell,
     celebration: seat.avatarProfile.celebration,
+    // Realistic (Rocketbox) bodies get the restrained reactions and fidgets.
+    realistic: isRealisticAvatarRig(seat.avatar?.root),
     headwear: seat.avatarProfile.hat !== 'none' || seat.requestedAvatarKey === 'worker' ? 'hat' : seat.avatarProfile.glasses !== 'none' ? 'glasses' : 'none',
     // Only needed while a cue is reaching for the chips.
     stackHeight: playback.isActive ? seat.stackFx.tallestLevels * (CHIP_HEIGHT + 0.002) / seat.root.scale.x : 0,
@@ -2848,6 +3297,7 @@ function animateSeat(
   seat.lastPose = pose
   seat.chat = tableChat && seat.animator.chatOn ? tableChat : null
   seat.yawn = seat.animator.yawn
+  noteSeatBody(seat.playerId, seat.animator.postureTarget, seat.animator.bigIdleStartedAt, seat.animator.bigIdleKind, seat.root.position.x, seat.root.position.z, !seat.isHero)
 
   seat.body.position.set(
     pose.bodyPosition[0],
@@ -3008,7 +3458,10 @@ function animateSeat(
     }
     if (!foldToss) seat.cards.userData.foldRelease = undefined
     setHoleCardFade(seat, foldToss?.fade ?? 0)
-    const dealFrom = (seat.cards.userData.dealFrom as Vec3 | undefined) ?? [0, 0.3, -1.5]
+    // Mucked cards slip apart as they skid.
+    const foldSpread = foldToss?.spread ?? 0
+    const dealSeed = Number(seat.cards.userData.dealSeed ?? 0)
+    const dealFrom = (seat.cards.userData.dealFrom as Vec3 | undefined) ?? DEFAULT_DEAL_FROM
     seat.cards.scale.setScalar(1)
     seat.cardMeshes.forEach((card, index) => {
       // Dealt clockwise from the button, one card per player per round.
@@ -3016,7 +3469,9 @@ function animateSeat(
       const cardProgress = reducedMotion
         ? 1
         : THREE.MathUtils.clamp((time - seat.dealStartedAt - dealDelay) / (seat.dealFlight ?? DEAL_FLIGHT_SECONDS), 0, 1)
-      const cardEase = 1 - Math.pow(1 - cardProgress, 3)
+      // Pitched low and flat with spin; it touches down short, slides against the felt and stops square (dealerDeal.ts).
+      const dealt = sampleDealtCard(cardProgress, motionUnit(dealSeed, index + 1), 1, dealtCardSample)
+      const cardEase = dealt.travel
       card.visible = cardProgress > 0
       const baseX = Number(card.userData.baseX ?? (index === 0 ? -0.17 : 0.17))
       const baseYaw = Number(card.userData.baseYaw ?? 0)
@@ -3063,13 +3518,14 @@ function animateSeat(
           fromZ = origin[2] - seat.cards.position.z
         }
       }
+      const side = index === 0 ? -1 : 1
       card.position.set(
-        baseX * cardEase + fromX * travel,
-        index * 0.014 + flipArc + fromY * travel + Math.sin(cardProgress * Math.PI) * 0.18,
-        fromZ * travel
+        baseX * cardEase + fromX * travel + side * foldSpread * FOLD_CARD_DRIFT,
+        index * 0.014 + flipArc + fromY * dealt.height + dealt.lift,
+        fromZ * travel + Number(card.userData.baseZ ?? 0) * cardEase
       )
-      // Cards skim in with a little spin and settle flat and square.
-      card.rotation.set(0, baseYaw * cardEase + travel * Math.PI * 0.6, flip)
+      // Spinning in flight, unwinding through the slide, flat and square at rest.
+      card.rotation.set(0, baseYaw + dealt.spin + side * foldSpread * FOLD_CARD_TWIST, flip)
     })
   } else {
     seat.cards.visible = false
@@ -3078,74 +3534,103 @@ function animateSeat(
 
 const foldWrist = new THREE.Vector3()
 const dealReleaseWorld = new THREE.Vector3()
+const dealtCardSample = createDealtCardSample()
+const foldTossSample = createFoldTossSample()
+/** Where a card comes from (relative to its resting spot) when nobody deals by hand and no deck point is set. */
+const DEFAULT_DEAL_FROM: Vec3 = [0, 0.3, -1.5]
+
+/**
+ * Mucked cards: how far toward the middle they touch down and where they stop
+ * (fractions of the way from the player's cards to the board, short of the
+ * player's own bet), how far off to the player's left (the dealer puck sits
+ * front-right), and how much the two cards drift and twist apart in the skid.
+ */
+const FOLD_LAND_REACH = 0.13
+const FOLD_STOP_REACH = 0.2
+const FOLD_SIDE = -0.3
+const FOLD_CARD_DRIFT = 0.07
+const FOLD_CARD_TWIST = 0.4
+
+interface FoldTossPose {
+  position: Vec3
+  rotation: Vec3
+  fade: number
+  spread: number
+}
+const foldTossPose: FoldTossPose = { position: [0, 0, 0], rotation: [0, 0, 0], fade: 0, spread: 0 }
 
 /**
  * A rigged player's fold, in the cards group's (seat-local) space: the hand
  * reaches the cards, they rise with the fingers as the wrist cocks, then they
- * are released on the flick and sail in a low arc toward the middle, skid
- * flat on the felt and fade out. Timed against the animator's fold (reach by
- * ~0.2, cock to ~0.36, flick ~0.34-0.44 of the cue).
+ * are released on the flick, sail low and spinning toward the muck, hit the
+ * felt and skid to a stop while slipping apart, and fade out. Timed against
+ * the animator's fold (reach by ~0.2, cock to ~0.36, flick ~0.34-0.44 of the
+ * cue). Returns a shared pose: read it before the next call.
  */
-function getFoldTossPose(seat: SeatRuntime, t: number, restY: number): { position: Vec3; rotation: Vec3; fade: number } {
-  const rest: Vec3 = [0, restY, seat.cardLocalZ]
+function getFoldTossPose(seat: SeatRuntime, t: number, restY: number): FoldTossPose {
+  const pose = foldTossPose
+  const restX = 0
+  const restZ = seat.cardLocalZ
   const board = seat.anchors.board
-  // Landing spot: a short way toward the middle and off to the player's left
-  // (the dealer puck sits front-right), flat on the felt, short of their own
-  // bet on the betting line.
-  const FOLD_SIDE = -0.3
-  const land: Vec3 = [
-    rest[0] + (board[0] - rest[0]) * 0.17 + FOLD_SIDE,
-    restY,
-    rest[2] + (board[2] - rest[2]) * 0.17,
-  ]
-  const skid: Vec3 = [
-    rest[0] + (board[0] - rest[0]) * 0.2 + FOLD_SIDE * 1.1,
-    restY,
-    rest[2] + (board[2] - rest[2]) * 0.2,
-  ]
   const wrist = seat.avatar?.bones.get('WristR')
-  let held: Vec3 = rest
+  let heldX = restX
+  let heldY = restY
+  let heldZ = restZ
   if (wrist) {
     seat.root.worldToLocal(wrist.getWorldPosition(foldWrist))
     // Cards pinched under the fingertips, a little ahead of and below the wrist.
-    held = [foldWrist.x - 0.04, Math.max(restY, foldWrist.y - 0.07), foldWrist.z - 0.1]
+    heldX = foldWrist.x - 0.04
+    heldY = Math.max(restY, foldWrist.y - 0.07)
+    heldZ = foldWrist.z - 0.1
   }
-  const RELEASE = 0.42
-  const LAND = 0.68
-  if (t < RELEASE) {
+  if (t < FOLD_RELEASE_AT) {
     const grip = THREE.MathUtils.smoothstep(t, 0.17, 0.27)
-    const position: Vec3 = [
-      rest[0] + (held[0] - rest[0]) * grip,
-      rest[1] + (held[1] - rest[1]) * grip,
-      rest[2] + (held[2] - rest[2]) * grip,
-    ]
+    pose.position[0] = restX + (heldX - restX) * grip
+    pose.position[1] = restY + (heldY - restY) * grip
+    pose.position[2] = restZ + (heldZ - restZ) * grip
     // Near edge lifts as they come up off the felt.
-    return { position, rotation: [-0.35 * grip, 0, 0.08 * grip], fade: 0 }
+    pose.rotation[0] = -0.35 * grip
+    pose.rotation[1] = 0
+    pose.rotation[2] = 0.08 * grip
+    pose.fade = 0
+    pose.spread = 0
+    return pose
   }
   // Release point: where the fingers let go (remembered for the flight).
-  const from = (seat.cards.userData.foldRelease as Vec3 | undefined) ?? held
-  if (!seat.cards.userData.foldRelease) seat.cards.userData.foldRelease = [...held]
-  if (t < LAND) {
-    const f = (t - RELEASE) / (LAND - RELEASE)
-    const ease = 1 - (1 - f) * (1 - f)
-    const arc = Math.sin(f * Math.PI) * 0.1
-    return {
-      position: [
-        from[0] + (land[0] - from[0]) * ease,
-        from[1] + (land[1] - from[1]) * f + arc,
-        from[2] + (land[2] - from[2]) * ease,
-      ],
-      // Sails flat with a lazy spin, settling level as it lands.
-      rotation: [-0.35 * (1 - f), 0.9 * ease, 0.08 * (1 - f)],
-      fade: 0,
-    }
+  let from = seat.cards.userData.foldRelease as Vec3 | undefined
+  if (!from) {
+    from = [heldX, heldY, heldZ]
+    seat.cards.userData.foldRelease = from
   }
-  const k = THREE.MathUtils.smoothstep(t, LAND, 0.82)
-  return {
-    position: [land[0] + (skid[0] - land[0]) * k, restY, land[2] + (skid[2] - land[2]) * k],
-    rotation: [0, 0.9 + 0.15 * k, 0],
-    fade: THREE.MathUtils.smoothstep(t, 0.76, 0.97),
+  // The same toss on every client: seeded by the fold itself.
+  if (seat.cards.userData.foldSeedKey !== seat.actionKey) {
+    seat.cards.userData.foldSeedKey = seat.actionKey
+    seat.cards.userData.foldSeed = motionUnit(hashMotionSeed(`fold:${seat.playerId}:${seat.actionKey}`), 1)
   }
+  const toss = sampleFoldToss(t, Number(seat.cards.userData.foldSeed ?? 0), foldTossSample)
+  const landX = restX + (board[0] - restX) * FOLD_LAND_REACH + FOLD_SIDE
+  const landZ = restZ + (board[2] - restZ) * FOLD_LAND_REACH
+  const stopX = restX + (board[0] - restX) * FOLD_STOP_REACH + FOLD_SIDE * 1.1
+  const stopZ = restZ + (board[2] - restZ) * FOLD_STOP_REACH
+  const f = toss.flight
+  if (f < 1) {
+    // Thrown flat: steady across the felt, dropping as it goes.
+    pose.position[0] = from[0] + (landX - from[0]) * f
+    pose.position[1] = from[1] + (restY - from[1]) * f * f + toss.arc
+    pose.position[2] = from[2] + (landZ - from[2]) * f
+    pose.rotation[0] = -0.35 * (1 - f)
+    pose.rotation[2] = 0.08 * (1 - f)
+  } else {
+    pose.position[0] = landX + (stopX - landX) * toss.skid
+    pose.position[1] = restY
+    pose.position[2] = landZ + (stopZ - landZ) * toss.skid
+    pose.rotation[0] = 0
+    pose.rotation[2] = 0
+  }
+  pose.rotation[1] = toss.yaw
+  pose.fade = toss.fade
+  pose.spread = toss.spread
+  return pose
 }
 
 /** Fades both hole cards (0 = solid). Materials only go transparent while fading. */
@@ -3689,37 +4174,107 @@ function freezeStaticObject(root: THREE.Object3D) {
   root.matrixWorldAutoUpdate = false
 }
 
-function precompileScene(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, postFx: PostFx | null = null) {
+/**
+ * Longest the first frame waits for the room's shader links before drawing
+ * anyway (and blocking on whatever is left, as it always used to).
+ */
+const SCENE_LINK_WAIT_MS = 45_000
+/** Main-thread time per held frame spent handing textures to the GPU. */
+const WARM_UPLOAD_BUDGET_MS = 12
+/** The same while the room is drawing (a new avatar's textures): small, so frames stay smooth. */
+const LIVE_UPLOAD_BUDGET_MS = 3
+/** Longest a new avatar (or the hero's own arms) stays on its stand-in while its shaders link. */
+const AVATAR_LINK_WAIT_MS = 20_000
+/** Longest a theme switch holds the last frame while the new look's shaders link. */
+const THEME_LINK_WAIT_MS = 12_000
+
+/** How the room waits for shader links without blocking (see shaderWarmup.ts). */
+interface ShaderLinks {
+  /** True when the browser can link in the background (KHR_parallel_shader_compile). */
+  readonly deferred: boolean
+  /** The room's own load-time links are done and it is drawing. */
+  readonly warm: boolean
+  /** Starts the links `root` needs for the way the room draws right now; never waits. */
+  start: (root: THREE.Object3D) => void
+  /** Runs `reveal` on the first frame after every started link is done (or after `maxWaitMs`). */
+  whenLinked: (reveal: () => void, maxWaitMs?: number) => void
+  /** Stops drawing (the last frame stays up, the page stays live) until the links are done. */
+  hold: (maxWaitMs?: number) => void
+}
+
+/** Load-phase marks (performance.mark 'p3d:<name>'), read by scripts/probe-perf.mjs. */
+function markLoad(name: string) {
+  if (typeof performance !== 'undefined' && typeof performance.mark === 'function') performance.mark(`p3d:${name}`)
+}
+
+/** Runs `run` with every hidden object shown (lights keep their real state: toggling one changes every lit shader's variant). */
+function withEverythingVisible(scene: THREE.Scene, run: () => void) {
   const hidden: THREE.Object3D[] = []
   scene.traverse(object => {
-    // Lights keep their real state: toggling one changes every lit shader's variant.
     if (!object.visible && !(object as THREE.Light).isLight) {
       hidden.push(object)
       object.visible = true
     }
   })
-  // Synchronous on purpose: compileAsync's readiness poll throws if an avatar
-  // swap disposes a material mid-compile. This only runs at load time anyway.
-  const previousTarget = renderer.getRenderTarget()
   try {
-    // Direct-to-canvas variant (quality 2: no post)...
-    renderer.compile(scene, camera)
-    // ...and the render-target variant the composer draws into (linear output,
-    // no tone mapping): a different program for every lit material, which
-    // otherwise compiled mid-hand (a ~1s freeze when the first cards landed).
-    if (postFx) {
-      renderer.setRenderTarget(postFx.composer.readBuffer)
-      renderer.compile(scene, camera)
-    }
-    // compile() only links programs; the first draw with each one still
-    // blocks on the link and reads back every uniform location (three's
-    // onFirstUse). Pay that here too, or the first deal stalls on the card,
-    // chip and board programs that were hidden until then.
-    for (const program of renderer.info.programs ?? []) program.getUniforms()
+    run()
   } finally {
-    renderer.setRenderTarget(previousTarget)
     hidden.forEach(object => { object.visible = false })
   }
+}
+
+/**
+ * Load-time shader warm-up for the whole room, hidden objects included.
+ *
+ * `wait: false` only starts the links (the browser compiles in the background;
+ * see shaderWarmup.ts) and returns at once: the caller keeps the scene undrawn
+ * until ProgramGate reports them done, then calls finishScenePrecompile.
+ * `wait: true` is the blocking fallback for browsers that cannot link in the
+ * background.
+ *
+ * Only the variant the room draws with is compiled. Every quality tier goes
+ * through the composer (linear output, no tone mapping in the material), so the
+ * direct-to-canvas variant of each lit program is never needed: it compiles on
+ * demand only if post effects had to be dropped altogether.
+ */
+function precompileScene(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  postFx: PostFx | null = null,
+  wait = true
+) {
+  withEverythingVisible(scene, () => {
+    if (!wait) {
+      if (postFx) postFx.startCompile(scene)
+      else startCompile(renderer, scene, camera, scene, null)
+      return
+    }
+    const previousTarget = renderer.getRenderTarget()
+    try {
+      if (postFx) renderer.setRenderTarget(postFx.composer.readBuffer)
+      renderer.compile(scene, camera)
+      // compile() only links programs; the first draw with each one still
+      // blocks on the link and reads back every uniform location (three's
+      // onFirstUse). Pay that here too, or the first deal stalls on the card,
+      // chip and board programs that were hidden until then.
+      for (const program of renderer.info.programs ?? []) program.getUniforms()
+      // The AO pass draws the scene with an override normal material, which
+      // compile() never visits: draw it once now (everything is visible here).
+      postFx?.precompile()
+    } finally {
+      renderer.setRenderTarget(previousTarget)
+    }
+  })
+}
+
+/**
+ * After a deferred warm-up (every program is linked): the lens and lower-tier
+ * passes draw once so their first real use is an ordinary frame. No whole-scene
+ * AO draw here: its programs were linked in the background with the rest.
+ */
+function finishScenePrecompile(postFx: PostFx | null) {
+  postFx?.precompile(false)
 }
 
 /**
@@ -3738,11 +4293,8 @@ function precompileObject(
   const previousTarget = renderer.getRenderTarget()
   try {
     // compile() walks the whole subtree (hidden parts included), so nothing is toggled.
+    if (postFx) renderer.setRenderTarget(postFx.composer.readBuffer)
     renderer.compile(object, camera, scene)
-    if (postFx) {
-      renderer.setRenderTarget(postFx.composer.readBuffer)
-      renderer.compile(object, camera, scene)
-    }
     for (const program of renderer.info.programs ?? []) program.getUniforms()
   } catch (error) {
     console.warn('Avatar shader warm-up failed; it will compile on first draw.', error)
@@ -3786,7 +4338,7 @@ function updateLadyLuck(
 ) {
   const companion = runtime.companion
   if (!companion) return
-  const state = view.companion ?? null
+  const state = resolveCompanionDevState(view.companion ?? null)
   const owner = state ? view.players.find(player => player.id === state.ownerId) ?? null : null
   const ownerSeat = owner ? runtime.seats.get(owner.id)?.root ?? null : null
   updateCompanion(companion, {
@@ -3859,7 +4411,24 @@ function createSceneRuntime(
   const baseCameraLookAt = cameraLookAt.clone()
   camera.lookAt(cameraLookAt)
 
-  const environment = applyEnvironmentLighting(renderer, scene)
+  markLoad('renderer')
+  // A rebuilt scene starts hidden again (and shows the warm-up notice) until it has drawn.
+  if (host.dataset.sceneReady === 'true') host.dataset.sceneReady = 'false'
+  // With background shader links the first frame waits for them anyway: the
+  // per-pixel texture bakes are queued to run during that wait (see
+  // texturePaintQueue.ts) instead of in this (blocking) scene build.
+  const deferLinks = renderer.extensions.has('KHR_parallel_shader_compile')
+  if (deferLinks) {
+    beginDeferredTexturePaint()
+    // The themes' big per-pixel bakes (paneling, floor, rug) run in workers:
+    // start them now so they are loaded by the time the theme asks.
+    setPbrWorkerBaker(bakePbrInWorker)
+    // (Only the basement has baked PBR surfaces.)
+    if (readStoredTableTheme() === 'basement') prewarmPbrWorkers()
+  }
+  // Bake only the environment map the saved theme opens with (see applyRenderProfile).
+  const environment = applyEnvironmentLighting(renderer, scene, getRenderProfile(readStoredTableTheme()).environment)
+  markLoad('environment')
   const lights = createStageLights(scene)
   const beforeRoom = new Set(scene.children)
   const { neonMaterials } = createRoom(scene)
@@ -3868,8 +4437,10 @@ function createSceneRuntime(
   scene.children.forEach(child => {
     child.traverse(object => { if ((object as THREE.Mesh).isMesh) object.castShadow = false })
   })
+  markLoad('room')
   const table = createStylizedTable()
   scene.add(table.group)
+  markLoad('table')
   // The room and the table never move: compute their matrices once and take
   // them (hundreds of objects) out of the per-frame matrix walk. The scene root
   // itself never moves either, so it must not force-update every child.
@@ -3886,6 +4457,8 @@ function createSceneRuntime(
     winnerKey: '',
     allInKey: '',
   }
+  // Basement air (bulb haze, dust, smoke): visible only in the basement, top two tiers.
+  const basementAir = createBasementAir(scene)
   // The camera joins the scene so the first-person drink can ride on it.
   scene.add(camera)
   const firstPersonDrink = createFirstPersonDrink(camera)
@@ -3904,7 +4477,7 @@ function createSceneRuntime(
     return chip
   })
   try {
-    companion = createCompanion(scene)
+    companion = createCompanion(scene, { realisticModel: true })
   } catch (error) {
     console.warn('Lady Luck could not be created.', error)
   }
@@ -3914,6 +4487,7 @@ function createSceneRuntime(
     feltMaterial.map.needsUpdate = true
   }
 
+  markLoad('props')
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
   let postFx: PostFx | null = null
   try {
@@ -3922,11 +4496,74 @@ function createSceneRuntime(
     console.warn('Post effects unavailable; rendering directly.', error)
   }
 
+  // Shader links run in the background (shaderWarmup.ts). The room is not drawn
+  // until its programs are linked, a new avatar stays hidden until its own
+  // are, and nothing ever blocks the page waiting for the GPU.
+  const programGate = new ProgramGate(renderer)
+  /** performance.now() deadline while drawing is held for links; 0 = drawing. */
+  let holdLinksUntil = 0
+  /** Textures to hand to the GPU, a few per frame, while drawing is held (null: not collected for this hold yet). */
+  let warmUploads: THREE.Texture[] | null = null
+  let uploadsMarked = false
+  /**
+   * Textures of things waiting for their links mid-session (a new avatar's
+   * skin, clothes and hair maps): uploaded a little per frame while the links
+   * are in flight, so the reveal does not upload them all in one frame.
+   */
+  const liveUploads: THREE.Texture[] = []
+  /** The load-time warm-up has finished (its last, blocking part ran). */
+  let sceneWarm = false
+  const linkWaiters: Array<{ reveal: () => void; deadline: number }> = []
+  const shaders: ShaderLinks = {
+    deferred: deferLinks,
+    get warm() {
+      return sceneWarm
+    },
+    start(root) {
+      try {
+        if (runtime.postFx) runtime.postFx.startCompile(root)
+        else startCompile(renderer, root, camera, scene, null)
+        if (sceneWarm) {
+          const textures = new Set<THREE.Texture>()
+          collectTextures(root, textures)
+          liveUploads.push(...textures)
+        }
+      } catch (error) {
+        console.warn('Shader warm-up failed; it will compile on first draw.', error)
+      }
+    },
+    whenLinked(reveal, maxWaitMs = AVATAR_LINK_WAIT_MS) {
+      const now = performance.now()
+      // Nothing new had to be linked (the same avatar model, a second seat):
+      // hand over right away, so there is not even one frame of stand-in.
+      if (holdLinksUntil === 0 && linkWaiters.length === 0 && programGate.poll(now) === 0) {
+        liveUploads.length = 0
+        reveal()
+        return
+      }
+      linkWaiters.push({ reveal, deadline: now + maxWaitMs })
+    },
+    hold(maxWaitMs = THEME_LINK_WAIT_MS) {
+      if (!deferLinks) return
+      holdLinksUntil = Math.max(holdLinksUntil, performance.now() + maxWaitMs)
+      warmUploads = null
+    },
+  }
+  firstPersonHands.linkBeforeSwap = (probe, swap) => {
+    if (!deferLinks) {
+      swap()
+      return
+    }
+    shaders.start(probe)
+    shaders.whenLinked(swap)
+  }
+
   const runtime = {
     renderer,
     scene,
     camera,
     cameraLookAt,
+    shaders,
     seats: new Map<string, SeatRuntime>(),
     wagers: new Map<string, WagerRuntime>(),
     pot,
@@ -3982,6 +4619,8 @@ function createSceneRuntime(
   })
   runtime.retheme = apply => funFx.retheme(apply)
   let lastTripFx = ''
+  /** Theme whose render profile (env map, exposure, grade) is live; see applyRenderProfile. */
+  let profileTheme: string | null = null
 
   let viewportWidth = 1
   let viewportHeight = 1
@@ -4008,6 +4647,11 @@ function createSceneRuntime(
     runtime.postFx?.setMultisample(quality === 0 ? 4 : 0)
     runtime.postFx?.setSize(width, height, pixelRatio)
     runtime.postFx?.setReducedBloom(quality >= 1)
+    // Lowest tier: scene pass + output pass only (same programs as every other tier).
+    runtime.postFx?.setEffectsEnabled(quality < 2)
+    // Contact-shadow AO and the 2048 key shadow are top-tier only.
+    runtime.postFx?.setAmbientOcclusion(quality === 0)
+    if (setKeyShadowQuality(lights.key, quality)) renderer.shadowMap.needsUpdate = true
     setThemeQuality(runtime, quality)
     host.dataset.postFx = !runtime.postFx || quality >= 2 ? 'off' : quality === 1 ? 'reduced' : 'on'
     runtime.frameBudget.settle((performance.now() - runtime.startTime) / 1000, 1.5)
@@ -4047,12 +4691,28 @@ function createSceneRuntime(
   const actingFocus = new THREE.Vector3()
   const accentTarget = new THREE.Vector3()
   let heroHeadTilt = 0
+  const handheld = { pitch: 0, yaw: 0, roll: 0 }
+  const director = new CameraDirector()
+  const directorInput = { delta: 0, enabled: false, heroTurn: false, heroPeeking: false, allIn: false, showdown: false, bigWin: false }
+  const directorFocus = new THREE.Vector3()
+  const directorViewDir = new THREE.Vector3()
+  let allInFocusSeat: number | null = null
+  let handPotPeak = 0
+  let handPotKey: number | undefined
+  const focusForward = new THREE.Vector3()
+  const focusProbe = new THREE.Vector3()
+  const airFrame = { time: 0, visible: false, quality: 0, reducedMotion: false, swayX: 0, swayZ: 0, pointScale: 1, boost: 0 }
+  const bulbSway = new BulbSway()
+  let bulbRig: BulbRig | null = null
+  let bulbRigRoot: THREE.Object3D | null = null
+  let lightConeReplaced = false
   let frameErrorReported = false
   let cameraResetReported = false
   const animate = () => {
     if (runtime.disposed || runtime.suspended) return
     runtime.animationFrame = window.requestAnimationFrame(animate)
     runtime.lastFrameAt = performance.now()
+    if (!linksReady(runtime.lastFrameAt)) return
     try {
       renderFrame()
     } catch (error) {
@@ -4065,7 +4725,10 @@ function createSceneRuntime(
       try {
         // The update may have died halfway through moving the camera.
         ensureSafeCamera(camera, cameraLookAt, { position: baseCameraPosition, lookAt: baseCameraLookAt, fov: baseFov })
-        renderer.render(scene, camera)
+        // Through the composer when there is one: its shader variants are the
+        // linked ones (a direct draw would link every lit program on the spot).
+        if (runtime.postFx) runtime.postFx.composer.render()
+        else renderer.render(scene, camera)
         // The canvas stays transparent until the scene is ready: never let a
         // failing update keep it hidden (a black table).
         renderedFrames += 1
@@ -4074,6 +4737,72 @@ function createSceneRuntime(
         // The context itself is gone; the context-loss handler rebuilds the scene.
       }
     }
+  }
+  /**
+   * False while drawing is held for shader links (load, a theme switch): the
+   * frame is skipped, the page stays live. Also hands over, one per frame,
+   * whatever was waiting for its own links (a new avatar, the hero's arms).
+   */
+  const linksReady = (now: number) => {
+    if (holdLinksUntil > 0 && now < holdLinksUntil) {
+      // Three things overlap during a hold: the driver links shaders in the
+      // background, the queued texture bakes paint (one per task), and, once
+      // they are in, the textures go up to the GPU a few milliseconds a frame.
+      const linking = programGate.poll(now)
+      if (pendingTexturePaints() > 0) return false
+      if (warmUploads === null) {
+        if (!sceneWarm) markLoad('paints-done')
+        const textures = new Set<THREE.Texture>()
+        collectTextures(scene, textures)
+        warmUploads = [...textures]
+      }
+      const uploading = uploadTextures(renderer, warmUploads, WARM_UPLOAD_BUDGET_MS)
+      if (uploading === 0 && !sceneWarm && !uploadsMarked) {
+        uploadsMarked = true
+        markLoad('uploads-done')
+      }
+      if (linking > 0 || uploading > 0) return false
+    }
+    if (holdLinksUntil > 0) {
+      holdLinksUntil = 0
+      warmUploads = null
+      if (!sceneWarm) {
+        sceneWarm = true
+        markLoad('links-done')
+        try {
+          finishScenePrecompile(runtime.postFx)
+        } catch (error) {
+          console.warn('Post effect warm-up failed; it compiles on first draw.', error)
+        }
+        markLoad('links-ready')
+      }
+      // The wait is not a slow frame: restart the clocks.
+      lastTime = (performance.now() - runtime.startTime) / 1000
+      runtime.frameBudget.settle(lastTime, 2.5)
+    }
+    // A bake queued outside a hold (or one that outlived its hold) must still
+    // be on its canvas before the frame that samples it.
+    if (pendingTexturePaints() > 0) flushTexturePaints()
+    if (linkWaiters.length > 0) {
+      const uploading = liveUploads.length > 0 ? uploadTextures(renderer, liveUploads, LIVE_UPLOAD_BUDGET_MS) : 0
+      const pending = programGate.poll(now) + uploading
+      for (let index = 0; index < linkWaiters.length; index += 1) {
+        const waiter = linkWaiters[index]!
+        if (pending > 0 && now < waiter.deadline) continue
+        linkWaiters.splice(index, 1)
+        try {
+          waiter.reveal()
+        } catch (error) {
+          console.warn('A deferred 3D swap failed.', error)
+        }
+        // One per frame: each first draw still uploads that object's geometry.
+        break
+      }
+      // Nobody is waiting any more: whatever was not uploaded goes up on first draw
+      // (and a texture disposed in the meantime must not be uploaded again).
+      if (linkWaiters.length === 0) liveUploads.length = 0
+    }
+    return true
   }
   const renderFrame = () => {
     const time = (performance.now() - runtime.startTime) / 1000
@@ -4093,6 +4822,20 @@ function createSceneRuntime(
       resize()
     }
 
+    // Living light (basement): the bare bulb swings a few millimetres on its
+    // cord; the prop and its haze follow every frame, the key light (and so its
+    // shadow) only on shadow-refresh frames, keeping the 30/20Hz budget.
+    const basementRoom = runtime.theme?.applied === 'basement' && !runtime.chill
+    const themeRoot = runtime.theme?.build?.group ?? null
+    if (themeRoot !== bulbRigRoot) {
+      bulbRigRoot = themeRoot
+      bulbRig = findBulbRig(themeRoot)
+      if (bulbRig) setBasementAirAnchor(basementAir, bulbRig.bulb, bulbRig.pivot)
+    }
+    bulbSway.update(time, delta, reducedMotion || !basementRoom)
+    if (bulbRig) applyBulbSway(bulbRig, bulbSway.x, bulbSway.z)
+    if (renderer.shadowMap.needsUpdate) applyKeySway(lights, bulbSway.x * KEY_SWAY_FOLLOW, bulbSway.z * KEY_SWAY_FOLLOW)
+
     const actingSeat = viewRef.current.actingVisualSeat
     funFx.reducedMotion = reducedMotion
     funFx.update(viewRef.current, runtime.seats, time)
@@ -4101,6 +4844,7 @@ function createSceneRuntime(
     if (runtime.dealer && time - runtime.dealer.schedule.startedAt > runtime.dealer.schedule.duration + 0.5) runtime.dealer = null
     updateTableSocialFrame(tableSocialFrame, runtime.seats.values(), runtime.camera, time)
     let winnerSeat: SeatRuntime | null = null
+    setAvatarCalmMode(runtime.chill)
     for (const seat of runtime.seats.values()) {
       animateSeat(
         seat, time, delta, actingSeat, reducedMotion, seat.playerId === sourceId ? 0 : heat, runtime.seats,
@@ -4116,6 +4860,24 @@ function createSceneRuntime(
     animatePersonalStacks(runtime, time, delta, reducedMotion)
     animateBoardRuntime(runtime.board, time, reducedMotion)
     animateEffects(runtime, time, delta, reducedMotion)
+    // Basement air replaces the lounge cone and the theme's own cone and dust
+    // (the lounge cone is parked on an unrendered layer, so chill's own
+    // visibility switch on it is left alone).
+    const airOn = basementRoom && quality < 2
+    airFrame.time = time
+    airFrame.visible = airOn
+    airFrame.quality = quality
+    airFrame.reducedMotion = reducedMotion
+    airFrame.swayX = bulbSway.x
+    airFrame.swayZ = bulbSway.z
+    airFrame.pointScale = renderer.getPixelRatio() * viewportHeight / 1080
+    airFrame.boost = runtime.anyWinner ? 1 : 0
+    updateBasementAir(basementAir, airFrame)
+    if (bulbRig) setThemeAirReplaced(bulbRig, airOn && quality === 0)
+    if (airOn !== lightConeReplaced) {
+      lightConeReplaced = airOn
+      runtime.effects.cone.mesh.traverse(object => { object.layers.set(airOn ? 31 : 0) })
+    }
 
     // Stage lighting reacts to the table: an ember swell on all-ins, a gold
     // pool over the winner, and a slow neon flicker in the background.
@@ -4167,23 +4929,72 @@ function createSceneRuntime(
       const actingPosition = TABLE_SEAT_POSITIONS[toVisualSeat(actingSeat)]
       actingFocus.set(actingPosition[0] * 0.85, 1.05, actingPosition[2] * 0.85)
       // A small glance only: big look-arounds caused motion sickness.
-      targetLook.lerp(actingFocus, 0.08)
-      // Neighbours sit almost beside the camera, so an unclamped glance swings
-      // the board out of frame; keep the felt centre in view.
-      targetLook.x = THREE.MathUtils.clamp(targetLook.x, -0.95, 0.95)
+      targetLook.lerp(actingFocus, CAMERA_DIRECTION.glance)
       targetCamera.x += actingPosition[0] * 0.008
     }
-    // No camera move when someone wins: the winner is shown by the halo, sparkles,
-    // confetti and the lit winning cards, and the view stays where it is.
-    if (allInImpact.strength > 0) {
-      const impactSeat = allInImpact.visualSeat === null
-        ? null
-        : TABLE_SEAT_POSITIONS[toVisualSeat(allInImpact.visualSeat)]
-      // A gentle lean in on all-ins (no shake: it caused motion sickness).
+    // Cinematic beats (cameraFraming CameraDirector): a slow push-in toward an
+    // opponent's all-in, a rack toward the hands at showdown, a small drift to
+    // a big winner, and a glance down at the hero's own cards on their turn.
+    // Never during the hero's decision; off under reduced motion, chill and
+    // the debug camera. The smoothing below eases every move in and back out.
+    const directorView = viewRef.current
+    if (directorView.handNumber !== handPotKey) {
+      handPotKey = directorView.handNumber
+      handPotPeak = 0
+    }
+    handPotPeak = Math.max(handPotPeak, directorView.pot || 0)
+    if (allInImpact.strength > 0 && allInImpact.visualSeat !== null) allInFocusSeat = allInImpact.visualSeat
+    let revealCount = 0
+    directorFocus.set(0, 0, 0)
+    if (directorView.phase === 'between_hands') {
+      for (const player of directorView.players) {
+        if (player.isHero || player.visibleCards.length === 0) continue
+        const seatPosition = TABLE_SEAT_POSITIONS[toVisualSeat(player.visualSeat)]
+        directorFocus.x += seatPosition[0]
+        directorFocus.z += seatPosition[2]
+        revealCount += 1
+      }
+    }
+    const heroPlayer = directorView.hero
+    directorInput.delta = delta
+    directorInput.enabled = !reducedMotion && !runtime.chill && !runtime.debugCamera
+    directorInput.heroTurn = directorView.isHeroTurn
+    directorInput.heroPeeking = Boolean(heroPlayer?.isPeeking)
+    directorInput.allIn = allInImpact.strength > 0 && allInImpact.visualSeat !== 0
+    directorInput.showdown = revealCount > 0
+    directorInput.bigWin = winnerSeat !== null && winnerSeat.visualSeat !== 0
+      && handPotPeak >= directorView.bigBlind * CAMERA_DIRECTION.bigWinBlinds
+    director.update(directorInput)
+    directorViewDir.copy(targetLook).sub(targetCamera).normalize()
+    const allInWeight = easeWeight(director.allIn)
+    if (allInWeight > 0.001 && allInFocusSeat !== null) {
+      const shover = TABLE_SEAT_POSITIONS[toVisualSeat(allInFocusSeat)]
+      actingFocus.set(shover[0] * 0.9, 1.35, shover[2] * 0.9)
+      targetLook.lerp(actingFocus, CAMERA_DIRECTION.allInLook * allInWeight)
+      targetCamera.addScaledVector(directorViewDir, CAMERA_DIRECTION.allInPush * allInWeight)
+    }
+    const showdownWeight = easeWeight(director.showdown)
+    if (showdownWeight > 0.001 && revealCount > 0) {
+      actingFocus.set(directorFocus.x / revealCount * 0.85, 0.9, directorFocus.z / revealCount * 0.85)
+      targetLook.lerp(actingFocus, CAMERA_DIRECTION.showdownLook * showdownWeight)
+      targetCamera.addScaledVector(directorViewDir, CAMERA_DIRECTION.showdownPush * showdownWeight)
+    }
+    const winWeight = easeWeight(director.win)
+    if (winWeight > 0.001 && winnerSeat) {
+      const winner = TABLE_SEAT_POSITIONS[toVisualSeat(winnerSeat.visualSeat)]
+      // Halfway between the winner and the pot, so the pot slide stays in frame.
+      actingFocus.set(winner[0] * 0.5, 0.8, winner[2] * 0.5)
+      targetLook.lerp(actingFocus, CAMERA_DIRECTION.winLook * winWeight)
+      targetCamera.addScaledVector(directorViewDir, CAMERA_DIRECTION.winPush * winWeight)
+    }
+    targetLook.y -= easeWeight(director.lookDown / CAMERA_DIRECTION.peekLookDown) * CAMERA_DIRECTION.peekLookDown
+    // Neighbours sit almost beside the camera, so an unclamped glance swings
+    // the board out of frame; keep the felt centre in view.
+    targetLook.x = THREE.MathUtils.clamp(targetLook.x, -CAMERA_DIRECTION.lookClampX, CAMERA_DIRECTION.lookClampX)
+    if (allInImpact.strength > 0 && allInImpact.visualSeat === 0) {
+      // The hero's own shove: the old gentle lean, no look-around.
       targetCamera.y -= allInImpact.strength * 0.015
       targetCamera.z -= allInImpact.strength * 0.06
-      targetLook.x += (impactSeat?.[0] ?? 0) * allInImpact.strength * 0.008
-      targetLook.z += (impactSeat?.[2] ?? 0) * allInImpact.strength * 0.006
     }
     const smoothing = reducedMotion ? 1 : Math.max(0, 1 - Math.exp(
       -delta * (allInImpact.strength > 0 ? 1.2 : winnerSeat ? 0.9 : 0.9)
@@ -4216,6 +5027,13 @@ function createSceneRuntime(
     const tiltGoal = headTilt * 0.13 + kick.headTilt * 0.2
     heroHeadTilt += (tiltGoal - heroHeadTilt) * (reducedMotion ? 1 : 1 - Math.exp(-delta * 9))
     if (!runtime.debugCamera) {
+      // Handheld lens: a breathing tilt of ~0.05 degrees (see cameraFraming).
+      if (!reducedMotion && !runtime.chill) {
+        getHandheldSway(time, handheld)
+        camera.rotateX(handheld.pitch)
+        camera.rotateY(handheld.yaw)
+        camera.rotateZ(handheld.roll)
+      }
       if (heroHeadTilt > 0.0005) camera.rotateX(heroHeadTilt)
       // Jolt on a slam or a chip to the face.
       if (kick.pitch || kick.yaw || kick.roll) {
@@ -4260,13 +5078,52 @@ function createSceneRuntime(
     }
     runtime.board.slots.forEach(slot => cullHiddenCardSide(slot.card, camera.position))
 
+    // Per-theme environment map, exposure and grade (uniforms and a texture
+    // swap only, so a theme switch never recompiles). Every quality tier.
+    const themeId = runtime.theme?.applied ?? 'lounge'
+    if (themeId !== profileTheme) {
+      profileTheme = themeId
+      applyRenderProfile(themeId, renderer, environment, runtime.postFx, lights)
+    }
+
     // Pill trip: shader pass when post FX runs, a CSS hue fallback otherwise.
     const tripFx = funFx.heroTripLevel > 0 ? (runtime.postFx && quality < 2 ? 'post' : 'css') : 'off'
     if (tripFx !== lastTripFx) {
       lastTripFx = tripFx
       host.dataset.tripFx = tripFx
     }
-    if (runtime.postFx && quality < 2) {
+    if (runtime.postFx && quality >= 2) {
+      // Lowest tier: no effects, but still through the composer (scene pass +
+      // output pass), so it draws with the programs every other tier uses.
+      funFx.suspendPost()
+      runtime.postFx.composer.render(delta)
+    } else if (runtime.postFx) {
+      // Lens (top tier, not chill): edge aberration/distortion and the streak
+      // always; the focus pull only on cinematic beats (an all-in, a showdown
+      // reveal, a winner) and never while the hero has to act. It softens only
+      // what lies beyond the far seats, so the table and every card stay sharp.
+      runtime.postFx.setLensEnabled(quality === 0 && !runtime.chill)
+      const view = viewRef.current
+      let showdownReveal = false
+      if (view.phase === 'between_hands') {
+        for (const player of view.players) {
+          if (!player.isHero && player.visibleCards.length > 0) {
+            showdownReveal = true
+            break
+          }
+        }
+      }
+      const cinematic = !reducedMotion && !view.isHeroTurn
+        && (winnerSeat !== null || allInImpact.strength > 0 || showdownReveal)
+      // Focus sits just past the farthest seat from wherever the camera is
+      // (seated, standing spectator or a debug camera): nothing at the table blurs.
+      camera.getWorldDirection(focusForward)
+      let focusFar = 0
+      for (const seatPoint of FOCUS_SEAT_POINTS) {
+        focusProbe.set(seatPoint[0], seatPoint[1], seatPoint[2]).sub(camera.position)
+        focusFar = Math.max(focusFar, focusProbe.dot(focusForward))
+      }
+      runtime.postFx.setFocusPull(cinematic ? 1 : 0, delta, focusFar + FOCUS_FAR_MARGIN)
       funFx.beforeRender(time, viewportWidth, viewportHeight)
       runtime.postFx.bloom.strength = (0.22 + (winnerSeat ? 0.1 : 0) + allInImpact.strength * 0.1) * (runtime.chill ? CHILL_BLOOM_SCALE : 1) * getThemeBloomScale(runtime)
       runtime.postFx.composer.render(delta)
@@ -4274,6 +5131,7 @@ function createSceneRuntime(
       renderer.render(scene, camera)
     }
     renderedFrames += 1
+    if (renderedFrames === 1) markLoad('first-frame')
     if (renderedFrames === 4) host.dataset.sceneReady = 'true'
     // Black-canvas watchdog: the room is never pure black (the walls, the
     // felt, the fog colour), so an all-black frame means the output path broke.
@@ -4367,6 +5225,15 @@ function createSceneRuntime(
       runtime.postFx = null
       host.dataset.postFx = 'off'
       renderedFrames = 60
+      // Direct rendering needs the direct-to-canvas variant of every lit
+      // program, which nothing has linked so far: link them in the background
+      // and hold the picture meanwhile, rather than freeze on the next frame.
+      try {
+        precompileScene(renderer, scene, camera, null, !deferLinks)
+        shaders.hold(SCENE_LINK_WAIT_MS)
+      } catch (error) {
+        console.warn('Direct-render shader warm-up failed; it compiles on first draw.', error)
+      }
       return
     }
     console.warn('3D table rendered black; rebuilding the scene.')
@@ -4403,6 +5270,8 @@ function createSceneRuntime(
     if (runtime.disposed) return
     runtime.disposed = true
     window.cancelAnimationFrame(runtime.animationFrame)
+    linkWaiters.length = 0
+    liveUploads.length = 0
     resizeObserver.disconnect()
     host.removeEventListener('pointerover', handlePointerOver)
     host.removeEventListener('pointerleave', handlePointerLeave)
@@ -4423,6 +5292,7 @@ function createSceneRuntime(
     disposeFirstPersonHands(runtime.firstPersonHands)
     disposePrankRuntime(runtime.pranks)
     disposeLightCone(runtime.effects.cone)
+    disposeBasementAir(basementAir)
     disposeConfetti(runtime.effects.confetti)
     disposeShockwave(runtime.effects.shockwave)
     runtime.postFx?.dispose()
@@ -4430,15 +5300,27 @@ function createSceneRuntime(
     disposeTableTheme(runtime)
     disposeObject(scene)
     disposeSceneTextures()
+    disposeChipTextures()
+    disposeCardTextures()
     renderer.dispose()
+    if (deferLinks) endDeferredTexturePaint()
   }
 
   syncPlayers(runtime, viewRef.current)
   syncWagers(runtime, viewRef.current)
   syncPot(runtime, viewRef.current)
   syncBoardRuntime(runtime.board, viewRef.current.communityCards, highlightRef.current, 0)
-  precompileScene(renderer, scene, camera, postFx)
-  renderer.render(scene, camera)
+  markLoad('sync')
+  if (deferLinks) {
+    // Start every link and hold the first frame until they are done (animate
+    // polls the gate): the tab stays responsive while the driver compiles.
+    precompileScene(renderer, scene, camera, postFx, false)
+    holdLinksUntil = performance.now() + SCENE_LINK_WAIT_MS
+  } else {
+    precompileScene(renderer, scene, camera, postFx)
+    sceneWarm = true
+  }
+  markLoad('precompile')
   if (!runtime.suspended) animate()
   return runtime
 }
@@ -4684,6 +5566,8 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
   // Table theme (this player's own view): retunes the room in place, after the
   // chill pass so the two layers agree on what is hidden. See themeApply.ts.
   const tableTheme = useTableThemeId()
+  // While this room is up it voices its own chips, cards and bodies (lib/audio/tableSoundBus.ts).
+  useEffect(() => claimTableSoundRoom(tableTheme), [tableTheme, sceneGeneration])
   useEffect(() => {
     const runtime = runtimeRef.current
     if (!runtime) return
@@ -4771,6 +5655,8 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
         sweepEndsAt > runtimeNow ? sweepEndsAt + 0.1 : Number.NEGATIVE_INFINITY,
         boardPlan?.offsets
       )
+      // Each new card is heard sliding out and slapping flat as it does so (lib/audio/tableSoundBus.ts).
+      for (const slot of newSlots) emitTableSound('card_board', (liveRuntime.board.slots[slot]?.dealtAt ?? runtimeNow) - runtimeNow, BOARD_XS[slot] ?? 0, BOARD_Z)
       if (boardDealer && boardPlan && dealStartsAt !== null) {
         liveRuntime.dealer = createBoardDeal(boardDealer, boardPlan.plan, dealStartsAt)
         // Everyone looks at the board as the first card lands, not while it is still being burned.
@@ -4824,8 +5710,9 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
         <b />
       </div>
 
-      {webGLStatus === 'loading' && (
-        <div className="three-webgl-status" role="status">Warming up the 3D table…</div>
+      {/* Up until the room has drawn (CSS hides it on data-scene-ready): the shaders link in the background first. */}
+      {webGLStatus !== 'error' && (
+        <div className="three-webgl-status is-warmup" role="status">Warming up the 3D table…</div>
       )}
       {webGLStatus === 'error' && (
         <div className="three-webgl-status is-error" role="alert">

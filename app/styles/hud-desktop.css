@@ -466,17 +466,87 @@
     gap: 12px;
   }
 
+  /* The same deck as the 3D cards on the felt (cards.css), held just above it:
+     one soft contact shadow (tight under the near edge, wide and faint further
+     out) instead of stacked UI drop shadows, and a slight lean back so the far
+     edge recedes like a card on the table. The lean is the individual `rotate`
+     property, so it composes with the hover / peek / tuck / deal transforms. */
+  .table-scene[data-desktop-three='true'] .own-hand-area .own-card-row {
+    --own-card-shadow:
+      0 1px 1px rgba(0, 0, 0, 0.42),
+      0 7px 9px -4px rgba(0, 0, 0, 0.5),
+      0 24px 30px -10px rgba(0, 0, 0, 0.5);
+    filter: none;
+    perspective: 900px;
+    perspective-origin: 50% 120%;
+  }
+
+  .table-scene[data-desktop-three='true'] .own-hand-area .own-card-slot {
+    rotate: x 13deg;
+    transition: transform 0.2s ease, rotate 180ms ease;
+  }
+
+  /* Looking at them: the cards come up toward you, nearly square-on, so the index reads at a glance. */
+  .table-scene[data-desktop-three='true'] .own-hand-area .own-card-row.is-peeking .own-card-slot {
+    rotate: x 4deg;
+  }
+
+  /* The sideways 'peel' style has its own table perspective. */
+  .table-scene[data-desktop-three='true'] .own-hand-area .own-card-row[data-peek-style='peel'].is-concealed .own-card-slot {
+    rotate: none;
+  }
+
+  /* Lying sideways (card turned -90deg): the same shadow, turned so it still falls down the screen. */
+  .table-scene[data-desktop-three='true'] .own-hand-area .own-card-row[data-peek-style='peel'].is-concealed:not(.is-peek-open) {
+    --own-card-shadow:
+      -1px 0 1px rgba(0, 0, 0, 0.42),
+      -7px 0 9px -4px rgba(0, 0, 0, 0.5),
+      -24px 0 30px -10px rgba(0, 0, 0, 0.5);
+  }
+
   .table-scene[data-desktop-three='true'] .own-card-slot .card {
-    border-radius: 12px;
-    box-shadow: 0 18px 30px rgba(0, 0, 0, 0.55), 0 2px 0 rgba(255, 255, 255, 0.6) inset;
+    border-radius: 9px;
+    box-shadow: var(--own-card-shadow, 0 18px 30px rgba(0, 0, 0, 0.55));
+  }
+
+  .table-scene[data-desktop-three='true'] .own-card-slot .card-face {
+    box-shadow: none;
   }
 
   .table-scene[data-desktop-three='true'] .own-hand-area.is-acting .own-card-slot .card {
-    box-shadow: 0 18px 30px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(116, 232, 189, 0.85), 0 0 32px rgba(116, 232, 189, 0.45);
+    box-shadow: var(--own-card-shadow, 0 18px 30px rgba(0, 0, 0, 0.55)), 0 0 0 2px rgba(116, 232, 189, 0.85), 0 0 32px rgba(116, 232, 189, 0.45);
   }
 
   .table-scene[data-desktop-three='true'] .own-hand-area.is-winner .own-card-slot .card {
-    box-shadow: 0 18px 30px rgba(0, 0, 0, 0.55), var(--glow-brass);
+    box-shadow: var(--own-card-shadow, 0 18px 30px rgba(0, 0, 0, 0.55)), var(--glow-brass);
+  }
+
+  /* Index sized like the 3D face (rank about a third of the card's width,
+     pip under it, one big centre pip): readable at a glance. */
+  .table-scene[data-desktop-three='true'] .own-hand-area .own-card-slot .card-rank-top {
+    font-size: 1.6em;
+  }
+
+  .table-scene[data-desktop-three='true'] .own-hand-area .own-card-slot .card-rank-top.is-wide {
+    font-size: 1.3em;
+    letter-spacing: -0.06em;
+  }
+
+  .table-scene[data-desktop-three='true'] .own-hand-area .own-card-slot .card-suit-top {
+    width: 0.72em;
+    height: 0.72em;
+    margin-top: 1px;
+  }
+
+  .table-scene[data-desktop-three='true'] .own-hand-area .own-card-slot .card-center-suit {
+    width: 2.1em;
+    height: 2.1em;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .table-scene[data-desktop-three='true'] .own-hand-area .own-card-slot {
+      transition: none;
+    }
   }
 
   .table-scene[data-desktop-three='true'] .own-hand-strength {

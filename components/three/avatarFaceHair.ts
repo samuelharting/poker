@@ -177,7 +177,7 @@ function measureMoustache(
 }
 
 export function installFacialHairShade(
-  material: THREE.MeshToonMaterial,
+  material: THREE.MeshStandardMaterial,
   mesh: THREE.SkinnedMesh,
   toHead: THREE.Matrix4,
   edgeY: number,

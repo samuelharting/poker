@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from 'react'
 import type { BountyMetadata, SeatPlayer } from '@/lib/poker/types'
+import { useBannerLane } from '@/lib/bannerLane'
 
 function formatAmount(amount: number): string {
   return `$${amount.toLocaleString()}`
 }
 
-const BOUNTY_TOAST_MS = 6000
+const BOUNTY_TOAST_MS = 4000
 /** The last stretch plays the exit (fade + lift) instead of a one-frame cut. */
 const BOUNTY_TOAST_EXIT_MS = 280
 

@@ -17,6 +17,13 @@ import {
   type PrivateMushroomState,
 } from '../lib/mushroom'
 
+import {
+  normalizeGifDimension,
+  parseGifEvent,
+  type GifEvent,
+} from '../lib/tableGifs'
+
+export type { GifEvent } from '../lib/tableGifs'
 export type { DrinkEvent, DrinkKind } from '../lib/drinks'
 export type { PrankEvent } from '../lib/pranks'
 export type { MushroomEvent, PrivateMushroomState } from '../lib/mushroom'
@@ -106,6 +113,8 @@ export type C2SMessage =
   | { type: 'respond_card_reveal'; requesterId: string; allow: boolean }
   | { type: 'table_chat'; message: string; targetId?: string }
   | { type: 'table_emote'; emote: string; targetId?: string }
+  /** Pop a GIF above your own seat (GIPHY / Tenor media links only; see lib/tableGifs). */
+  | { type: 'table_gif'; url: string; width?: number; height?: number }
   | { type: 'order_drink'; kind: DrinkKind }
   /** Buy another seated player a shot (+3 drunk levels). */
   | { type: 'buy_shot'; targetId: string }
@@ -143,6 +152,8 @@ export type S2CMessage =
   | { type: 'error'; message: string }
   | { type: 'drink_event'; event: DrinkEvent }
   | { type: 'prank_event'; event: PrankEvent }
+  /** A seated player popped a GIF above their seat (validated media URL only). */
+  | { type: 'gif_event'; event: GifEvent }
   /** Mushroom news: private (found / spiked / lost) or table-wide (trip started / ended). */
   | { type: 'mushroom_event'; event: MushroomEvent }
   /** This connection no longer speaks for a player (kicked, opened elsewhere, name in use). */
@@ -401,6 +412,15 @@ export function parseC2S(raw: string): C2SMessage | null {
         return emote ? { type, emote, targetId } : null
       }
 
+      case 'table_gif': {
+        // Shape-check only: the room validates the link and rejects with a friendly message.
+        const url = typeof parsed.url === 'string' && parsed.url.length <= 2_048 ? parsed.url : null
+        if (url === null) return null
+        const width = normalizeGifDimension(parsed.width)
+        const height = normalizeGifDimension(parsed.height)
+        return { type, url, ...(width ? { width } : {}), ...(height ? { height } : {}) }
+      }
+
       case 'order_drink': {
         const kind = parsed.kind
         return kind === 'beer' || kind === 'water' ? { type, kind } : null
@@ -517,6 +537,11 @@ export function parseS2C(raw: string): S2CMessage | null {
             },
           }
           : null
+
+      case 'gif_event': {
+        const event = parseGifEvent(parsed.event)
+        return event ? { type, event } : null
+      }
 
       case 'mushroom_event':
         return isValidMushroomEvent(parsed.event)

@@ -23,6 +23,14 @@ import {
   type S2CMessage,
   type TableChatEntry,
 } from '@/shared/protocol'
+import { GIF_STALE_MS, normalizeGifDimension, normalizeGifUrl, type GifEvent } from '@/lib/tableGifs'
+
+/** A GIF event as this tab received it (display timing runs from receipt, not the server clock). */
+export interface ReceivedGifEvent extends GifEvent {
+  receivedAt: number
+}
+
+const MAX_GIF_EVENTS = 12
 
 // In production, set NEXT_PUBLIC_PARTYKIT_HOST to your deployed PartyKit domain.
 // Local dev defaults to localhost:1999 so `npm run dev` continues working.
@@ -177,6 +185,10 @@ export interface RoomState {
   /** What only this player knows about the pill (holding it / who they spiked). */
   privateMushroom: PrivateMushroomState | null
   spikeWater: (targetId: string) => void
+  /** GIFs popped above seats, oldest first (each shown ~5 s from receipt). */
+  gifEvents: ReceivedGifEvent[]
+  /** Send a GIPHY / Tenor media link to pop above your own seat. False when the link was refused locally. */
+  sendGif: (url: string, width?: number, height?: number) => boolean
   /** Set once the server ends this tab's session; the socket is closed and stays closed. */
   sessionEnded: SessionEnded | null
   /** Table-wide notices (e.g. a new host), newest last. */
@@ -215,6 +227,7 @@ export function useRoom(
   const [drinkEvents, setDrinkEvents] = useState<DrinkEvent[]>([])
   const [prankEvents, setPrankEvents] = useState<PrankEvent[]>([])
   const [mushroomEvents, setMushroomEvents] = useState<MushroomEvent[]>([])
+  const [gifEvents, setGifEvents] = useState<ReceivedGifEvent[]>([])
   const [privateMushroom, setPrivateMushroom] = useState<PrivateMushroomState | null>(null)
   const [sessionEnded, setSessionEnded] = useState<SessionEnded | null>(null)
   const [notices, setNotices] = useState<RoomNotice[]>([])
@@ -259,11 +272,31 @@ export function useRoom(
     sendMessage({ type: 'spike_water', targetId })
   }, [sendMessage])
 
+  const sendGif = useCallback((url: string, width?: number, height?: number) => {
+    const clean = normalizeGifUrl(url)
+    if (!clean) return false
+    const w = normalizeGifDimension(width)
+    const h = normalizeGifDimension(height)
+    sendMessage({ type: 'table_gif', url: clean, ...(w ? { width: w } : {}), ...(h ? { height: h } : {}) })
+    return true
+  }, [sendMessage])
+
   // Development builds only: `window.__pokerDev.fun('trip')` etc. for effect
   // captures (the server also ignores these unless it is a local dev server).
   useEffect(() => {
     if (process.env.NODE_ENV !== 'development') return
-    const dev = { fun: (action: DevFunAction, targetId?: string) => sendMessage({ type: 'dev_fun', action, targetId }) }
+    const dev = {
+      fun: (action: DevFunAction, targetId?: string) => sendMessage({ type: 'dev_fun', action, targetId }),
+      /** Fill seats with bots (host only, same as the lobby's add-bots action). */
+      addBots: (count: number) => sendMessage({ type: 'add_bots', count }),
+      /** Capture-script cleanup: remove a player (host only), then leave so no test player stays seated. */
+      removePlayer: (targetId: string) => sendMessage({ type: 'remove_player', targetId }),
+      leave: () => sendMessage({ type: 'leave_room' }),
+      /** Client-side render override for Lady Luck: stand her by this player (null = back to the server's state). */
+      companion: (playerId: string | null) => {
+        ;(window as unknown as { __ladyLuckDevOwner?: string | null }).__ladyLuckDevOwner = playerId
+      },
+    }
     ;(window as unknown as { __pokerDev?: typeof dev }).__pokerDev = dev
     return () => {
       delete (window as unknown as { __pokerDev?: typeof dev }).__pokerDev
@@ -297,6 +330,7 @@ export function useRoom(
     setSocialState({ active: [], chatLog: [] })
     setDrinkEvents([])
     setMushroomEvents([])
+    setGifEvents([])
     setPrivateMushroom(null)
     setYourId('')
     setIsHost(false)
@@ -503,6 +537,17 @@ export function useRoom(
               break
             }
 
+            case 'gif_event': {
+              // parseS2C already re-validated the URL against the GIF host allowlist.
+              const receivedAt = Date.now()
+              const event: ReceivedGifEvent = { ...msg.event, receivedAt }
+              setGifEvents(previous => [
+                ...previous.filter(entry => entry.id !== event.id && receivedAt - entry.receivedAt < GIF_STALE_MS),
+                event,
+              ].slice(-MAX_GIF_EVENTS))
+              break
+            }
+
             case 'session_ended': {
               // Stop following the table: no auto-reconnect, no stale seat.
               sessionEndedRef.current = true
@@ -635,6 +680,8 @@ export function useRoom(
     mushroomEvents,
     privateMushroom,
     spikeWater,
+    gifEvents,
+    sendGif,
     sessionEnded,
 
     notices,

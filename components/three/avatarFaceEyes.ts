@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { createAvatarToonMaterial } from './avatarStyle'
+import { applyAvatarToonLook, setAvatarSurfaceRole } from './avatarStyle'
 import type { FaceIrisTone } from './avatarFacePersonality'
 
 /**
@@ -162,9 +162,10 @@ const FRAGMENT_BODY = `
   eyeCol *= 1.0 - 0.14 * (1.0 - smoothstep(0.0, 0.07, dLo));
   float water = (1.0 - smoothstep(0.0, 0.045, dLo)) * (1.0 - irisMask * 0.5);
   eyeCol = mix(eyeCol, vec3(0.86, 0.5, 0.48), water * 0.5 * uIris.w);
-  // Lighting that matches the toon skin: warm where lit, cool in shade, never black.
-  float eyeLit = smoothstep(0.05, 0.8, dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114)) / max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.02));
-  eyeCol *= mix(0.58, 1.02, eyeLit) * mix(vec3(0.84, 0.9, 1.06), vec3(1.05, 1.0, 0.95), eyeLit);
+  // Lit like the lids around it: the same (wrapped) direct and indirect irradiance, so the
+  // eyeball sits in the face instead of glowing; a small floor keeps whites from going black.
+  vec3 eyeIrr = (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) / max(diffuseColor.rgb, vec3(0.03));
+  eyeCol *= max(eyeIrr, vec3(0.12));
   eyeCol *= uState.w;
 
   // Catch-lights (cornea reflections): fixed relative to the pupil so they stay in the iris.
@@ -178,22 +179,18 @@ const FRAGMENT_BODY = `
   float glint = (s1 + s1soft + s2) * corneaMask * uIris.w;
   // A thin bright wet line along the lower lid.
   float wetLine = (1.0 - smoothstep(0.0, 0.012, abs(dLo - 0.03))) * smoothstep(0.0, 0.2, uState.x) * 0.35 * uIris.w * (0.4 + 0.6 * (1.0 - innerT));
-  eyeCol += vec3(1.0, 0.97, 0.94) * (glint + wetLine) * uState.w;
+  // Catch-lights are reflections of the lit room: they fade with the light on the face.
+  float eyeLight = clamp(dot(eyeIrr, vec3(0.299, 0.587, 0.114)), 0.22, 1.1);
+  eyeCol += vec3(1.0, 0.97, 0.94) * (glint + wetLine) * uState.w * eyeLight;
+  // Wet cornea: the room reflected over the iris and sclera (Fresnel-weighted).
+  #if defined( RE_IndirectSpecular )
+  float corneaF = 0.04 + 0.5 * pow(1.0 - saturate(dot(normal, geometryViewDir)), 5.0);
+  eyeCol += radiance * corneaF * (0.6 + 0.4 * corneaMask) * uState.w;
+  #endif
 
   outgoingLight = mix(lid, eyeCol, inside);
 }
 `
-
-let toonHook: ((shader: THREE.WebGLProgramParametersWithUniforms, renderer: THREE.WebGLRenderer) => void) | null = null
-let toonRamp: THREE.Texture | null | undefined
-
-function ensureToonDonor() {
-  if (toonHook !== null) return
-  const donor = createAvatarToonMaterial('#ffffff')
-  toonHook = donor.onBeforeCompile as unknown as typeof toonHook
-  toonRamp = (donor as THREE.MeshToonMaterial).gradientMap
-  donor.dispose()
-}
 
 /** The one shared unit dome: a front cap of a sphere with its +Z pole out of the face. */
 export function createEyeDomeGeometry() {
@@ -202,15 +199,21 @@ export function createEyeDomeGeometry() {
   return geometry
 }
 
-export function createEyeMaterial(uniforms: EyeUniforms, skinColor: THREE.ColorRepresentation, gradientMap?: THREE.Texture | null) {
-  ensureToonDonor()
-  const material = new THREE.MeshToonMaterial({
-    color: skinColor,
-    gradientMap: gradientMap ?? toonRamp ?? null,
-  })
+/**
+ * The eye dome: lids in the avatars' physical skin look, the eyeball painted by
+ * the shader and lit by the same irradiance as the lids. `_gradientMap` is
+ * ignored (kept for callers from the toon era).
+ */
+export function createEyeMaterial(uniforms: EyeUniforms, skinColor: THREE.ColorRepresentation, _gradientMap?: THREE.Texture | null) {
+  const material = new THREE.MeshStandardMaterial({ color: skinColor })
   material.name = 'avatar-eye-dome'
+  // Lids are skin, but without pore relief (the dome's local units are not metres).
+  setAvatarSurfaceRole(material, 'lips')
+  material.roughness = 0.5
+  applyAvatarToonLook(material)
+  const surfaceLook = material.onBeforeCompile
   material.onBeforeCompile = (shader, renderer) => {
-    toonHook?.(shader, renderer)
+    surfaceLook.call(material, shader, renderer)
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_PREFIX}`)
@@ -232,6 +235,6 @@ export function createEyeMaterial(uniforms: EyeUniforms, skinColor: THREE.ColorR
       .replace('#include <common>', `#include <common>\n${FRAGMENT_PREFIX}`)
       .replace('#include <opaque_fragment>', `${FRAGMENT_BODY}\n#include <opaque_fragment>`)
   }
-  material.customProgramCacheKey = () => 'avatar-eye-dome-v3'
+  material.customProgramCacheKey = () => 'avatar-eye-dome-pbr-v2'
   return material
 }

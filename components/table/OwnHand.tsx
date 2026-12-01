@@ -69,21 +69,68 @@ export const DEAL_REVEAL_MS = 3000
 const PEEKED_ONCE_STORAGE_KEY = 'poker-night:peeked-once'
 let peekedThisSession = false
 
+/** The "Hold Space or click to look" hint shows on this many hands per device, then never again. */
+export const PEEK_HINT_MAX_HANDS = 3
+const PEEK_HINT_HANDS_STORAGE_KEY = 'poker-night:peek-hint-hands'
+
 function hasPeekedBefore(): boolean {
   if (peekedThisSession) return true
   if (typeof window === 'undefined') return false
   try {
-    peekedThisSession = window.sessionStorage.getItem(PEEKED_ONCE_STORAGE_KEY) === '1'
+    peekedThisSession = window.localStorage.getItem(PEEKED_ONCE_STORAGE_KEY) === '1' ||
+      window.sessionStorage.getItem(PEEKED_ONCE_STORAGE_KEY) === '1'
   } catch {
     // Storage can be blocked; the hint simply shows again.
   }
   return peekedThisSession
 }
 
+/**
+ * Counts the hands the peek hint has been shown on (per device) and says
+ * whether it may still show on this one. A hint that has run out stays gone.
+ */
+function readPeekHintHands(): string[] {
+  try {
+    const raw = window.localStorage.getItem(PEEK_HINT_HANDS_STORAGE_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function usePeekHintBudget(handKey: string, wanted: boolean): boolean {
+  const [allowed, setAllowed] = useState(() => {
+    if (typeof window === 'undefined') return true
+    const seen = readPeekHintHands()
+    return seen.includes(handKey) || seen.length < PEEK_HINT_MAX_HANDS
+  })
+  useEffect(() => {
+    if (!wanted) return
+    const seen = readPeekHintHands()
+    if (seen.includes(handKey)) {
+      setAllowed(true)
+      return
+    }
+    if (seen.length >= PEEK_HINT_MAX_HANDS) {
+      setAllowed(false)
+      return
+    }
+    try {
+      window.localStorage.setItem(PEEK_HINT_HANDS_STORAGE_KEY, JSON.stringify([...seen, handKey]))
+    } catch {
+      // Blocked storage: show it for this hand anyway.
+    }
+    setAllowed(true)
+  }, [handKey, wanted])
+  return wanted && allowed
+}
+
 function rememberPeeked() {
   peekedThisSession = true
   try {
     window.sessionStorage.setItem(PEEKED_ONCE_STORAGE_KEY, '1')
+    window.localStorage.setItem(PEEKED_ONCE_STORAGE_KEY, '1')
   } catch {
     // Ignore blocked storage.
   }
@@ -368,6 +415,7 @@ export function OwnHand({
     dealDelays ? Math.max(dealDelays[0], dealDelays[1]) : 0
   )
   const peeking = peekMode !== 'idle'
+  const showPeekHint = usePeekHintBudget(handKey, canPeek && !peekedOnce && cards.length > 0)
 
   if (cards.length === 0) {
     return null
@@ -506,7 +554,7 @@ export function OwnHand({
         {isHiddenFromTable && (
           <span className="own-hand-private-mark">Hidden from table</span>
         )}
-        {canPeek && !peekedOnce && (
+        {showPeekHint && (
           <span className="own-hand-peek-hint" aria-hidden="true">
             <span className="own-hand-peek-hint-touch">Hold or tap to look</span>
             <span className="own-hand-peek-hint-mouse">Hold Space or click to look</span>

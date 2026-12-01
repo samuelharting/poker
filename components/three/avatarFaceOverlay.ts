@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { applyAvatarToonLook, setAvatarSurfaceRole } from './avatarStyle'
 
 /**
  * The face overlay: ONE transparent, vertex-coloured mesh holding
@@ -460,8 +461,8 @@ export function updateOverlayColors(overlay: FaceOverlay, alphas: Partial<Record
   overlay.colors.needsUpdate = true
 }
 
-export function createOverlayMaterial(atlasTexture: THREE.Texture, gradientMap: THREE.Texture | null) {
-  const material = new THREE.MeshToonMaterial({
+export function createOverlayMaterial(atlasTexture: THREE.Texture, _gradientMap: THREE.Texture | null) {
+  const material = new THREE.MeshStandardMaterial({
     map: atlasTexture,
     vertexColors: true,
     transparent: true,
@@ -470,11 +471,14 @@ export function createOverlayMaterial(atlasTexture: THREE.Texture, gradientMap: 
     // A flat decal sheet on the skin: one pass is enough (three.js would otherwise draw
     // transparent double-sided meshes twice, back faces then front faces).
     forceSinglePass: true,
-    gradientMap,
+    roughness: 0.6,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   })
+  // Brows, blush and creases are lit like the skin under them.
+  setAvatarSurfaceRole(material, 'lips')
+  applyAvatarToonLook(material)
   material.name = 'avatar-face-overlay'
   return material
 }

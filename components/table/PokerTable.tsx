@@ -3,7 +3,7 @@
 import type { SceneMode } from '@/components/three/sceneMode'
 import dynamic from 'next/dynamic'
 import React, { type CSSProperties, useState, useMemo, useCallback, useEffect, useRef } from 'react'
-import type { Card, CardRevealRequest, HandHistoryEntry, TableState, SeatPlayer, LobbyPlayer, ShowCardsMode, PlayerStats } from '@/lib/poker/types'
+import type { Card, CardRevealRequest, HandHistoryEntry, TableState, SeatPlayer, LobbyPlayer, ShowCardsMode, PlayerStats, SevenTwoBountyMode } from '@/lib/poker/types'
 import {
   isAllowedEmote,
   type PlayerSocialState,
@@ -32,6 +32,7 @@ import { ChipStack } from '@/components/ui/ChipStack'
 import { PlayingCard } from '@/components/ui/PlayingCard'
 import { SearchableEmojiPicker } from '@/components/ui/SearchableEmojiPicker'
 import { EmojiGlyph } from '@/components/ui/EmojiGlyph'
+import { GifPicker, GifPopLayer, useShowGifs, type TableGifEvent } from './TableGifs'
 import { getVisibleOwnHandDescription } from '@/lib/poker/handLabel'
 import { getShowdownRevealMode, isTrueShowdown } from '@/lib/poker/showdown'
 import { describeHandOutcome } from '@/lib/poker/handHistory'
@@ -56,21 +57,27 @@ import {
   type QueuedPreAction,
   type TurnPromptInput,
 } from '@/lib/poker/turnGuidance'
-import { PRE_ACTION_SHORTCUT_KEYS, PreActionBar } from './PreActionBar'
+import { useBannerLane } from '@/lib/bannerLane'
+import {
+  ActionArea,
+  buildActionSlots,
+  type ActionAreaHeader,
+  type ActionAreaMode,
+  type ActionAreaPreset,
+  type ActionSlot,
+} from './ActionArea'
 import { PeekStylePicker } from './PeekStylePicker'
-import { TableThemePicker } from './TableThemePicker'
+import { SettingRow, SettingSegmented, SettingSwitch, TableRulesSummary, TableViewSetting } from './SettingsParts'
 import { LedgerPanel, formatRebuyCash, formatStackChips, getRebuyStatus, requestRebuy, type LedgerC2SMessage } from './LedgerPanel'
 import {
   AVATAR_CELEBRATION_OPTIONS,
-  AVATAR_GLASSES_OPTIONS,
-  AVATAR_HAT_OPTIONS,
   AVATAR_IDLE_TELL_OPTIONS,
-  AVATAR_JACKET_COLOR_OPTIONS,
-  AVATAR_JACKET_OPTIONS,
-  AVATAR_MODEL_KEYS,
+  AVATAR_PERSON_OPTIONS,
   DEFAULT_PLAYER_AVATAR_CUSTOMIZATION,
   type PlayerAvatarCustomization,
+  type PlayerAvatarPerson,
 } from '@/lib/profile'
+import { ROCKETBOX_AVATAR_MODELS, rocketboxPortraitPath } from '@/components/three/avatarModelCatalog'
 import {
   createThreeChatMessages,
   createThreeEmoteReactions,
@@ -126,6 +133,7 @@ interface PokerTableProps {
     rabbitHuntingEnabled?: boolean
     sevenTwoRuleEnabled?: boolean
     sevenTwoBountyPercent?: number
+    sevenTwoBountyMode?: SevenTwoBountyMode
     funModeEnabled?: boolean
     blindSchedule?: BlindScheduleId
   }) => void
@@ -153,6 +161,10 @@ interface PokerTableProps {
   onSendTargetEmote: (targetId: string, emote: string) => void
   /** Shots bought and chips flicked at this table (newest last). */
   prankEvents?: readonly PrankEvent[]
+  /** GIFs popped above seats (newest last); see lib/tableGifs. */
+  gifEvents?: readonly TableGifEvent[]
+  /** Send a GIPHY / Tenor link to pop above your seat. False when refused locally. */
+  onSendGif?: (url: string, width?: number, height?: number) => boolean
   onBuyShot?: (targetId: string) => void
   onFlickChip?: (targetId: string) => void
   onStickyNote?: (targetId: string, text: string) => void
@@ -323,6 +335,7 @@ interface CardRevealSeatAction {
 }
 
 const NO_PRANK_EVENTS: readonly PrankEvent[] = []
+const NO_GIF_EVENTS: readonly TableGifEvent[] = []
 
 interface DesktopPokerRoom3DProps {
   view: ThreeTableViewModel
@@ -345,7 +358,7 @@ const DesktopPokerRoom3D = dynamic<DesktopPokerRoom3DProps>(
   { ssr: false }
 )
 
-const ALL_IN_ANNOUNCEMENT_MS = 2600
+const ALL_IN_ANNOUNCEMENT_MS = 2000
 /** How long a sent action keeps the tray locked if the server never answers. */
 const ACTION_PENDING_TIMEOUT_MS = 2500
 
@@ -536,81 +549,6 @@ const QUICK_BET_GLYPHS: Record<string, string> = {
   '3/4 Pot': '¾',
 }
 
-/**
- * A ‹ › / − + bet stepper that repeats while held: one step on press, then
- * faster and faster, and five steps at a time once it has run for a while.
- * A keyboard press (Enter / Space) is still exactly one step.
- */
-function HoldStepButton({
-  className,
-  disabled,
-  onStep,
-  children,
-  ...rest
-}: Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & {
-  onStep: (multiplier: number) => void
-}) {
-  const stepRef = useRef(onStep)
-  stepRef.current = onStep
-  const timerRef = useRef<number | null>(null)
-  const pointerStepRef = useRef(false)
-
-  const stop = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-  }, [])
-
-  useEffect(() => stop, [stop])
-  useEffect(() => {
-    if (!disabled) return
-    // Hitting the limit mid-hold: no click follows on a disabled button.
-    stop()
-    pointerStepRef.current = false
-  }, [disabled, stop])
-
-  const start = (event: React.PointerEvent<HTMLButtonElement>) => {
-    if (disabled || event.button !== 0) return
-    pointerStepRef.current = true
-    stop()
-    stepRef.current(1)
-    let delay = 380
-    let repeats = 0
-    const tick = () => {
-      repeats += 1
-      stepRef.current(repeats > 14 ? 5 : 1)
-      delay = Math.max(40, delay * (repeats === 1 ? 0.3 : 0.86))
-      timerRef.current = window.setTimeout(tick, delay)
-    }
-    timerRef.current = window.setTimeout(tick, delay)
-    window.addEventListener('pointerup', stop, { once: true })
-    window.addEventListener('pointercancel', stop, { once: true })
-  }
-
-  return (
-    <button
-      type="button"
-      {...rest}
-      className={className}
-      disabled={disabled}
-      onPointerDown={start}
-      onPointerLeave={stop}
-      onContextMenu={event => event.preventDefault()}
-      onClick={() => {
-        // The press already stepped; a keyboard click steps once.
-        if (pointerStepRef.current) {
-          pointerStepRef.current = false
-          return
-        }
-        stepRef.current(1)
-      }}
-    >
-      {children}
-    </button>
-  )
-}
-
 /** "$1,236,837" -> "$1.24M", "$876,543" -> "$877K", "$12,345" -> "$12.3K": big sums fit an action button (the full sum stays in its label). */
 export function compactAmountLabel(label: string | undefined): string | undefined {
   if (!label) return label
@@ -626,6 +564,8 @@ export function compactAmountLabel(label: string | undefined): string | undefine
 type SeatTimerStyle = CSSProperties & { '--turn-pct'?: number }
 
 function AllInAnnouncement({ announcement }: { announcement: AllInAnnouncementView }) {
+  // Shares the top lane with the toasts and jumps the queue: one banner at a time.
+  useBannerLane(`all-in:${announcement.actionKey}`, true)
   const amountLabel = announcement.amountLabel?.replace(/\d{4,}/g, digits => Number(digits).toLocaleString())
   const amountCopy = amountLabel
     ? `${amountLabel} in the middle`
@@ -1381,6 +1321,8 @@ export function PokerTable({
   onSendEmote,
   onSendTargetEmote,
   prankEvents = NO_PRANK_EVENTS,
+  gifEvents = NO_GIF_EVENTS,
+  onSendGif,
   onBuyShot,
   onFlickChip,
   onStickyNote,
@@ -1872,9 +1814,9 @@ export function PokerTable({
     isConnected &&
     !settingsOpen
   )
-  const showPreActionBar = preActionSlotLive && (
-    isMobileViewport || Boolean(threeTableView)
-  )
+  // The pre-action versions of Fold / Check-Call live in the action area's
+  // own slots (see ActionArea), on every layout.
+  const showPreActionBar = preActionSlotLive
   const meStack = me?.stack ?? 0
   const preActionOptions = useMemo(
     () => showPreActionBar ? getPreActionOptions({ toCall: preActionToCall, stack: meStack }) : [],
@@ -1895,7 +1837,7 @@ export function PokerTable({
     }
     const timeout = window.setTimeout(() => {
       setPreActionNote(current => (current?.id === preActionNote.id ? null : current))
-    }, preActionNote.tone === 'cancelled' ? 4200 : 2400)
+    }, preActionNote.tone === 'cancelled' ? 3200 : 2400)
     return () => window.clearTimeout(timeout)
   }, [preActionNote])
 
@@ -2040,47 +1982,8 @@ export function PokerTable({
   const effectiveMin = Math.min(state.minRaise, maxRaise)
   const [raiseAmount, setRaiseAmount] = useState(effectiveMin)
   const bettingDecisionKey = `${state.handNumber}:${state.round ?? 'none'}:${state.actingPlayerId ?? 'none'}`
-  // 2D tray: Fold / Call / Raise first; sizing only opens after tapping Raise.
-  const [raiseSizingToggled, setRaiseSizingOpen] = useState(false)
-  // Chill on a wide screen: the bet sizes are always out, one click to bet.
-  const raiseSizingOpen = raiseSizingToggled || isChillWide
-
-  useEffect(() => {
-    setRaiseSizingOpen(false)
-  }, [bettingDecisionKey])
-
-  // Phones: the pre-action chips reserve the plain action tray's height, so
-  // the table doesn't shift up and down every time the action reaches you.
-  const mobileTrayRef = useRef<HTMLDivElement | null>(null)
-  const [mobileTrayHeight, setMobileTrayHeight] = useState(0)
-  const measureMobileTray = isMobileViewport && hasActionTray
-  useEffect(() => {
-    const tray = mobileTrayRef.current
-    if (!measureMobileTray || !tray) {
-      return
-    }
-    const read = () => {
-      if (!tray.isConnected || tray.offsetHeight === 0) {
-        return
-      }
-      // The plain tray: leave out the optional rows (blind tip, auto-action
-      // note, raise sizing) that come and go on top of it.
-      const gap = parseFloat(getComputedStyle(tray).rowGap) || 0
-      let height = tray.offsetHeight
-      tray.querySelectorAll<HTMLElement>(':scope > .blind-tip, :scope > .pre-action-note, :scope > .mobile-raise-sizing').forEach(row => {
-        height -= row.offsetHeight + gap
-      })
-      height = Math.round(height)
-      setMobileTrayHeight(current => (Math.abs(current - height) > 1 ? height : current))
-    }
-    read()
-    if (typeof ResizeObserver === 'undefined') {
-      return
-    }
-    const observer = new ResizeObserver(read)
-    observer.observe(tray)
-    return () => observer.disconnect()
-  }, [measureMobileTray])
+  // The raise sizing row is always on screen (dimmed until it is your turn);
+  // the 2D band it sits in has one fixed height (app/styles/action-area.css).
 
   useEffect(() => {
     setRaiseAmount(current => resolveRaiseDraftAmount({
@@ -2090,18 +1993,6 @@ export function PokerTable({
       resetToMinimum: isMyTurn,
     }))
   }, [bettingDecisionKey, effectiveMin, isMyTurn, maxRaise])
-
-  const quickBets = useMemo(() => (
-    me
-      ? buildRaisePresetBets({
-        totalPot: state.totalPot,
-        currentBet: state.currentBet,
-        toCall: Math.max(0, toCall),
-        effectiveMin,
-        maxRaise,
-      })
-      : []
-  ), [effectiveMin, maxRaise, me, state.currentBet, state.totalPot, toCall])
 
   // Raw text in the desktop raise box while the player types; clamped only
   // on blur / Enter / submit so "150" is never rewritten mid-keystroke.
@@ -2164,6 +2055,13 @@ export function PokerTable({
   )
   // Last seconds of your own clock: say what a timeout will do (fold, or a free check).
   const turnTimeoutWarning = hasActionTray ? getTurnTimeoutWarning(turnTimer.secondsLeft, toCall) : null
+  // One soft knock as that warning appears (only you hear your own clock).
+  const turnTimeoutWarned = turnTimeoutWarning !== null
+  const timeoutSoundCueRef = useRef(onSoundCue)
+  timeoutSoundCueRef.current = onSoundCue
+  useEffect(() => {
+    if (turnTimeoutWarned) timeoutSoundCueRef.current('timer_warning')
+  }, [turnTimeoutWarned])
   // Everyone sees the acting opponent's clock drain on their nameplate.
   const opponentTimerVisible = isInHand && Boolean(actingPlayer) && !isMyTurn && Boolean(state.actionTimerStart)
 
@@ -2191,6 +2089,7 @@ export function PokerTable({
     [socialState.active, socialTick]
   )
   const heroSocial = activeSocialByPlayer.get(yourId) ?? {}
+  const gifSeatedIds = useMemo(() => new Set(state.players.map(player => player.id)), [state.players])
 
   const targetedPlayer = targetEmotePlayerId
     ? state.players.find(player => player.id === targetEmotePlayerId)
@@ -2358,204 +2257,150 @@ export function PokerTable({
     [displayRaiseAmount, me, othersCanRespond, state.currentBet, toCall, trayActions]
   )
 
-  const actionButtons = useMemo(() => {
-    return actionButtonDescriptors.map(actionButton => {
-      const onClick = actionButton.key === 'raise'
-        ? handleRaise
-        : () => submitAction(actionButton.key)
-
-      return {
-        ...actionButton,
-        onClick,
-      }
-    })
-  }, [actionButtonDescriptors, handleRaise, submitAction])
   // Facing an all-in with only Fold / Call left there is nothing to size.
   const showDesktopRaiseSizing = effectiveMin > 0 &&
-    actionButtons.some(actionButton => actionButton.key === 'raise')
-
-  // Desktop keyboard shortcuts: F fold, C check/call, R size the raise,
-  // A all-in, Enter confirm the raise, Up/Down nudge the size by a big blind.
-  useEffect(() => {
-    if (!hasActionTray || isMobileViewport || settingsOpen || isTrayReconnecting) {
-      return
-    }
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.repeat) {
-        return
-      }
-
-      const target = event.target instanceof HTMLElement ? event.target : null
-      if (target && target === raiseInputRef.current) {
-        return
-      }
-      const isRange = target instanceof HTMLInputElement && target.type === 'range'
-      const isTyping = Boolean(target && (
-        target.isContentEditable ||
-        target.tagName === 'TEXTAREA' ||
-        target.tagName === 'SELECT' ||
-        (target.tagName === 'INPUT' && !isRange)
-      ))
-      if (isTyping) {
-        return
-      }
-
-      const byKey = (key: PokerAction) => actionButtons.find(actionButton => actionButton.key === key)
-      let handled = true
-      switch (event.key.toLowerCase()) {
-        case 'f':
-          // A stray F must never throw away a hand that checking keeps for free.
-          if (byKey('fold') && !byKey('check')) byKey('fold')!.onClick()
-          else handled = false
-          break
-        case 'c': {
-          const checkOrCall = byKey('check') ?? byKey('call')
-          if (checkOrCall) checkOrCall.onClick()
-          else handled = false
-          break
-        }
-        case 'a':
-          if (byKey('all_in')) byKey('all_in')!.onClick()
-          else handled = false
-          break
-        case 'r':
-          if (raiseInputRef.current) {
-            raiseInputRef.current.focus()
-            raiseInputRef.current.select()
-          } else handled = false
-          break
-        case 'enter':
-          // A focused button already activates itself on Enter.
-          if (target?.tagName !== 'BUTTON' && byKey('raise')) byKey('raise')!.onClick()
-          else handled = false
-          break
-        case 'arrowup':
-        case 'arrowdown':
-          if (!isRange && showDesktopRaiseSizing) {
-            adjustRaiseAmount((event.key === 'ArrowUp' ? 1 : -1) * Math.max(state.bigBlind, 1))
-          } else handled = false
-          break
-        default:
-          handled = false
-      }
-
-      if (handled) {
-        event.preventDefault()
-      }
-    }
-
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [
-    actionButtons,
-    adjustRaiseAmount,
-    hasActionTray,
-    isMobileViewport,
-    isTrayReconnecting,
-    settingsOpen,
-    showDesktopRaiseSizing,
-    state.bigBlind,
-  ])
-
-  const mobileFoldAction = actionButtons.find(actionButton => actionButton.key === 'fold')
-  const mobileCheckCallAction = actionButtons.find(actionButton => actionButton.key === 'call' || actionButton.key === 'check')
-  const mobileBetRaiseAction = actionButtons.find(actionButton => actionButton.key === 'raise')
-  const mobileAllInAction = actionButtons.find(actionButton => actionButton.key === 'all_in')
-  const mobileRaiseStep = Math.max(state.bigBlind, 1)
+    actionButtonDescriptors.some(actionButton => actionButton.key === 'raise')
+  const hasLiveAllIn = actionButtonDescriptors.some(actionButton => actionButton.key === 'all_in')
+  const raiseStep = Math.max(state.bigBlind, 1)
   const mobileRaiseBlindCount = state.bigBlind > 0
     ? Math.max(1, Math.round(raiseAmount / state.bigBlind))
     : raiseAmount
-  const canMobileRaise = Boolean(mobileBetRaiseAction) && effectiveMin > 0
-  // Sizing to the whole stack sends the existing all-in action, exactly like the old All In button.
-  const mobileRaiseIsAllIn = Boolean(mobileAllInAction) && (
-    !canMobileRaise || (maxRaise > 0 && raiseAmount >= maxRaise)
+  // Phones: sizing to the whole stack turns the Raise slot into the all-in.
+  const mobileRaiseIsAllIn = showDesktopRaiseSizing && hasLiveAllIn && maxRaise > 0 && raiseAmount >= maxRaise
+  const wagerVerb = state.currentBet > 0 ? 'Raise to' : 'Bet'
+  const raisePresets: ActionAreaPreset[] = isMobileViewport
+    ? [
+      { key: 'min', label: 'Min', amount: effectiveMin },
+      ...(isChillWide ? [{ key: 'quarter', label: '¼ Pot', amount: Math.floor(state.totalPot / 4) }] : []),
+      { key: 'half', label: '½ Pot', amount: Math.floor(state.totalPot / 2) },
+      { key: 'three-quarter', label: '¾ Pot', amount: Math.floor((state.totalPot * 3) / 4) },
+      { key: 'pot', label: 'Pot', amount: state.totalPot },
+      { key: 'all-in', label: 'All-in', amount: maxRaise },
+    ].map((preset, index, all) => ({
+      ...preset,
+      // Small pots make several presets the same size: light only the first.
+      active: all.findIndex(entry => clampRaiseAmount(entry.amount) === raiseAmount) === index,
+    }))
+    : ([
+      { key: 'min', label: 'Min', amount: effectiveMin, title: `${wagerVerb} ${formatAmount(effectiveMin)}` },
+      ...RAISE_PRESET_FRACTIONS.map((preset): ActionAreaPreset => {
+        const amount = getPotFractionRaiseTo({
+          totalPot: state.totalPot,
+          currentBet: state.currentBet,
+          toCall: Math.max(0, toCall),
+          fraction: preset.fraction,
+        })
+        return {
+          key: preset.label,
+          label: preset.label,
+          ariaLabel: preset.label,
+          glyph: QUICK_BET_GLYPHS[preset.label],
+          amount,
+          // Kept in place (dimmed) when it would equal Min, be illegal or be a shove.
+          disabled: amount <= effectiveMin || amount >= maxRaise,
+          title: `${wagerVerb} ${formatAmount(amount)}`,
+        }
+      }),
+    ] as ActionAreaPreset[]).map(preset => ({ ...preset, active: !preset.disabled && clampRaiseAmount(preset.amount) === displayRaiseAmount }))
+
+  // One action area for the whole hand: the same slots, the same size, the
+  // same place whether it is your turn, before it (pre-actions) or after.
+  const mobileBetweenHandsDockVisible = isMobileViewport && (
+    showLobbyControls || isBustedViewer || isRailBusted || canRetakeSeat || isOnRail
   )
-  const mobileRaiseLabel = mobileRaiseIsAllIn
-    ? 'All-in'
-    : state.currentBet > 0
-      ? 'Raise to'
-      : 'Bet'
-  const mobileRaiseFill = maxRaise > effectiveMin
-    ? Math.round(((raiseAmount - effectiveMin) / (maxRaise - effectiveMin)) * 1000) / 10
-    : 100
-  const mobileQuickBets = [
-    { key: 'min', label: 'Min', amount: effectiveMin },
-    ...(isChillWide ? [{ key: 'quarter', label: '¼ Pot', amount: Math.floor(state.totalPot / 4) }] : []),
-    { key: 'half', label: '½ Pot', amount: Math.floor(state.totalPot / 2) },
-    { key: 'three-quarter', label: '¾ Pot', amount: Math.floor((state.totalPot * 3) / 4) },
-    { key: 'pot', label: 'Pot', amount: state.totalPot },
-    { key: 'all-in', label: 'All-in', amount: maxRaise },
-  ]
-  const activeMobileQuickBet = mobileQuickBets.find(quickBet => (
-    clampRaiseAmount(quickBet.amount) === raiseAmount
-  ))?.key
-  // While the tray is up the note rides inside it instead.
-  const preActionNoteElement = preActionNote ? (
-    <div
-      key={preActionNote.id}
-      className={`pre-action-note is-${preActionNote.tone}`}
-      role="status"
-      aria-live="polite"
-    >
-      {preActionNote.text}
-    </div>
-  ) : null
-  const preActionDock = showPreActionBar || (preActionNote && !hasActionTray) ? (
-    <div className="check-fold-pre-action-dock" data-has-bar={showPreActionBar ? 'true' : 'false'}>
-      {preActionNote && !hasActionTray && (
-        <div
-          key={preActionNote.id}
-          className={`pre-action-note is-${preActionNote.tone}`}
-          role="status"
-          aria-live="polite"
-        >
-          {preActionNote.text}
-        </div>
-      )}
-      {showPreActionBar && preActionOptions.length > 0 && (
-        <PreActionBar
-          options={preActionOptions}
-          queued={queuedPreAction}
-          onToggle={togglePreAction}
-          disabled={!canQueuePreAction}
-          showShortcuts={!isMobileViewport}
-        />
-      )}
-    </div>
-  ) : null
-
-  // Desktop: 1 / 2 / 3 toggle the pre-action chips while someone else acts.
-  useEffect(() => {
-    if (!showPreActionBar || !canQueuePreAction || isMobileViewport || preActionOptions.length === 0) {
-      return
+  const showActionArea = Boolean(me) && !isSpectator && (
+    isInHand ||
+    (state.phase === 'between_hands' && !(isMobileViewport ? mobileBetweenHandsDockVisible : showLobbyControls))
+  )
+  const actionAreaMode: ActionAreaMode = hasActionTray ? 'live' : preActionSlotLive ? 'pre' : 'idle'
+  const actionSlots = useMemo(() => buildActionSlots({
+    mode: actionAreaMode,
+    variant: isMobileViewport ? 'mobile' : 'desktop',
+    live: actionButtonDescriptors,
+    preOptions: preActionOptions,
+    queued: queuedPreAction,
+    toCall: preActionToCall,
+    isOpeningBet: state.currentBet === 0,
+    primary: turnPrompt?.primary ?? null,
+    raiseIsAllIn: mobileRaiseIsAllIn,
+    compact: compactAmountLabel,
+  }), [
+    actionAreaMode,
+    actionButtonDescriptors,
+    isMobileViewport,
+    mobileRaiseIsAllIn,
+    preActionOptions,
+    preActionToCall,
+    queuedPreAction,
+    state.currentBet,
+    turnPrompt?.primary,
+  ])
+  const handleActionSlot = useCallback((slot: ActionSlot) => {
+    if (slot.state === 'live' && slot.action) {
+      if (slot.action === 'raise') handleRaise()
+      else submitAction(slot.action)
+    } else if (slot.state === 'pre' && slot.preAction) {
+      togglePreAction(slot.preAction)
     }
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.repeat) {
-        return
-      }
-      const target = event.target instanceof HTMLElement ? event.target : null
-      if (target && (
-        target.isContentEditable ||
-        target.tagName === 'TEXTAREA' ||
-        target.tagName === 'SELECT' ||
-        target.tagName === 'INPUT'
-      )) {
-        return
-      }
-      const index = (PRE_ACTION_SHORTCUT_KEYS as readonly string[]).indexOf(event.key)
-      const option = index >= 0 ? preActionOptions[index] : undefined
-      if (!option) {
-        return
-      }
-      event.preventDefault()
-      togglePreAction(option.kind)
+  }, [handleRaise, submitAction, togglePreAction])
+  const callAnyOption = preActionOptions.find(option => option.kind === 'call_any') ?? null
+  const queuedOption = queuedPreAction
+    ? preActionOptions.find(option => option.kind === queuedPreAction.kind)
+    : undefined
+  const actingSeatName = actingPlayer ? getMobileSeatName(actingPlayer) : null
+  const areaTimer = isInHand && Boolean(state.actionTimerStart) && Boolean(actingPlayer)
+    ? { secondsLeft: turnTimer.secondsLeft, percent: turnTimer.percent }
+    : null
+  const noteTone = preActionNote?.tone
+  let actionAreaHeader: ActionAreaHeader
+  if (hasActionTray) {
+    actionAreaHeader = {
+      kicker: turnTimeoutWarning ?? turnPrompt?.kicker ?? 'Your turn',
+      headline: preActionNote?.text ?? turnPrompt?.headline ?? (toCall > 0 ? `To call ${formatAmount(toCall)}` : 'Action live'),
+      tone: turnTimeoutWarning ? 'warning' : noteTone,
+      timer: areaTimer,
+      tip: blindTip ? { text: blindTip, onDismiss: dismissBlindTip } : null,
     }
-
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canQueuePreAction, isMobileViewport, preActionOptions, showPreActionBar, togglePreAction])
+  } else if (actionAreaMode === 'pre') {
+    actionAreaHeader = {
+      kicker: queuedOption ? `Queued · ${queuedOption.label} on your turn` : 'Pre-action',
+      headline: preActionNote?.text ?? (queuedOption
+        ? 'Tap it again to cancel'
+        : actingSeatName
+          ? `${actingSeatName} to act${preActionToCall > 0 ? ` · ${formatAmount(preActionToCall)} to call` : ''}`
+          : 'Dealing the next card'),
+      tone: noteTone ?? (queuedOption ? 'queued' : 'idle'),
+      timer: areaTimer,
+    }
+  } else {
+    // Still in this hand (all-in, or folded) says so first; sitting out
+    // only matters for the hands you are not in.
+    const inThisHand = isInHand && (me?.status === 'all_in' || me?.status === 'folded')
+    const outOfChips = !inThisHand && (me?.stack ?? 0) <= 0
+    const kicker = !isConnected
+      ? 'Reconnecting'
+      : inThisHand
+        ? me?.status === 'all_in' ? 'All-in' : 'Folded'
+        : outOfChips
+          ? 'Out of chips'
+          : me?.isAway
+          ? 'Sitting out'
+          : betweenHands
+            ? 'Hand over'
+            : 'Waiting'
+    const headline = !isConnected
+      ? 'Restoring your seat…'
+      : inThisHand
+        ? actingSeatName ? `${actingSeatName} to act` : 'Hand in progress'
+        : outOfChips
+          ? 'Rebuy to play the next hand'
+          : me?.isAway
+          ? 'You are not dealt in'
+          : betweenHands
+            ? (mobileHeroStatus === 'Hand over' || mobileHeroStatus === 'Waiting' ? 'Next hand soon' : mobileHeroStatus)
+            : 'You are in next hand'
+    actionAreaHeader = { kicker, headline: preActionNote?.text ?? headline, tone: noteTone ?? 'idle', timer: areaTimer }
+  }
 
   const tableWaitingCopy = !isConnected
     ? 'Restoring the room snapshot and reconnecting your seat.'
@@ -2571,9 +2416,6 @@ export function PokerTable({
       ? 'Waiting for players'
       : 'Ready for the next hand'
   const desktopWaitingBannerCopy = tableWaitingCopy
-  const bettingTrayHeader = turnPrompt?.headline ?? (
-    toCall > 0 ? `To call ${formatAmount(toCall)}` : 'Action live'
-  )
   const turnFocusDetail = isMyTurn
     ? turnPrompt?.headline ?? 'Your decision'
     : actingPlayer
@@ -2744,7 +2586,8 @@ export function PokerTable({
       data-player-count={state.players.length}
       data-show-cards={canAdjustShownCards && !settingsOpen ? 'true' : 'false'}
       data-suit-colors={suitColorMode}
-      data-tray-open={hasActionTray ? 'true' : 'false'}
+      data-tray-open={showActionArea ? 'true' : 'false'}
+      data-hero-turn={hasActionTray ? 'true' : 'false'}
       data-desktop-three={threeTableView ? 'true' : 'false'}
       data-showdown={showdownPresentation.isShowdown ? 'true' : 'false'}
       data-run-it-twice={state.runItTwice?.status ?? 'none'}
@@ -2753,9 +2596,6 @@ export function PokerTable({
       data-layout={isMobileViewport ? '2d' : 'desktop'}
       data-chill-wide={isChillWide ? 'true' : undefined}
       data-acting-timer={opponentTimerVisible ? (turnTimer.percent < 25 ? 'low' : 'live') : 'none'}
-      style={{
-        ...(isMobileViewport && mobileTrayHeight > 0 ? { ['--mobile-tray-h' as string]: `${mobileTrayHeight}px` } : {}),
-      } as CSSProperties}
     >
       {threeTableView ? (
         // A render error inside the 3D room drops this tab to the 2D table, never a blank screen.
@@ -2892,6 +2732,7 @@ export function PokerTable({
                     className={`mobile-edge-seat-position mobile-seat-position-${player.visualSeat}`}
                     data-slot={getMobileSeatSlot(seatIndex, mobileEdgeOpponents.length)}
                     data-vseat={player.visualSeat}
+                    data-gif-anchor={player.id}
                   >
                     <MobileEdgeSeat
                       player={player}
@@ -2990,8 +2831,9 @@ export function PokerTable({
             {shouldShowOwnHand && visibleOwnPlayer && (
               <div
                 className={`mobile-hero-lane ${isMyTurn ? 'is-acting' : ''}`}
+                data-gif-anchor={visibleOwnPlayer.id}
                 data-show-cards={showMobileShowCardsToggle ? 'true' : 'false'}
-                data-strength-slot={isInHand && ownHandCards.length > 0 ? 'true' : 'false'}
+                data-strength-slot="true"
               >
                 <MobileHeroSeat
                   player={visibleOwnPlayer}
@@ -3066,6 +2908,7 @@ export function PokerTable({
                 <div
                   key={player.id}
                   className={`seat-position ${layout.cssClass} ${shouldShowOwnHand && !isSpectator && player.id === yourId ? 'hero-seat-position' : ''}`}
+                  data-gif-anchor={player.id}
                 >
                   <PlayerSeat
                     player={player}
@@ -3251,8 +3094,6 @@ export function PokerTable({
         )}
       </div>
 
-      {preActionDock}
-
       {activeAllInAnnouncement && !isMobileViewport ? (
         <AllInAnnouncement
           key={activeAllInAnnouncement.actionKey}
@@ -3304,8 +3145,19 @@ export function PokerTable({
           isConnected={isConnected}
           onSendChat={onSendChat}
           onSendEmote={onSendEmote}
+          onSendGif={me && !isSpectator ? onSendGif : undefined}
           closeOnTurnKey={isMobileViewport ? heroTurnKey : null}
           turnSecondsLeft={hasActionTray ? turnTimer.secondsLeft : undefined}
+        />
+      )}
+
+      {!settingsOpen && (
+        <GifPopLayer
+          events={gifEvents}
+          seatedIds={gifSeatedIds}
+          yourId={yourId}
+          is3d={Boolean(threeTableView)}
+          compact={isMobileViewport && !isChillWide}
         />
       )}
 
@@ -3319,7 +3171,7 @@ export function PokerTable({
         />
       )}
 
-      {isMobileViewport && (showLobbyControls || isBustedViewer || isRailBusted || canRetakeSeat || isOnRail) && !settingsOpen && !hasActionTray && (
+      {mobileBetweenHandsDockVisible && !settingsOpen && !showActionArea && (
         <MobileBetweenHandsDock
           state={state}
           me={me}
@@ -3344,388 +3196,50 @@ export function PokerTable({
         />
       )}
 
-      {hasActionTray && me && (
-        isMobileViewport ? (
-          <div
-            ref={mobileTrayRef}
-            className="mobile-betting-panel"
-            data-raise={raiseSizingOpen && canMobileRaise ? 'open' : 'closed'}
-            data-blind-tip={blindTip ? 'true' : 'false'}
-            style={{ ['--turn-pct' as string]: Math.round(turnTimer.percent * 10) / 10 } as CSSProperties}
-          >
-            {preActionNoteElement}
-            {blindTip && (
-              <div className="blind-tip" role="note">
-                <p>{blindTip}</p>
-                <button type="button" className="blind-tip-dismiss" onClick={dismissBlindTip}>
-                  Got it
-                </button>
-              </div>
-            )}
-
-            <div className="turn-prompt mobile-turn-prompt" role="status" aria-live="assertive">
-              <div className="turn-prompt-copy">
-                <span className={`turn-prompt-kicker ${turnTimeoutWarning ? 'is-timeout-warning' : ''}`}>{turnTimeoutWarning ?? turnPrompt?.kicker ?? 'Your turn'}</span>
-                <strong className="turn-prompt-headline">{bettingTrayHeader}</strong>
-                {turnPrompt?.context && (
-                  <span className="turn-prompt-context">{turnPrompt.context}</span>
-                )}
-              </div>
-              <div
-                className={`mobile-tray-timer ${turnTimer.secondsLeft <= 5 ? 'is-low' : ''}`}
-                role="timer"
-                aria-label={`${turnTimer.secondsLeft} seconds to act`}
-              >
-                <span className="mobile-tray-timer-fill" aria-hidden="true" />
-                <span className="mobile-tray-timer-label">{turnTimer.secondsLeft}s</span>
-              </div>
-            </div>
-
-            {raiseSizingOpen && canMobileRaise && (
-              <div className="mobile-raise-sizing" role="group" aria-label="Raise size">
-                <div className="mobile-raise-control">
-                  <HoldStepButton
-                    className="mobile-raise-step"
-                    disabled={raiseAmount <= effectiveMin}
-                    onStep={multiplier => adjustRaiseAmount(-mobileRaiseStep * multiplier)}
-                    aria-label="Decrease bet"
-                  >
-                    −
-                  </HoldStepButton>
-                  <label className={`mobile-bet-amount ${raiseDraftHint ? `is-${raiseDraftHint}` : ''}`}>
-                    <span className="mobile-bet-amount-currency" aria-hidden="true">$</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      className="mobile-bet-input"
-                      value={raiseDraft ?? raiseAmount.toLocaleString('en-US')}
-                      aria-label={`${state.currentBet > 0 ? 'Raise to' : 'Bet'} amount, minimum ${formatAmount(effectiveMin)}`}
-                      aria-invalid={raiseDraftHint ? true : undefined}
-                      onFocus={event => event.currentTarget.select()}
-                      onChange={event => {
-                        const text = event.target.value
-                        setRaiseDraft(text)
-                        const typed = parseRaiseDraft(text)
-                        if (typed !== null && typed >= effectiveMin && typed <= maxRaise) {
-                          setRaiseAmount(typed)
-                        }
-                      }}
-                      onBlur={() => {
-                        if (raiseDraft !== null) commitRaiseDraft()
-                      }}
-                      onKeyDown={event => {
-                        if (event.key === 'Enter') {
-                          event.preventDefault()
-                          commitRaiseDraft()
-                          event.currentTarget.blur()
-                        } else if (event.key === 'Escape') {
-                          setRaiseDraft(null)
-                          event.currentTarget.blur()
-                        }
-                      }}
-                    />
-                    <span className="mobile-raise-bb" aria-live="polite">
-                      {raiseDraftHint === 'above-max'
-                        ? `max ${formatAmount(maxRaise)}`
-                        : raiseDraftHint === 'below-min'
-                          ? `min ${formatAmount(effectiveMin)}`
-                          : `${mobileRaiseBlindCount} BB`}
-                    </span>
-                  </label>
-                  <HoldStepButton
-                    className="mobile-raise-step"
-                    disabled={raiseAmount >= maxRaise}
-                    onStep={multiplier => adjustRaiseAmount(mobileRaiseStep * multiplier)}
-                    aria-label="Increase bet"
-                  >
-                    +
-                  </HoldStepButton>
-                  {!isChillWide && (
-                    <button
-                      type="button"
-                      className="mobile-raise-close"
-                      onClick={() => setRaiseSizingOpen(false)}
-                      aria-label="Close raise sizing"
-                    >
-                      <PanelCloseIcon />
-                    </button>
-                  )}
-                </div>
-
-                <input
-                  type="range"
-                  className="raise-slider mobile-raise-slider"
-                  min={effectiveMin}
-                  max={maxRaise}
-                  step={mobileRaiseStep}
-                  value={raiseAmount}
-                  aria-label="Bet amount"
-                  style={{ ['--raise-fill' as string]: `${mobileRaiseFill}%` } as CSSProperties}
-                  onChange={event => setClampedRaiseAmount(Number(event.target.value))}
-                />
-
-                <div className="mobile-bet-row" role="group" aria-label="Quick bet sizes">
-                  {mobileQuickBets.map(quickBet => (
-                    <button
-                      key={quickBet.label}
-                      type="button"
-                      className={`mobile-bet-quick ${quickBet.key === activeMobileQuickBet ? 'is-active' : ''} ${quickBet.key === 'all-in' ? 'is-all-in' : ''}`}
-                      aria-pressed={quickBet.key === activeMobileQuickBet}
-                      onClick={() => setClampedRaiseAmount(quickBet.amount)}
-                    >
-                      {quickBet.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="mobile-main-actions" data-count={canMobileRaise ? 3 : 2}>
-              <button
-                type="button"
-                className={`mobile-main-action mobile-action-fold ${mobileCheckCallAction?.key === 'check' ? 'is-check-free' : ''}`}
-                data-action="fold"
-                data-pending={isActionPending && pendingAction?.key === 'fold' ? 'true' : undefined}
-                onClick={mobileFoldAction?.onClick}
-                disabled={!mobileFoldAction}
-              >
-                <span>Fold</span>
-                {mobileCheckCallAction?.key === 'check' && <small>Check is free</small>}
-              </button>
-              <button
-                type="button"
-                className="mobile-main-action mobile-action-call is-primary"
-                data-action={mobileCheckCallAction?.key ?? 'check-call'}
-                data-pending={isActionPending && pendingAction?.key === mobileCheckCallAction?.key ? 'true' : undefined}
-                onClick={mobileCheckCallAction?.onClick}
-                disabled={!mobileCheckCallAction}
-              >
-                <span>{getMobileCheckCallLabel(mobileCheckCallAction?.key)}</span>
-                {toCall > 0 && <strong>{formatAmount(toCall)}</strong>}
-              </button>
-              {canMobileRaise && (raiseSizingOpen ? (
-                <button
-                  type="button"
-                  className={`mobile-main-action mobile-action-raise ${mobileRaiseIsAllIn ? 'is-all-in' : ''}`}
-                  data-action={mobileRaiseIsAllIn ? 'all_in' : 'raise'}
-                  data-pending={isActionPending && pendingAction?.key === (mobileRaiseIsAllIn ? 'all_in' : 'raise') ? 'true' : undefined}
-                  onClick={mobileRaiseIsAllIn ? mobileAllInAction?.onClick : mobileBetRaiseAction?.onClick}
-                  disabled={mobileRaiseIsAllIn ? !mobileAllInAction : !mobileBetRaiseAction}
-                >
-                  <span>{mobileRaiseLabel}</span>
-                  <strong>{formatAmount(displayRaiseAmount)}</strong>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="mobile-main-action mobile-action-raise is-opener"
-                  data-action="open-raise"
-                  aria-expanded={false}
-                  onClick={() => setRaiseSizingOpen(true)}
-                >
-                  <span>{state.currentBet > 0 ? 'Raise' : 'Bet'}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div
-            className={`betting-tray ${isTrayReconnecting ? 'is-reconnecting' : ''}`}
-            data-can-raise={showDesktopRaiseSizing ? 'true' : 'false'}
-            aria-busy={isTrayReconnecting}
-          >
-            {preActionNoteElement}
-            {blindTip && (
-              <div className="blind-tip" role="note">
-                <p>{blindTip}</p>
-                <button type="button" className="blind-tip-dismiss" onClick={dismissBlindTip}>
-                  Got it
-                </button>
-              </div>
-            )}
-            <div className="betting-tray-header turn-prompt" role="status" aria-live="assertive">
-              <div className="turn-prompt-copy">
-                <span className={`turn-prompt-kicker ${turnTimeoutWarning ? 'is-timeout-warning' : ''}`}>{turnTimeoutWarning ?? turnPrompt?.kicker ?? 'Your turn'}</span>
-                <strong className="betting-tray-kicker turn-prompt-headline">
-                  {bettingTrayHeader}
-                </strong>
-                {turnPrompt?.context && (
-                  <span className="turn-prompt-context">{turnPrompt.context}</span>
-                )}
-              </div>
-              {isTrayReconnecting && (
-                <span className="betting-tray-reconnecting" role="status" aria-live="polite">
-                  <span className="betting-tray-reconnecting-dot" aria-hidden="true" />
-                  Reconnecting…
-                </span>
-              )}
-            </div>
-
-            <div
-              className="timer-bar-shell"
-              data-urgency={turnTimer.percent <= 28 || turnTimer.secondsLeft <= 3 ? 'low' : turnTimer.percent <= 55 ? 'warn' : 'calm'}
-            >
-              <div className="timer-bar-header">
-                <span className={`timer-bar-label ${turnTimeoutWarning ? 'is-timeout-warning' : ''}`} role={turnTimeoutWarning ? 'alert' : undefined}>
-                  {turnTimeoutWarning ?? 'Time to act'}
-                </span>
-                <span className={`timer-bar-seconds ${turnTimer.secondsLeft <= 5 ? 'is-low' : ''}`}>
-                  <b key={turnTimer.secondsLeft}>{turnTimer.secondsLeft}</b>s<span className="timer-bar-left"> left</span>
-                </span>
-              </div>
-              <div className="timer-bar">
-                <div
-                  className={`timer-bar-fill ${turnTimer.percent < 20 ? 'timer-low' : ''}`}
-                  style={{ transform: `scaleX(${turnTimer.percent / 100})` }}
-                />
-              </div>
-            </div>
-
-            {showDesktopRaiseSizing && (
-              <div className="raise-slider-row">
-                <div className="raise-quick-btns">
-                  <button
-                    type="button"
-                    className="btn-quick"
-                    disabled={isTrayReconnecting}
-                    onClick={() => setClampedRaiseAmount(effectiveMin)}
-                  >
-                    Min
-                  </button>
-                  {quickBets.map(quickBet => (
-                    <button
-                      key={quickBet.label}
-                      type="button"
-                      className="btn-quick"
-                      disabled={isTrayReconnecting}
-                      aria-label={quickBet.label}
-                      title={`${state.currentBet > 0 ? 'Raise to' : 'Bet'} ${formatAmount(quickBet.amount)}`}
-                      onClick={() => setClampedRaiseAmount(quickBet.amount)}
-                    >
-                      {QUICK_BET_GLYPHS[quickBet.label] ? (
-                        <>
-                          <span className="btn-quick-frac" aria-hidden="true">{QUICK_BET_GLYPHS[quickBet.label]}</span>
-                          <span className="btn-quick-unit" aria-hidden="true"> Pot</span>
-                        </>
-                      ) : quickBet.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="raise-slider-track">
-                  <HoldStepButton
-                    className="raise-step-btn"
-                    disabled={isTrayReconnecting || displayRaiseAmount <= effectiveMin}
-                    aria-label={`Lower by ${formatAmount(Math.max(state.bigBlind, 1))}`}
-                    title={`- ${formatAmount(Math.max(state.bigBlind, 1))} (hold to repeat)`}
-                    onStep={multiplier => adjustRaiseAmount(-Math.max(state.bigBlind, 1) * multiplier)}
-                  >
-                    <span aria-hidden="true">‹</span>
-                  </HoldStepButton>
-                  <input
-                    type="range"
-                    className="raise-slider"
-                    min={effectiveMin}
-                    max={maxRaise}
-                    step={Math.max(state.bigBlind, 1)}
-                    value={displayRaiseAmount}
-                    disabled={isTrayReconnecting}
-                    aria-label={state.currentBet > 0 ? 'Raise amount' : 'Bet amount'}
-                    onChange={event => setClampedRaiseAmount(Number(event.target.value))}
-                  />
-                  <HoldStepButton
-                    className="raise-step-btn"
-                    disabled={isTrayReconnecting || displayRaiseAmount >= maxRaise}
-                    aria-label={`Raise by ${formatAmount(Math.max(state.bigBlind, 1))}`}
-                    title={`+ ${formatAmount(Math.max(state.bigBlind, 1))} (hold to repeat)`}
-                    onStep={multiplier => adjustRaiseAmount(Math.max(state.bigBlind, 1) * multiplier)}
-                  >
-                    <span aria-hidden="true">›</span>
-                  </HoldStepButton>
-                </div>
-
-                <label
-                  className={`raise-input-wrap ${raiseDraftHint ? `is-${raiseDraftHint}` : ''}`}
-                  data-digits={Math.min(9, Math.max(maxRaise.toLocaleString('en-US').length, (raiseDraft ?? raiseAmount.toLocaleString('en-US')).length))}
-                >
-                  <input
-                    ref={raiseInputRef}
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    className="raise-input"
-                    value={raiseDraft ?? raiseAmount.toLocaleString('en-US')}
-                    disabled={isTrayReconnecting}
-                    aria-label={`${state.currentBet > 0 ? 'Raise to' : 'Bet'} amount, minimum ${formatAmount(effectiveMin)}`}
-                    aria-invalid={raiseDraftHint ? true : undefined}
-                    onChange={event => {
-                      const text = event.target.value
-                      setRaiseDraft(text)
-                      const typed = parseRaiseDraft(text)
-                      if (typed !== null && typed >= effectiveMin && typed <= maxRaise) {
-                        setRaiseAmount(typed)
-                      }
-                    }}
-                    onBlur={() => {
-                      if (raiseDraft !== null) commitRaiseDraft()
-                    }}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault()
-                        handleRaise()
-                      } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                        event.preventDefault()
-                        adjustRaiseAmount((event.key === 'ArrowUp' ? 1 : -1) * Math.max(state.bigBlind, 1))
-                      } else if (event.key === 'Escape') {
-                        setRaiseDraft(null)
-                        event.currentTarget.blur()
-                      }
-                    }}
-                  />
-                  <span className="raise-input-hint" aria-live="polite">
-                    {raiseDraftHint === 'above-max'
-                      ? `max ${formatAmount(maxRaise)}`
-                      : `min ${formatAmount(effectiveMin)}`}
-                  </span>
-                </label>
-              </div>
-            )}
-
-            <div className="bet-action-row" data-count={actionButtons.length}>
-              {actionButtons.map(actionButton => {
-                const shortcut = ACTION_SHORTCUT_KEYS[actionButton.key]
-                const isFreeCheckFold = actionButton.key === 'fold' && trayActions.includes('check')
-                const subLabel = isFreeCheckFold ? 'Check is free' : compactAmountLabel(actionButton.amountLabel)
-                return (
-                  <button
-                    key={actionButton.key}
-                    type="button"
-                    className={`btn-action ${actionButton.className} ${isFreeCheckFold ? 'is-check-free' : ''} ${actionButton.key === turnPrompt?.primary ? 'is-primary' : ''}`}
-                    data-action={actionButton.key}
-                    data-pending={isActionPending && pendingAction?.key === actionButton.key ? 'true' : undefined}
-                    aria-busy={isActionPending && pendingAction?.key === actionButton.key ? true : undefined}
-                    disabled={isTrayReconnecting}
-                    aria-keyshortcuts={shortcut}
-                    title={shortcut ? `Shortcut: ${shortcut}${actionButton.key === 'raise' ? ' to size, Enter to confirm' : ''}` : undefined}
-                    aria-label={
-                      actionButton.amountLabel
-                        ? `${actionButton.label} ${actionButton.amountLabel}`
-                        : actionButton.label
-                    }
-                    onClick={actionButton.onClick}
-                  >
-                    <span className="btn-action-main">{actionButton.label}</span>
-                    {subLabel && (
-                      <span className="btn-action-sub">{subLabel}</span>
-                    )}
-                    {shortcut && <kbd className="btn-action-key" aria-hidden="true">{shortcut}</kbd>}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        )
+      {showActionArea && me && (
+        <ActionArea
+          variant={isMobileViewport ? 'mobile' : 'desktop'}
+          mode={actionAreaMode}
+          slots={actionSlots}
+          header={actionAreaHeader}
+          raise={{
+            enabled: showDesktopRaiseSizing,
+            isBet: state.currentBet === 0,
+            amount: displayRaiseAmount,
+            draft: raiseDraft,
+            min: effectiveMin,
+            max: maxRaise,
+            step: raiseStep,
+            hint: raiseDraftHint,
+            blindCount: mobileRaiseBlindCount,
+            presets: raisePresets,
+            inputRef: isMobileViewport ? undefined : raiseInputRef,
+            onSetAmount: setClampedRaiseAmount,
+            onStep: adjustRaiseAmount,
+            onDraft: text => {
+              setRaiseDraft(text)
+              const typed = parseRaiseDraft(text)
+              if (typed !== null && typed >= effectiveMin && typed <= maxRaise) {
+                setRaiseAmount(typed)
+              }
+            },
+            onCommitDraft: () => { commitRaiseDraft() },
+            onCancelDraft: () => setRaiseDraft(null),
+          }}
+          callAny={{
+            option: callAnyOption,
+            armed: queuedPreAction?.kind === 'call_any',
+            onToggle: () => togglePreAction('call_any'),
+          }}
+          reconnecting={isTrayReconnecting}
+          preDisabled={!canQueuePreAction}
+          pendingAction={isActionPending ? pendingAction?.key ?? null : null}
+          shortcuts={!isMobileViewport && !settingsOpen}
+          onSlot={handleActionSlot}
+          style={isMobileViewport
+            ? { ['--turn-pct' as string]: areaTimer ? Math.round(areaTimer.percent * 10) / 10 : 0 } as CSSProperties
+            : undefined}
+        />
       )}
 
           {!isMobileViewport && showLobbyControls && (
@@ -3808,6 +3322,16 @@ function ChatBubbleIcon() {
   )
 }
 
+/** Settings > My view: this browser's "Show GIFs" choice (default on). */
+function ShowGifsSetting() {
+  const [showGifs, setShowGifs] = useShowGifs()
+  return (
+    <SettingRow label="Show GIFs" help="GIFs players send pop up over their seat for a few seconds.">
+      <SettingSwitch label="Show GIFs" checked={showGifs} onChange={setShowGifs} />
+    </SettingRow>
+  )
+}
+
 /** Messages from other players that arrived after `lastSeenAt`. */
 export function countUnreadChat(
   chatLog: ReadonlyArray<Pick<TableChatEntry, 'playerId' | 'createdAt'>>,
@@ -3827,6 +3351,7 @@ function TableSocialDock({
   isConnected,
   onSendChat,
   onSendEmote,
+  onSendGif,
   closeOnTurnKey = null,
   turnSecondsLeft,
 }: {
@@ -3835,16 +3360,23 @@ function TableSocialDock({
   isConnected: boolean
   onSendChat: (message: string) => void
   onSendEmote: (emote: string) => void
+  /** Set for seated players only: GIFs pop above your own seat. */
+  onSendGif?: (url: string, width?: number, height?: number) => boolean
   /** A new value (your turn starting, phones) folds the panel away so the clock is never hidden. */
   closeOnTurnKey?: string | null
   /** Set while it is your turn: shown on top of the open panel. */
   turnSecondsLeft?: number
 }) {
   const [isOpen, setIsOpen] = useState(false)
+  const [gifPickerOpen, setGifPickerOpen] = useState(false)
 
   useEffect(() => {
     if (closeOnTurnKey) setIsOpen(false)
   }, [closeOnTurnKey])
+
+  useEffect(() => {
+    if (!isOpen || !onSendGif) setGifPickerOpen(false)
+  }, [isOpen, onSendGif])
   const [message, setMessage] = useState('')
   // Only messages that arrive after the table loads count as unread.
   const [lastSeenAt, setLastSeenAt] = useState(() => latestChatAt(chatLog))
@@ -3948,7 +3480,28 @@ function TableSocialDock({
                 <EmojiGlyph emoji={item.glyph} />
               </button>
             ))}
+            <button
+              type="button"
+              className="social-dock-gif-toggle"
+              disabled={!isConnected || !onSendGif}
+              aria-pressed={gifPickerOpen}
+              aria-label={!onSendGif
+                ? 'Send a GIF (take a seat first)'
+                : gifPickerOpen ? 'Close the GIF picker' : 'Send a GIF'}
+              title={!onSendGif ? 'Take a seat to send GIFs' : undefined}
+              onClick={() => setGifPickerOpen(current => !current)}
+            >
+              GIF
+            </button>
           </div>
+
+          {gifPickerOpen && onSendGif && (
+            <GifPicker
+              isConnected={isConnected}
+              onSend={onSendGif}
+              onClose={() => setGifPickerOpen(false)}
+            />
+          )}
 
           <div className="social-dock-compose">
             <input
@@ -4031,7 +3584,6 @@ function TwoDLogDock({
       '.mobile-betting-panel',
       '.mobile-raise-sizing',
       '.mobile-between-hands-dock',
-      '.check-fold-pre-action-dock',
       '.rabbit-hunt-dock',
       '.membership-sitout',
     ].join(',')
@@ -4510,37 +4062,23 @@ function formatAvatarChoice(value: string): string {
     .join(' ')
 }
 
-function buildAvatarSummary(avatar: PlayerAvatarCustomization): string {
-  const hat = avatar.hat === 'none' ? 'No hat' : formatAvatarChoice(avatar.hat)
-  const glasses = avatar.glasses === 'none' ? 'No glasses' : formatAvatarChoice(avatar.glasses)
-  const jacket = avatar.jacket === 'none'
-    ? 'No jacket'
-    : `${formatAvatarChoice(avatar.jacket)} in ${formatAvatarChoice(avatar.jacketColor)}`
-
-  return [
-    formatAvatarChoice(avatar.modelKey),
-    hat,
-    glasses,
-    jacket,
-    `${formatAvatarChoice(avatar.idleTell)} tell`,
-    `${formatAvatarChoice(avatar.celebration)} win`,
-  ].join(' \u00b7 ')
-}
-
 function AvatarChoiceGroup<T extends string>({
   legend,
   value,
   options,
   onChange,
+  disabledNote,
 }: {
   legend: string
   value: T
   options: readonly T[]
   onChange: (value: T) => void
+  /** Greys the group out with this note (options that do not fit the realistic players). */
+  disabledNote?: string
 }) {
   return (
-    <fieldset className="avatar-choice-group">
-      <legend>{legend}</legend>
+    <fieldset className="avatar-choice-group" disabled={Boolean(disabledNote)} aria-disabled={disabledNote ? true : undefined} style={disabledNote ? { opacity: 0.45 } : undefined}>
+      <legend>{legend}{disabledNote ? <span className="avatar-choice-note"> ({disabledNote})</span> : null}</legend>
       <div className="avatar-choice-options">
         {options.map(option => (
           <button
@@ -4559,6 +4097,78 @@ function AvatarChoiceGroup<T extends string>({
   )
 }
 
+/** The realistic people, in picker order (four men, four women). */
+const PERSON_PICKER_ORDER = AVATAR_PERSON_OPTIONS
+
+function personLabel(person: PlayerAvatarPerson | undefined): string {
+  return person ? ROCKETBOX_AVATAR_MODELS[person].label : 'Surprise me'
+}
+
+function buildAvatarSummary(avatar: PlayerAvatarCustomization): string {
+  return [
+    personLabel(avatar.person),
+    `${formatAvatarChoice(avatar.idleTell)} tell`,
+    `${formatAvatarChoice(avatar.celebration)} win`,
+  ].join(' · ')
+}
+
+/**
+ * Pick your person: the eight realistic players as portraits (seated in the
+ * basement light, see scripts/capture-rocketbox-portraits.mjs), plus "Surprise
+ * me" (no pick: the table chooses). Two players who pick the same person: the
+ * one seated first keeps them (see assignRealisticPeople).
+ */
+function AvatarPersonPicker({
+  value,
+  onChange,
+}: {
+  value: PlayerAvatarPerson | undefined
+  onChange: (value: PlayerAvatarPerson | undefined) => void
+}) {
+  return (
+    <fieldset className="avatar-choice-group avatar-person-group">
+      <legend>Pick your person</legend>
+      <div
+        className="avatar-person-grid"
+        style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))', gap: 8 }}
+      >
+        {PERSON_PICKER_ORDER.map(person => (
+          <button
+            key={person}
+            type="button"
+            className={`avatar-choice avatar-person-choice ${value === person ? 'is-active' : ''}`}
+            data-option={person}
+            aria-pressed={value === person}
+            onClick={() => onChange(person)}
+            style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: 4, height: 'auto', borderRadius: 10 }}
+          >
+            <img
+              src={rocketboxPortraitPath(person)}
+              alt=""
+              width={80}
+              height={100}
+              loading="lazy"
+              style={{ width: '100%', height: 'auto', aspectRatio: '4 / 5', objectFit: 'cover', borderRadius: 6, display: 'block' }}
+            />
+            <span style={{ fontSize: 11, lineHeight: 1.2, textAlign: 'center' }}>{ROCKETBOX_AVATAR_MODELS[person].label}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className={`avatar-choice avatar-person-choice ${value === undefined ? 'is-active' : ''}`}
+          data-option="surprise"
+          aria-pressed={value === undefined}
+          onClick={() => onChange(undefined)}
+          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: 4, height: 'auto', minHeight: 120, borderRadius: 10 }}
+        >
+          <span aria-hidden="true" style={{ fontSize: 28, lineHeight: 1 }}>?</span>
+          <span style={{ fontSize: 11, lineHeight: 1.2, textAlign: 'center' }}>Surprise me</span>
+        </button>
+      </div>
+    </fieldset>
+  )
+}
+
 function AvatarLookPreview({ avatar }: { avatar: PlayerAvatarCustomization }) {
   const summary = buildAvatarSummary(avatar)
 
@@ -4568,34 +4178,22 @@ function AvatarLookPreview({ avatar }: { avatar: PlayerAvatarCustomization }) {
         className="avatar-preview-figure"
         role="img"
         aria-label={`Avatar preview: ${summary}`}
-        data-model={avatar.modelKey}
-        data-hat={avatar.hat}
-        data-glasses={avatar.glasses}
-        data-jacket={avatar.jacket}
-        data-jacket-color={avatar.jacketColor}
+        data-person={avatar.person ?? 'surprise'}
+        style={{ overflow: 'hidden' }}
       >
-        <div className="avatar-preview-glow" aria-hidden="true" />
-        <div className="avatar-preview-person" aria-hidden="true">
-          <div className="avatar-preview-hat"><span /></div>
-          <div className="avatar-preview-head">
-            <div className="avatar-preview-hair" />
-            <div className="avatar-preview-glasses">
-              <i />
-              <b />
-              <i />
-            </div>
-          </div>
-          <div className="avatar-preview-neck" />
-          <div className="avatar-preview-torso">
-            <div className="avatar-preview-jacket avatar-preview-jacket-left" />
-            <div className="avatar-preview-shirt" />
-            <div className="avatar-preview-jacket avatar-preview-jacket-right" />
-          </div>
-        </div>
+        {avatar.person ? (
+          <img
+            src={rocketboxPortraitPath(avatar.person)}
+            alt=""
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          />
+        ) : (
+          <div aria-hidden="true" style={{ display: 'grid', placeItems: 'center', width: '100%', height: '100%', fontSize: 40 }}>?</div>
+        )}
       </div>
       <div className="avatar-look-copy">
-        <span className="settings-section-title">Live look</span>
-        <strong>{formatAvatarChoice(avatar.modelKey)}</strong>
+        <span className="settings-section-title">Your seat</span>
+        <strong>{personLabel(avatar.person)}</strong>
         <p aria-live="polite">{summary}</p>
       </div>
     </div>
@@ -4658,6 +4256,7 @@ export function SettingsModal({
     rabbitHuntingEnabled?: boolean
     sevenTwoRuleEnabled?: boolean
     sevenTwoBountyPercent?: number
+    sevenTwoBountyMode?: SevenTwoBountyMode
     funModeEnabled?: boolean
     blindSchedule?: BlindScheduleId
   }) => void
@@ -4678,8 +4277,10 @@ export function SettingsModal({
     | 'autoStartDelaySeconds'
     | 'sevenTwoBountyPercent'
 
-  const [activeTab, setActiveTab] = useState<'general' | 'avatar' | 'players' | 'ledger'>('general')
-  const [showSevenTwoCustomize, setShowSevenTwoCustomize] = useState(false)
+  const [activeTab, setActiveTab] = useState<SettingsTabId>('view')
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   const [confirmingReset, setConfirmingReset] = useState(false)
   const [chipDrafts, setChipDrafts] = useState<Record<string, NumericDraftValue>>({})
   const [avatarDraft, setAvatarDraft] = useState<PlayerAvatarCustomization>(() => ({
@@ -4694,6 +4295,8 @@ export function SettingsModal({
     rabbitHuntingEnabled: state.pendingTableSettings?.rabbitHuntingEnabled ?? state.rabbitHuntingEnabled,
     sevenTwoRuleEnabled: state.pendingTableSettings?.sevenTwoRuleEnabled ?? state.sevenTwoRuleEnabled,
     sevenTwoBountyPercent: state.pendingTableSettings?.sevenTwoBountyPercent ?? state.sevenTwoBountyPercent,
+    // Missing means the server default: one small blind from each player.
+    sevenTwoBountyMode: (state.pendingTableSettings?.sevenTwoBountyMode ?? state.sevenTwoBountyMode ?? 'small_blind') as SevenTwoBountyMode,
   }
   const [draft, setDraft] = useState<{
     smallBlind: NumericDraftValue
@@ -4704,7 +4307,9 @@ export function SettingsModal({
     rabbitHuntingEnabled: boolean
     sevenTwoRuleEnabled: boolean
     sevenTwoBountyPercent: NumericDraftValue
+    sevenTwoBountyMode: SevenTwoBountyMode
   }>(() => ({
+    sevenTwoBountyMode: configuredSettings.sevenTwoBountyMode,
     smallBlind: configuredSettings.smallBlind,
     bigBlind: configuredSettings.bigBlind,
     startingStack: configuredSettings.startingStack,
@@ -4725,6 +4330,7 @@ export function SettingsModal({
       rabbitHuntingEnabled: configuredSettings.rabbitHuntingEnabled,
       sevenTwoRuleEnabled: configuredSettings.sevenTwoRuleEnabled,
       sevenTwoBountyPercent: configuredSettings.sevenTwoBountyPercent,
+      sevenTwoBountyMode: configuredSettings.sevenTwoBountyMode,
     })
   }, [
     configuredSettings.actionTimerDuration,
@@ -4732,6 +4338,7 @@ export function SettingsModal({
     configuredSettings.bigBlind,
     configuredSettings.rabbitHuntingEnabled,
     configuredSettings.sevenTwoBountyPercent,
+    configuredSettings.sevenTwoBountyMode,
     configuredSettings.sevenTwoRuleEnabled,
     configuredSettings.smallBlind,
     configuredSettings.startingStack,
@@ -4747,6 +4354,7 @@ export function SettingsModal({
     avatarCustomization.jacket,
     avatarCustomization.jacketColor,
     avatarCustomization.modelKey,
+    avatarCustomization.person,
   ])
 
   const hasSettingsChanges =
@@ -4757,9 +4365,11 @@ export function SettingsModal({
     Number(draft.autoStartDelaySeconds) * 1000 !== configuredSettings.autoStartDelay ||
     draft.rabbitHuntingEnabled !== configuredSettings.rabbitHuntingEnabled ||
     draft.sevenTwoRuleEnabled !== configuredSettings.sevenTwoRuleEnabled ||
-    draft.sevenTwoBountyPercent !== configuredSettings.sevenTwoBountyPercent
+    draft.sevenTwoBountyPercent !== configuredSettings.sevenTwoBountyPercent ||
+    draft.sevenTwoBountyMode !== configuredSettings.sevenTwoBountyMode
   const hasAvatarChanges =
     avatarDraft.modelKey !== avatarCustomization.modelKey ||
+    avatarDraft.person !== avatarCustomization.person ||
     avatarDraft.hat !== avatarCustomization.hat ||
     avatarDraft.glasses !== avatarCustomization.glasses ||
     avatarDraft.jacket !== avatarCustomization.jacket ||
@@ -4780,6 +4390,7 @@ export function SettingsModal({
     rabbitHuntingEnabled: configuredSettings.rabbitHuntingEnabled,
     sevenTwoRuleEnabled: configuredSettings.sevenTwoRuleEnabled,
     sevenTwoBountyPercent: configuredSettings.sevenTwoBountyPercent,
+    sevenTwoBountyMode: configuredSettings.sevenTwoBountyMode,
   })
 
   const updateNumericDraft = (field: NumericSettingsDraftKey, value: string) => {
@@ -4801,6 +4412,7 @@ export function SettingsModal({
   const applyRuleSetting = (next: {
     rabbitHuntingEnabled?: boolean
     sevenTwoRuleEnabled?: boolean
+    sevenTwoBountyMode?: SevenTwoBountyMode
   }) => {
     setDraft(current => ({ ...current, ...next }))
   }
@@ -4839,6 +4451,7 @@ export function SettingsModal({
       rabbitHuntingEnabled: draft.rabbitHuntingEnabled,
       sevenTwoRuleEnabled: draft.sevenTwoRuleEnabled,
       sevenTwoBountyPercent,
+      sevenTwoBountyMode: draft.sevenTwoBountyMode,
     })
   }
 
@@ -4854,10 +4467,132 @@ export function SettingsModal({
     onUpdateAvatar({ ...avatarDraft })
   }
 
+  const smallScreen = useMediaQuery(TWO_D_LAYOUT_QUERY)
+  const tabs: Array<{ id: SettingsTabId; label: string; host?: boolean; group: 'you' | 'table' }> = [
+    { id: 'view', label: 'My view', group: 'you' },
+    { id: 'sound', label: 'Sound', group: 'you' },
+    { id: 'avatar', label: 'My avatar', group: 'you' },
+    { id: 'rules', label: isHost ? 'Game rules' : 'Table rules', host: isHost, group: 'table' },
+    { id: 'players', label: `Players (${state.lobbyPlayers.length})`, host: isHost, group: 'table' },
+    ...(isHost ? [{ id: 'table' as const, label: 'Table tools', host: true, group: 'table' as const }] : []),
+    { id: 'ledger', label: 'Leaderboard', group: 'table' },
+  ]
+  const currentTab = tabs.some(tab => tab.id === activeTab) ? activeTab : 'view'
+
+  // Esc closes; Tab stays inside the dialog; focus goes back where it was on close.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const node = dialogRef.current
+    if (!node || typeof node.querySelector !== 'function') return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    node.querySelector<HTMLElement>('.sm-tab[aria-selected="true"]')?.focus({ preventScroll: true })
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onCloseRef.current()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const focusable = Array.from(node.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+      )).filter(element => element.getClientRects().length > 0)
+      if (focusable.length === 0) return
+      const first = focusable[0]!
+      const last = focusable[focusable.length - 1]!
+      const active = document.activeElement
+      if (event.shiftKey && (active === first || !node.contains(active))) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (active === last || !node.contains(active))) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', handleKey, true)
+    return () => {
+      document.removeEventListener('keydown', handleKey, true)
+      previous?.focus?.({ preventScroll: true })
+    }
+  }, [])
+
+  const focusTab = (index: number) => {
+    const next = tabs[(index + tabs.length) % tabs.length]!
+    setActiveTab(next.id)
+    if (typeof document !== 'undefined') document.getElementById(`settings-tab-${next.id}`)?.focus()
+  }
+  const handleTabKey = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+      event.preventDefault()
+      focusTab(index + 1)
+    } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+      event.preventDefault()
+      focusTab(index - 1)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      focusTab(0)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      focusTab(tabs.length - 1)
+    }
+  }
+
+  const numberField = (
+    label: string,
+    field: NumericSettingsDraftKey,
+    limits: { min?: number; max?: number; step?: number }
+  ) => (
+    <label className="sm-field">
+      <span>{label}</span>
+      <input
+        type="number"
+        inputMode="decimal"
+        min={limits.min}
+        max={limits.max}
+        step={limits.step ?? 1}
+        value={draft[field]}
+        disabled={!isConnected}
+        onChange={event => updateNumericDraft(field, event.target.value)}
+      />
+    </label>
+  )
+
+  const schedule = getBlindSchedule(state.blindSchedule)
+  const nextBlindsCopy = state.nextBlindsUpAt
+    ? (() => {
+        const nextSmall = getRaisedSmallBlind(state.smallBlind, schedule.raiseSteps)
+        const minutes = Math.max(0, Math.ceil((state.nextBlindsUpAt - Date.now()) / 60_000))
+        return ` Next: ${nextSmall.toLocaleString()}/${(nextSmall * 2).toLocaleString()} in about ${minutes} min.`
+      })()
+    : ''
+
+  const rulesSaveStatus = !isConnected
+    ? 'Reconnect to save.'
+    : state.phase === 'in_hand'
+      ? state.pendingTableSettings && !hasSettingsChanges
+        ? 'Settings saved. They’ll apply automatically next hand.'
+        : state.pendingTableSettings
+          ? 'Save to replace the settings queued for next hand.'
+          : 'Save now and changes will apply automatically next hand.'
+      : hasSettingsChanges
+        ? 'You have changes that are not saved yet.'
+        : 'Everything is saved.'
+
+  const me = state.players.find(player => player.id === yourId) ??
+    state.lobbyPlayers.find(player => player.id === yourId)
+
+  const panelHead = (title: string, intro: string) => (
+    <div className="sm-panel-head">
+      <h2 className="sm-panel-title">{title}</h2>
+      <p className="sm-panel-intro">{intro}</p>
+    </div>
+  )
+
   return (
     <div className="settings-modal-overlay" onClick={onClose}>
       <div
-        className="settings-modal"
+        ref={dialogRef}
+        className="settings-modal sm-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="table-settings-dialog-title"
@@ -4875,533 +4610,497 @@ export function SettingsModal({
             <b>Back to the table</b>
           </button>
         )}
-        <div className="settings-modal-header">
-          <div className="settings-modal-heading">
-            <div className="table-panel-kicker">Table console</div>
-            <div id="table-settings-dialog-title" className="table-panel-title">Table menu</div>
+        <div className="sm-header">
+          <div className="sm-heading">
+            <div id="table-settings-dialog-title" className="sm-title">Table menu</div>
+            <div className="sm-subtitle">{isHost ? 'You are the host of this table' : 'Your settings for this table'}</div>
           </div>
-          <button type="button" className="btn-subtle settings-close" onClick={onClose}>
-            Close
-          </button>
+          <div className="sm-header-actions">
+            <button
+              type="button"
+              className="btn-subtle btn-subtle-danger sm-leave"
+              onClick={onLeaveGame}
+              disabled={!isConnected}
+            >
+              Leave game
+            </button>
+            <button type="button" className="btn-subtle settings-close" onClick={onClose}>
+              Close
+            </button>
+          </div>
         </div>
 
-        <div className="settings-tabs" data-active={activeTab} data-count="4">
-          <button
-            type="button"
-            className={`settings-tab ${activeTab === 'general' ? 'is-active' : ''}`}
-            aria-pressed={activeTab === 'general'}
-            onClick={() => setActiveTab('general')}
-          >
-            Settings
-          </button>
-          <button
-            type="button"
-            className={`settings-tab ${activeTab === 'avatar' ? 'is-active' : ''}`}
-            aria-pressed={activeTab === 'avatar'}
-            onClick={() => setActiveTab('avatar')}
-          >
-            Outfit
-          </button>
-          <button
-            type="button"
-            className={`settings-tab ${activeTab === 'players' ? 'is-active' : ''}`}
-            aria-pressed={activeTab === 'players'}
-            onClick={() => setActiveTab('players')}
-          >
-            Players ({state.lobbyPlayers.length})
-          </button>
-          <button
-            type="button"
-            className={`settings-tab ${activeTab === 'ledger' ? 'is-active' : ''}`}
-            aria-pressed={activeTab === 'ledger'}
-            onClick={() => setActiveTab('ledger')}
-          >
-            Leaderboard
-          </button>
-        </div>
-
-        {activeTab === 'ledger' && (
-          <LedgerPanel
-            state={state}
-            yourId={yourId}
-            isHost={isHost}
-            isConnected={isConnected}
-            onSendLedgerMessage={onSendLedgerMessage}
-          />
-        )}
-
-        {activeTab === 'general' && (
-          <div className="settings-modal-body settings-general-body">
-            {(() => {
-              const me = state.players.find(player => player.id === yourId) ??
-                state.lobbyPlayers.find(player => player.id === yourId)
-              if (!me) return null
-              return (
-                <div className="settings-section settings-stats-section">
-                  <div className="settings-section-title">Your stats</div>
-                  <div className="targeted-player-stats" aria-label="Your stats">
-                    {formatPlayerStatsSummary(me.stats).map(stat => (
-                      <div key={stat.label} className="targeted-player-stat" title={STAT_HINTS[stat.label]}>
-                        <span>{STAT_LABELS[stat.label] ?? stat.label}</span>
-                        <strong>{stat.label === 'Fold' && !(me.stats?.handsPlayed) ? '—' : stat.value}</strong>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )
-            })()}
-            <div className="settings-section settings-room-section">
-              <div className="settings-section-title">Table</div>
-              <div className="settings-inline-controls">
-                <button
-                  type="button"
-                  className="btn-subtle btn-subtle-danger"
-                  onClick={onLeaveGame}
-                  disabled={!isConnected}
-                >
-                  Leave game
-                </button>
-              </div>
+        <div className="sm-body">
+          <nav className="sm-rail" aria-label="Table menu sections">
+            <div className="sm-tablist" role="tablist" aria-orientation="vertical" aria-label="Table menu sections">
+              {tabs.map((tab, index) => (
+                <React.Fragment key={tab.id}>
+                  {(index === 0 || tabs[index - 1]!.group !== tab.group) && (
+                    <div className="sm-rail-label" aria-hidden="true">{tab.group === 'you' ? 'You' : 'This table'}</div>
+                  )}
+                  <button
+                    type="button"
+                    role="tab"
+                    id={`settings-tab-${tab.id}`}
+                    aria-selected={currentTab === tab.id}
+                    aria-controls="settings-tab-panel"
+                    tabIndex={currentTab === tab.id ? 0 : -1}
+                    className={`sm-tab ${currentTab === tab.id ? 'is-active' : ''}`}
+                    data-tab={tab.id}
+                    data-host={tab.host ? 'true' : undefined}
+                    onClick={() => setActiveTab(tab.id)}
+                    onKeyDown={event => handleTabKey(event, index)}
+                  >
+                    {tab.label}
+                  </button>
+                </React.Fragment>
+              ))}
             </div>
+          </nav>
 
-            <div className="settings-section settings-audio-section">
-              <div className="settings-section-title">Cards &amp; sound</div>
-              <div className="settings-rule-row">
-                <div>
-                  <div className="settings-rule-name">Suit colors</div>
-                  <div className="settings-rule-copy">
-                    <span className="copy-full">Four colors make flushes easier to spot.</span>
-                    <span className="copy-short">Spot flushes faster.</span>
-                  </div>
-                </div>
-                <div className="settings-toggle-row">
-                  <button
-                    type="button"
-                    className={`settings-pill ${suitColorMode === 'two' ? 'is-active' : ''}`}
-                    aria-pressed={suitColorMode === 'two'}
-                    onClick={() => onSetSuitColorMode('two')}
-                  >
-                    2-color suits
-                  </button>
-                  <button
-                    type="button"
-                    className={`settings-pill ${suitColorMode === 'four' ? 'is-active' : ''}`}
-                    aria-pressed={suitColorMode === 'four'}
-                    onClick={() => onSetSuitColorMode('four')}
-                  >
-                    4-color suits
-                  </button>
-                </div>
-              </div>
-              <div className="settings-rule-row settings-desktop-only">
-                <div>
-                  <div className="settings-rule-name">Room</div>
-                  <div className="settings-rule-copy">Chill is the simple flat 2D table, the same one phones get.</div>
-                </div>
-                <div className="settings-toggle-row">
-                  <button
-                    type="button"
-                    className={`settings-pill ${sceneMode === 'classic' ? 'is-active' : ''}`}
-                    aria-pressed={sceneMode === 'classic'}
-                    onClick={() => onSetSceneMode('classic')}
-                  >
-                    Lounge
-                  </button>
-                  <button
-                    type="button"
-                    className={`settings-pill ${sceneMode === 'chill' ? 'is-active' : ''}`}
-                    aria-pressed={sceneMode === 'chill'}
-                    onClick={() => onSetSceneMode('chill')}
-                  >
-                    Chill
-                  </button>
-                </div>
-              </div>
-              <PeekStylePicker />
-              <TableThemePicker />
-              <div className="settings-rule-row settings-audio-controls">
-                <div>
-                  <div className="settings-rule-name">Soundscape</div>
-                  <div className="settings-rule-copy">
-                    <span className="copy-full">Card, chip, action, and showdown sounds play in both table views.</span>
-                    <span className="copy-short">Sounds play in both table views.</span>
-                  </div>
-                </div>
-                <div className="settings-toggle-row">
-                  <button
-                    type="button"
-                    className={`settings-pill ${!soundMuted ? 'is-active' : ''}`}
-                    aria-pressed={!soundMuted}
-                    onClick={() => onSetSoundMuted(false)}
-                  >
-                    Sound on
-                  </button>
-                  <button
-                    type="button"
-                    className={`settings-pill ${soundMuted ? 'is-active' : ''}`}
-                    aria-pressed={soundMuted}
-                    onClick={() => onSetSoundMuted(true)}
-                  >
-                    Muted
-                  </button>
-                </div>
-              </div>
-              <label
-                className="settings-volume-field"
-                data-muted={soundMuted ? 'true' : 'false'}
-                style={{ ['--volume-fill' as string]: `${Math.round(Math.max(0, Math.min(1, soundVolume)) * 100)}%` } as CSSProperties}
-              >
-                <span>Volume {Math.round(Math.max(0, Math.min(1, soundVolume)) * 100)}%</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={Math.round(Math.max(0, Math.min(1, soundVolume)) * 100)}
-                  aria-label="Table sound volume"
-                  onChange={event => onSetSoundVolume(Number(event.target.value) / 100)}
-                />
-              </label>
-            </div>
+          <div className="sm-main">
+            <div
+              className="sm-panel"
+              role="tabpanel"
+              id="settings-tab-panel"
+              aria-labelledby={`settings-tab-${currentTab}`}
+              data-panel={currentTab}
+            >
+              {currentTab === 'view' && (
+                <>
+                  {panelHead('My view', 'Only changes what you see on this device.')}
+                  <section className="sm-group">
+                    <h3 className="sm-group-title">Table view</h3>
+                    <TableViewSetting sceneMode={sceneMode} onSetSceneMode={onSetSceneMode} />
+                  </section>
+                  <section className="sm-group">
+                    <h3 className="sm-group-title">Cards</h3>
+                    <div className="sm-card">
+                      <SettingRow label="Card colors" help="Four colors make flushes easier to spot.">
+                        <SettingSegmented
+                          label="Card colors"
+                          value={suitColorMode}
+                          options={[
+                            { value: 'two', label: '2-color suits' },
+                            { value: 'four', label: '4-color suits' },
+                          ]}
+                          onChange={onSetSuitColorMode}
+                        />
+                      </SettingRow>
+                      <PeekStylePicker />
+                    </div>
+                  </section>
+                  <section className="sm-group">
+                    <h3 className="sm-group-title">Extras</h3>
+                    <div className="sm-card">
+                      <ShowGifsSetting />
+                    </div>
+                  </section>
+                </>
+              )}
 
-            {isHost ? (
-              <>
-                <div className="settings-section settings-setup-section">
-                  <div className="settings-section-title">Game setup &amp; timing</div>
-                  <div className="settings-grid settings-grid-modal">
-                    <label className="settings-field">
-                      <span>Small blind</span>
-                      <input
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={draft.smallBlind}
-                        onChange={event => updateNumericDraft('smallBlind', event.target.value)}
-                      />
-                    </label>
-                    <label className="settings-field">
-                      <span>Big blind</span>
-                      <input
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={draft.bigBlind}
-                        onChange={event => updateNumericDraft('bigBlind', event.target.value)}
-                      />
-                    </label>
-                    <label className="settings-field">
-                      <span>Starting stack</span>
-                      <input
-                        type="number"
-                        min={10}
-                        step={10}
-                        value={draft.startingStack}
-                        onChange={event => updateNumericDraft('startingStack', event.target.value)}
-                      />
-                    </label>
-                    <label className="settings-field">
-                      <span>Action timer (seconds)</span>
-                      <input
-                        type="number"
-                        min={5}
-                        max={60}
-                        step={1}
-                        value={draft.actionTimerSeconds}
-                        onChange={event => updateNumericDraft('actionTimerSeconds', event.target.value)}
-                      />
-                    </label>
-                    <label className="settings-field">
-                      <span>Next hand delay (seconds)</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={30}
-                        step={1}
-                        value={draft.autoStartDelaySeconds}
-                        onChange={event => updateNumericDraft('autoStartDelaySeconds', event.target.value)}
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                <div className="settings-section settings-rules-section">
-                  <div className="settings-section-title">Rules</div>
-                  <div className="settings-rule-row settings-desktop-only">
-                    <div>
-                      <div className="settings-rule-name">Drinking</div>
-                      <div className="settings-rule-copy">Beer, water, shots and drunk effects. Off keeps Lady Luck, pranks and everything else.</div>
-                    </div>
-                    <div className="settings-toggle-row">
-                      <button
-                        type="button"
-                        className={`settings-pill ${state.funModeEnabled !== false ? 'is-active' : ''}`}
-                        aria-pressed={state.funModeEnabled !== false}
-                        disabled={!isConnected}
-                        onClick={() => onUpdateSettings({ funModeEnabled: true })}
+              {currentTab === 'sound' && (
+                <>
+                  {panelHead('Sound', 'Card, chip and action sounds. Only on this device.')}
+                  <section className="sm-group">
+                    <div className="sm-card">
+                      <SettingRow label="Table sounds" help="You can also mute from the speaker button on the table.">
+                        <SettingSwitch label="Table sounds" checked={!soundMuted} onChange={on => onSetSoundMuted(!on)} />
+                      </SettingRow>
+                      <label
+                        className="sm-volume"
+                        data-muted={soundMuted ? 'true' : 'false'}
+                        style={{ ['--volume-fill' as string]: `${Math.round(Math.max(0, Math.min(1, soundVolume)) * 100)}%` } as CSSProperties}
                       >
-                        On
-                      </button>
-                      <button
-                        type="button"
-                        className={`settings-pill ${state.funModeEnabled === false ? 'is-active' : ''}`}
-                        aria-pressed={state.funModeEnabled === false}
-                        disabled={!isConnected}
-                        onClick={() => onUpdateSettings({ funModeEnabled: false })}
-                      >
-                        Off
-                      </button>
-                    </div>
-                  </div>
-                  <div className="settings-rule-row settings-blind-schedule">
-                    <div>
-                      <div className="settings-rule-name">Blind schedule</div>
-                      <div className="settings-rule-copy">
-                        {getBlindSchedule(state.blindSchedule).description}
-                        {state.nextBlindsUpAt
-                          ? (() => {
-                              const nextSmall = getRaisedSmallBlind(state.smallBlind, getBlindSchedule(state.blindSchedule).raiseSteps)
-                              const minutes = Math.max(0, Math.ceil((state.nextBlindsUpAt - Date.now()) / 60_000))
-                              return ` Next: ${nextSmall.toLocaleString()}/${(nextSmall * 2).toLocaleString()} in about ${minutes} min.`
-                            })()
-                          : ''}
-                      </div>
-                    </div>
-                    <div className="settings-toggle-row settings-blind-schedule-options">
-                      {BLIND_SCHEDULES.map(schedule => {
-                        const active = (state.blindSchedule ?? 'off') === schedule.id
-                        return (
-                          <button
-                            key={schedule.id}
-                            type="button"
-                            className={`settings-pill ${active ? 'is-active' : ''}`}
-                            aria-pressed={active}
-                            disabled={!isConnected}
-                            title={schedule.description}
-                            onClick={() => onUpdateSettings({ blindSchedule: schedule.id })}
-                          >
-                            {schedule.label}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                  <div className="settings-rule-row">
-                    <div>
-                      <div className="settings-rule-name">Rabbit hunting</div>
-                      <div className="settings-rule-copy">On: after a fold, deal the unplayed streets face up (dimmed). Off: anyone can peek with the Rabbit hunt button.</div>
-                    </div>
-                    <div className="settings-toggle-row">
-                      <button
-                        type="button"
-                        className={`settings-pill ${draft.rabbitHuntingEnabled ? 'is-active' : ''}`}
-                        aria-pressed={draft.rabbitHuntingEnabled}
-                        onClick={() => applyRuleSetting({ rabbitHuntingEnabled: true })}
-                      >
-                        On
-                      </button>
-                      <button
-                        type="button"
-                        className={`settings-pill ${!draft.rabbitHuntingEnabled ? 'is-active' : ''}`}
-                        aria-pressed={!draft.rabbitHuntingEnabled}
-                        onClick={() => applyRuleSetting({ rabbitHuntingEnabled: false })}
-                      >
-                        Off
-                      </button>
-                    </div>
-                  </div>
-                  <div className="settings-rule-row">
-                    <div>
-                      <div className="settings-rule-name">7 / 2 rule</div>
-                      <div className="settings-rule-copy">Winning 7-2 hands collect the configured bounty.</div>
-                    </div>
-                    <div className="settings-toggle-row">
-                      <button
-                        type="button"
-                        className={`settings-pill ${draft.sevenTwoRuleEnabled ? 'is-active' : ''}`}
-                        aria-pressed={draft.sevenTwoRuleEnabled}
-                        onClick={() => applyRuleSetting({ sevenTwoRuleEnabled: true })}
-                      >
-                        On
-                      </button>
-                      <button
-                        type="button"
-                        className={`settings-pill ${!draft.sevenTwoRuleEnabled ? 'is-active' : ''}`}
-                        aria-pressed={!draft.sevenTwoRuleEnabled}
-                        onClick={() => applyRuleSetting({ sevenTwoRuleEnabled: false })}
-                      >
-                        Off
-                      </button>
-                      <button
-                        type="button"
-                        className={`settings-pill ${showSevenTwoCustomize ? 'is-active' : ''}`}
-                        aria-pressed={showSevenTwoCustomize}
-                        onClick={() => setShowSevenTwoCustomize(current => !current)}
-                      >
-                        Customize
-                      </button>
-                    </div>
-                  </div>
-                  {showSevenTwoCustomize && (
-                    <div className="settings-rule-detail">
-                      <label className="settings-field">
-                        <span>Bounty % of original buy-in</span>
+                        <span>Volume {Math.round(Math.max(0, Math.min(1, soundVolume)) * 100)}%</span>
                         <input
-                          type="number"
+                          type="range"
                           min={0}
                           max={100}
-                          step={0.5}
-                          value={draft.sevenTwoBountyPercent}
-                          onChange={event => updateNumericDraft('sevenTwoBountyPercent', event.target.value)}
+                          step={1}
+                          value={Math.round(Math.max(0, Math.min(1, soundVolume)) * 100)}
+                          aria-label="Table sound volume"
+                          onChange={event => onSetSoundVolume(Number(event.target.value) / 100)}
                         />
                       </label>
                     </div>
-                  )}
-                </div>
+                  </section>
+                </>
+              )}
 
-                <div className="settings-footer">
-                  {state.phase === 'in_hand' && (
-                    <span className="settings-save-status" role="status">
-                      {state.pendingTableSettings && !hasSettingsChanges
-                        ? 'Settings saved. They’ll apply automatically next hand.'
-                        : state.pendingTableSettings
-                          ? 'Save to replace the settings queued for next hand.'
-                          : 'Save now and changes will apply automatically next hand.'}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="btn-subtle"
-                    disabled={!hasSettingsChanges || !isConnected}
-                    onClick={resetGeneralDraft}
-                  >
-                    Reset
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-subtle btn-subtle-gold"
-                    disabled={!canSaveSettings}
-                    onClick={saveGeneralSettings}
-                  >
-                    {state.phase === 'in_hand'
-                      ? state.pendingTableSettings && !hasSettingsChanges
-                        ? 'Saved for next hand'
-                        : 'Save for next hand'
-                      : 'Save table settings'}
-                  </button>
-                </div>
-
-                <div className="settings-section settings-reset-section">
-                  <div className="settings-section-title">Reset table</div>
-                  <div className="settings-section-copy">
-                    Clears every seat, bot, stack and the leaderboard for everyone, then puts all players back in the lobby.
+              {currentTab === 'avatar' && (
+                <>
+                  {panelHead('My avatar', 'Pick who you sit as, a habit while you wait, and how you celebrate. Nothing changes until you save.')}
+                  <div className="avatar-settings-body sm-avatar">
+                    <section className="settings-section avatar-settings-intro">
+                      <AvatarLookPreview avatar={avatarDraft} />
+                    </section>
+                    <section className="settings-section avatar-customizer-section" aria-label="Avatar options">
+                      <AvatarPersonPicker
+                        value={avatarDraft.person}
+                        onChange={person => setAvatarDraft(current => {
+                          const { person: _previous, ...rest } = current
+                          return person ? { ...rest, person } : rest
+                        })}
+                      />
+                      <AvatarChoiceGroup
+                        legend="Idle tell"
+                        value={avatarDraft.idleTell}
+                        options={AVATAR_IDLE_TELL_OPTIONS}
+                        onChange={idleTell => setAvatarDraft(current => ({ ...current, idleTell }))}
+                      />
+                      <AvatarChoiceGroup
+                        legend="Win celebration"
+                        value={avatarDraft.celebration}
+                        options={AVATAR_CELEBRATION_OPTIONS}
+                        onChange={celebration => setAvatarDraft(current => ({ ...current, celebration }))}
+                      />
+                    </section>
                   </div>
-                  <div className="settings-inline-controls">
-                    {confirmingReset ? (
-                      <>
-                        <span className="settings-save-status" role="status">Are you sure?</span>
-                        <button
-                          type="button"
-                          className="btn-subtle btn-subtle-danger"
-                          disabled={!isConnected}
-                          onClick={() => {
-                            setConfirmingReset(false)
-                            onResetTable()
-                          }}
-                        >
-                          Yes, reset table
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-subtle"
-                          onClick={() => setConfirmingReset(false)}
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn-subtle btn-subtle-danger"
-                        disabled={!isConnected}
-                        onClick={() => setConfirmingReset(true)}
+                </>
+              )}
+
+              {currentTab === 'rules' && isHost && (
+                <>
+                  {panelHead('Game rules', state.phase === 'in_hand'
+                    ? 'Press Save and the new rules start next hand.'
+                    : 'Press Save at the bottom to use your changes.')}
+                  <section className="sm-group">
+                    <h3 className="sm-group-title">Blinds</h3>
+                    <div className="sm-card">
+                      <div className="sm-fields">
+                        {numberField('Small blind', 'smallBlind', { min: 1 })}
+                        {numberField('Big blind', 'bigBlind', { min: 1 })}
+                      </div>
+                      <SettingRow
+                        stacked
+                        label={<>Blinds go up <span className="sm-tag">Changes right away</span></>}
+                        help={`${schedule.description}${nextBlindsCopy}`}
                       >
-                        Reset table
-                      </button>
-                    )}
+                        <SettingSegmented
+                          label="Blinds go up"
+                          value={(state.blindSchedule ?? 'off') as BlindScheduleId}
+                          options={BLIND_SCHEDULES.map(option => ({ value: option.id, label: option.label, title: option.description }))}
+                          disabled={!isConnected}
+                          onChange={blindSchedule => onUpdateSettings({ blindSchedule })}
+                        />
+                      </SettingRow>
+                    </div>
+                  </section>
+                  <section className="sm-group">
+                    <h3 className="sm-group-title">Chips and timing</h3>
+                    <div className="sm-card">
+                      <div className="sm-fields sm-fields-3">
+                        {numberField('Starting stack', 'startingStack', { min: 10, step: 10 })}
+                        {numberField('Turn timer (seconds)', 'actionTimerSeconds', { min: 5, max: 60 })}
+                        {numberField('Pause between hands (seconds)', 'autoStartDelaySeconds', { min: 1, max: 30 })}
+                      </div>
+                    </div>
+                  </section>
+                  <section className="sm-group">
+                    <h3 className="sm-group-title">House rules</h3>
+                    <div className="sm-card">
+                      <SettingRow label="Rabbit hunting" help="On: show the rest of the board after a fold. Off: anyone can tap Rabbit hunt to peek.">
+                        <SettingSwitch
+                          label="Rabbit hunting"
+                          checked={draft.rabbitHuntingEnabled}
+                          onChange={rabbitHuntingEnabled => applyRuleSetting({ rabbitHuntingEnabled })}
+                        />
+                      </SettingRow>
+                      <SettingRow label="7-2 bounty" help="Win a hand holding 7-2 and the other players pay you a bounty.">
+                        <SettingSwitch
+                          label="7-2 bounty"
+                          checked={draft.sevenTwoRuleEnabled}
+                          onChange={sevenTwoRuleEnabled => applyRuleSetting({ sevenTwoRuleEnabled })}
+                        />
+                      </SettingRow>
+                      {draft.sevenTwoRuleEnabled && (
+                        <SettingRow stacked className="sm-subrow" label="Bounty size">
+                          <SettingSegmented
+                            label="Bounty size"
+                            value={draft.sevenTwoBountyMode}
+                            options={[
+                              { value: 'small_blind', label: '1 small blind from each player' },
+                              { value: 'percent', label: '% of the buy-in' },
+                            ]}
+                            onChange={sevenTwoBountyMode => applyRuleSetting({ sevenTwoBountyMode })}
+                          />
+                          {draft.sevenTwoBountyMode === 'percent' && (
+                            <div className="sm-fields">
+                              {numberField('Bounty % of buy-in', 'sevenTwoBountyPercent', { min: 0, max: 100, step: 0.5 })}
+                            </div>
+                          )}
+                        </SettingRow>
+                      )}
+                    </div>
+                  </section>
+                </>
+              )}
+
+              {currentTab === 'rules' && !isHost && (
+                <>
+                  {panelHead('Table rules', 'Only the host can change these.')}
+                  <section className="sm-group">
+                    <div className="sm-card">
+                      <TableRulesSummary state={state} showDrinking={!smallScreen} />
+                    </div>
+                  </section>
+                </>
+              )}
+
+              {currentTab === 'players' && (
+                <>
+                  {panelHead(
+                    `Players (${state.lobbyPlayers.length})`,
+                    isHost
+                      ? 'Add or remove chips, move someone to the rail, or kick them.'
+                      : 'Everyone at the table. Only the host can manage players.'
+                  )}
+                  {me ? (
+                    <div className="settings-section settings-stats-section">
+                      <div className="settings-section-title">Your stats</div>
+                      <div className="targeted-player-stats" aria-label="Your stats">
+                        {formatPlayerStatsSummary(me.stats).map(stat => (
+                          <div key={stat.label} className="targeted-player-stat" title={STAT_HINTS[stat.label]}>
+                            <span>{STAT_LABELS[stat.label] ?? stat.label}</span>
+                            <strong>{stat.label === 'Fold' && !(me.stats?.handsPlayed) ? '—' : stat.value}</strong>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                  <div className="settings-roster-summary">
+                    <span className="table-chip">{state.players.length} seated</span>
+                    <span className="table-chip table-chip-soft">
+                      {state.lobbyPlayers.filter(player => player.isSpectator).length} spectating
+                    </span>
+                    {isHost ? <span className="table-chip table-chip-soft">Players stay on the rail at 0 chips</span> : null}
                   </div>
-                </div>
-              </>
-            ) : (
-              <div className="settings-section settings-host-note">
-                <div className="settings-section-title">Table settings</div>
-                <div className="settings-section-copy">
-                  Only the game creator can change blinds, stacks, timing, and table rules.
-                </div>
+
+                  <div className="settings-player-list">
+                    {/* You first, then everyone else in seat order. */}
+                    {[...state.lobbyPlayers].sort((a, b) => Number(b.id === yourId) - Number(a.id === yourId)).map(player => {
+                      const chipDraft = getPlayerChipDraft(player.id)
+                      const hasValidChipDraft = typeof chipDraft === 'number' && Number.isFinite(chipDraft) && chipDraft > 0
+                      const manageAmount = hasValidChipDraft
+                        ? Math.max(state.bigBlind, Math.floor(chipDraft))
+                        : Math.max(state.bigBlind, 100)
+                      const tags = buildPlayerManagementTags(player, {
+                        yourId,
+                      })
+                      const canRemoveChips = isConnected && player.stack > 0 && hasValidChipDraft
+                      const canToggleSpectator = isConnected && (
+                        !player.isSpectator || player.stack > 0
+                      )
+
+                      return (
+                        <div key={player.id} className={`settings-player-row ${player.isSpectator ? 'is-spectator' : ''}`}>
+                          <span
+                            className="settings-player-avatar"
+                            data-tone={getSeatTone(player)}
+                            data-connected={player.isConnected ? 'true' : 'false'}
+                            aria-hidden="true"
+                          >
+                            {getSeatInitials(player.nickname)}
+                          </span>
+                          <div className="settings-player-main">
+                            <div className="settings-player-title-row">
+                              <div className="host-player-name">{player.nickname}</div>
+                              <div className="settings-player-tags">
+                                {tags.map(tag => (
+                                  <span key={tag} className="settings-player-tag">{tag}</span>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="host-player-meta">
+                              <strong>{formatAmount(player.stack)}</strong> {'·'} {getLobbyStatusLabel(state, player)}
+                            </div>
+                          </div>
+                          {!isHost && player.id === yourId && (
+                            <div className="settings-player-actions">
+                              <button
+                                type="button"
+                                className="btn-subtle"
+                                disabled={!isConnected || (player.isSpectator && !player.isSeated && player.stack <= 0)}
+                                aria-label={player.isSpectator ? 'Sit back down' : 'Stand up and watch'}
+                                onClick={() => onSetPlayerSpectator(player.id, !player.isSpectator)}
+                              >
+                                {player.isSpectator
+                                  ? player.isSeated ? 'Stay seated' : 'Sit down'
+                                  : state.phase === 'in_hand' ? 'Watch after this hand' : 'Stand up and watch'}
+                              </button>
+                            </div>
+                          )}
+                          {isHost && <div className="settings-player-actions">
+                            <label className="settings-field settings-player-chip-input">
+                              <span>Chip amount</span>
+                              <input
+                                type="number"
+                                min={state.bigBlind}
+                                step={state.bigBlind}
+                                value={chipDraft}
+                                onChange={event => {
+                                  const nextValue = event.target.value === '' ? '' : Number(event.target.value)
+                                  setChipDrafts(current => ({
+                                    ...current,
+                                    [player.id]: typeof nextValue === 'number' && !Number.isFinite(nextValue)
+                                      ? ''
+                                      : nextValue,
+                                  }))
+                                }}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className="btn-subtle btn-chip-add"
+                              aria-label={`Add ${formatAmount(manageAmount)} chips to ${player.nickname}`}
+                              disabled={!isConnected || !hasValidChipDraft}
+                              onClick={() => onAdjustPlayerStack(player.id, manageAmount)}
+                            >
+                              Add chips
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-subtle"
+                              aria-label={`Remove ${formatAmount(manageAmount)} chips from ${player.nickname}`}
+                              disabled={!canRemoveChips}
+                              onClick={() => onAdjustPlayerStack(player.id, -manageAmount)}
+                            >
+                              Remove chips
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-subtle"
+                              disabled={!canToggleSpectator}
+                              title={player.isSpectator && player.stack <= 0 ? 'Add chips before seating this player back' : undefined}
+                              aria-label={player.isSpectator ? `Seat ${player.nickname}` : `Move ${player.nickname} to spectator mode`}
+                              onClick={() => onSetPlayerSpectator(player.id, !player.isSpectator)}
+                            >
+                              {player.isSpectator ? 'Seat player' : state.phase === 'in_hand' ? 'Spectate now' : 'Spectate player'}
+                            </button>
+                            {player.id !== yourId ? (
+                              <button
+                                type="button"
+                                className="btn-subtle btn-subtle-danger"
+                                disabled={!isConnected}
+                                aria-label={`Kick ${player.nickname} from the table`}
+                                onClick={() => onRemovePlayer(player.id)}
+                              >
+                                {state.phase === 'in_hand' ? 'Kick (folds now)' : 'Kick player'}
+                              </button>
+                            ) : null /* Your own row: nothing to kick, and no fake button saying so. */}
+                          </div>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
+
+              {currentTab === 'table' && isHost && (
+                <>
+                  {panelHead('Table tools', 'These change right away for everyone.')}
+                  {!smallScreen && (
+                    <section className="sm-group">
+                      <h3 className="sm-group-title">Fun</h3>
+                      <div className="sm-card">
+                        <SettingRow label="Drinking" help="Beer, water, shots and drunk effects. Off keeps Lady Luck and pranks.">
+                          <SettingSwitch
+                            label="Drinking"
+                            checked={state.funModeEnabled !== false}
+                            disabled={!isConnected}
+                            onChange={funModeEnabled => onUpdateSettings({ funModeEnabled })}
+                          />
+                        </SettingRow>
+                      </div>
+                    </section>
+                  )}
+                  <section className="sm-group sm-danger">
+                    <h3 className="sm-group-title">Start over</h3>
+                    <div className="sm-card">
+                      <SettingRow
+                        label="Reset table"
+                        help="Clears every seat, bot, stack and the leaderboard, then puts everyone back in the lobby."
+                      >
+                        <div className="sm-inline">
+                          {confirmingReset ? (
+                            <>
+                              <span className="settings-save-status" role="status">Are you sure?</span>
+                              <button
+                                type="button"
+                                className="btn-subtle btn-subtle-danger"
+                                disabled={!isConnected}
+                                onClick={() => {
+                                  setConfirmingReset(false)
+                                  onResetTable()
+                                }}
+                              >
+                                Yes, reset table
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-subtle"
+                                onClick={() => setConfirmingReset(false)}
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn-subtle btn-subtle-danger"
+                              disabled={!isConnected}
+                              onClick={() => setConfirmingReset(true)}
+                            >
+                              Reset table
+                            </button>
+                          )}
+                        </div>
+                      </SettingRow>
+                    </div>
+                  </section>
+                </>
+              )}
+
+              {currentTab === 'ledger' && (
+                <LedgerPanel
+                  state={state}
+                  yourId={yourId}
+                  isHost={isHost}
+                  isConnected={isConnected}
+                  onSendLedgerMessage={onSendLedgerMessage}
+                />
+              )}
+            </div>
+
+            {currentTab === 'rules' && isHost && (
+              <div className="settings-footer sm-savebar">
+                <span className="settings-save-status" role="status">{rulesSaveStatus}</span>
+                <button
+                  type="button"
+                  className="btn-subtle"
+                  disabled={!hasSettingsChanges || !isConnected}
+                  onClick={resetGeneralDraft}
+                >
+                  Undo changes
+                </button>
+                <button
+                  type="button"
+                  className="btn-subtle btn-subtle-gold"
+                  disabled={!canSaveSettings}
+                  onClick={saveGeneralSettings}
+                >
+                  {state.phase === 'in_hand'
+                    ? state.pendingTableSettings && !hasSettingsChanges
+                      ? 'Saved for next hand'
+                      : 'Save for next hand'
+                    : 'Save table settings'}
+                </button>
               </div>
             )}
-          </div>
-        )}
 
-        {activeTab === 'avatar' && (
-          <div className="settings-modal-body avatar-settings-body">
-            <section className="settings-section avatar-settings-intro">
-              <div>
-                <div className="settings-section-title">Make the seat yours</div>
-                <div className="settings-section-copy">
-                  <span className="copy-full">
-                    Build a table look, choose a natural idle tell, and pick how you celebrate a win.{' '}
-                  </span>
-                  <span className="copy-key">Nothing changes for the room until you save.</span>
-                </div>
-              </div>
-              <AvatarLookPreview avatar={avatarDraft} />
-            </section>
-
-            <section className="settings-section avatar-customizer-section" aria-label="Avatar options">
-              <AvatarChoiceGroup
-                legend="Base look"
-                value={avatarDraft.modelKey}
-                options={AVATAR_MODEL_KEYS}
-                onChange={modelKey => setAvatarDraft(current => ({ ...current, modelKey }))}
-              />
-              <AvatarChoiceGroup
-                legend="Hat"
-                value={avatarDraft.hat}
-                options={AVATAR_HAT_OPTIONS}
-                onChange={hat => setAvatarDraft(current => ({ ...current, hat }))}
-              />
-              <AvatarChoiceGroup
-                legend="Glasses"
-                value={avatarDraft.glasses}
-                options={AVATAR_GLASSES_OPTIONS}
-                onChange={glasses => setAvatarDraft(current => ({ ...current, glasses }))}
-              />
-              <AvatarChoiceGroup
-                legend="Jacket"
-                value={avatarDraft.jacket}
-                options={AVATAR_JACKET_OPTIONS}
-                onChange={jacket => setAvatarDraft(current => ({ ...current, jacket }))}
-              />
-              <AvatarChoiceGroup
-                legend="Jacket color"
-                value={avatarDraft.jacketColor}
-                options={AVATAR_JACKET_COLOR_OPTIONS}
-                onChange={jacketColor => setAvatarDraft(current => ({ ...current, jacketColor }))}
-              />
-              <AvatarChoiceGroup
-                legend="Idle tell"
-                value={avatarDraft.idleTell}
-                options={AVATAR_IDLE_TELL_OPTIONS}
-                onChange={idleTell => setAvatarDraft(current => ({ ...current, idleTell }))}
-              />
-              <AvatarChoiceGroup
-                legend="Win celebration"
-                value={avatarDraft.celebration}
-                options={AVATAR_CELEBRATION_OPTIONS}
-                onChange={celebration => setAvatarDraft(current => ({ ...current, celebration }))}
-              />
-
-              <div className="settings-footer avatar-settings-footer">
+            {currentTab === 'avatar' && (
+              <div className="settings-footer sm-savebar">
                 <span className="settings-save-status" role="status">
                   {!isConnected
                     ? 'Reconnect to save this look to the table.'
@@ -5426,145 +5125,15 @@ export function SettingsModal({
                   {hasAvatarChanges ? 'Save avatar' : 'Avatar saved'}
                 </button>
               </div>
-            </section>
+            )}
           </div>
-        )}
-
-        {activeTab === 'players' && (
-          <div className="settings-modal-body">
-            <div className="settings-roster-summary">
-              <span className="table-chip">{state.players.length} seated</span>
-              <span className="table-chip table-chip-soft">
-                {state.lobbyPlayers.filter(player => player.isSpectator).length} spectating
-              </span>
-              <span className="table-chip table-chip-soft">
-                {isHost ? 'Players stay on the rail at 0 chips' : 'Only the game creator can manage players'}
-              </span>
-            </div>
-
-            <div className="settings-player-list">
-              {/* You first, then everyone else in seat order. */}
-              {[...state.lobbyPlayers].sort((a, b) => Number(b.id === yourId) - Number(a.id === yourId)).map(player => {
-                const chipDraft = getPlayerChipDraft(player.id)
-                const hasValidChipDraft = typeof chipDraft === 'number' && Number.isFinite(chipDraft) && chipDraft > 0
-                const manageAmount = hasValidChipDraft
-                  ? Math.max(state.bigBlind, Math.floor(chipDraft))
-                  : Math.max(state.bigBlind, 100)
-                const tags = buildPlayerManagementTags(player, {
-                  yourId,
-                })
-                const canRemoveChips = isConnected && player.stack > 0 && hasValidChipDraft
-                const canToggleSpectator = isConnected && (
-                  !player.isSpectator || player.stack > 0
-                )
-
-                return (
-                  <div key={player.id} className={`settings-player-row ${player.isSpectator ? 'is-spectator' : ''}`}>
-                    <span
-                      className="settings-player-avatar"
-                      data-tone={getSeatTone(player)}
-                      data-connected={player.isConnected ? 'true' : 'false'}
-                      aria-hidden="true"
-                    >
-                      {getSeatInitials(player.nickname)}
-                    </span>
-                    <div className="settings-player-main">
-                      <div className="settings-player-title-row">
-                        <div className="host-player-name">{player.nickname}</div>
-                        <div className="settings-player-tags">
-                          {tags.map(tag => (
-                            <span key={tag} className="settings-player-tag">{tag}</span>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="host-player-meta">
-                        <strong>{formatAmount(player.stack)}</strong> {'\u00b7'} {getLobbyStatusLabel(state, player)}
-                      </div>
-                    </div>
-                    {!isHost && player.id === yourId && (
-                      <div className="settings-player-actions">
-                        <button
-                          type="button"
-                          className="btn-subtle"
-                          disabled={!isConnected || (player.isSpectator && !player.isSeated && player.stack <= 0)}
-                          aria-label={player.isSpectator ? 'Sit back down' : 'Stand up and watch'}
-                          onClick={() => onSetPlayerSpectator(player.id, !player.isSpectator)}
-                        >
-                          {player.isSpectator
-                            ? player.isSeated ? 'Stay seated' : 'Sit down'
-                            : state.phase === 'in_hand' ? 'Watch after this hand' : 'Stand up and watch'}
-                        </button>
-                      </div>
-                    )}
-                    {isHost && <div className="settings-player-actions">
-                      <label className="settings-field settings-player-chip-input">
-                        <span>Chip amount</span>
-                        <input
-                          type="number"
-                          min={state.bigBlind}
-                          step={state.bigBlind}
-                          value={chipDraft}
-                          onChange={event => {
-                            const nextValue = event.target.value === '' ? '' : Number(event.target.value)
-                            setChipDrafts(current => ({
-                              ...current,
-                              [player.id]: typeof nextValue === 'number' && !Number.isFinite(nextValue)
-                                ? ''
-                                : nextValue,
-                            }))
-                          }}
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        className="btn-subtle btn-chip-add"
-                        aria-label={`Add ${formatAmount(manageAmount)} chips to ${player.nickname}`}
-                        disabled={!isConnected || !hasValidChipDraft}
-                        onClick={() => onAdjustPlayerStack(player.id, manageAmount)}
-                      >
-                        Add chips
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-subtle"
-                        aria-label={`Remove ${formatAmount(manageAmount)} chips from ${player.nickname}`}
-                        disabled={!canRemoveChips}
-                        onClick={() => onAdjustPlayerStack(player.id, -manageAmount)}
-                      >
-                        Remove chips
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-subtle"
-                        disabled={!canToggleSpectator}
-                        title={player.isSpectator && player.stack <= 0 ? 'Add chips before seating this player back' : undefined}
-                        aria-label={player.isSpectator ? `Seat ${player.nickname}` : `Move ${player.nickname} to spectator mode`}
-                        onClick={() => onSetPlayerSpectator(player.id, !player.isSpectator)}
-                      >
-                        {player.isSpectator ? 'Seat player' : state.phase === 'in_hand' ? 'Spectate now' : 'Spectate player'}
-                      </button>
-                      {player.id !== yourId ? (
-                        <button
-                          type="button"
-                          className="btn-subtle btn-subtle-danger"
-                          disabled={!isConnected}
-                          aria-label={`Kick ${player.nickname} from the table`}
-                          onClick={() => onRemovePlayer(player.id)}
-                        >
-                          {state.phase === 'in_hand' ? 'Kick (folds now)' : 'Kick player'}
-                        </button>
-                      ) : null /* Your own row: nothing to kick, and no fake button saying so. */}
-                    </div>}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
+        </div>
       </div>
     </div>
   )
 }
+
+type SettingsTabId = 'view' | 'sound' | 'avatar' | 'rules' | 'players' | 'table' | 'ledger'
 
 const HISTORY_SUIT_GLYPHS: Record<Card['suit'], string> = {
   spades: '♠',

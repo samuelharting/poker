@@ -179,12 +179,33 @@ describe('desktop action tray', () => {
     expect(markup).toContain('min $20')
   })
 
-  it('hides raise sizing when facing an all-in with only Fold or Call left', () => {
+  it('keeps raise sizing in place but disabled when facing an all-in with only Fold or Call left', () => {
     const shover = seat({ id: 'villain', nickname: 'Villain', seatIndex: 1, stack: 0, bet: 500, status: 'all_in' })
     const markup = render(tableState({ currentBet: 500, minRaise: 1000, totalPot: 700, players: [seat({ stack: 980, bet: 0 }), shover] }))
     expect(markup).toContain('data-action="call"')
-    expect(markup).not.toContain('raise-slider-row')
+    expect(markup).toContain('raise-slider-row action-area-raise" data-enabled="false"')
     expect(markup).not.toContain('data-action="raise"')
+    expect(markup).not.toContain('data-action="all_in"')
+    // The Raise and All-in slots stay as dimmed placeholders: nothing moves.
+    expect(markup).toContain('data-action-slot="raise"')
+    expect(markup).toContain('data-action-slot="all_in"')
+  })
+
+  it('shows the same four slots, in the same order, before your turn', () => {
+    const actor = seat({ id: 'villain', nickname: 'Villain', seatIndex: 1, stack: 900, bet: 40 })
+    const markup = render(tableState({
+      currentBet: 40,
+      minRaise: 80,
+      actingPlayerId: 'villain',
+      players: [seat({ stack: 980, bet: 20, holeCards: [{ rank: 'A', suit: 'spades' }, { rank: 'K', suit: 'spades' }] }), actor],
+    }))
+    const order = [...markup.matchAll(/data-action-slot="([a-z_]+)"/g)].map(match => match[1])
+    expect(order).toEqual(['fold', 'call', 'raise', 'all_in'])
+    expect(markup).toContain('data-pre-action="fold"')
+    expect(markup).toContain('data-pre-action="call"')
+    expect(markup).toContain('aria-label="Pre-action: Call $20 (cancels if the bet changes)"')
+    // Nothing live before your turn (e2e reads a visible Fold as "my turn").
+    expect(markup).not.toContain('data-action="fold"')
   })
 
   it('keeps the tray up with a Reconnecting chip and disabled buttons while offline', () => {

@@ -371,19 +371,19 @@ describe('room UI layering', () => {
     ])
   })
 
-  it('docks the pre-action chips bottom-right, where the action tray appears', () => {
-    expectRule('.check-fold-pre-action-dock', [
+  it('keeps one fixed-size action area for pre-actions and your turn', () => {
+    const actionAreaCss = readFileSync(join(process.cwd(), 'app', 'styles', 'action-area.css'), 'utf8')
+    expectRule(".table-scene[data-layout='desktop'] .betting-tray.action-area", [
       'position: fixed;',
-      'right: calc(20px + env(safe-area-inset-right));',
-      'bottom: calc(20px + env(safe-area-inset-bottom));',
-    ], polishCss)
-    expectRule('.pre-action-bar', [
-      'pointer-events: auto;',
-    ], panelsCss)
-    expectRule('.pre-action-chip', [
-      'min-height: 44px;',
-    ], panelsCss)
-    expect(pokerTableSource).toContain('<div className="check-fold-pre-action-dock"')
+      'height: 196px;',
+      'z-index: var(--room-layer-action-tray);',
+    ], actionAreaCss)
+    expectRule(".room-shell .table-scene[data-layout='2d'] > .mobile-betting-panel.action-area", [
+      'height: calc(var(--action-band-h) + env(safe-area-inset-bottom));',
+    ], actionAreaCss)
+    // The old pre-action dock (a second, differently sized bar) is gone.
+    expect(pokerTableSource).toContain('<ActionArea')
+    expect(pokerTableSource).not.toContain('check-fold-pre-action-dock')
     expect(pokerTableSource).not.toContain('own-hand-pre-action-button')
   })
 

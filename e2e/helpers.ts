@@ -265,9 +265,13 @@ export async function closeSettings(page: Page) {
   await expect(dialog).toBeHidden()
 }
 
-export async function openSettingsTab(page: Page, tab: 'Settings' | 'Outfit' | 'Players'): Promise<Locator> {
+/** Table menu sections (the rail on the left; a strip on phones). */
+export type SettingsTab = 'My view' | 'Sound' | 'My avatar' | 'Game rules' | 'Table rules' | 'Players' | 'Table tools' | 'Leaderboard'
+
+export async function openSettingsTab(page: Page, tab: SettingsTab): Promise<Locator> {
   const dialog = await openSettings(page)
-  await dialog.getByRole('button', { name: tab === 'Players' ? /^Players \(\d+\)$/ : tab, exact: tab !== 'Players' }).click()
+  // Prefix match: host-only tabs also carry a "Host" badge.
+  await dialog.getByRole('tab', { name: tab === 'Players' ? /^Players \(\d+\)/ : new RegExp(`^${tab}`) }).click()
   return dialog
 }
 
@@ -283,28 +287,25 @@ export interface TableSettingsInput {
 }
 
 export async function saveTableSettings(page: Page, input: TableSettingsInput) {
-  const dialog = await openSettingsTab(page, 'Settings')
+  const dialog = await openSettingsTab(page, 'Game rules')
   if (input.smallBlind !== undefined) await dialog.getByLabel('Small blind').fill(String(input.smallBlind))
   if (input.bigBlind !== undefined) await dialog.getByLabel('Big blind').fill(String(input.bigBlind))
   if (input.startingStack !== undefined) await dialog.getByLabel('Starting stack').fill(String(input.startingStack))
   if (input.actionTimerSeconds !== undefined) {
-    await dialog.getByLabel('Action timer (seconds)').fill(String(input.actionTimerSeconds))
+    await dialog.getByLabel('Turn timer (seconds)').fill(String(input.actionTimerSeconds))
   }
   if (input.nextHandDelaySeconds !== undefined) {
-    await dialog.getByLabel('Next hand delay (seconds)').fill(String(input.nextHandDelaySeconds))
+    await dialog.getByLabel('Pause between hands (seconds)').fill(String(input.nextHandDelaySeconds))
   }
   if (input.rabbitHunting !== undefined) {
-    await ruleRow(dialog, 'Rabbit hunting').getByRole('button', { name: input.rabbitHunting ? 'On' : 'Off', exact: true }).click()
+    await setSwitch(dialog, 'Rabbit hunting', input.rabbitHunting)
   }
   if (input.sevenTwo !== undefined) {
-    await ruleRow(dialog, '7 / 2 rule').getByRole('button', { name: input.sevenTwo ? 'On' : 'Off', exact: true }).click()
+    await setSwitch(dialog, '7-2 bounty', input.sevenTwo)
   }
   if (input.bountyPercent !== undefined) {
-    const customize = ruleRow(dialog, '7 / 2 rule').getByRole('button', { name: 'Customize' })
-    if ((await customize.getAttribute('aria-pressed')) !== 'true') {
-      await customize.click()
-    }
-    await dialog.getByLabel('Bounty % of original buy-in').fill(String(input.bountyPercent))
+    await dialog.getByRole('button', { name: '% of the buy-in' }).click()
+    await dialog.getByLabel('Bounty % of buy-in').fill(String(input.bountyPercent))
   }
   const save = dialog.getByRole('button', { name: /Save table settings|Save for next hand/ })
   await expect(save).toBeEnabled()
@@ -313,7 +314,20 @@ export async function saveTableSettings(page: Page, input: TableSettingsInput) {
 }
 
 export function ruleRow(dialog: Locator, name: string): Locator {
-  return dialog.locator('.settings-rule-row').filter({ hasText: name })
+  return dialog.locator('.sm-row').filter({ hasText: name })
+}
+
+/** On/off settings are switches (role=switch, named by their label). */
+export function settingSwitch(dialog: Locator, name: string): Locator {
+  return dialog.getByRole('switch', { name, exact: true })
+}
+
+export async function setSwitch(dialog: Locator, name: string, on: boolean) {
+  const toggle = settingSwitch(dialog, name)
+  if ((await toggle.getAttribute('aria-checked')) !== String(on)) {
+    await toggle.click()
+  }
+  await expect(toggle).toHaveAttribute('aria-checked', String(on))
 }
 
 export function actionButton(page: Page, action: 'fold' | 'check' | 'call' | 'raise' | 'all_in'): Locator {

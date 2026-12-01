@@ -1,30 +1,44 @@
 import * as THREE from 'three'
+import { isRealisticAvatarRig } from './avatarRigAdapter'
 import { clothTrim, hairHighlights, hashString, pickHairColor, pickOutfitPalette } from './avatarWardrobe'
 
 /**
- * Stylized look for the rigged avatars: cel-shaded toon materials with a
- * stepped light ramp, a skinned ink outline (inverted hull), and eye blinks.
+ * Physically based look for the rigged avatars: every avatar surface is a
+ * MeshStandardMaterial sharing ONE patched program (`avatarSurfaceLook`), with
+ * per-material uniforms choosing the surface role:
+ *  - skin: wrapped, red-scattering diffuse (a cheap subsurface look), procedural
+ *    pores and fine skin relief, mottled tone and roughness variation;
+ *  - hair: strand streaks plus a two-lobe Kajiya-Kay anisotropic highlight;
+ *  - cloth / hard surfaces: weave, folds, hems and stitches (below), physical
+ *    roughness/metalness per fabric, and a soft sheen on fuzzy cloth.
+ * A small named indirect fill (AVATAR_INDIRECT_FILL) keeps faces readable
+ * under the single warm bulb without any emissive or unlit hacks.
  */
 
-let toonRamp: THREE.DataTexture | null = null
+/** Material roles inside the shared avatar program (uAvatarSurface.x). */
+export type AvatarSurfaceRole = 'cloth' | 'skin' | 'hair' | 'lips' | 'body'
 
-function getToonRamp() {
-  if (toonRamp) return toonRamp
-  // Three painted tones (shadow, mid, lit) with narrow soft steps between them:
-  // linear filtering across the repeated texels gives a crisp-but-not-aliased
-  // terminator instead of the old four hard bands.
-  const steps = new Uint8Array([
-    118, 118, 118, 118, 118, 118, 118,
-    190, 190, 190, 190, 190,
-    255, 255, 255, 255,
-  ])
-  toonRamp = new THREE.DataTexture(steps, steps.length, 1, THREE.RedFormat)
-  toonRamp.minFilter = THREE.LinearFilter
-  toonRamp.magFilter = THREE.LinearFilter
-  toonRamp.generateMipmaps = false
-  toonRamp.needsUpdate = true
-  return toonRamp
-}
+/** The avatars' material type (was MeshToonMaterial). */
+export type AvatarSurfaceMaterial = THREE.MeshStandardMaterial
+
+const ROLE_KEY = 'avatarRole'
+const LOOK_KEY = 'avatarLook'
+
+/**
+ * Indirect (ambient, hemisphere and environment) light multiplier on avatars:
+ * a stand-in for the bounce light a lit felt table and a small room put on
+ * people, which the scene's dim IBL (environmentIntensity 0.3) underplays.
+ * Skin gets a little more so faces never fall to black away from the bulb.
+ */
+export const AVATAR_INDIRECT_FILL = { skin: 2.1, hair: 1.6, cloth: 1.7 }
+
+/** Per-channel diffuse wrap (r, g, b): red light scatters furthest under skin. */
+const SKIN_WRAP: [number, number, number] = [0.52, 0.26, 0.18]
+const CLOTH_WRAP = 0.12
+
+/** Physical roughness / metalness per surface. */
+const SKIN_ROUGHNESS = 0.6
+const HAIR_ROUGHNESS = 0.72
 
 /**
  * Cloth, leather, plastic and metal character for the toon materials, all in
@@ -48,6 +62,12 @@ function getToonRamp() {
 const FABRIC_VERTEX_PARS = /* glsl */ `
 attribute vec2 fabricEdge;
 attribute vec3 fabricJoint;
+// 1 on eyeballs (realistic heads; see avatarRigAdapter), 0 elsewhere (missing attribute).
+attribute float avatarEye;
+varying float vAvatarEye;
+// 1 on the head skin under the hair cards (painted scalp hair), 0 elsewhere.
+attribute float avatarScalp;
+varying float vAvatarScalp;
 uniform mat4 uFabricFrame;
 varying vec3 vFabricP;
 varying vec3 vFabricN;
@@ -67,6 +87,8 @@ const FABRIC_VERTEX = /* glsl */ `
   vFabricN = mat3(uFabricFrame) * fabricBindN;
   vFabricEdge = fabricEdge;
   vFabricJoint = fabricJoint;
+  vAvatarEye = avatarEye;
+  vAvatarScalp = avatarScalp;
 `
 
 const FABRIC_FRAGMENT_PARS = /* glsl */ `
@@ -76,10 +98,51 @@ uniform vec4 uFabricC;
 uniform vec4 uFabricD;
 uniform vec4 uFabricE;
 uniform vec3 uFabricStitch;
+// x role (0 cloth, 1 skin, 2 hair, 3 lips), y wrap scale, z micro-detail strength, w indirect fill.
+uniform vec4 uAvatarSurface;
+// Body role: tone multiplier for the bare skin of the body texture (matches it to the face).
+uniform vec3 uAvatarSkinTone;
 varying vec3 vFabricP;
 varying vec3 vFabricN;
 varying vec2 vFabricEdge;
 varying vec3 vFabricJoint;
+varying float vAvatarEye;
+varying float vAvatarScalp;
+`
+/**
+ * Shared GLSL for any physical avatar-like surface (the avatar program and the
+ * first-person hands): lighting globals, the hair highlight, value noise with
+ * gradient, a derivative bump and the weave cells. Needs vViewPosition (standard).
+ */
+export const AVATAR_SHADING_GLSL = /* glsl */ `
+// Set in main() by the surface pass, read by the patched RE_Direct_Physical.
+vec3 avatarWrap = vec3(0.0);
+// 1 on skin (not eyes, scalp or nails): hue-stable light and a softer two-lobe specular.
+float avatarSkinLobe = 0.0;
+// 1 where a mixed clothes-and-skin texture shows skin (role "body"): skin fill and scatter there.
+float avatarSkinMask = 0.0;
+vec3 avatarStrand = vec3(0.0);
+vec3 avatarHairTint = vec3(0.0);
+float avatarHairGloss = 0.0;
+// Two-lobe Kajiya-Kay hair highlight: a near-white primary shifted toward the
+// tips and a broader, hair-tinted secondary shifted toward the roots.
+// Skin: a coloured light (the green felt bounce) must not tint skin green at the terminator.
+vec3 avatarSkinLight(vec3 color) {
+  if (avatarSkinLobe <= 0.0) return color;
+  float limit = max(color.r, color.b) * 1.02;
+  return vec3(color.r, mix(color.g, min(color.g, limit), avatarSkinLobe), color.b);
+}
+vec3 avatarHairSpecular(vec3 L, vec3 V, vec3 N) {
+  vec3 H = normalize(L + V);
+  vec3 T1 = normalize(avatarStrand + N * 0.1);
+  vec3 T2 = normalize(avatarStrand - N * 0.16);
+  float d1 = dot(T1, H);
+  float d2 = dot(T2, H);
+  float s1 = pow(sqrt(max(0.0, 1.0 - d1 * d1)), 140.0);
+  float s2 = pow(sqrt(max(0.0, 1.0 - d2 * d2)), 34.0);
+  float facing = smoothstep(-0.1, 0.35, dot(N, L));
+  return (vec3(0.11) * s1 + avatarHairTint * s2 * 0.32) * avatarHairGloss * facing;
+}
 float fabricHash(vec3 p) {
   p = fract(p * 0.3183099 + 0.1);
   p *= 17.0;
@@ -123,6 +186,19 @@ vec4 fabricNoiseD(vec3 x) {
     k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y
   );
   return vec4(value, gradient);
+}
+// Perturb the shading normal by a height gradient G given in the space of P
+// (chained through the per-triangle screen derivatives of P).
+vec3 avatarBump(vec3 n, vec3 G, vec3 P) {
+  vec3 dx = dFdx(-vViewPosition);
+  vec3 dy = dFdy(-vViewPosition);
+  float hx = dot(G, dFdx(P));
+  float hy = dot(G, dFdy(P));
+  vec3 r1 = cross(dy, n);
+  vec3 r2 = cross(n, dx);
+  float det = dot(dx, r1);
+  vec3 grad = sign(det) * (hx * r1 + hy * r2);
+  return normalize(abs(det) * n - grad);
 }
 // One planar weave cell pattern in -1..1: 1 twill, 2 plain weave, 3 knit, 4 open mesh.
 float fabricWeave(vec2 c, float kind) {
@@ -231,58 +307,212 @@ const FABRIC_SURFACE = /* glsl */ `
   }
 `
 
-const FABRIC_LIGHT = /* glsl */ `
-  if (uFabricD.x > 0.5 && uFabricC.x > 0.0) {
-    #if NUM_DIR_LIGHTS > 0
-      vec3 fabL = directionalLights[0].direction;
-      vec3 fabLc = directionalLights[0].color / max(max(directionalLights[0].color.r, directionalLights[0].color.g), max(directionalLights[0].color.b, 1e-3));
-    #else
-      vec3 fabL = normalize(vec3(0.3, 1.0, 0.5));
-      vec3 fabLc = vec3(1.0);
-    #endif
-    float fabNh = saturate(dot(normal, normalize(fabL + geometryViewDir)));
-    float fabSp = pow(fabNh, mix(6.0, 80.0, uFabricC.y));
-    // Posterized like the diffuse ramp: a painted highlight shape with a soft skirt.
-    fabSp = mix(fabSp, smoothstep(0.3, 0.5, fabSp), 0.65 * (1.0 - uFabricE.x * 0.6)) * smoothstep(0.08, 0.45, toonLit);
-    // Leather and satin sheen take the cloth's own colour (a white blob read as a stain on light hides).
-    vec3 fabTinted = diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 0.05)) * 0.9;
-    vec3 fabSpecColor = mix(mix(fabLc, fabLc * fabTinted, uFabricE.x), diffuseColor.rgb * 1.7 + vec3(0.08), uFabricD.z);
-    outgoingLight += fabSpecColor * fabSp * uFabricC.x * 0.42;
-    // Metal: a sky/floor reflection gradient instead of flat colour.
-    outgoingLight *= mix(1.0, mix(0.72, 1.3, saturate(normal.y * 0.5 + 0.5)), uFabricD.z);
+const vec3Literal = (v: readonly [number, number, number]) => `vec3(${v.map(x => x.toFixed(3)).join(', ')})`
+/** The skin's per-channel diffuse wrap as a GLSL vec3 literal (shared with the first-person hands). */
+export const AVATAR_SKIN_WRAP_GLSL = vec3Literal(SKIN_WRAP)
+
+/** Skin, lips and hair (roles 1..3); cloth only sets its wrap. Runs after the fabric pass. */
+const AVATAR_SURFACE = /* glsl */ `
+  {
+    float avRole = uAvatarSurface.x;
+    vec3 avP = vFabricP;
+    if (avRole > 0.5 && avRole < 1.5 || avRole > 2.5 && avRole < 3.5) {
+      // ---- skin and lips ----
+      avatarWrap = ${vec3Literal(SKIN_WRAP)} * uAvatarSurface.y;
+      // Thin, curved parts (nose, ears, lips, fingers) let more blood-red light through:
+      // screen-space curvature of the interpolated normal, in 1/metre-ish units of the view.
+      float avCurv = length(fwidth(normal)) / max(length(fwidth(-vViewPosition)), 1e-5);
+      // (skin only: small decal sheets, the mouth and eye domes always read as thin).
+      float avThin = smoothstep(18.0, 70.0, avCurv) * step(avRole, 1.5) * (1.0 - vAvatarEye) * (1.0 - vAvatarScalp);
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(1.07, 0.9, 0.88), avThin * 0.55);
+      if (uAvatarSurface.z > 0.0) {
+        // Mottled tone (faint red and sallow patches) that reads at table distance.
+        float avM = fabricNoise(avP * 38.0) * 0.6 + fabricNoise(avP * 110.0 + 4.3) * 0.4;
+        diffuseColor.rgb *= mix(vec3(0.965, 0.985, 1.0), vec3(1.04, 0.985, 0.965), avM);
+        // Pores (~1.4 mm cells) and fine relief (~4 mm), each faded by its own screen footprint.
+        vec3 avQ = avP * 700.0;
+        float avPoreFine = 1.0 - smoothstep(0.2, 0.7, length(fwidth(avQ)));
+        float avReliefFine = 1.0 - smoothstep(0.2, 0.7, length(fwidth(avP * 230.0)));
+        vec4 avPore = fabricNoiseD(avQ);
+        vec4 avRelief = fabricNoiseD(avP * 230.0 + 3.1);
+        float avPit = 1.0 - smoothstep(0.0, 0.35, avPore.x);
+        vec3 avG = avPore.yzw * (700.0 * 0.00011 * avPoreFine) + avRelief.yzw * (230.0 * 0.00016 * avReliefFine);
+        normal = avatarBump(normal, avG * uAvatarSurface.z * (1.0 - vAvatarEye), avP);
+        // Oilier and smoother in patches, a touch rougher in the pores.
+        float avOil = fabricNoise(avP * 14.0 + 9.0);
+        roughnessFactor = clamp(roughnessFactor * (0.85 + 0.3 * avOil) + avPit * avPoreFine * 0.1, 0.4, 0.95);
+        diffuseColor.rgb *= 1.0 - avPit * avPoreFine * 0.06;
+      }
+      // Eyeballs: a wet, glossy cornea (the bulb and the room reflect in it), no skin scatter.
+      roughnessFactor = mix(roughnessFactor, 0.07, vAvatarEye);
+      avatarWrap *= 1.0 - vAvatarEye;
+      // The sclera is not paper white: a little darker overall, and in the shadow of the upper
+      // lid (the top of the eyeball, facing up, sits under it).
+      {
+        vec3 avEyeUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+        float avLid = smoothstep(-0.05, 0.6, dot(normal, avEyeUp));
+        diffuseColor.rgb *= mix(1.0, 0.8 * (1.0 - 0.45 * avLid), vAvatarEye);
+      }
+      // Scalp under the hair is painted hair, not skin: matte (an oily skin highlight on its
+      // big flat polygons read as bright angular patches under the overhead bulb), no scatter.
+      roughnessFactor = mix(roughnessFactor, 0.95, vAvatarScalp);
+      avatarWrap *= 1.0 - 0.8 * vAvatarScalp;
+      avatarSkinLobe = (1.0 - vAvatarEye) * (1.0 - vAvatarScalp);
+    } else if (avRole > 3.5) {
+      // ---- body: one texture for clothes and the bare hands/arms/neck ----
+      // Skin is picked per pixel by its colour (warm, moderately saturated), so the hands
+      // get the same scatter, fill and sheen as the face, and the clothes stay cloth.
+      vec3 avC = diffuseColor.rgb;
+      float avMax = max(avC.r, max(avC.g, avC.b));
+      float avMin = min(avC.r, min(avC.g, avC.b));
+      float avSat = (avMax - avMin) / max(avMax, 1e-3);
+      float avWarm = step(avC.b, avC.g) * step(avC.g, avC.r);
+      avatarSkinMask = avWarm * smoothstep(0.12, 0.26, avSat) * (1.0 - smoothstep(0.72, 0.88, avSat)) * smoothstep(0.03, 0.1, avMax);
+      avatarWrap = mix(vec3(${CLOTH_WRAP.toFixed(3)}), ${vec3Literal(SKIN_WRAP)}, avatarSkinMask) * uAvatarSurface.y;
+      avatarSkinLobe = avatarSkinMask;
+      diffuseColor.rgb *= mix(vec3(1.0), uAvatarSkinTone, avatarSkinMask);
+      roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.66, avatarSkinMask);
+    } else if (avRole > 1.5) {
+      // ---- hair ----
+      #ifdef DOUBLE_SIDED
+        // Hair cards carry normals combed out from the scalp (avatarRigAdapter): a card seen from
+        // behind must keep that outward normal, not the flipped back-face one (dark patches).
+        normal *= faceDirection;
+      #endif
+      avatarWrap = vec3(0.28, 0.22, 0.18) * uAvatarSurface.y;
+      #ifdef USE_MAP
+        // Textured hair already has its strands: only a hint of extra variation.
+        const float avHairVar = 0.3;
+      #else
+        const float avHairVar = 1.0;
+      #endif
+      // Strands hang along gravity: long thin streaks in the bind-pose frame.
+      float avSf = 1.0 - smoothstep(0.3, 0.9, length(fwidth(avP * 520.0)));
+      float avS = fabricNoise(avP * vec3(520.0, 16.0, 520.0)) * 0.65 + fabricNoise(avP * vec3(1500.0, 40.0, 1500.0) + 2.0) * 0.35;
+      float avClump = fabricNoise(avP * vec3(90.0, 6.0, 90.0));
+      diffuseColor.rgb *= 1.0 + ((avS - 0.5) * 0.55 * avSf + (avClump - 0.5) * 0.25) * avHairVar;
+      vec3 avUpV = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+      vec3 avT = avUpV - normal * dot(avUpV, normal);
+      float avTl = length(avT);
+      avatarStrand = avT / max(avTl, 1e-3);
+      float avPeak = max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 0.04));
+      avatarHairTint = diffuseColor.rgb / avPeak * mix(0.45, 1.0, smoothstep(0.03, 0.4, avPeak));
+      avatarHairGloss = smoothstep(0.1, 0.45, avTl) * mix(0.55, 1.35, mix(0.5, avS, avSf)) * uAvatarSurface.z;
+      #ifdef USE_MAP
+        // Textured hair cards are big flat quads: a strong highlight lights whole cards up as
+        // flat bright shards. Keep a faint sheen only, and a matte GGX lobe.
+        avatarHairGloss *= 0.3;
+        roughnessFactor = max(roughnessFactor, 0.9);
+        avatarWrap *= 0.5;
+      #endif
+    } else {
+      avatarWrap = vec3(${CLOTH_WRAP.toFixed(3)}) * uAvatarSurface.y;
+    }
   }
-  if (uFabricD.y > 0.0) outgoingLight += diffuseColor.rgb * pow(toonFacing, 3.0) * uFabricD.y;
 `
 
+/** After the lights: fuzzy-cloth sheen, retro-reflective tape, a faint skin fuzz at grazing angles. */
+const AVATAR_LIGHT = /* glsl */ `
+  {
+    vec3 avIrr = (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) / max(diffuseColor.rgb, vec3(0.02));
+    float avFacing = saturate(dot(normal, geometryViewDir));
+    if (uFabricD.x > 0.5) {
+      float avSheen = max(0.0, uFabricC.z - 0.75) * 0.5;
+      outgoingLight += diffuseColor.rgb * avIrr * pow(1.0 - avFacing, 2.5) * avSheen;
+      if (uFabricD.y > 0.0) outgoingLight += diffuseColor.rgb * pow(avFacing, 3.0) * uFabricD.y * (0.2 + 0.8 * min(1.0, dot(avIrr, vec3(0.333))));
+    }
+    if (uAvatarSurface.x > 0.5 && uAvatarSurface.x < 1.5) outgoingLight += diffuseColor.rgb * avIrr * pow(1.0 - avFacing, 3.0) * 0.16 * (1.0 - vAvatarScalp);
+  }
+`
+
+const DIRECT_DIFFUSE_LINE = 'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );'
+const DIRECT_SPECULAR_LINE = 'reflectedLight.directSpecular += irradiance * BRDF_GGX_Multiscatter( directLight.direction, geometryViewDir, geometryNormal, material );'
+let patchedPhysicalLights: string | null = null
+
 /**
- * Warm-key / cool-shadow grade plus a soft fresnel rim so characters separate
- * from the dark lounge, and the fabric pass above. Injected once; every avatar
- * toon material shares the same program (the cache key is this function's
- * source) and reads its own fabric uniforms (`this` is the material).
+ * three's physical direct-light chunk with a wrapped (per-channel) diffuse term
+ * and the hair highlight. Falls back to the stock chunk if three's text changed.
  */
-function avatarToonLook(this: THREE.Material | undefined, shader: THREE.WebGLProgramParametersWithUniforms) {
+function getPatchedPhysicalLights() {
+  if (patchedPhysicalLights !== null) return patchedPhysicalLights
+  const stock = THREE.ShaderChunk.lights_physical_pars_fragment ?? ''
+  if (!stock.includes(DIRECT_DIFFUSE_LINE) || !stock.includes(DIRECT_SPECULAR_LINE)) {
+    patchedPhysicalLights = '#include <lights_physical_pars_fragment>'
+    return patchedPhysicalLights
+  }
+  patchedPhysicalLights = stock
+    .replace(
+      DIRECT_DIFFUSE_LINE,
+      `vec3 avatarDiffuseIrradiance = irradiance;
+	if ( avatarWrap.x + avatarWrap.y + avatarWrap.z > 0.0 ) {
+		avatarDiffuseIrradiance = saturate( ( vec3( dot( geometryNormal, directLight.direction ) ) + avatarWrap ) / ( 1.0 + avatarWrap ) ) * avatarSkinLight( directLight.color );
+	}
+	reflectedLight.directDiffuse += avatarDiffuseIrradiance * BRDF_Lambert( material.diffuseContribution );`
+    )
+    .replace(
+      DIRECT_SPECULAR_LINE,
+      `if ( avatarSkinLobe > 0.0 ) {
+		// Skin: a tight and a broad lobe (oily sheen over a soft spread), a little dimmer than
+		// a single plastic-like lobe, lit by the hue-stable light.
+		PhysicalMaterial avatarBroad = material;
+		avatarBroad.roughness = min( 1.0, material.roughness * 1.8 + 0.1 );
+		vec3 avatarSpecIrradiance = saturate( dot( geometryNormal, directLight.direction ) ) * avatarSkinLight( directLight.color );
+		vec3 avatarTight = BRDF_GGX_Multiscatter( directLight.direction, geometryViewDir, geometryNormal, material );
+		vec3 avatarSoft = BRDF_GGX_Multiscatter( directLight.direction, geometryViewDir, geometryNormal, avatarBroad );
+		reflectedLight.directSpecular += avatarSpecIrradiance * mix( avatarTight, avatarSoft, 0.65 * avatarSkinLobe ) * ( 1.0 - 0.25 * avatarSkinLobe );
+	} else {
+		${DIRECT_SPECULAR_LINE}
+	}
+	if ( avatarHairGloss > 0.0 ) reflectedLight.directSpecular += directLight.color * avatarHairSpecular( directLight.direction, geometryViewDir, geometryNormal );`
+    )
+  return patchedPhysicalLights
+}
+
+const AVATAR_PROGRAM_KEY = 'avatar-surface-pbr-v5'
+
+/**
+ * The one shared avatar program: fabric pass, skin/hair pass, wrapped diffuse,
+ * hair highlight and the indirect fill. Every avatar material uses this same
+ * function and cache key and reads its own uniforms (`this` is the material).
+ */
+function avatarSurfaceLook(this: THREE.Material | undefined, shader: THREE.WebGLProgramParametersWithUniforms) {
   Object.assign(shader.uniforms, fabricUniformsFor(this))
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${FABRIC_VERTEX_PARS}`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>\n${FABRIC_VERTEX}`)
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\n${FABRIC_FRAGMENT_PARS}`)
-    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${FABRIC_SURFACE}`)
+  shader.fragmentShader = applyAvatarLightingPatch(shader.fragmentShader, `mix(uAvatarSurface.w, ${AVATAR_INDIRECT_FILL.skin.toFixed(2)}, avatarSkinMask) * (1.0 - 0.4 * vAvatarEye)`)
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${FABRIC_SURFACE}\n${AVATAR_SURFACE}`)
+    .replace('#include <opaque_fragment>', `${AVATAR_LIGHT}\n#include <opaque_fragment>`)
+}
+
+/**
+ * The lighting half of the avatar look for any standard material's fragment
+ * shader: the shared GLSL after <common>, the wrapped-diffuse / hair-highlight
+ * light chunk, and the indirect fill (`fill`: a GLSL float expression).
+ * The main() code sets `avatarWrap` (and hair globals) before the lights run.
+ */
+export function applyAvatarLightingPatch(fragmentShader: string, fill: string) {
+  return fragmentShader
+    .replace('#include <common>', `#include <common>\n${AVATAR_SHADING_GLSL}`)
+    .replace('#include <lights_physical_pars_fragment>', getPatchedPhysicalLights())
     .replace(
-      '#include <opaque_fragment>',
-      `{
-      float toonLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-      float toonLit = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114)) / max(toonLuma, 0.02);
-      float toonWarm = smoothstep(0.08, 0.7, toonLit);
-      outgoingLight *= mix(vec3(0.84, 0.9, 1.1), vec3(1.06, 1.0, 0.92), toonWarm);
-      float toonFacing = saturate(dot(normal, geometryViewDir));
-      float toonRim = smoothstep(0.52, 0.86, 1.0 - toonFacing) * saturate(normal.y * 0.6 + 0.55);
-      outgoingLight += (diffuseColor.rgb * 0.55 + vec3(0.07, 0.075, 0.09)) * toonRim * 0.55 * (uFabricD.x > 0.5 ? uFabricC.z : 1.0);
-      ${FABRIC_LIGHT}
-    }
-    #include <opaque_fragment>`
+      '#include <lights_fragment_maps>',
+      `#include <lights_fragment_maps>
+    #if defined( RE_IndirectDiffuse )
+      irradiance *= ${fill};
+      iblIrradiance *= ${fill};
+      // Skin keeps its hue in the green room bounce (no teal fringe on dark skin).
+      irradiance = avatarSkinLight( irradiance );
+      iblIrradiance = avatarSkinLight( iblIrradiance );
+    #endif
+    #if defined( RE_IndirectSpecular )
+      radiance *= mix(1.0, ${fill}, 0.6);
+    #endif`
     )
 }
+const avatarSurfaceProgramKey = () => AVATAR_PROGRAM_KEY
 
 /** Cloth and hard-surface characters for avatar materials. */
 export type AvatarFabricKind =
@@ -320,6 +550,28 @@ interface FabricPreset {
   stitch?: [number, number, number]
 }
 
+/** Physical roughness and metalness per fabric (the GGX lobe replaces the old painted highlight). */
+const FABRIC_PBR: Record<Exclude<AvatarFabricKind, 'none'>, [number, number]> = {
+  wool: [0.86, 0],
+  cotton: [0.82, 0],
+  jersey: [0.84, 0],
+  satin: [0.36, 0],
+  denim: [0.8, 0],
+  fleece: [0.92, 0],
+  knit: [0.9, 0],
+  leather: [0.46, 0],
+  suede: [0.88, 0],
+  canvas: [0.8, 0],
+  hivis: [0.62, 0],
+  tape: [0.34, 0],
+  plastic: [0.3, 0],
+  rubber: [0.72, 0],
+  felt: [0.93, 0],
+  straw: [0.74, 0],
+  metal: [0.3, 1],
+  acetate: [0.22, 0],
+}
+
 const FABRIC_PRESETS: Record<Exclude<AvatarFabricKind, 'none'>, FabricPreset> = {
   wool: { a: [1, 900, 0.1, 0.05], b: [0.7, 0.8, 0.3, 0.15], c: [0, 0, 0.8, 0] },
   cotton: { a: [2, 760, 0.045, 0.03], b: [0.9, 1.0, 0.25, 0.12], c: [0, 0, 0.7, 0] },
@@ -349,6 +601,8 @@ interface FabricUniforms {
   uFabricE: { value: THREE.Vector4 }
   uFabricStitch: { value: THREE.Color }
   uFabricFrame: { value: THREE.Matrix4 }
+  uAvatarSurface: { value: THREE.Vector4 }
+  uAvatarSkinTone: { value: THREE.Vector3 }
 }
 
 const fabricUniforms = new WeakMap<THREE.Material, FabricUniforms>()
@@ -374,6 +628,21 @@ function writeFabricUniforms(uniforms: FabricUniforms, kind: AvatarFabricKind, f
   if (frame) uniforms.uFabricFrame.value.fromArray(frame)
 }
 
+/** uAvatarSurface per role: role id, wrap scale, micro-detail (pores / hair gloss), indirect fill. */
+function writeSurfaceUniform(uniforms: FabricUniforms, role: AvatarSurfaceRole) {
+  const value = uniforms.uAvatarSurface.value
+  if (role === 'skin') value.set(1, 1, 1, AVATAR_INDIRECT_FILL.skin)
+  else if (role === 'hair') value.set(2, 1, 1, AVATAR_INDIRECT_FILL.hair)
+  else if (role === 'lips') value.set(3, 1, 0, AVATAR_INDIRECT_FILL.skin)
+  else if (role === 'body') value.set(4, 1, 0, AVATAR_INDIRECT_FILL.cloth)
+  else value.set(0, 1, 0, AVATAR_INDIRECT_FILL.cloth)
+}
+
+function roleOf(material: THREE.Material): AvatarSurfaceRole {
+  const role = material.userData[ROLE_KEY] as AvatarSurfaceRole | undefined
+  return role === 'skin' || role === 'hair' || role === 'lips' || role === 'body' ? role : 'cloth'
+}
+
 /** The per-material fabric uniforms (created from userData, so material clones keep their cloth). */
 function fabricUniformsFor(material: THREE.Material | undefined): FabricUniforms | Record<string, never> {
   if (!material) return {}
@@ -387,74 +656,149 @@ function fabricUniformsFor(material: THREE.Material | undefined): FabricUniforms
       uFabricE: { value: new THREE.Vector4() },
       uFabricStitch: { value: new THREE.Color(0, 0, 0) },
       uFabricFrame: { value: new THREE.Matrix4() },
+      uAvatarSurface: { value: new THREE.Vector4() },
+      uAvatarSkinTone: { value: new THREE.Vector3(1, 1, 1) },
     }
     const kind = (material.userData[FABRIC_KIND_KEY] as AvatarFabricKind | undefined) ?? 'none'
     const frame = material.userData[FABRIC_FRAME_KEY] as number[] | undefined
     writeFabricUniforms(uniforms, kind in FABRIC_PRESETS ? kind : 'none', frame ?? null)
+    writeSurfaceUniform(uniforms, roleOf(material))
+    const tone = material.userData[SKIN_TONE_KEY] as number[] | undefined
+    if (tone) uniforms.uAvatarSkinTone.value.fromArray(tone)
     fabricUniforms.set(material, uniforms)
   }
   return uniforms
 }
 
 /**
- * Gives an avatar toon material its cloth character. `frame` maps the mesh's
- * bind space (or, for unskinned accessories, geometry space) to metres.
- * Safe to call after the material has compiled: the live uniforms update.
+ * Gives an avatar material its cloth character (pattern uniforms plus physical
+ * roughness/metalness). `frame` maps the mesh's bind space (or, for unskinned
+ * accessories, geometry space) to metres. Safe to call after the material has
+ * compiled: the live uniforms update.
  */
 export function setAvatarFabric(material: THREE.Material, kind: AvatarFabricKind, frame?: THREE.Matrix4) {
   material.userData[FABRIC_KIND_KEY] = kind
   if (frame) material.userData[FABRIC_FRAME_KEY] = frame.toArray()
+  const standard = material as THREE.MeshStandardMaterial
+  if (kind !== 'none' && standard.isMeshStandardMaterial && roleOf(material) === 'cloth') {
+    const [roughness, metalness] = FABRIC_PBR[kind]
+    standard.roughness = roughness
+    standard.metalness = metalness
+  }
   const live = fabricUniforms.get(material)
   if (live) writeFabricUniforms(live, kind, frame ? frame.elements : null)
 }
 
-/** Converts a material to the shared avatar toon look (also used for re-coloured clones). */
-export function applyAvatarToonLook(material: THREE.Material) {
-  if (!(material as THREE.MeshToonMaterial).isMeshToonMaterial) return
-  material.onBeforeCompile = avatarToonLook
-  material.needsUpdate = true
+/** Only the bind-space frame (metres) for skin and hair detail, without touching the fabric kind. */
+function setAvatarFrame(material: THREE.Material, frame: THREE.Matrix4) {
+  material.userData[FABRIC_FRAME_KEY] = frame.toArray()
+  const live = fabricUniforms.get(material)
+  if (live) live.uFabricFrame.value.copy(frame)
 }
 
+const SKIN_TONE_KEY = 'avatarSkinTone'
+
+/** The body role's bare-skin tone multiplier (linear RGB), see ROCKETBOX_BODY_SKIN_TONE. */
+export function setAvatarSkinTone(material: THREE.Material, tone: readonly [number, number, number]) {
+  material.userData[SKIN_TONE_KEY] = [...tone]
+  const live = fabricUniforms.get(material)
+  if (live) live.uAvatarSkinTone.value.fromArray(tone)
+}
+
+/** Marks a material as skin, lips, hair or cloth (the default) and sets its physical response. */
+export function setAvatarSurfaceRole(material: THREE.Material, role: AvatarSurfaceRole) {
+  material.userData[ROLE_KEY] = role
+  const standard = material as THREE.MeshStandardMaterial
+  if (standard.isMeshStandardMaterial) {
+    if (role === 'skin' || role === 'lips') {
+      standard.roughness = role === 'lips' ? 0.42 : SKIN_ROUGHNESS
+      standard.metalness = 0
+    } else if (role === 'hair') {
+      standard.roughness = HAIR_ROUGHNESS
+      standard.metalness = 0
+    }
+  }
+  const live = fabricUniforms.get(material)
+  if (live) writeSurfaceUniform(live, role)
+}
+
+/** True for materials in the shared avatar look (also after clone(): userData is copied). */
+export function isAvatarSurfaceMaterial(material: THREE.Material): material is AvatarSurfaceMaterial {
+  return Boolean(material.userData[LOOK_KEY]) && Boolean((material as THREE.MeshStandardMaterial).isMeshStandardMaterial)
+}
+
+/** Converts a material to the shared avatar look (also re-applies it to clones, which drop the hook). */
+export function applyAvatarToonLook(material: THREE.Material) {
+  if (!(material as THREE.MeshStandardMaterial).isMeshStandardMaterial) return
+  material.userData[LOOK_KEY] = true
+  material.onBeforeCompile = avatarSurfaceLook
+  material.customProgramCacheKey = avatarSurfaceProgramKey
+  material.needsUpdate = true
+}
+/** Same as applyAvatarToonLook (the name predates the physical look). */
+export const applyAvatarSurfaceLook = applyAvatarToonLook
+
 /**
- * A toon material in the avatar look for procedural accessories (hats, glasses
- * frames, jackets) so they shade like the bodies they sit on instead of as
- * glossy PBR plastic. Metals get a touch of emissive so gilt still glints
- * without an environment map.
+ * A material in the shared avatar look for procedural accessories (hats,
+ * glasses frames, jackets, hair caps, mouths) so they shade like the bodies
+ * they sit on. Metals are real metals (the scene's environment map reflects).
  */
 export function createAvatarToonMaterial(
   color: THREE.ColorRepresentation,
-  options: { metallic?: boolean; fabric?: AvatarFabricKind } = {}
-) {
-  const toon = new THREE.MeshToonMaterial({ color, gradientMap: getToonRamp() })
+  options: { metallic?: boolean; fabric?: AvatarFabricKind; role?: AvatarSurfaceRole } = {}
+): AvatarSurfaceMaterial {
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.8, metalness: 0 })
   if (options.metallic) {
-    toon.emissive.set(color).multiplyScalar(0.18)
+    material.metalness = 1
+    material.roughness = 0.32
   }
-  if (options.fabric) setAvatarFabric(toon, options.fabric)
-  applyAvatarToonLook(toon)
-  return toon
+  if (options.role) setAvatarSurfaceRole(material, options.role)
+  if (options.fabric) setAvatarFabric(material, options.fabric)
+  applyAvatarToonLook(material)
+  return material
 }
+/** Same as createAvatarToonMaterial (the name predates the physical look). */
+export const createAvatarSurfaceMaterial = createAvatarToonMaterial
 
-function toToonMaterial(source: THREE.Material) {
+/** The GLB material as a physical avatar material; any maps it carries are kept (textured rigs). */
+function toSurfaceMaterial(source: THREE.Material) {
   const standard = source as THREE.MeshStandardMaterial
-  const toon = new THREE.MeshToonMaterial({
+  const material = new THREE.MeshStandardMaterial({
     name: source.name,
     color: standard.color ? standard.color.clone() : new THREE.Color('#ffffff'),
     map: standard.map ?? null,
-    gradientMap: getToonRamp(),
+    normalMap: standard.normalMap ?? null,
+    roughnessMap: standard.roughnessMap ?? null,
+    metalnessMap: standard.metalnessMap ?? null,
+    aoMap: standard.aoMap ?? null,
+    alphaMap: standard.alphaMap ?? null,
+    alphaTest: source.alphaTest,
+    // Alpha-tested cards (hair, lashes): with MSAA the cut edge becomes coverage, so strands
+    // fade out softly instead of ending in hard, flat shards (no blending, so no sorting).
+    alphaToCoverage: source.alphaTest > 0,
+    // Textured rigs: the roughness map is the authored value (its factor is kept, usually 1).
+    roughness: standard.roughnessMap ? standard.roughness : 0.8,
+    metalness: standard.metalnessMap ? standard.metalness : 0,
     transparent: source.transparent,
     opacity: source.opacity,
     side: source.side,
   })
-  // Lift skin and cloth slightly so the ramp's darkest band never goes muddy.
-  toon.color.offsetHSL(0, 0.04, 0.02)
-  applyAvatarToonLook(toon)
-  return toon
+  if (standard.normalScale) material.normalScale.copy(standard.normalScale)
+  material.depthWrite = source.depthWrite
+  if (standard.emissiveMap) material.emissiveMap = standard.emissiveMap
+  if (standard.emissive) material.emissive.copy(standard.emissive)
+  applyAvatarToonLook(material)
+  return material
 }
+
+/** Realistic hair: alpha cut-off of the depth-writing core and of the blended fringe over it. */
+const HAIR_CORE_CUTOFF = 0.5
+const HAIR_FRINGE_CUTOFF = 0.15
 
 /** Outline thickness as a fraction of each mesh's bounding radius (rigs use different units). */
 const OUTLINE_WIDTH_RATIO = 0.0075
 /** Outline budget per avatar (each hull re-skins its mesh every frame). */
-const MAX_OUTLINES_PER_AVATAR = 3
+const MAX_OUTLINES_PER_AVATAR = 0
 const OUTLINE_MIN_VERTICES = 400
 /** Skinned parts smaller than this skip the shadow pass. */
 const SHADOW_MIN_VERTICES = 300
@@ -500,7 +844,7 @@ function detectOutfitFamily(model: THREE.Object3D) {
 }
 
 /** Recolours the converted toon materials for this player (skin, hair, outfit). */
-function applyLook(model: THREE.Object3D, materials: Iterable<THREE.MeshToonMaterial>, look: AvatarLook) {
+function applyLook(model: THREE.Object3D, materials: Iterable<AvatarSurfaceMaterial>, look: AvatarLook) {
   const seed = hashString(look.seed ?? '')
   const family = detectOutfitFamily(model)
   const palette = pickOutfitPalette(family, seed, look.skinColor)
@@ -508,9 +852,13 @@ function applyLook(model: THREE.Object3D, materials: Iterable<THREE.MeshToonMate
   const hair = new THREE.Color(hairPick.main)
   const accent = hairPick.accent ? new THREE.Color(hairPick.accent) : null
   const skin = look.skinColor ? new THREE.Color(look.skinColor) : null
-  if (skin) skin.offsetHSL(0, 0.06, -0.035)
+  // Physical skin keeps the profile tone (a hint more saturation: the wrap and
+  // fill wash a little colour out); the toon look used to darken it as well.
+  if (skin) skin.offsetHSL(0, 0.03, 0)
 
   for (const material of materials) {
+    // Textured rigs carry their own albedo: recolouring would tint the texture.
+    if (material.map) continue
     const name = material.name
     if (skin && /^skin$/i.test(name)) material.color.copy(skin)
     else if (skin && /^skin_darker$/i.test(name)) material.color.copy(skin).multiplyScalar(0.84)
@@ -560,7 +908,7 @@ function bakeTrimColors(geometry: THREE.BufferGeometry) {
 }
 
 /** Turns trim on for this player's garments (see clothTrim): off for pale cloth, where lighter does not show. */
-function applyClothTrim(materials: Iterable<THREE.MeshToonMaterial>, seed: number) {
+function applyClothTrim(materials: Iterable<AvatarSurfaceMaterial>, seed: number) {
   for (const material of materials) {
     const kind = material.userData[FABRIC_KIND_KEY] as AvatarFabricKind | undefined
     if (!kind || !TRIM_KINDS.has(kind) || !clothTrim(seed, material.name)) continue
@@ -754,6 +1102,25 @@ const FABRIC_BY_FAMILY: Record<string, { body: Record<string, AvatarFabricKind>;
     feet: { Black: 'rubber', Grey: 'suede' },
     pack: { Brown: 'leather', LightGreen: 'canvas', Green: 'canvas', Gold: 'metal' },
   },
+}
+
+/** Avatar parts receive the key light's shadow map (hat brims on faces) when true; off to avoid shadow acne. */
+export const AVATAR_RECEIVE_SHADOWS = false
+
+/**
+ * The one place a rig's material names map to surface roles (skin, hair, cloth).
+ * Quaternius names today; a textured rig adds its own names here.
+ */
+export function avatarSurfaceRoleFor(family: string | null, materialName: string, meshName = ''): AvatarSurfaceRole {
+  if (/^skin(_darker)?$/i.test(materialName) || /(^|_)(body|head)?_?skin$/i.test(materialName)) return 'skin'
+  if (/^(hair|moustache|mustache|beard|eyebrows?)$/i.test(materialName)) return 'hair'
+  // Rocketbox: the head texture is the face (skin); hair, brows and lashes are alpha cards.
+  if (/^head$/i.test(materialName)) return 'skin'
+  if (/^hair_opacity$/i.test(materialName)) return 'hair'
+  // Rocketbox body texture: clothes plus the bare hands, arms and neck (skin masked per pixel).
+  if (/^body$/i.test(materialName)) return 'body'
+  if (family === 'Punk' && /head/i.test(meshName) && /^red(_dark)?$/i.test(materialName)) return 'hair'
+  return 'cloth'
 }
 
 function fabricKindFor(family: string | null, materialName: string, meshName: string): AvatarFabricKind {
@@ -1083,7 +1450,7 @@ export function applyAvatarAccessoryFabrics(set: { groups: readonly THREE.Object
         const mesh = child as THREE.Mesh
         if (!mesh.isMesh || Array.isArray(mesh.material)) return
         const material = mesh.material
-        if (!(material as THREE.MeshToonMaterial).isMeshToonMaterial) return
+        if (!isAvatarSurfaceMaterial(material)) return
         coverage.set(material, (coverage.get(material) ?? 0) + mesh.geometry.getAttribute('position').count)
         if ((mesh.geometry as THREE.BufferGeometry).type === 'TorusGeometry') onTorus.add(material)
         mesh.geometry.computeBoundingSphere()
@@ -1122,7 +1489,7 @@ export function applyAvatarAccessoryFabrics(set: { groups: readonly THREE.Object
 export interface StylizedAvatar {
   materials: THREE.Material[]
   outlineMeshes: THREE.Object3D[]
-  eyeMaterials: THREE.MeshToonMaterial[]
+  eyeMaterials: AvatarSurfaceMaterial[]
   eyeColors: THREE.Color[]
   skinColor: THREE.Color | null
 }
@@ -1139,7 +1506,7 @@ export function stylizeAvatar(
 ): StylizedAvatar {
   // One toon material per source material and cloth kind (the worker's hard
   // hat and vest tape share a GLB material but not a fabric).
-  const converted = new Map<string, THREE.MeshToonMaterial>()
+  const converted = new Map<string, AvatarSurfaceMaterial>()
   const outlineMeshes: THREE.Object3D[] = []
   const skinnedMeshes: THREE.SkinnedMesh[] = []
   const clothMeshes: THREE.SkinnedMesh[] = []
@@ -1155,7 +1522,9 @@ export function stylizeAvatar(
       const key = `${material.uuid}:${kind}`
       let toon = converted.get(key)
       if (!toon) {
-        toon = toToonMaterial(material)
+        toon = toSurfaceMaterial(material)
+        const role = avatarSurfaceRoleFor(family, material.name, mesh.name)
+        if (role !== 'cloth') setAvatarSurfaceRole(toon, role)
         setAvatarFabric(toon, kind)
         converted.set(key, toon)
       }
@@ -1163,9 +1532,9 @@ export function stylizeAvatar(
     }
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map(convert) : convert(mesh.material)
     smoothTemplateNormals(mesh.geometry)
-    // Cel-shaded characters read cleaner without self-shadow acne from the
-    // key light's soft shadow map (it broke skin and cloth into dithered blotches).
-    mesh.receiveShadow = false
+    // Self-shadowing stays off (AVATAR_RECEIVE_SHADOWS): the key light's soft
+    // shadow map breaks skin and cloth into dithered acne at this texel size.
+    mesh.receiveShadow = AVATAR_RECEIVE_SHADOWS
     if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
       skinnedMeshes.push(mesh as THREE.SkinnedMesh)
       if (cloth) clothMeshes.push(mesh as THREE.SkinnedMesh)
@@ -1174,10 +1543,22 @@ export function stylizeAvatar(
   applyLook(model, converted.values(), look)
   for (const mesh of skinnedMeshes) {
     const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
-    if (material && (material as THREE.MeshToonMaterial).vertexColors && /^(hair|red)$/i.test(material.name)) bakeHairShading(mesh)
+    if (material && (material as AvatarSurfaceMaterial).vertexColors && /^(hair|red)$/i.test(material.name)) bakeHairShading(mesh)
   }
-  if (clothMeshes.length > 0) {
-    const frame = computeFabricFrame(skinnedMeshes)
+  // Realistic bodies: the bare skin of the body texture toned to the face (set by the loader).
+  const skinTone = model.userData.avatarSkinTone as [number, number, number] | undefined
+  if (skinTone) {
+    for (const material of converted.values()) if (roleOf(material) === 'body') setAvatarSkinTone(material, skinTone)
+  }
+  // Skin and hair detail live in the same bind-pose metre frame as the cloth.
+  const bodyFrame = skinnedMeshes.length > 0 ? computeFabricFrame(skinnedMeshes) : null
+  if (bodyFrame) {
+    for (const material of converted.values()) {
+      if (roleOf(material) !== 'cloth') setAvatarFrame(material, bodyFrame)
+    }
+  }
+  if (clothMeshes.length > 0 && bodyFrame) {
+    const frame = bodyFrame
     const cover = clothMeshes.some(mesh => !mesh.geometry.userData.fabricBaked) ? buildClothPointIndex(clothMeshes, frame) : null
     for (const mesh of clothMeshes) bakeFabricAttributes(mesh, frame, cover)
     for (const mesh of clothMeshes) bakeTrimColors(mesh.geometry)
@@ -1223,9 +1604,40 @@ export function stylizeAvatar(
     outlineMeshes.push(outline)
   }
 
+  // Realistic hair: the alpha-tested core (writes depth, casts shadows) cut a little harder, and a
+  // blended fringe pass over it for the soft strand ends (no hard, flat card edges).
+  const fringeMaterials: THREE.Material[] = []
+  if (isRealisticAvatarRig(model)) {
+    for (const mesh of skinnedMeshes) {
+      const material = mesh.material
+      if (Array.isArray(material) || roleOf(material) !== 'hair' || material.alphaTest <= 0) continue
+      material.alphaTest = HAIR_CORE_CUTOFF
+      const fringeMaterial = material.clone()
+      applyAvatarToonLook(fringeMaterial)
+      fringeMaterial.transparent = true
+      fringeMaterial.depthWrite = false
+      fringeMaterial.alphaTest = HAIR_FRINGE_CUTOFF
+      fringeMaterial.alphaToCoverage = false
+      fringeMaterials.push(fringeMaterial)
+      const fringe = new THREE.SkinnedMesh(mesh.geometry, fringeMaterial)
+      fringe.name = `${mesh.name}-fringe`
+      fringe.bind(mesh.skeleton, mesh.bindMatrix)
+      fringe.position.copy(mesh.position)
+      fringe.quaternion.copy(mesh.quaternion)
+      fringe.scale.copy(mesh.scale)
+      fringe.frustumCulled = false
+      fringe.castShadow = false
+      fringe.receiveShadow = false
+      // Same blink and expression shapes as the core (one influences array, written once).
+      if (mesh.morphTargetInfluences) fringe.morphTargetInfluences = mesh.morphTargetInfluences
+      fringe.morphTargetDictionary = undefined
+      mesh.parent?.add(fringe)
+    }
+  }
+
   previous.forEach(material => material.dispose())
 
-  const materials = [...converted.values(), ...outlineMaterials]
+  const materials = [...converted.values(), ...outlineMaterials, ...fringeMaterials]
   const eyeMaterials = [...converted.values()].filter(material => /^eye$/i.test(material.name))
   const skin = [...converted.values()].find(material => /^skin$/i.test(material.name))
   return {

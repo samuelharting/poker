@@ -1,6 +1,9 @@
 'use client'
 
+import { useParams } from 'next/navigation'
 import { normalizeSceneMode, type SceneMode } from '@/components/three/sceneMode'
+import { readStoredTableTheme } from '@/components/three/tableThemes'
+import { setTableTheme } from '@/components/three/useTableTheme'
 import { useThreeFallback } from '@/components/three/threeFallback'
 import { useState, useEffect, useCallback } from 'react'
 import { PokerTable } from '@/components/table/PokerTable'
@@ -43,8 +46,11 @@ import type { LedgerC2SMessage } from '@/components/table/LedgerPanel'
 const ignoreFeedback = () => {}
 
 export default function RoomPage() {
-  // One table for the crew: any /room/<code> link opens it.
-  const code = TABLE_ROOM_CODE
+  // One table for the crew: any /room/<code> link opens it. (Development only: /room/dev-<name>
+  // opens a separate scratch table, for test scripts that must not touch the shared table.)
+  const params = useParams<{ code?: string }>()
+  const devCode = process.env.NODE_ENV === 'development' && typeof params?.code === 'string' && /^dev-[a-z0-9-]{1,24}$/i.test(params.code) ? params.code : null
+  const code = devCode ?? TABLE_ROOM_CODE
 
   const [profile, setProfile] = useState<PlayerProfile | null>(null)
   const [profileInput, setProfileInput] = useState<PlayerProfile>({
@@ -157,7 +163,7 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
     setIsRejoining(Boolean(loadStoredReconnectToken(roomCode)))
   }, [roomCode])
 
-  const { tableState, socialState, yourId, isHost, sendAction, seatMe, sendMessage, isConnected, connectionIssue, drinkEvents, orderDrink, prankEvents, buyShot, flickChip, stickyNote, mushroomEvents, privateMushroom, spikeWater, sessionEnded, notices, dismissNotice } = useRoom(
+  const { tableState, socialState, yourId, isHost, sendAction, seatMe, sendMessage, isConnected, connectionIssue, drinkEvents, orderDrink, prankEvents, buyShot, flickChip, stickyNote, mushroomEvents, privateMushroom, spikeWater, gifEvents, sendGif, sessionEnded, notices, dismissNotice } = useRoom(
     roomCode,
     currentProfile
   )
@@ -228,7 +234,13 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
   }, [])
 
   useEffect(() => {
-    setSceneMode(normalizeSceneMode(sessionStorage.getItem('poker_scene_mode')))
+    // Table view: 'classic' is the 3D room, 'chill' the 2D table (an old "Chill" choice stays 2D).
+    let stored: string | null = null
+    try { stored = sessionStorage.getItem('poker_scene_mode') } catch { /* blocked storage */ }
+    setSceneMode(normalizeSceneMode(stored))
+    // 3D is the basement room only now: move anyone saved on an older theme
+    // (lounge, high roller, rooftop) to it. Runs before the lazy 3D room loads.
+    if (readStoredTableTheme() !== 'basement') setTableTheme('basement')
   }, [])
 
   useEffect(() => {
@@ -255,7 +267,7 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
 
   const handleSceneMode = useCallback((mode: SceneMode) => {
     setSceneMode(mode)
-    sessionStorage.setItem('poker_scene_mode', mode)
+    try { sessionStorage.setItem('poker_scene_mode', mode) } catch { /* the choice still holds for this page */ }
   }, [])
 
   const updateSoundPreferences = useCallback((update: Partial<PokerSoundPreferences>) => {
@@ -275,6 +287,7 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
     rabbitHuntingEnabled?: boolean
     sevenTwoRuleEnabled?: boolean
     sevenTwoBountyPercent?: number
+    sevenTwoBountyMode?: 'small_blind' | 'percent'
     funModeEnabled?: boolean
     blindSchedule?: import('@/lib/poker/blindSchedule').BlindScheduleId
   }) => {
@@ -426,6 +439,8 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
             sendMessage({ type: 'table_emote', targetId, emote })
           }}
           prankEvents={prankEvents}
+          gifEvents={gifEvents}
+          onSendGif={sendGif}
           onBuyShot={buyShot}
           onFlickChip={flickChip}
           onStickyNote={stickyNote}

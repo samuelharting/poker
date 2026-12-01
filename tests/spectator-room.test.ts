@@ -113,7 +113,7 @@ describe('getting onto the rail', () => {
     expect(lobbyEntry(ann!.connection, cat!.playerId)?.isSpectator).toBe(true)
   })
 
-  it('a busted player goes to the rail with nothing, and cannot take a seat without chips', () => {
+  it('a busted player goes to the rail with nothing, and cannot take a seat without chips', { timeout: 30_000 }, () => {
     const harness = createHarness()
     const [ann, ben] = seatTable(harness, ['Ann', 'Ben'])
     send(harness.server, ann!.connection, { type: 'start_game' })

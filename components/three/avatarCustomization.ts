@@ -7,8 +7,9 @@ import type {
   PlayerAvatarJacketStyle,
   PlayerAvatarModelKey,
 } from '@/lib/profile'
-import { AVATAR_TRIM_BODY_LEVEL, applyAvatarToonLook, createAvatarToonMaterial } from './avatarStyle'
+import { AVATAR_TRIM_BODY_LEVEL, applyAvatarToonLook, createAvatarToonMaterial, isAvatarSurfaceMaterial } from './avatarStyle'
 import { createRiggedJewelry } from './avatarJewelry'
+import { isRealisticAvatarRig } from './avatarRigAdapter'
 import { hashString } from './avatarWardrobe'
 
 type CosmeticSelection = Pick<
@@ -135,6 +136,17 @@ export function createRiggedAvatarAccessories(
   bones: ReadonlyMap<string, THREE.Bone>,
   selection: RiggedCosmeticSelection
 ): AvatarAccessorySet {
+  // Realistic (Rocketbox) people: hats, glasses, jacket accents, recolours and jewellery are
+  // all sized and named for the stylised Quaternius bodies and would float or clip, so skip them.
+  if (isRealisticAvatarRig(avatarRoot)) {
+    const headGroup = new THREE.Group()
+    headGroup.name = 'avatar-accessories-none'
+    const jacketGroup = new THREE.Group()
+    jacketGroup.name = 'avatar-jacket-none'
+    ;(bones.get('Head') ?? avatarRoot).add(headGroup)
+    ;(bones.get('Chest') ?? avatarRoot).add(jacketGroup)
+    return { groups: [headGroup, jacketGroup], materials: [] }
+  }
   const materials: THREE.Material[] = []
   const restores: Array<() => void> = []
   // Hide incompatible built-in headwear first so the head is measured bare.
@@ -469,7 +481,7 @@ function createHairCap(
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
-  const material = createAvatarToonMaterial(color ?? '#2a211c') as THREE.MeshToonMaterial
+  const material = createAvatarToonMaterial(color ?? '#2a211c', { role: 'hair' })
   material.vertexColors = true
   material.side = THREE.DoubleSide
   materials.push(material)
@@ -1006,8 +1018,8 @@ function applyRiggedJacketMaterial(
   clonedMaterials.forEach(material => {
     // Rigged bodies are already toon-shaded by stylizeAvatar; clones drop the
     // shared look hook, so re-apply it along with the chosen colour.
-    if ((material as THREE.MeshToonMaterial).isMeshToonMaterial) {
-      const toon = material as THREE.MeshToonMaterial
+    if (isAvatarSurfaceMaterial(material)) {
+      const toon = material
       toon.color.set(selectedColor)
       // Trimmed garments carry the body level in their vertex colours (see bakeTrimColors).
       if (toon.vertexColors) toon.color.multiplyScalar(1 / AVATAR_TRIM_BODY_LEVEL)
@@ -1061,7 +1073,7 @@ function applyRiggedHeadwearCompatibility(
 function standardMaterial(
   color: string,
   parameters: Omit<THREE.MeshStandardMaterialParameters, 'color'> = {}
-): THREE.MeshStandardMaterial | THREE.MeshToonMaterial {
+): THREE.MeshStandardMaterial {
   // Opaque accessories share the avatars' toon look (hats, frames, lapels) so
   // they don't read as glossy plastic on a cel-shaded body; glass stays PBR.
   if (!parameters.transparent) {

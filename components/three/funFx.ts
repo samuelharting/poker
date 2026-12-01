@@ -567,6 +567,12 @@ export class FunFx {
   }
 
   /** Post-processing uniforms. Call just before the composer renders. */
+  /** Lowest quality tier: the trip's shader passes stay off (a CSS wash stands in). */
+  suspendPost() {
+    if (this.tripPass) this.tripPass.enabled = false
+    if (this.afterimage) this.afterimage.enabled = false
+  }
+
   beforeRender(time: number, width: number, height: number) {
     const trip = this.tripLevel
     const motion = this.reducedMotion ? 0 : 1

@@ -19,6 +19,10 @@ import './styles/spectator.css'
 import './styles/ui-pass.css'
 import './styles/sticky-note.css'
 import './styles/table-pokernow.css'
+import './styles/table-gifs.css'
+import './styles/action-area.css'
+import './styles/calm-ui.css'
+import './styles/settings-menu.css'
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],

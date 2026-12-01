@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { measureHeadFit } from './avatarCustomization'
+import { createAvatarToonMaterial } from './avatarStyle'
 import {
   CH,
   EMOTION_COUNT,
@@ -47,6 +48,7 @@ import {
 } from './avatarFaceOverlay'
 import { faceHash01, getFacePersonality, type FacePersonality, type FacePersonalityInput } from './avatarFacePersonality'
 import { installFacialHairShade, type FacialHairShade } from './avatarFaceHair'
+import { createFaceMorphFrame, findFaceMorphTargets, resetFaceMorphs, writeFaceMorphs, type FaceMorphRig } from './avatarFaceMorph'
 import { createFaceSurface } from './avatarFaceSurface'
 
 /**
@@ -96,13 +98,19 @@ export interface FaceInput {
 
 export interface AvatarFaceRig {
   eyes: EyeRig[]
-  overlay: FaceOverlay
-  mouth: FaceMouth
+  /** Procedural brows/decals (null on blendshape faces). */
+  overlay: FaceOverlay | null
+  /** Procedural mouth (null on blendshape faces). */
+  mouth: FaceMouth | null
+  /** Blendshape face (realistic rigs): the channels drive the head's morph targets instead. */
+  morph: FaceMorphRig | null
+  /** The lips (Head space) when the face knows them better than the generic offset (realistic heads). */
+  mouthInHead?: THREE.Vector3
   materials: THREE.Material[]
   geometries: THREE.BufferGeometry[]
   /** Painted-over eye/brow patches and eye domes: they follow the live skin colour (flush, folded shading). */
-  skinFollowers: THREE.MeshToonMaterial[]
-  skinSource: THREE.MeshToonMaterial | null
+  skinFollowers: THREE.MeshStandardMaterial[]
+  skinSource: THREE.MeshStandardMaterial | null
   /** The Head bone the face is mounted on. */
   headBone: THREE.Bone
   /**
@@ -205,7 +213,7 @@ function splitBySide(points: THREE.Vector3[]) {
 function paintOver(materials: readonly THREE.Material[], pattern: RegExp, skin: THREE.Color | null) {
   if (!skin) return
   for (const material of materials) {
-    const tinted = material as THREE.MeshToonMaterial
+    const tinted = material as THREE.MeshStandardMaterial
     if (pattern.test(material.name) && tinted.color) tinted.color.copy(skin)
   }
 }
@@ -373,6 +381,8 @@ export function createAvatarFace(
   profile?: Partial<FacePersonalityInput>
 ): AvatarFaceRig | null {
   if (!headBone) return null
+  const morphTargets = findFaceMorphTargets(model)
+  if (morphTargets) return createMorphFace(model, headBone, morphTargets, eyewear, seed, profile)
   const eyePoints = collectRegion(model, headBone, /^eye$/i)
   if (eyePoints.length < 6) return null
   const browPoints = collectRegion(model, headBone, /^eyebrows?$/i)
@@ -406,17 +416,17 @@ export function createAvatarFace(
     maxX: radius * 10,
   })
 
-  const skinSource = (materials.find(material => /^skin$/i.test(material.name)) as THREE.MeshToonMaterial | undefined) ?? null
-  const gradientMap = skinSource?.gradientMap ?? null
+  const skinSource = (materials.find(material => /^skin$/i.test(material.name)) as THREE.MeshStandardMaterial | undefined) ?? null
+  const gradientMap: THREE.Texture | null = null
   const skin = skinColor ?? new THREE.Color('#d9a37c')
 
   // Brow / hair colour comes from the painted brows before they are hidden.
-  const browMaterial = materials.find(material => /^eyebrows?$/i.test(material.name)) as THREE.MeshToonMaterial | undefined
+  const browMaterial = materials.find(material => /^eyebrows?$/i.test(material.name)) as THREE.MeshStandardMaterial | undefined
   const browColor = browMaterial?.color ? browMaterial.color.clone() : new THREE.Color('#2a1a12')
   if (skinColor && Math.abs(browColor.r - skinColor.r) + Math.abs(browColor.g - skinColor.g) + Math.abs(browColor.b - skinColor.b) < 0.03) browColor.set('#2a1a12')
   const skinLuma = skin.r * 0.299 + skin.g * 0.587 + skin.b * 0.114
   const browContrast = skinLuma < 0.22 ? 1.4 : 1
-  const hairMaterial = materials.find(material => /^(hair|moustache|mustache|beard)$/i.test(material.name)) as THREE.MeshToonMaterial | undefined
+  const hairMaterial = materials.find(material => /^(hair|moustache|mustache|beard)$/i.test(material.name)) as THREE.MeshStandardMaterial | undefined
 
   // ---- eyes ----
   const lenses = eyewear === 'round' || eyewear === 'aviator' ? measureLenses(model, headBone, eyewear) : null
@@ -426,7 +436,7 @@ export function createAvatarFace(
   const lashColor = browColor.clone().multiplyScalar(0.55).lerp(new THREE.Color('#120806'), 0.55)
   const eyes: EyeRig[] = []
   const eyeCenters: THREE.Vector3[] = []
-  const skinFollowers: THREE.MeshToonMaterial[] = []
+  const skinFollowers: THREE.MeshStandardMaterial[] = []
   for (const [box, side] of [[right, 1], [left, -1]] as const) {
     const eyeCenter = box.getCenter(new THREE.Vector3())
     let rootScale = radius
@@ -465,7 +475,7 @@ export function createAvatarFace(
     uniforms.uLash.value.copy(lashColor)
     const material = createEyeMaterial(uniforms, skin, gradientMap)
     created.push(material)
-    skinFollowers.push(material as THREE.MeshToonMaterial)
+    skinFollowers.push(material as THREE.MeshStandardMaterial)
     const dome = new THREE.Mesh(domeGeometry, material)
     dome.name = 'cartoon-eye-dome'
     dome.frustumCulled = false
@@ -477,15 +487,13 @@ export function createAvatarFace(
   const eyeMid = eyeCenters[0]!.clone().lerp(eyeCenters[1]!, 0.5)
 
   // ---- mouth ----
-  const mouthMaterial = new THREE.MeshToonMaterial({
-    color: '#ffffff',
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    gradientMap,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  })
+  // Lips, teeth and mouth interior in the avatars' physical skin look (no pore relief).
+  const mouthMaterial = createAvatarToonMaterial('#ffffff', { role: 'lips' })
+  mouthMaterial.vertexColors = true
+  mouthMaterial.side = THREE.DoubleSide
+  mouthMaterial.polygonOffset = true
+  mouthMaterial.polygonOffsetFactor = -2
+  mouthMaterial.polygonOffsetUnits = -2
   created.push(mouthMaterial)
   let mouthY = eyeMid.y - radius * 2.7
   const mouthHalfWidth = radius * 0.98
@@ -682,8 +690,8 @@ export function createAvatarFace(
   }
   if (skinSource) {
     for (const material of materials) {
-      if (/^(eye|eyebrows?)$/i.test(material.name) && (material as THREE.MeshToonMaterial).color) {
-        skinFollowers.push(material as THREE.MeshToonMaterial)
+      if (/^(eye|eyebrows?)$/i.test(material.name) && (material as THREE.MeshStandardMaterial).color) {
+        skinFollowers.push(material as THREE.MeshStandardMaterial)
       }
     }
   }
@@ -731,6 +739,7 @@ export function createAvatarFace(
     eyes,
     overlay,
     mouth,
+    morph: null,
     materials: created,
     geometries,
     skinFollowers,
@@ -772,6 +781,156 @@ export function createAvatarFace(
       alphas: {},
     },
   }
+}
+
+// ---------------------------------------------------------------------------
+// Blendshape faces (realistic rigs): eyes, brows and mouth are the head's own
+// morph targets; the procedural domes, overlay and mouth are not built.
+
+const morphFrame = createFaceMorphFrame()
+const morphScratch = { a: new THREE.Vector3(), b: new THREE.Vector3(), inv: new THREE.Matrix4() }
+
+function createMorphFace(
+  model: THREE.Object3D,
+  headBone: THREE.Bone,
+  morph: FaceMorphRig,
+  eyewear: string,
+  seed: number,
+  profile?: Partial<FacePersonalityInput>
+): AvatarFaceRig {
+  let top: THREE.Object3D = model
+  while (top.parent) top = top.parent
+  top.updateMatrixWorld(true)
+  const toHead = morphScratch.inv.copy(headBone.matrixWorld).invert()
+  const inHead = (object: THREE.Object3D | undefined, fallback: THREE.Vector3) =>
+    object ? new THREE.Vector3().setFromMatrixPosition(object.matrixWorld).applyMatrix4(toHead) : fallback.clone()
+  // Face forward and up in Head space: the model's +Z and +Y.
+  const forward = new THREE.Vector3(0, 0, 1).transformDirection(model.matrixWorld).transformDirection(toHead)
+  const up = new THREE.Vector3(0, 1, 0).transformDirection(model.matrixWorld).transformDirection(toHead)
+  forward.addScaledVector(up, -forward.dot(up)).normalize()
+  if (forward.lengthSq() < 0.5) forward.set(0, 0, 1)
+  const quaternion = new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, forward).normalize(), up.clone().normalize(), forward)
+  )
+  // Eye centres from the Biped eye joints (character left = +x first, like the procedural face).
+  const left = inHead(model.getObjectByName('Bip01_LEye'), new THREE.Vector3(1, 0, 0))
+  const right = inHead(model.getObjectByName('Bip01_REye'), new THREE.Vector3(-1, 0, 0))
+  const spacing = Math.max(1e-6, left.distanceTo(right))
+  // An adult eyeball is ~0.19 of the eye spacing in radius.
+  const radius = spacing * 0.19
+  const geometries: THREE.BufferGeometry[] = []
+  const created: THREE.Material[] = []
+  const eyes: EyeRig[] = []
+  for (const [position, side] of [[left, 1], [right, -1]] as const) {
+    const root = new THREE.Group()
+    root.name = 'morph-eye'
+    // On the cornea (the joint is the eyeball centre), where the procedural dome roots sit, so
+    // eye effects (spirals, hangover shades) land in front of the eye rather than inside the head.
+    root.position.copy(position).addScaledVector(forward, radius * 0.85)
+    root.quaternion.copy(quaternion)
+    root.scale.setScalar(radius)
+    // Placeholder dome: never drawn (the real eye is in the head mesh); effects parent to the root.
+    const dome = new THREE.Mesh()
+    dome.visible = false
+    geometries.push(dome.geometry)
+    created.push(dome.material as THREE.Material)
+    root.add(dome)
+    headBone.add(root)
+    eyes.push({ root, dome, uniforms: createEyeUniforms(side), radius, side })
+  }
+  const mid = left.clone().lerp(right, 0.5)
+  // Lips: about one eye spacing below the eye centres and a third of it in front (adult proportions).
+  const mouthInHead = mid.clone().addScaledVector(up, -spacing * 1.05).addScaledVector(forward, spacing * 0.38)
+  const foreheadSize = spacing * 1.45
+  const foreheadPosition = mid.clone().addScaledVector(up, spacing * 0.95).addScaledVector(forward, spacing * 0.22)
+  const foreheadQuaternion = quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.28))
+  const personality = getFacePersonality({ ...profile, seed })
+  const input: FaceInput = { delta: 0, blink: 0, lookX: 0, lookY: 0, reducedMotion: false }
+  const targets = createGazeTargets()
+  return {
+    headBone,
+    forehead: { position: foreheadPosition, quaternion: foreheadQuaternion, unit: radius, size: foreheadSize },
+    eyes,
+    overlay: null,
+    mouth: null,
+    morph,
+    mouthInHead,
+    materials: created,
+    geometries,
+    skinFollowers: [],
+    skinSource: null,
+    personality,
+    emotion: createEmotionState(seed),
+    gazeState: createGazeState(seed),
+    gazeTargets: targets,
+    input,
+    context: createFaceContext(),
+    targets,
+    gazeEyes: eyes.map(eye => ({ position: eye.root.position, quaternion: eye.root.quaternion, baseYaw: 0 })),
+    gazeOpts: { instant: false, heavy: 0, fallbackYaw: 0, fallbackPitch: 0, tripping: false, drunk: 0, closed: false, still: false },
+    eyewear,
+    hiddenMaterials: [],
+    browContrast: 1,
+    restoreSkin: null,
+    hairShade: null,
+    skeletons: collectSkeletons(model),
+    sceneHooked: false,
+    scene: null,
+    emote: null,
+    state: {
+      seed,
+      time: 0,
+      frame: 0,
+      accumDelta: 0,
+      strideFrame: 0,
+      phase: Math.floor(seed * 1000) % 3,
+      dim: 1,
+      pupil: 0,
+      debugWeights: new Float32Array(EMOTION_COUNT),
+      lossStreak: 0,
+      prevLoser: false,
+      prevWinner: false,
+      lastBrowAlpha: -1,
+      mouthShape: { cornerL: 0, cornerR: 0, open: 0, width: 1, press: 0, purse: 0, teeth: 0, shift: 0 },
+      browParams: { inner: [0, 0], outer: [0, 0], arch: 0, furrow: 0, dip: [0, 0], thick: 1 },
+      alphas: {},
+    },
+  }
+}
+
+/** The channels, blink and gaze of this frame onto the head's morph targets. */
+function applyFaceMorphs(face: AvatarFaceRig, morph: FaceMorphRig, p: Float32Array, blink: number) {
+  const smirkSide = face.personality.smirkSide
+  const gaze = face.gazeState
+  const rollHand = 1 - face.emotion.rollEnv
+  const f = morphFrame
+  for (let s = 0; s < 2; s += 1) {
+    // s = 0 is the character's left (+x), which is "A" when the smirk side is +1.
+    const isA = (s === 0 ? 1 : -1) === smirkSide
+    const pitch = Math.min(0.46, gaze.pitch[s]! * rollHand + face.emotion.rollPitch)
+    const lidU = isA ? p[CH.lidUA]! : p[CH.lidUB]!
+    f.open[s] = clamp((lidU + pitch * 0.17) * (1 - blink), 0, 1.32)
+    f.lower[s] = clamp(isA ? p[CH.lidLA]! : p[CH.lidLB]!, -0.4, 1)
+    f.browInner[s] = isA ? p[CH.browIA]! : p[CH.browIB]!
+    f.browOuter[s] = isA ? p[CH.browOA]! : p[CH.browOB]!
+    f.smile[s] = isA ? p[CH.smileA]! : p[CH.smileB]!
+    f.yaw[s] = gaze.yaw[s]! * rollHand + face.emotion.rollYaw
+    f.pitch[s] = pitch
+  }
+  f.open01 = p[CH.open]! * (1 + 0.4 * face.context.yawn)
+  // A wide-open mouth is symmetric.
+  const evenOut = Math.min(1, f.open01 * 1.6)
+  const mean = (f.smile[0] + f.smile[1]) * 0.5
+  f.smile[0] += (mean - f.smile[0]) * evenOut
+  f.smile[1] += (mean - f.smile[1]) * evenOut
+  f.width = p[CH.width]!
+  f.press = p[CH.press]!
+  f.purse = p[CH.purse]!
+  f.teeth = p[CH.teeth]!
+  f.shift = p[CH.jaw]! * smirkSide * (1 - evenOut)
+  f.wrinkle = p[CH.wrinkle]!
+  f.furrow = p[CH.furrow]!
+  writeFaceMorphs(morph, f)
 }
 
 const LEGACY_MOOD_TO_EMOTION: Record<FaceMood, FaceEmotion | null> = {
@@ -900,7 +1059,7 @@ function updateAvatarFaceInner(face: AvatarFaceRig, input: FaceInput) {
   state.time = face.emotion.time
   // How lopsided the smile is beyond the resting habit (+: the dominant "A" side is up), 0..1.
   let hairSmirk = 0
-  if (face.mouth.facialHair) {
+  if (face.mouth?.facialHair) {
     // A smirk corner hides under the moustache: carry it with that side's cheek and lower lid.
     const asym = p[CH.smileA]! - p[CH.smileB]! - 0.4 * face.personality.baseSmile
     hairSmirk = clamp((Math.abs(asym) - 0.12) / 0.45, 0, 1) * Math.sign(asym)
@@ -980,6 +1139,14 @@ function updateAvatarFaceInner(face: AvatarFaceRig, input: FaceInput) {
   const dimTarget = input.folded ? 0.62 : 1
   state.dim += (dimTarget - state.dim) * (instant ? 1 : 1 - Math.exp(-delta * 5))
 
+  if (face.morph) {
+    applyFaceMorphs(face, face.morph, p, blink)
+    return
+  }
+  const overlay = face.overlay
+  const mouth = face.mouth
+  if (!overlay || !mouth) return
+
   // Key light in Head space, for the catch-lights.
   scratchLight.copy(LIGHT_WORLD).transformDirection(scratchInv)
 
@@ -1039,7 +1206,7 @@ function updateAvatarFaceInner(face: AvatarFaceRig, input: FaceInput) {
     bp.dip[1] = blinkDip + lowerB * 0.35
     // Thicker brows on far faces (and dark skin) so they still carry the expression.
     bp.thick = (1 + 0.5 * clamp((distance - 4) / 8, 0, 1)) * face.browContrast
-    updateBrows(face.overlay, bp)
+    updateBrows(overlay, bp)
 
     // ---- mouth ----
     const shape = state.mouthShape
@@ -1086,7 +1253,7 @@ function updateAvatarFaceInner(face: AvatarFaceRig, input: FaceInput) {
         bend.y += clamp(wantR - bend.y, -step, step)
         bend.w += clamp(wantC - bend.w, -step, step)
       }
-      const clip = face.mouth.hairClip
+      const clip = mouth.hairClip
       if (clip) {
         clip.liftL = bend.x * face.eyes[0]!.radius
         clip.liftR = bend.y * face.eyes[0]!.radius
@@ -1097,7 +1264,7 @@ function updateAvatarFaceInner(face: AvatarFaceRig, input: FaceInput) {
     shape.press = p[CH.press]!
     shape.purse = p[CH.purse]!
     shape.teeth = p[CH.teeth]!
-    if (face.mouth.facialHair) {
+    if (face.mouth?.facialHair) {
       // Under a moustache a gasp should read as a round "O", not a wide toothy "ah": narrower,
       // a touch rounder, fewer teeth.
       const unsmilingO = clamp(1 - 2 * Math.max(0, (smileA + smileB) * 0.5 - FACIAL_HAIR_SMILE_BIAS), 0, 1)
@@ -1107,9 +1274,9 @@ function updateAvatarFaceInner(face: AvatarFaceRig, input: FaceInput) {
       shape.teeth *= 1 - 0.6 * gasp
     }
     shape.shift = p[CH.jaw]! * smirkSide * (1 - evenOut)
-    ;(face.mouth.mesh.material as THREE.MeshToonMaterial).color.setScalar(state.dim)
+    ;(mouth.mesh.material as THREE.MeshStandardMaterial).color.setScalar(state.dim)
     const skinForMouth = face.skinSource ? face.skinSource.color : scratchSkin
-    updateMouth(face.mouth, shape, skinForMouth)
+    updateMouth(mouth, shape, skinForMouth)
   }
 
   // ---- skin decals ----
@@ -1128,7 +1295,7 @@ function updateAvatarFaceInner(face: AvatarFaceRig, input: FaceInput) {
     a.bagB = 0.015 + tired * 0.2
     a.nose = 0.03 + 0.02 * Math.max(0, warmth) + sweat * 0.34
     a.forehead = 0.035 + sweat * 0.32
-    const cheekLift = 0.012 + sweat * 0.22 + Math.max(0, smileAvg) * (face.mouth.facialHair ? 0.12 : 0.05)
+    const cheekLift = 0.012 + sweat * 0.22 + Math.max(0, smileAvg) * (face.mouth?.facialHair ? 0.12 : 0.05)
     a.cheekA = cheekLift
     a.cheekB = cheekLift
     a.pallor = Math.min(0.25, p[CH.pallor]! * 0.3)
@@ -1136,14 +1303,14 @@ function updateAvatarFaceInner(face: AvatarFaceRig, input: FaceInput) {
     // creaseA sits on the +x side, which belongs to whichever of A/B that side is.
     const smilePlus = smirkSide === 1 ? p[CH.smileA]! : p[CH.smileB]!
     const smileMinus = smirkSide === 1 ? p[CH.smileB]! : p[CH.smileA]!
-    const creaseGain = face.mouth.facialHair ? 1.7 : 1
+    const creaseGain = face.mouth?.facialHair ? 1.7 : 1
     // Under a moustache the smirk side's cheek crease carries the lopsided smile.
     const smirkPlus = (smirkSide === 1 ? hairSmirk : -hairSmirk)
     a.creaseA = Math.max(0, smilePlus - 0.15) * 0.34 * creaseGain + wrinkle * 0.2 + Math.max(0, smirkPlus) * 0.22
     a.creaseB = Math.max(0, smileMinus - 0.15) * 0.34 * creaseGain + wrinkle * 0.2 + Math.max(0, -smirkPlus) * 0.22
     a.furrow = p[CH.furrow]! * 0.26
     a.noseWrinkle = Math.max(0, wrinkle - 0.1) * 0.5
-    updateOverlayColors(face.overlay, a, 0.94, state.dim)
+    updateOverlayColors(overlay, a, 0.94, state.dim)
   }
 }
 
@@ -1153,12 +1320,14 @@ const camMat = new THREE.Matrix4()
 
 /** Dev only: keeps the debug camera looking straight into this face, every frame. */
 function lockDebugCamera(face: AvatarFaceRig, cam: NonNullable<FaceDebug['cam']>) {
+  const overlay = face.overlay
+  if (!overlay) return
   const stage = document.querySelector('.desktop-3d-stage') as (Element & { __pokerRuntime?: { debugCamera: unknown } }) | null
   const runtime = stage?.__pokerRuntime
   if (!runtime) return
   camMat.copy(face.headBone.matrixWorld)
   camMid.copy(face.eyes[0]!.root.position).add(face.eyes[1]!.root.position).multiplyScalar(0.5).applyMatrix4(camMat)
-  camFwd.copy(face.overlay.basis.forward).transformDirection(camMat)
+  camFwd.copy(overlay.basis.forward).transformDirection(camMat)
   const yaw = cam.yaw ?? 0
   const c = Math.cos(yaw)
   const s = Math.sin(yaw)
@@ -1183,12 +1352,15 @@ export function disposeAvatarFace(face: AvatarFaceRig | null) {
   face.hairShade?.restore()
   for (const skeleton of face.skeletons) unregisterSkeleton(skeleton)
   face.eyes.forEach(eye => eye.root.removeFromParent())
-  face.overlay.mesh.removeFromParent()
-  face.mouth.mesh.removeFromParent()
+  face.overlay?.mesh.removeFromParent()
+  face.mouth?.mesh.removeFromParent()
   face.materials.forEach(material => material.dispose())
   face.geometries.forEach(geometry => geometry.dispose())
-  face.overlay.mesh.geometry.dispose()
-  releaseOverlayAtlas()
+  if (face.morph) resetFaceMorphs(face.morph)
+  if (face.overlay) {
+    face.overlay.mesh.geometry.dispose()
+    releaseOverlayAtlas()
+  }
 }
 
 /** Exposed for the debug snapshot tool (dev only). */

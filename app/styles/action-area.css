@@ -1,0 +1,972 @@
+/* ============================================================
+   One stable action area (components/table/ActionArea.tsx)
+
+   Same outer size, same place, same slot order in every state: waiting
+   (pre-actions), your turn, folded, all-in, between hands. Only colours,
+   opacity and text change between states, never geometry, so nothing under
+   the pointer moves when the turn arrives. Loaded last: it wins over the
+   older tray rules in globals / panels / ui-pass / table-2d / pokernow.
+   ============================================================ */
+
+:root {
+  --action-area-fade: 160ms;
+  /* Phones: the band the action area (or the between-hands dock) fills. */
+  --action-band-h: 178px;
+}
+
+/* ---------- Desktop (3D room and the classic desktop table) ---------- */
+
+.table-scene[data-layout='desktop'] .betting-tray.action-area {
+  position: fixed;
+  inset: auto clamp(14px, 1.4vw, 20px) clamp(14px, 2vh, 20px) auto;
+  z-index: var(--room-layer-action-tray);
+  box-sizing: border-box;
+  width: clamp(400px, 32vw, 460px);
+  height: 196px;
+  max-height: none;
+  margin: 0;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 38px 60px 62px;
+  gap: 8px;
+  align-items: stretch;
+  overflow: visible;
+  border-radius: 17px;
+  transform: none;
+  animation: none;
+  transition:
+    border-color var(--action-area-fade) ease,
+    box-shadow var(--action-area-fade) ease,
+    background-color var(--action-area-fade) ease;
+}
+
+.table-scene[data-layout='desktop'] .betting-tray.action-area[data-mode='live'] {
+  border-color: rgba(242, 222, 161, 0.5);
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(242, 222, 161, 0.18),
+    0 0 26px rgba(217, 164, 65, 0.22);
+}
+
+.table-scene[data-layout='desktop'] .betting-tray.action-area:not([data-mode='live']) {
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+}
+
+@media (min-width: 1024px) and (max-width: 1180px) {
+  .table-scene[data-layout='desktop'] .betting-tray.action-area {
+    width: 360px;
+  }
+}
+
+/* Header line: what is happening + the clock. Text changes, the box doesn't. */
+.table-scene .betting-tray.action-area > .action-area-head.turn-prompt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 76px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0 2px 0 4px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
+}
+
+.table-scene .action-area .turn-prompt-copy {
+  display: grid;
+  grid-template-rows: auto auto;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  animation: none;
+}
+
+.table-scene .action-area .turn-prompt-kicker {
+  display: block;
+  overflow: hidden;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font: 800 10px / 1.1 var(--font-ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--c-brass-300, #e8c983);
+  animation: none;
+}
+
+.table-scene .action-area .turn-prompt-kicker::before {
+  display: none;
+}
+
+.table-scene .action-area .turn-prompt-headline,
+.table-scene .action-area .betting-tray-kicker.turn-prompt-headline {
+  display: block;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--c-ivory-100, #f6efe0);
+  font: 750 14px / 1.2 var(--font-ui);
+  letter-spacing: 0;
+  text-align: left;
+  text-transform: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: none;
+}
+
+.table-scene .action-area:not([data-mode='live']) .turn-prompt-kicker {
+  color: rgba(232, 201, 131, 0.72);
+}
+
+.table-scene .action-area:not([data-mode='live']) .turn-prompt-headline {
+  color: rgba(246, 239, 224, 0.78);
+}
+
+.table-scene .action-area[data-tone='queued'] .turn-prompt-kicker,
+.table-scene .action-area[data-tone='done'] .turn-prompt-kicker {
+  color: #7fe0a8;
+}
+
+.table-scene .action-area[data-tone='cancelled'] .turn-prompt-kicker,
+.table-scene .action-area[data-tone='cancelled'] .turn-prompt-headline,
+.table-scene .action-area .turn-prompt-kicker.is-timeout-warning {
+  color: #ffb08a;
+}
+
+.table-scene .action-area[data-tone='done'] .turn-prompt-headline {
+  color: #c9f5d9;
+}
+
+/* Desktop clock: seconds over a thin bar, fixed width, tabular digits. */
+.table-scene .betting-tray.action-area .action-area-timer.timer-bar-shell {
+  display: grid;
+  grid-template-rows: auto 5px;
+  align-content: center;
+  gap: 4px;
+  min-width: 0;
+  width: 76px;
+  height: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 10px;
+  transition: opacity var(--action-area-fade) ease;
+}
+
+.table-scene .betting-tray.action-area .action-area-timer[data-empty='true'] {
+  opacity: 0.35;
+}
+
+.table-scene .betting-tray.action-area .action-area-timer[data-mine='false'] {
+  opacity: 0.6;
+}
+
+.table-scene .betting-tray.action-area .action-area-timer .timer-bar-seconds {
+  justify-self: end;
+  font: 800 13px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.table-scene .betting-tray.action-area .action-area-timer .timer-bar-seconds b {
+  font: inherit;
+  animation: none;
+}
+
+.table-scene .betting-tray.action-area .action-area-timer .timer-bar {
+  height: 5px;
+  margin: 0;
+}
+
+.table-scene .betting-tray.action-area .betting-tray-reconnecting {
+  width: 76px;
+  justify-content: flex-end;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* "Call any": a small toggle in the header, its space kept in every state. */
+.table-scene .action-area .action-call-any {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px 0 8px;
+  border: 1px dashed rgba(242, 222, 161, 0.35);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(246, 239, 224, 0.82);
+  font: 750 11px / 1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--action-area-fade) ease, border-color var(--action-area-fade) ease, opacity var(--action-area-fade) ease;
+}
+
+.table-scene .action-area .action-call-any[data-visible='false'] {
+  visibility: hidden;
+}
+
+.table-scene .action-area .action-call-any.is-armed {
+  border-style: solid;
+  border-color: #6fdc9d;
+  background: rgba(63, 174, 99, 0.22);
+  color: #e4ffee;
+}
+
+/* Raise sizing: always there, dimmed when you can't raise right now. */
+.table-scene .betting-tray.action-area > .raise-slider-row.action-area-raise {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px;
+  grid-template-rows: 26px 24px;
+  gap: 6px 10px;
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
+  transition: opacity var(--action-area-fade) ease, filter var(--action-area-fade) ease;
+}
+
+.table-scene .betting-tray.action-area > .action-area-raise[data-enabled='false'] {
+  opacity: 0.4;
+  filter: saturate(0.4);
+}
+
+.table-scene .betting-tray.action-area .action-area-raise .raise-quick-btns {
+  grid-column: 1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  min-width: 0;
+}
+
+.table-scene .betting-tray.action-area .action-area-raise .btn-quick {
+  min-width: 0;
+  min-height: 0;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: 10px;
+  white-space: nowrap;
+  transform: none;
+}
+
+.table-scene .betting-tray.action-area .action-area-raise .btn-quick.is-active {
+  border-color: rgba(242, 222, 161, 0.85);
+  background: rgba(217, 164, 65, 0.24);
+}
+
+.table-scene .betting-tray.action-area .action-area-raise .raise-slider-track {
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.table-scene .betting-tray.action-area .action-area-raise .raise-slider-track .raise-step-btn {
+  width: 22px;
+  height: 22px;
+}
+
+.table-scene .betting-tray.action-area .action-area-raise .raise-slider-track input[type='range'].raise-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.table-scene .betting-tray.action-area .action-area-raise .raise-input-wrap {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  position: relative;
+  display: block;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+}
+
+.table-scene .betting-tray.action-area .action-area-raise .raise-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 4px 8px 14px;
+  border-radius: 11px;
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-scene .betting-tray.action-area .action-area-raise .raise-input-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4px;
+  margin: 0;
+  font-size: 9px;
+  line-height: 1;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* The slots: four equal boxes, Fold | Check/Call | Raise | All-in. */
+.table-scene .betting-tray.action-area > .bet-action-row.action-area-slots,
+.table-scene .betting-tray.action-area > .bet-action-row.action-area-slots[data-count] {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  min-height: 0;
+  height: 100%;
+  margin: 0;
+}
+
+.table-scene .betting-tray.action-area .btn-action.action-slot,
+.table-scene .betting-tray.action-area .btn-action.action-slot.is-primary {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 7px 5px;
+  display: grid;
+  grid-template-rows: auto auto;
+  align-content: center;
+  justify-items: center;
+  gap: 3px;
+  border-radius: 11px;
+  font-size: 10px;
+  line-height: 1.05;
+  transform: none;
+  animation: none;
+  transition:
+    opacity var(--action-area-fade) ease,
+    background-color var(--action-area-fade) ease,
+    border-color var(--action-area-fade) ease,
+    box-shadow var(--action-area-fade) ease,
+    color var(--action-area-fade) ease,
+    filter var(--action-area-fade) ease;
+}
+
+.table-scene .betting-tray.action-area .btn-action.action-slot:active:not(:disabled) {
+  transform: none;
+  filter: brightness(1.12);
+}
+
+.table-scene .betting-tray.action-area .btn-action.action-slot .btn-action-main,
+.table-scene .betting-tray.action-area .btn-action.action-slot.is-primary .btn-action-main {
+  font-size: 13px;
+  line-height: 1.05;
+  white-space: nowrap;
+}
+
+.table-scene .betting-tray.action-area .btn-action.action-slot .btn-action-sub,
+.table-scene .betting-tray.action-area .btn-action.action-slot.is-primary .btn-action-sub {
+  min-height: 1.1em;
+  font-size: 11px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0.9;
+}
+
+.table-scene .betting-tray.action-area .btn-action.action-slot.btn-fold.is-check-free .btn-action-sub {
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+/* Waiting placeholder: same box, dimmed. */
+.table-scene .action-area .action-slot.is-off,
+.table-scene .action-area .action-slot.is-off:disabled {
+  opacity: 0.34;
+  filter: saturate(0.35);
+  box-shadow: none;
+  cursor: default;
+}
+
+/* Pre-action: the same button, outlined and quiet until armed. */
+.table-scene .action-area .action-slot.is-pre {
+  border-style: dashed;
+  box-shadow: none;
+  filter: saturate(0.55);
+  opacity: 0.88;
+}
+
+.table-scene .action-area .action-slot.is-pre:disabled {
+  opacity: 0.5;
+}
+
+.table-scene .action-area .action-slot.is-pre.is-armed {
+  border-style: solid;
+  border-color: #6fdc9d;
+  background: rgba(63, 174, 99, 0.26);
+  color: #e9fff1;
+  filter: none;
+  opacity: 1;
+  box-shadow: 0 0 0 2px rgba(111, 220, 157, 0.35), 0 0 18px rgba(63, 174, 99, 0.35);
+}
+
+/* Tiny check box in the corner (absolute: it never shifts the label). */
+.table-scene .action-area .action-slot .action-slot-box,
+.table-scene .action-area .action-call-any .action-slot-box {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  opacity: 0.7;
+}
+
+.table-scene .action-area .action-slot .action-slot-box {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+}
+
+.table-scene .action-area .action-slot.is-armed .action-slot-box,
+.table-scene .action-area .action-call-any.is-armed .action-slot-box {
+  border-color: #6fdc9d;
+  background: #6fdc9d;
+  box-shadow: inset 0 0 0 2px rgba(10, 30, 18, 0.9);
+  opacity: 1;
+}
+
+/* Mis-click guard: a slot that just changed meaning flashes its new label
+   and ignores clicks for a moment (it is disabled, not dimmed). */
+.table-scene .action-area .action-slot.is-swapped,
+.table-scene .action-area .action-slot.is-swapped:disabled {
+  opacity: 1;
+  filter: none;
+  cursor: wait;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 18px rgba(255, 255, 255, 0.35);
+}
+
+/* Beginner tip: floats above the area (no reflow), fades in. */
+.table-scene .betting-tray.action-area > .action-area-tip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  margin: 0;
+  animation: action-area-fade-in var(--action-area-fade) ease both;
+}
+
+@keyframes action-area-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---------- Phones / 2D table: one fixed band at the bottom ---------- */
+
+.room-shell .table-scene[data-layout='2d'] > .mobile-betting-panel.action-area {
+  position: relative;
+  inset: auto;
+  order: 10;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: min(100%, 860px);
+  height: calc(var(--action-band-h) + env(safe-area-inset-bottom));
+  min-height: 0;
+  max-height: none;
+  margin: 0 auto;
+  padding:
+    8px
+    max(8px, env(safe-area-inset-right))
+    calc(8px + env(safe-area-inset-bottom))
+    max(8px, env(safe-area-inset-left));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 30px 68px 52px;
+  gap: 6px;
+  align-content: start;
+  overflow: hidden;
+  transform: none;
+  animation: none;
+  transition: background-color var(--action-area-fade) ease, box-shadow var(--action-area-fade) ease;
+}
+
+.room-shell .table-scene[data-layout='2d'] > .mobile-betting-panel.action-area[data-mode='live'] {
+  box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.35), inset 0 2px 0 rgba(95, 211, 138, 0.55);
+}
+
+/* The between-hands dock takes the very same band. */
+.room-shell .table-scene[data-layout='2d'] > .mobile-between-hands-dock {
+  box-sizing: border-box;
+  height: calc(var(--action-band-h) + env(safe-area-inset-bottom));
+  max-height: none;
+  overflow-y: auto;
+  animation: none;
+}
+
+/* Prompts that come and go (show-cards consent, run it twice, rabbit hunt)
+   float at the top of the table, under the top bar: they never push the
+   table, and never sit on the action band, the board or your cards. */
+.room-shell .table-scene[data-layout='2d'] > .rabbit-hunt-dock,
+.room-shell .table-scene[data-layout='2d'] > .run-it-twice-prompt,
+.room-shell .table-scene[data-layout='2d'] > .card-reveal-consent {
+  position: absolute;
+  left: 50%;
+  right: auto;
+  top: calc(env(safe-area-inset-top) + var(--hud-h, 56px) + 6px);
+  bottom: auto;
+  z-index: calc(var(--room-layer-action-tray, 300) + 2);
+  box-sizing: border-box;
+  width: min(calc(100% - 16px), 520px);
+  height: auto;
+  max-height: 40%;
+  margin: 0;
+  overflow-y: auto;
+  border-radius: 14px;
+  transform: translateX(-50%);
+  animation: action-area-fade-in var(--action-area-fade) ease both;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area > .action-area-head.turn-prompt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 64px;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .turn-prompt-kicker {
+  font-size: 9.5px;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .turn-prompt-headline {
+  font-size: 13px;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .action-call-any {
+  height: 26px;
+  padding: 0 8px 0 7px;
+  font-size: 10.5px;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-tray-timer {
+  position: relative;
+  inset: auto;
+  width: 64px;
+  height: 22px;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  transform: none;
+  background: rgba(255, 255, 255, 0.08);
+  transition: opacity var(--action-area-fade) ease;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-tray-timer-fill {
+  position: absolute;
+  inset: auto auto 0 0;
+  width: 100%;
+  height: 3px;
+  transform: scaleX(calc(var(--turn-pct, 0) / 100));
+  transform-origin: left center;
+  transition: none;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-tray-timer-label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 800 12px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-tray-timer[data-empty='true'] {
+  opacity: 0.35;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-tray-timer[data-mine='false'] {
+  opacity: 0.6;
+}
+
+/* Mobile tip: replaces the header copy (two short lines), no reflow. */
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .action-area-tip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  animation: action-area-fade-in var(--action-area-fade) ease both;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .action-area-tip p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.25;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .action-area-tip .blind-tip-dismiss {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+/* Mobile raise sizing: − amount + slider, then the size presets. */
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area > .mobile-raise-sizing.action-area-raise {
+  position: static;
+  inset: auto;
+  display: grid;
+  grid-template-rows: 34px 30px;
+  gap: 4px;
+  min-height: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
+  transition: opacity var(--action-area-fade) ease, filter var(--action-area-fade) ease;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area > .action-area-raise[data-enabled='false'] {
+  opacity: 0.4;
+  filter: saturate(0.4);
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-raise-control {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 118px) 34px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 34px;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-raise-step {
+  width: 34px;
+  height: 34px;
+  min-height: 0;
+  padding: 0;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-bet-amount {
+  box-sizing: border-box;
+  height: 34px;
+  min-width: 0;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-bet-input {
+  font-size: 16px;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area input[type='range'].mobile-raise-slider {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  margin: 0;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-bet-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: none;
+  gap: 4px;
+  height: 30px;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-bet-quick {
+  min-height: 0;
+  height: 30px;
+  padding: 0 2px;
+  font-size: 12px;
+}
+
+/* Mobile slots: three equal buttons, Fold | Check/Call | Raise. */
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area > .mobile-main-actions.action-area-slots,
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area > .mobile-main-actions.action-area-slots[data-count] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  height: 52px;
+  min-height: 0;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 52px;
+  min-height: 0;
+  margin: 0;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  font-size: 15px;
+  line-height: 1.05;
+  transform: none;
+  animation: none;
+  transition:
+    opacity var(--action-area-fade) ease,
+    background-color var(--action-area-fade) ease,
+    border-color var(--action-area-fade) ease,
+    box-shadow var(--action-area-fade) ease,
+    color var(--action-area-fade) ease,
+    filter var(--action-area-fade) ease;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot strong,
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot small {
+  display: block;
+  min-height: 1.1em;
+  font-size: 12px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot small {
+  font-size: 10px;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot:active:not(:disabled) {
+  transform: none;
+}
+
+/* Chill on a wide screen: the same band, centred and narrower. */
+.room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] > .mobile-betting-panel.action-area {
+  width: min(100%, 620px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table-scene .action-area,
+  .table-scene .action-area *,
+  .table-scene .action-area-tip,
+  .room-shell .table-scene[data-layout='2d'] > .rabbit-hunt-dock,
+  .room-shell .table-scene[data-layout='2d'] > .run-it-twice-prompt,
+  .room-shell .table-scene[data-layout='2d'] > .card-reveal-consent {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Fixed columns in the header: copy | Call any | clock. */
+.table-scene .action-area > .action-area-head > .turn-prompt-copy,
+.table-scene .action-area > .action-area-head > .action-area-tip {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.table-scene .action-area > .action-area-head > .action-call-any {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.table-scene .action-area > .action-area-head > .action-area-timer,
+.table-scene .action-area > .action-area-head > .mobile-tray-timer,
+.table-scene .action-area > .action-area-head > .betting-tray-reconnecting {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+}
+
+/* Labels are full-width blocks: a new word never moves the box it sits in. */
+.table-scene .action-area .action-slot .btn-action-main,
+.table-scene .action-area .action-slot .btn-action-sub,
+.table-scene .action-area .mobile-main-action.action-slot > span:not(.action-slot-box),
+.table-scene .action-area .mobile-main-action.action-slot > strong,
+.table-scene .action-area .mobile-main-action.action-slot > small {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table-scene .betting-tray.action-area .btn-action.action-slot .btn-action-main {
+  font-size: 12.5px;
+  letter-spacing: 0.03em;
+}
+
+.table-scene .betting-tray.action-area .btn-action.action-slot.is-pre .btn-action-main,
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot.is-pre > span:not(.action-slot-box) {
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot > span:not(.action-slot-box) {
+  font-size: 15px;
+  letter-spacing: 0.03em;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot.is-pre > span:not(.action-slot-box) {
+  font-size: 13px;
+}
+
+/* Pre-action labels ("Check/Fold") are the longest: a size that always fits. */
+.table-scene .betting-tray.action-area .btn-action.action-slot.is-pre .btn-action-main {
+  font-size: 10.5px;
+  letter-spacing: 0;
+}
+
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot.is-pre > span:not(.action-slot-box) {
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+/* Phones: while the action band is up it owns the bottom edge (the sit-out
+   bar hides and the top bar's Away / I'm back toggle stays), so the table
+   never makes extra room for a second bar. */
+@media (max-width: 1023px), (hover: none) and (pointer: coarse) {
+  .room-shell:has(> .membership-sitout) .table-scene[data-layout='2d'][data-tray-open='true'] .mobile-poker-field {
+    padding-bottom: 8px !important;
+  }
+}
+
+/* The fixed action band leaves a slightly shorter arena: keep the board's
+   card row as the anchor there too (pot / result above it and the showdown
+   caption below hang off it), so those changing size never move the cards. */
+@container arena (min-height: 340px) and (max-height: 479.98px) {
+  .mobile-arena > .mobile-board-zone {
+    translate: 0 calc(-50% + 16px);
+  }
+
+  .mobile-arena > .mobile-board-zone > .mobile-board-header,
+  .mobile-arena > .mobile-board-zone > .mobile-board-footer {
+    position: absolute;
+    left: 0;
+    right: 0;
+  }
+
+  .mobile-arena > .mobile-board-zone > .mobile-board-header {
+    bottom: calc(100% + 10px);
+  }
+
+  .mobile-arena > .mobile-board-zone > .mobile-board-footer {
+    top: calc(100% + 8px);
+  }
+
+  .mobile-arena > .mobile-board-zone > .mobile-board-notices {
+    top: auto;
+    bottom: calc(100% + 6px);
+  }
+}
+
+/* (Specific enough to beat the older 3D tray rules on the label spans.) */
+.room-shell .table-scene .betting-tray.action-area .btn-action.action-slot > .btn-action-main,
+.room-shell .table-scene .betting-tray.action-area .btn-action.action-slot > .btn-action-sub {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ...but the sit-out / out-of-chips bar (I'm back, Rebuy) stays reachable:
+   it moves under the top bar while the band is up. */
+@media (max-width: 1023px), (hover: none) and (pointer: coarse) {
+  .room-shell:has(.table-scene[data-layout='2d'][data-tray-open='true']) > .membership-sitout {
+    display: flex;
+    top: calc(var(--hud-h, 56px) + env(safe-area-inset-top) + 6px);
+    bottom: auto;
+  }
+}
+
+/* Phones in landscape: the action band is a side column; prompts keep their
+   own row above it in that column (in flow there, so nothing overlaps). */
+@media (max-width: 1023px) and (orientation: landscape), (hover: none) and (pointer: coarse) and (orientation: landscape) {
+  .room-shell .table-scene[data-layout='2d'] > .run-it-twice-prompt,
+  .room-shell .table-scene[data-layout='2d'] > .card-reveal-consent,
+  .room-shell .table-scene[data-layout='2d'] > .rabbit-hunt-dock {
+    position: relative;
+    inset: auto;
+    grid-column: 2;
+    grid-row: 2;
+    align-self: end;
+    width: calc(100% - 10px);
+    max-height: none;
+    margin: 0 10px 8px 0;
+    transform: none;
+  }
+
+  .room-shell .table-scene[data-layout='2d'] > .mobile-betting-panel.action-area {
+    grid-column: 2;
+    grid-row: 3;
+    align-self: end;
+    width: 100%;
+  }
+}
+
+/* Chill on a wide screen: sizing on the left, the three slots on the right,
+   one fixed-height band. */
+.room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] {
+  --action-band-h: 122px;
+}
+
+.room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] > .mobile-betting-panel.action-area {
+  width: min(100%, 760px);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  grid-template-rows: 30px 70px;
+  column-gap: 12px;
+}
+
+.room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] > .mobile-betting-panel.action-area > .action-area-head {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] > .mobile-betting-panel.action-area > .action-area-raise {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] > .mobile-betting-panel.action-area > .action-area-slots,
+.room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] > .mobile-betting-panel.action-area > .action-area-slots[data-count] {
+  grid-column: 2;
+  grid-row: 2;
+  height: 70px;
+}
+
+.room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] .mobile-betting-panel.action-area .mobile-main-action.action-slot {
+  height: 70px;
+}

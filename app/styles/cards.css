@@ -1,20 +1,102 @@
 /*
- * Shared card-back design for every 2D card (hero hand, mobile seats, board).
- * Mirrors the 3D card back painted in components/three/sceneTextures.ts:
- * ruby body, cream frame, gold lattice, brass spade medallion.
+ * One deck everywhere. Every DOM card (hero hand, 2D/mobile tables, board,
+ * showdown, run it twice) wears the same stock as the 3D cards on the felt:
+ *
+ *   back  = getCasinoCardBackTexture() in components/three/cardMeshes.ts
+ *           (red panel, fine white diamond lattice, white border, keylines,
+ *           centre lozenge), ported 1:1 into the SVG below. Its numbers are
+ *           the canvas fractions of the card width on a 63 x 88 card.
+ *   face  = paintCardBase() / getCardFaceTexture() in sceneTextures.ts
+ *           (off-white stock #fffdf6 -> #f3e9d2, paper fibres, SUIT_INK inks).
+ *
+ * If the 3D art changes, change it here too. Card sizes are not set here.
  */
+
+:root {
+  --deck-paper: #f4efe2;
+  --deck-back-red: #b32233;
+  --deck-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 63 88' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='b' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23c22a3a'/%3E%3Cstop offset='.5' stop-color='%23b32233'/%3E%3Cstop offset='1' stop-color='%23c22a3a'/%3E%3C/linearGradient%3E%3Cpattern id='l' x='4.032' y='0' width='3.662' height='3.662' patternUnits='userSpaceOnUse'%3E%3Cpath d='M0 0L3.662 3.662M3.662 0L0 3.662' stroke='%23fff6e8' stroke-opacity='.72' stroke-width='0.265' stroke-linecap='square'/%3E%3Cpath d='M1.831 0L3.662 1.831M0 1.831L1.831 3.662M1.831 0L0 1.831M3.662 1.831L1.831 3.662' stroke='%23fff6e8' stroke-opacity='.34' stroke-width='0.139' stroke-linecap='square'/%3E%3Ccircle cx='1.831' cy='2.201' r='0.202' fill='%23fff6e8' fill-opacity='.6'/%3E%3Ccircle cx='0' cy='0.37' r='0.202' fill='%23fff6e8' fill-opacity='.6'/%3E%3Ccircle cx='3.662' cy='0.37' r='0.202' fill='%23fff6e8' fill-opacity='.6'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='63' height='88' fill='%23f4efe2'/%3E%3Crect x='4.032' y='4.032' width='54.936' height='79.936' rx='2.835' fill='url(%23b)'/%3E%3Crect x='4.032' y='4.032' width='54.936' height='79.936' rx='2.835' fill='url(%23l)'/%3E%3Crect x='5.725' y='5.725' width='51.549' height='76.549' rx='1.984' fill='none' stroke='%23f4efe2' stroke-width='0.693'/%3E%3Crect x='6.935' y='6.935' width='49.13' height='74.13' rx='1.417' fill='none' stroke='%23f4efe2' stroke-width='0.252'/%3E%3Cpath d='M31.5 29.195L42.21 44L31.5 58.805L20.79 44Z' fill='%23f4efe2'/%3E%3Cpath d='M31.5 31.4L40.635 44L31.5 56.6L22.365 44Z' fill='%23b32233'/%3E%3Cpath d='M31.5 35.18L37.8 44L31.5 52.82L25.2 44Z' fill='none' stroke='%23f4efe2' stroke-width='0.378'/%3E%3Cpath d='M31.5 40.031L34.335 44L31.5 47.969L28.665 44Z' fill='%23f4efe2'/%3E%3C/svg%3E");
+  /* Linen (air-cushion) finish: a faint pressed crosshatch, like the 3D normal map. */
+  --deck-linen-a: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.06) 0 1px, rgba(255, 255, 255, 0) 1px 3px);
+  --deck-linen-b: repeating-linear-gradient(90deg, rgba(70, 50, 25, 0.04) 0 1px, rgba(70, 50, 25, 0) 1px 3px);
+  /* Paper fibres: fine brownish mottling, a few percent strong. */
+  --deck-fibre: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .47 0 0 0 0 .37 0 0 0 0 .2 0 0 0 .1 0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Inks: the exact SUIT_INK values the 3D faces are printed with (lib/suitColors.ts).
+   Overrides the tokens.css values for every card and card chip; set as
+   variables so the four-colour rules in globals.css keep winning. */
+:root {
+  --card-red: #d0202f;
+  --card-black: #111417;
+}
+
+/* Real corners: about 8.5% of the width, as on the 3D cards (contexts that
+   size their own cards keep their own radius). */
+.card { border-radius: 6px; }
+.card.card-lg { border-radius: 8px; }
+.card.card-xl { border-radius: 9px; }
+.card.card-sm { border-radius: 4px; }
+.card.card-xs { border-radius: 3px; }
+
+/* ---- Back ---------------------------------------------------------------- */
 
 .card-container .card .card-back,
 .own-card-cover-back,
 .card .card-back {
   border: 0;
+  /* Solid colour under the art: a back is opaque even if the image fails. */
   background:
-    radial-gradient(circle at 50% 50%, var(--c-brass-200) 0 9%, var(--c-brass-500) 13%, #6d4a13 16%, transparent 16.5%),
-    repeating-linear-gradient(45deg, transparent 0 9px, rgba(255, 214, 150, 0.22) 9px 11px),
-    repeating-linear-gradient(-45deg, transparent 0 9px, rgba(255, 214, 150, 0.22) 9px 11px),
-    linear-gradient(180deg, #c9303f, #8e1a2b);
+    linear-gradient(125deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 34%, rgba(0, 0, 0, 0) 68%, rgba(0, 0, 0, 0.07) 100%),
+    var(--deck-linen-a),
+    var(--deck-linen-b),
+    var(--deck-back) center / 100% 100% no-repeat,
+    var(--deck-back-red);
   box-shadow:
-    inset 0 0 0 5px #fff4de,
-    inset 0 0 0 7px rgba(255, 226, 170, 0.75),
-    inset 0 0 0 9px #8e1a2b;
+    inset 0 0 0 1px rgba(90, 70, 40, 0.3),
+    0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+/* The old striped inner frame would draw over the lattice. */
+.card .card-back::before {
+  content: none;
+}
+
+/* Face-down seat cards on the 2D desktop table: same back. */
+.player-card-back {
+  border-color: rgba(90, 70, 40, 0.3);
+  background: var(--deck-back) center / 100% 100% no-repeat border-box, var(--deck-back-red);
+}
+
+.desktop-3d-stage .cinematic-seat .cinematic-hole-cards i.is-back {
+  background: var(--deck-back) center / 100% 100% no-repeat border-box, var(--deck-back-red);
+}
+
+/* ---- Face ---------------------------------------------------------------- */
+
+/* Texture sits in the background layers, under the rank and pips. */
+.card .card-face {
+  border: 1px solid rgba(80, 60, 30, 0.22);
+  background:
+    var(--deck-linen-a),
+    var(--deck-linen-b),
+    var(--deck-fibre),
+    linear-gradient(to bottom right, #fffdf6 0%, #f3e9d2 100%);
+}
+
+/* Printed ink is solid, and the index is a centred column (rank over pip). */
+.card .card-suit-top,
+.card .card-center-suit {
+  opacity: 1;
+}
+
+.card .card-corner {
+  align-items: center;
+}
+
+/* ---- Hero's cards --------------------------------------------------------- */
+
+/* The cover, its shade and the glint follow the card's corner (card-peek.css). */
+.own-card-row {
+  --own-card-radius: 9px;
 }

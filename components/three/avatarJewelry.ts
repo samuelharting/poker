@@ -533,8 +533,12 @@ export function createRiggedJewelry(
 ): { groups: THREE.Group[]; materials: THREE.Material[]; spec: JewelrySpec } {
   const groups: THREE.Group[] = []
   const material = createAvatarToonMaterial('#ffffff', { metallic: false })
-  ;(material as THREE.MeshToonMaterial).vertexColors = true
-  ;(material as THREE.MeshToonMaterial).emissive.set('#241d12')
+  material.vertexColors = true
+  // Real metal (gold, silver, steel tints live in the vertex colours): the room's environment
+  // map gives it reflections; a faint emissive keeps a glint in the dark corners.
+  material.metalness = 0.85
+  material.roughness = 0.3
+  material.emissive.set('#120e08')
   material.name = 'avatar-jewelry'
   const materials: THREE.Material[] = [material]
   avatarRoot.updateMatrixWorld(true)

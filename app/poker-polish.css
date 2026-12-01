@@ -739,6 +739,10 @@ input:focus-visible {
     transform: translate(-50%, -50%);
   }
 
+  .desktop-3d-stage[data-scene-ready='true'] .three-webgl-status.is-warmup {
+    display: none;
+  }
+
   .three-webgl-status.is-error {
     max-width: 420px;
     border-color: rgba(214, 100, 91, 0.5);

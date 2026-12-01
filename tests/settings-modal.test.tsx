@@ -91,17 +91,22 @@ function findInput(root: ReactTestInstance, label: string): ReactTestInstance {
   return field.findByType('input')
 }
 
-function findRuleButton(
-  root: ReactTestInstance,
-  ruleName: string,
-  buttonLabel: string
-): ReactTestInstance {
-  const row = root.findAll(node => node.props.className === 'settings-rule-row')
-    .find(node => nodeText(node).includes(ruleName))
-  if (!row) {
-    throw new Error(`Could not find rule: ${ruleName}`)
+function findSwitch(root: ReactTestInstance, label: string): ReactTestInstance {
+  const toggle = root.findAll(node => node.type === 'button' && node.props.role === 'switch' && node.props['aria-label'] === label)[0]
+  if (!toggle) {
+    throw new Error(`Could not find switch: ${label}`)
   }
-  return findButton(row, buttonLabel)
+  return toggle
+}
+
+function openTab(root: ReactTestInstance, tab: string) {
+  const button = root.findAll(node => node.type === 'button' && node.props.role === 'tab' && node.props['data-tab'] === tab)[0]
+  if (!button) {
+    throw new Error(`Could not find tab: ${tab}`)
+  }
+  act(() => {
+    button.props.onClick()
+  })
 }
 
 let renderer: ReactTestRenderer | null = null
@@ -135,6 +140,7 @@ describe('SettingsModal', () => {
   it('shows Reset table only to the host, behind an Are you sure step', () => {
     const onResetTable = vi.fn()
     const hostView = renderModal(makeProps({ isHost: true, onResetTable }))
+    openTab(hostView.root, 'table')
 
     act(() => {
       findButton(hostView.root, 'Reset table').props.onClick()
@@ -160,26 +166,29 @@ describe('SettingsModal', () => {
     act(() => hostView.unmount())
     renderer = null
     const guestView = renderModal(makeProps({ isHost: false, onResetTable }))
+    expect(guestView.root.findAll(node => node.props['data-tab'] === 'table')).toHaveLength(0)
     expect(guestView.root.findAllByType('button').some(button => nodeText(button).includes('Reset table'))).toBe(false)
   })
 
   it('disables Reset table while disconnected', () => {
     const view = renderModal(makeProps({ isHost: true, isConnected: false }))
+    openTab(view.root, 'table')
     expect(findButton(view.root, 'Reset table').props.disabled).toBe(true)
   })
 
   it('lets numeric settings be cleared before typing replacement values', () => {
     const onUpdateSettings = vi.fn()
     const view = renderModal(makeProps({ onUpdateSettings }))
+    openTab(view.root, 'rules')
     act(() => {
-      findButton(view.root, 'Customize').props.onClick()
+      findButton(view.root, '% of the buy-in').props.onClick()
     })
     const fields = [
       ['Small blind', '5'],
       ['Big blind', '10'],
       ['Starting stack', '500'],
-      ['Action timer', '15'],
-      ['Next hand delay', '4'],
+      ['Turn timer', '15'],
+      ['Pause between hands', '4'],
       ['Bounty %', '4.5'],
     ] as const
 
@@ -255,14 +264,17 @@ describe('SettingsModal', () => {
     })
     const view = renderModal(makeProps({ state, yourId: 'guest', isHost: false }))
 
-    expect(nodeText(view.root)).toContain('Only the game creator can change blinds, stacks, timing, and table rules.')
+    openTab(view.root, 'rules')
+    expect(nodeText(view.root)).toContain('Only the host can change these.')
+    expect(nodeText(view.root)).toContain('Blinds go up')
     expect(view.root.findAllByType('input').some(input => input.props.type === 'number')).toBe(false)
+    expect(view.root.findAllByType('button').some(button => nodeText(button).trim() === 'Save table settings')).toBe(false)
 
     act(() => {
       findButton(view.root, 'Players (1)').props.onClick()
     })
 
-    expect(nodeText(view.root)).toContain('Only the game creator can manage players')
+    expect(nodeText(view.root)).toContain('Only the host can manage players')
     expect(view.root.findAllByType('button').some(button => nodeText(button).trim() === 'Add chips')).toBe(false)
     expect(view.root.findAllByType('button').some(button => nodeText(button).trim() === 'Kick player')).toBe(false)
   })
@@ -271,6 +283,7 @@ describe('SettingsModal', () => {
     const onUpdateSettings = vi.fn()
     const onFeedback = vi.fn()
     const view = renderModal(makeProps({ onUpdateSettings, onFeedback }))
+    openTab(view.root, 'rules')
 
     act(() => {
       findInput(view.root, 'Small blind').props.onChange({ target: { value: '' } })
@@ -289,24 +302,25 @@ describe('SettingsModal', () => {
   it('preserves unsaved numeric edits through rule toggles and resets to the server snapshot', () => {
     const onUpdateSettings = vi.fn()
     const view = renderModal(makeProps({ onUpdateSettings }))
+    openTab(view.root, 'rules')
 
     act(() => {
       findInput(view.root, 'Small blind').props.onChange({ target: { value: '35' } })
     })
     act(() => {
-      findRuleButton(view.root, 'Rabbit hunting', 'On').props.onClick()
+      findSwitch(view.root, 'Rabbit hunting').props.onClick()
     })
 
     expect(findInput(view.root, 'Small blind').props.value).toBe(35)
-    expect(findRuleButton(view.root, 'Rabbit hunting', 'On').props['aria-pressed']).toBe(true)
+    expect(findSwitch(view.root, 'Rabbit hunting').props['aria-checked']).toBe(true)
     expect(onUpdateSettings).not.toHaveBeenCalled()
 
     act(() => {
-      findButton(view.root, 'Reset').props.onClick()
+      findButton(view.root, 'Undo changes').props.onClick()
     })
 
     expect(findInput(view.root, 'Small blind').props.value).toBe(10)
-    expect(findRuleButton(view.root, 'Rabbit hunting', 'Off').props['aria-pressed']).toBe(true)
+    expect(findSwitch(view.root, 'Rabbit hunting').props['aria-checked']).toBe(false)
     expect(findButton(view.root, 'Save table settings').props.disabled).toBe(true)
     expect(onUpdateSettings).not.toHaveBeenCalled()
   })
@@ -314,21 +328,24 @@ describe('SettingsModal', () => {
   it('submits one atomic payload with every value normalized at save time', () => {
     const onUpdateSettings = vi.fn()
     const view = renderModal(makeProps({ onUpdateSettings }))
+    openTab(view.root, 'rules')
 
+    act(() => {
+      findButton(view.root, '% of the buy-in').props.onClick()
+    })
+    act(() => {
+      findInput(view.root, 'Bounty %').props.onChange({ target: { value: '200' } })
+    })
     act(() => {
       findInput(view.root, 'Small blind').props.onChange({ target: { value: '25' } })
       findInput(view.root, 'Big blind').props.onChange({ target: { value: '15' } })
       findInput(view.root, 'Starting stack').props.onChange({ target: { value: '100' } })
-      findInput(view.root, 'Action timer').props.onChange({ target: { value: '2' } })
-      findInput(view.root, 'Next hand delay').props.onChange({ target: { value: '99' } })
+      findInput(view.root, 'Turn timer').props.onChange({ target: { value: '2' } })
+      findInput(view.root, 'Pause between hands').props.onChange({ target: { value: '99' } })
     })
     act(() => {
-      findRuleButton(view.root, 'Rabbit hunting', 'On').props.onClick()
-      findRuleButton(view.root, '7 / 2 rule', 'Off').props.onClick()
-      findButton(view.root, 'Customize').props.onClick()
-    })
-    act(() => {
-      findInput(view.root, 'Bounty %').props.onChange({ target: { value: '200' } })
+      findSwitch(view.root, 'Rabbit hunting').props.onClick()
+      findSwitch(view.root, '7-2 bounty').props.onClick()
     })
 
     expect(onUpdateSettings).not.toHaveBeenCalled()
@@ -347,6 +364,7 @@ describe('SettingsModal', () => {
       rabbitHuntingEnabled: true,
       sevenTwoRuleEnabled: false,
       sevenTwoBountyPercent: 100,
+      sevenTwoBountyMode: 'percent',
     })
   })
 
@@ -355,6 +373,7 @@ describe('SettingsModal', () => {
     const liveState = makeTableState({ phase: 'in_hand' })
     const props = makeProps({ state: liveState, onUpdateSettings })
     const view = renderModal(props)
+    openTab(view.root, 'rules')
 
     act(() => {
       findInput(view.root, 'Small blind').props.onChange({ target: { value: '25' } })
@@ -429,6 +448,34 @@ describe('SettingsModal', () => {
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 
+  it('offers one Table view choice, 3D or 2D, with no theme list or Chill wording', () => {
+    const onSetSceneMode = vi.fn()
+    const props = makeProps({ sceneMode: 'classic', onSetSceneMode })
+    const view = renderModal(props)
+
+    const option = (value: string) => view.root.findAll(node => node.type === 'button' && node.props['data-table-view'] === value)[0]!
+    expect(option('3d').props['aria-pressed']).toBe(true)
+    expect(option('2d').props['aria-pressed']).toBe(false)
+    expect(nodeText(view.root)).toContain('Sit at the table in the basement')
+    for (const old of ['Lounge', 'Chill', 'High Roller', 'Neon Rooftop']) {
+      expect(nodeText(view.root)).not.toContain(old)
+    }
+
+    act(() => {
+      option('2d').props.onClick()
+    })
+    expect(onSetSceneMode).toHaveBeenLastCalledWith('chill')
+
+    act(() => {
+      view.update(<SettingsModal {...props} sceneMode="chill" />)
+    })
+    expect(option('2d').props['aria-pressed']).toBe(true)
+    act(() => {
+      option('3d').props.onClick()
+    })
+    expect(onSetSceneMode).toHaveBeenLastCalledWith('classic')
+  })
+
   it('updates local sound preferences without saving table settings', () => {
     const onUpdateSettings = vi.fn()
     const onSetSoundMuted = vi.fn()
@@ -441,12 +488,12 @@ describe('SettingsModal', () => {
       onUpdateSettings,
     }))
 
-    expect(findButton(view.root, 'Sound on').props['aria-pressed']).toBe(true)
-    expect(findButton(view.root, 'Muted').props['aria-pressed']).toBe(false)
+    openTab(view.root, 'sound')
+    expect(findSwitch(view.root, 'Table sounds').props['aria-checked']).toBe(true)
     expect(findInput(view.root, 'Volume').props.value).toBe(65)
 
     act(() => {
-      findButton(view.root, 'Muted').props.onClick()
+      findSwitch(view.root, 'Table sounds').props.onClick()
       findInput(view.root, 'Volume').props.onChange({ target: { value: '25' } })
     })
 
@@ -464,27 +511,24 @@ describe('SettingsModal', () => {
     }
     const view = renderModal(makeProps({ avatarCustomization, onUpdateAvatar }))
 
-    act(() => {
-      findButton(view.root, 'Outfit').props.onClick()
-    })
+    openTab(view.root, 'avatar')
 
     expect(findButton(view.root, 'Avatar saved').props.disabled).toBe(true)
-    expect(view.root.findByProps({ role: 'img' }).props['aria-label']).toContain('Casual')
+    // No pick yet: the table chooses ("Surprise me").
+    expect(view.root.findByProps({ role: 'img' }).props['aria-label']).toContain('Surprise me')
+    // The old outfit groups are gone for the realistic players.
+    expect(view.root.findAllByType('button').some(node => nodeText(node).trim() === 'Fedora')).toBe(false)
 
     act(() => {
-      findButton(view.root, 'Adventurer').props.onClick()
-      findButton(view.root, 'Fedora').props.onClick()
-      findButton(view.root, 'Shades').props.onClick()
-      findButton(view.root, 'Leather').props.onClick()
-      findButton(view.root, 'Emerald').props.onClick()
+      findButton(view.root, 'Tweed blazer').props.onClick()
       findButton(view.root, 'Chip Shuffle').props.onClick()
       findButton(view.root, 'Fist Pump').props.onClick()
     })
 
     expect(onUpdateAvatar).not.toHaveBeenCalled()
-    expect(findButton(view.root, 'Fedora').props['aria-pressed']).toBe(true)
+    expect(findButton(view.root, 'Tweed blazer').props['aria-pressed']).toBe(true)
     expect(view.root.findByProps({ role: 'img' }).props['aria-label']).toContain(
-      'Adventurer \u00b7 Fedora \u00b7 Shades \u00b7 Leather in Emerald'
+      'Tweed blazer \u00b7 Chip Shuffle tell \u00b7 Fist Pump win'
     )
     expect(nodeText(view.root)).toContain('Previewing unsaved changes.')
 
@@ -494,11 +538,8 @@ describe('SettingsModal', () => {
 
     expect(onUpdateAvatar).toHaveBeenCalledOnce()
     expect(onUpdateAvatar).toHaveBeenCalledWith({
-      modelKey: 'adventurer',
-      hat: 'fedora',
-      glasses: 'shades',
-      jacket: 'leather',
-      jacketColor: 'emerald',
+      ...avatarCustomization,
+      person: 'male-adult-03',
       idleTell: 'chip_shuffle',
       celebration: 'fist_pump',
     })
@@ -508,11 +549,9 @@ describe('SettingsModal', () => {
     const onUpdateAvatar = vi.fn()
     const view = renderModal(makeProps({ onUpdateAvatar }))
 
+    openTab(view.root, 'avatar')
     act(() => {
-      findButton(view.root, 'Outfit').props.onClick()
-    })
-    act(() => {
-      findButton(view.root, 'Cowboy').props.onClick()
+      findButton(view.root, 'Pink shirt').props.onClick()
     })
     expect(findButton(view.root, 'Save avatar').props.disabled).toBe(false)
 
@@ -521,7 +560,7 @@ describe('SettingsModal', () => {
     })
 
     expect(findButton(view.root, 'Avatar saved').props.disabled).toBe(true)
-    expect(view.root.findByProps({ role: 'img' }).props['aria-label']).toContain('No hat')
+    expect(view.root.findByProps({ role: 'img' }).props['aria-label']).toContain('Surprise me')
     expect(onUpdateAvatar).not.toHaveBeenCalled()
   })
 })

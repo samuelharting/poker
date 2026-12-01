@@ -1,0 +1,136 @@
+/**
+ * Main-thread side of themeTextureWorker.ts: a tiny pool of workers that bake
+ * the themes' per-pixel PBR maps. Every failure mode (no Worker support, the
+ * chunk failing to load, a bake throwing, no answer in time) resolves to null,
+ * and the caller bakes on the main thread instead, exactly as before.
+ */
+
+import type { BakedPbrPixels } from './themeTextures'
+
+interface BakeReply {
+  id: number
+  albedo?: ArrayBuffer
+  normal?: ArrayBuffer
+  roughness?: ArrayBuffer | null
+  error?: string
+}
+
+interface Waiting {
+  resolve: (pixels: BakedPbrPixels | null) => void
+  timer: ReturnType<typeof setTimeout>
+  worker: Worker
+}
+
+/** A bake that has not answered by now is redone on the main thread. */
+const BAKE_TIMEOUT_MS = 20_000
+/** Idle workers are let go (they hold the noise tables and their own copy of the code). */
+const IDLE_SHUTDOWN_MS = 8_000
+/** One 1024 map takes a worker about a second; a theme has four or five of them. */
+const MAX_POOL_SIZE = 4
+
+let pool: Worker[] | null = null
+let unavailable = false
+let nextId = 1
+let nextWorker = 0
+let idleTimer: ReturnType<typeof setTimeout> | null = null
+const waiting = new Map<number, Waiting>()
+
+function settle(id: number, pixels: BakedPbrPixels | null) {
+  const entry = waiting.get(id)
+  if (!entry) return
+  waiting.delete(id)
+  clearTimeout(entry.timer)
+  entry.resolve(pixels)
+  if (waiting.size === 0) scheduleShutdown()
+}
+
+function shutdown() {
+  idleTimer = null
+  if (waiting.size > 0 || !pool) return
+  for (const worker of pool) worker.terminate()
+  pool = null
+}
+
+function scheduleShutdown() {
+  if (idleTimer !== null) clearTimeout(idleTimer)
+  idleTimer = setTimeout(shutdown, IDLE_SHUTDOWN_MS)
+}
+
+/** A worker died or could not start: everything it owed is baked on the main thread, and no more are tried. */
+function giveUp(error: unknown) {
+  unavailable = true
+  console.warn('Texture bake worker unavailable; baking on the main thread.', error)
+  for (const id of [...waiting.keys()]) settle(id, null)
+  for (const worker of pool ?? []) worker.terminate()
+  pool = null
+}
+
+function startPool(): Worker[] | null {
+  if (pool) return pool
+  if (unavailable || typeof Worker === 'undefined') return null
+  try {
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4
+    // Leave cores for the page and for the driver, which is linking shaders at the same time.
+    const size = Math.max(1, Math.min(MAX_POOL_SIZE, Math.floor(cores / 2) - 1))
+    const workers: Worker[] = []
+    for (let index = 0; index < size; index += 1) {
+      // The URL must be spelled out here: the bundler finds the worker entry by this exact expression.
+      const worker = new Worker(new URL('./themeTextureWorker.ts', import.meta.url), { name: 'poker-texture-bake' })
+      worker.onmessage = (event: MessageEvent<BakeReply>) => {
+        const reply = event.data
+        if (reply.error || !reply.albedo || !reply.normal) {
+          settle(reply.id, null)
+          return
+        }
+        settle(reply.id, {
+          albedo: new Uint8ClampedArray(reply.albedo),
+          normal: new Uint8ClampedArray(reply.normal),
+          roughness: reply.roughness ? new Uint8ClampedArray(reply.roughness) : null,
+        })
+      }
+      worker.onerror = event => {
+        event.preventDefault?.()
+        giveUp(event.message)
+      }
+      workers.push(worker)
+    }
+    pool = workers
+    return pool
+  } catch (error) {
+    giveUp(error)
+    return null
+  }
+}
+
+/** Bakes the named PBR recipe in a worker. Resolves to null when it has to be done on the main thread. */
+export function bakePbrInWorker(key: string): Promise<BakedPbrPixels | null> {
+  const workers = startPool()
+  if (!workers || workers.length === 0) return Promise.resolve(null)
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer)
+    idleTimer = null
+  }
+  const id = nextId
+  nextId += 1
+  const worker = workers[nextWorker % workers.length]!
+  nextWorker += 1
+  return new Promise(resolve => {
+    const timer = setTimeout(() => settle(id, null), BAKE_TIMEOUT_MS)
+    waiting.set(id, { resolve, timer, worker })
+    try {
+      worker.postMessage({ id, key })
+    } catch (error) {
+      giveUp(error)
+    }
+  })
+}
+
+/**
+ * Starts the workers ahead of the first bake: a worker needs a second or so
+ * to load its code, and the room knows it will want them well before the
+ * theme asks for its first map. Unused, they shut down again after the idle
+ * timeout.
+ */
+export function prewarmPbrWorkers() {
+  if (startPool() && waiting.size === 0) scheduleShutdown()
+}

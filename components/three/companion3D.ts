@@ -8,23 +8,46 @@ import {
   pickLadyLuckLine,
   type LadyLuckLineContext,
 } from '@/lib/ladyLuckLines'
+import {
+  COMPANION_BODY_MODELS,
+  createCompanionBody,
+  disposeCompanionBody,
+  driveCompanionBody,
+  getCompanionBodyAnchor,
+  getCompanionBodyHeadPoint,
+  loadCompanionBodyTemplate,
+  type CompanionBody,
+  type CompanionBodyArm,
+  type CompanionBodyFrame,
+} from './companionRig'
 
 /**
- * "Lady Luck" — a procedurally built, toon-shaded Vegas pool-party cocktail
- * waitress (a grown woman, mid-20s) who attaches herself to whoever is on a
- * winning streak. Big glam blonde waves with a gold clip, winged liner and
- * glossy red lips, a black sports-bra crop top with a hot-pink underband and
- * racer-back straps, black bike shorts with a pink hem and "LUCKY" waistband,
- * clean white sneakers, gold hoops, a gold hair clip, a pink wrist scrunchie
- * and a silver tray with a tropical cocktail.
+ * "Lady Luck": a cocktail waitress (a grown woman) who attaches herself to
+ * whoever is on a winning streak, with a silver tray and a tropical cocktail.
  *
- * Bone-free rig of nested Groups (hips / torso / head / shoulder / elbow /
- * hand, plus thigh / knee legs) animated with springs, analytic two-bone IK
- * (arms reach, legs keep her heels planted while her hips sway) and a gesture
- * library. Everything (geometry, textures, particles) is generated in code.
+ * What you see in the room is a realistic, physically shaded adult woman: the
+ * Microsoft Rocketbox avatar "Female_Party_01" (MIT; public/models/avatars/
+ * rocketbox/female-party-01.glb): curly blonde hair, white camisole, denim
+ * shorts and white boots, her own PBR textures, skin in the players' wrapped
+ * subsurface skin program, alpha-tested hair with a blended fringe pass, lit
+ * by the room lights and casting shadows like the seated players. She is a
+ * skinned mesh on a 3ds Max Biped skeleton with ARKit-style face morphs; see
+ * companionRig.ts for the loader, the bone / morph mapping and the tunables.
  *
- * Model space: feet on y = 0, facing +Z, ~2.55 units tall at scale 1
- * (about seven heads tall).
+ * Everything below the public API is her animation brain, unchanged in what
+ * it does: a bone-free rig of nested Groups (hips / torso / head / shoulder /
+ * elbow / hand, plus thigh / knee legs) driven by springs, analytic two-bone
+ * IK and a gesture library (wink, finger guns, blown kiss, hair flip, lean,
+ * fan, cha-ching, cheek kiss, cheer, eye roll, serve, shoulder rub), entrance
+ * twirl and sulky exit, reactions to her owner's actions, all-ins and folds.
+ * Each frame companionRig.ts retargets that brain onto the real bones (world
+ * space IK, planted feet, look-at glances, blink / gaze / smile / smirk / pout
+ * / kiss / brow / viseme morphs). The brain's own toon body (procedural
+ * geometry and textures) is the fallback: it shows while the GLB loads, if it
+ * fails, without WebGL (tests), and when the realistic model is not enabled
+ * (createCompanion(scene, { realisticModel: true }) opts in).
+ *
+ * Model space: feet on y = 0, facing +Z, ~2.55 units tall at scale 1.
  */
 
 // ---------------------------------------------------------------------------
@@ -85,6 +108,26 @@ export interface CompanionRuntime {
   anim: CompanionAnimState
   /** @internal */
   fx: CompanionFx
+  /** @internal Realistic GLB body (null / loading / live / failed). */
+  body: CompanionBodySlot
+}
+
+export interface CompanionOptions {
+  /**
+   * Load the realistic Rocketbox body (true = female-party-01.glb, or a GLB
+   * URL). Browser only: the toon rig shows until it is ready, and stays if the
+   * load fails. Off by default so node tests never touch the network.
+   */
+  realisticModel?: boolean | string
+}
+
+interface CompanionBodySlot {
+  status: 'off' | 'loading' | 'live' | 'failed'
+  body: CompanionBody | null
+  disposed: boolean
+  /** Toon parts hidden while the real body shows. */
+  hidden: THREE.Object3D[]
+  restoreProps: (() => void) | null
 }
 
 // ---------------------------------------------------------------------------
@@ -92,14 +135,21 @@ export interface CompanionRuntime {
 // ---------------------------------------------------------------------------
 
 /** Where she stands in seat-root space: beside the chair back. x sign is chosen per seat. */
-export const COMPANION_SEAT_OFFSET = { x: 0.92, y: 0, z: 0.36 } as const
-/** Where she stands for the shoulder rub: right behind the chair back. */
-export const COMPANION_BEHIND_OFFSET = { x: 0, y: 0, z: 0.5 } as const
-/** Where she steps in for the cheek kiss: right beside the chair, level with the player's head. */
-export const COMPANION_KISS_OFFSET = { x: 0.5, y: 0, z: -0.12 } as const
+/**
+ * Behind his chair's back corner, clear of the armchair and of the neighbour's
+ * chair (seats sit ~1.9-2.3 apart; at x 0.92 / z 0.36 she stood in the gap
+ * between two chairs, overlapping a chair back).
+ */
+export const COMPANION_SEAT_OFFSET = { x: 0.5, y: 0, z: 0.98 } as const
+/** Where she stands for the shoulder squeeze: just behind the chair back. */
+export const COMPANION_BEHIND_OFFSET = { x: 0, y: 0, z: 0.9 } as const
+/** Where she steps in for the cheek kiss: beside the chair, outside its armrest, level with the player's head. */
+export const COMPANION_KISS_OFFSET = { x: 1.0, y: 0, z: 0.05 } as const
 /** Seated player's head / shoulders in seat-root space (matches the avatar default anchors). */
 export const COMPANION_PLAYER_HEAD = { x: 0, y: 1.52, z: -0.26 } as const
 export const COMPANION_PLAYER_SHOULDER = { x: 0.24, y: 1.2, z: -0.1 } as const
+/** Top of his club chair's back near his shoulder (seat-root space): where her hand rests when she leans on it. */
+export const COMPANION_CHAIR_TOP = { x: 0.26, y: 1.5, z: 0.52 } as const
 /**
  * Hero placement (first-person view: the camera is the hero's eyes). She
  * stands on the floor beside the hero's chair, off to the left of the view
@@ -189,6 +239,8 @@ export interface CompanionPlacement {
   kissYaw: number
   /** Player's head in world space, when known. */
   head: THREE.Vector3 | null
+  /** Top of his chair back on her side (her hand rests there), when beside a seat. */
+  chairTop?: THREE.Vector3 | null
   /** Snap to the target every frame instead of easing toward it. */
   screenLocked: boolean
 }
@@ -207,6 +259,7 @@ export function computeSeatCompanionPlacement(
   const shoulders: [THREE.Vector3, THREE.Vector3] = [local(sx, sy, sz), local(-sx, sy, sz)]
   const behind = local(COMPANION_BEHIND_OFFSET.x, COMPANION_BEHIND_OFFSET.y, COMPANION_BEHIND_OFFSET.z)
   const kiss = local(COMPANION_KISS_OFFSET.x * side, COMPANION_KISS_OFFSET.y, COMPANION_KISS_OFFSET.z)
+  const chairTop = local(COMPANION_CHAIR_TOP.x * side, COMPANION_CHAIR_TOP.y, COMPANION_CHAIR_TOP.z)
   const cameraPosition = camera.getWorldPosition(new THREE.Vector3())
   const scale = seat.getWorldScale(new THREE.Vector3()).x
   return {
@@ -220,6 +273,7 @@ export function computeSeatCompanionPlacement(
     kiss,
     kissYaw: yawToward(kiss, head),
     head,
+    chairTop,
     screenLocked: false,
   }
 }
@@ -379,14 +433,18 @@ export function pickCompanionGesture(
 
 export const GESTURE_DURATIONS: Record<CompanionGesture, number> = {
   wink: 1.3,
-  fingerGuns: 1.9,
+  /** Now a raised-glass toast (the name is kept for the API). */
+  fingerGuns: 3.2,
   blowKiss: 2.1,
-  hairFlip: 1.8,
+  /** Now tucking a curl behind her ear. */
+  hairFlip: 2.2,
   lean: 3.6,
-  fan: 2.6,
-  chaChing: 2.0,
+  /** Now a flustered hand-to-chest laugh. */
+  fan: 2.4,
+  /** Now a shoulder shimmy. */
+  chaChing: 2.2,
   cheekKiss: 3.0,
-  cheer: 2.8,
+  cheer: 2.4,
   eyeRoll: 1.9,
   serve: 3.4,
   shoulderRub: 4.4,
@@ -1893,6 +1951,8 @@ interface ArmTarget {
   pole: THREE.Vector3
   handX: number
   handZ: number
+  /** 1 when the target is a real point in the world (player's shoulder, the glass, the felt): the realistic body hits it exactly. */
+  contact: number
 }
 
 interface PoseTargets {
@@ -1908,7 +1968,7 @@ function zeroBody(): BodyPose {
 }
 
 function createArmTarget(): ArmTarget {
-  return { target: new THREE.Vector3(), pole: new THREE.Vector3(), handX: 0, handZ: 0 }
+  return { target: new THREE.Vector3(), pole: new THREE.Vector3(), handX: 0, handZ: 0, contact: 0 }
 }
 
 type Phase = 'hidden' | 'entering' | 'present' | 'leaving'
@@ -1932,6 +1992,8 @@ interface CompanionAnimState {
   nextGestureAt: number
   nextBlinkAt: number
   blinkStart: number
+  /** Last frame's eyelid closure (her left, her right), for the realistic face. */
+  blink: [number, number]
   random: () => number
   body: BodyPose
   bodyVelocity: BodyPose
@@ -1984,13 +2046,15 @@ const REST_ARM_TARGET = (side: 1 | -1): ArmTarget => ({
   pole: new THREE.Vector3(side * 0.4, 0, -1),
   handX: 0,
   handZ: 0.1,
+  contact: 0,
 })
 
-function setArm(arm: ArmTarget, x: number, y: number, z: number, px: number, py: number, pz: number, handX = 0, handZ = 0) {
+function setArm(arm: ArmTarget, x: number, y: number, z: number, px: number, py: number, pz: number, handX = 0, handZ = 0, contact = 0) {
   arm.target.set(x, y, z)
   arm.pole.set(px, py, pz)
   arm.handX = handX
   arm.handZ = handZ
+  arm.contact = contact
 }
 
 function blendArm(arm: ArmTarget, into: ArmTarget, weight: number) {
@@ -1999,6 +2063,7 @@ function blendArm(arm: ArmTarget, into: ArmTarget, weight: number) {
   arm.pole.lerp(into.pole, weight)
   arm.handX += (into.handX - arm.handX) * weight
   arm.handZ += (into.handZ - arm.handZ) * weight
+  arm.contact += (into.contact - arm.contact) * weight
 }
 
 function blendBody(pose: BodyPose, channel: BodyChannel, value: number, weight: number) {
@@ -2235,7 +2300,7 @@ function clearParticles(fx: CompanionFx) {
 // Runtime
 // ---------------------------------------------------------------------------
 
-export function createCompanion(scene: THREE.Scene): CompanionRuntime {
+export function createCompanion(scene: THREE.Scene, options: CompanionOptions = {}): CompanionRuntime {
   const rig = buildRig()
   const group = new THREE.Group()
   group.name = 'lady-luck'
@@ -2256,6 +2321,7 @@ export function createCompanion(scene: THREE.Scene): CompanionRuntime {
     nextGestureAt: 0,
     nextBlinkAt: 1.5,
     blinkStart: -10,
+    blink: [0, 0],
     random: createCompanionRandom(20260926),
     body: zeroBody(),
     bodyVelocity: zeroBody(),
@@ -2299,10 +2365,23 @@ export function createCompanion(scene: THREE.Scene): CompanionRuntime {
     heroCache: null,
   }
 
-  return { group, rig, anim, fx }
+  const runtime: CompanionRuntime = {
+    group,
+    rig,
+    anim,
+    fx,
+    body: { status: 'off', body: null, disposed: false, hidden: [], restoreProps: null },
+  }
+  if (options.realisticModel) {
+    startRealisticBody(runtime, typeof options.realisticModel === 'string' ? options.realisticModel : COMPANION_BODY_MODELS.primary)
+  }
+  return runtime
 }
 
 export function disposeCompanion(runtime: CompanionRuntime): void {
+  // The GLB body first (restores the toon props so their materials are found below).
+  runtime.body.disposed = true
+  detachRealisticBody(runtime)
   const geometries = new Set<THREE.BufferGeometry>()
   const materials = new Set<THREE.Material>()
   const collect = (object: THREE.Object3D) => {
@@ -2335,8 +2414,239 @@ export function getCompanionLine(runtime: CompanionRuntime): string | null {
 export function getCompanionBubbleAnchor(runtime: CompanionRuntime, out: THREE.Vector3): boolean {
   if (!runtime.group.visible) return false
   runtime.rig.head.updateWorldMatrix(true, false)
-  runtime.rig.head.localToWorld(out.set(0, HEAD_CENTER_Y + 0.36, 0))
+  headPoint(runtime, 0, HEAD_CENTER_Y + 0.36, 0, out)
   return true
+}
+
+// ---------------------------------------------------------------------------
+// Realistic body (companionRig.ts): loading, fallback and anchors
+// ---------------------------------------------------------------------------
+
+/** @internal Test hook: shows an already-built realistic body now (node tests parse the GLB from disk). */
+export function attachCompanionBody(runtime: CompanionRuntime, body: CompanionBody): void {
+  if (runtime.body.body) detachRealisticBody(runtime)
+  attachRealisticBody(runtime, body)
+}
+
+function liveBody(runtime: CompanionRuntime): CompanionBody | null {
+  return runtime.body.status === 'live' ? runtime.body.body : null
+}
+
+/** Palm centre (world) of hand 0 (her left, tray) or 1 (her right). */
+function handPoint(runtime: CompanionRuntime, index: 0 | 1, out: THREE.Vector3) {
+  const body = liveBody(runtime)
+  if (body) return getCompanionBodyAnchor(body, index === 0 ? 'palmLeft' : 'palmRight', out)
+  return runtime.rig.arms[index].hand.localToWorld(out.set(0, -0.06, 0.02))
+}
+
+/** A point in the toon head's frame (head pivot space, as the gestures were authored) on whichever head is showing. */
+function headPoint(runtime: CompanionRuntime, x: number, y: number, z: number, out: THREE.Vector3) {
+  const body = liveBody(runtime)
+  if (body) return getCompanionBodyHeadPoint(body, x, y - HEAD_CENTER_Y, z, out)
+  return runtime.rig.head.localToWorld(out.set(x, y, z))
+}
+
+function mouthPoint(runtime: CompanionRuntime, out: THREE.Vector3) {
+  const body = liveBody(runtime)
+  if (body) return getCompanionBodyAnchor(body, 'mouth', out)
+  return runtime.rig.mouth.localToWorld(out.set(0, 0, 0.04))
+}
+
+function eyePoint(runtime: CompanionRuntime, index: 0 | 1, out: THREE.Vector3) {
+  const body = liveBody(runtime)
+  if (body) return getCompanionBodyAnchor(body, index === 0 ? 'eyeLeft' : 'eyeRight', out)
+  return runtime.rig.eyes[index].group.localToWorld(out.set(0.02, 0.03, 0.05))
+}
+
+function startRealisticBody(runtime: CompanionRuntime, url: string) {
+  const slot = runtime.body
+  slot.status = 'loading'
+  loadCompanionBodyTemplate(url)
+    .then(template => {
+      if (slot.disposed) return
+      attachRealisticBody(runtime, createCompanionBody(template))
+    })
+    .catch(error => {
+      if (slot.disposed) return
+      slot.status = 'failed'
+      console.warn('Lady Luck: realistic model unavailable, keeping the toon body.', error)
+    })
+}
+
+function attachRealisticBody(runtime: CompanionRuntime, body: CompanionBody) {
+  const { rig, group } = runtime
+  const slot = runtime.body
+  try {
+    group.add(body.root)
+    slot.body = body
+    // The brain keeps solving the toon rig (anchors, tests); only its meshes hide.
+    slot.hidden = rig.model.children.filter(child => child !== rig.tray && child !== rig.cocktail && child.visible)
+    slot.hidden.forEach(child => { child.visible = false })
+    slot.restoreProps = applyRealisticProps(rig)
+    slot.status = 'live'
+  } catch (error) {
+    detachRealisticBody(runtime, error)
+  }
+}
+
+/** Drops the GLB body and shows the toon body again (load or runtime failure, dispose). */
+function detachRealisticBody(runtime: CompanionRuntime, error?: unknown) {
+  const slot = runtime.body
+  slot.hidden.forEach(child => { child.visible = true })
+  slot.hidden = []
+  slot.restoreProps?.()
+  slot.restoreProps = null
+  if (slot.body) {
+    try {
+      disposeCompanionBody(slot.body)
+    } catch {
+      slot.body.root.removeFromParent()
+    }
+  }
+  slot.body = null
+  if (error !== undefined) {
+    slot.status = 'failed'
+    console.warn('Lady Luck: realistic body failed, back to the toon body.', error)
+  } else if (slot.status === 'live') {
+    slot.status = 'off'
+  }
+}
+
+/** Physical (metal / glass) looks for the tray and the cocktail next to the realistic body; returns a restore. */
+function applyRealisticProps(rig: CompanionRig): () => void {
+  const m = rig.materials
+  const made = new Map<THREE.Material, THREE.Material>()
+  const swaps: Array<{ mesh: THREE.Mesh; material: THREE.Material | THREE.Material[]; visible: boolean }> = []
+  const physical = (source: THREE.Material): THREE.Material => {
+    const cached = made.get(source)
+    if (cached) return cached
+    let next: THREE.Material = source
+    if (source === m.silver) {
+      next = new THREE.MeshStandardMaterial({ color: '#dfe3ea', metalness: 1, roughness: 0.2 })
+    } else if (source === m.gold) {
+      next = new THREE.MeshStandardMaterial({ color: '#f2c45a', metalness: 1, roughness: 0.28 })
+    } else if (source === m.glass) {
+      next = new THREE.MeshStandardMaterial({
+        color: '#f2fbff', metalness: 0, roughness: 0.05, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide,
+      })
+    } else if (source instanceof THREE.MeshToonMaterial) {
+      next = new THREE.MeshStandardMaterial({
+        color: source.color, roughness: source === m.drinkTop || source === m.drinkBottom || source === m.cherry ? 0.25 : 0.55,
+        metalness: 0, side: source.side, transparent: source.transparent, opacity: source.opacity, depthWrite: source.depthWrite,
+      })
+    }
+    made.set(source, next)
+    return next
+  }
+  for (const root of [rig.tray, rig.cocktail]) {
+    root.traverse(object => {
+      const mesh = object as THREE.Mesh
+      if (!mesh.isMesh || Array.isArray(mesh.material)) return
+      swaps.push({ mesh, material: mesh.material, visible: mesh.visible })
+      // No ink outlines next to a physically shaded woman.
+      if (mesh.material === m.outline || mesh.material === m.outlineThin) mesh.visible = false
+      else mesh.material = physical(mesh.material)
+    })
+  }
+  return () => {
+    for (const swap of swaps) {
+      swap.mesh.material = swap.material
+      swap.mesh.visible = swap.visible
+    }
+    made.forEach((material, source) => { if (material !== source) material.dispose() })
+  }
+}
+
+function buildBodyFrame(runtime: CompanionRuntime, input: CompanionUpdateInput, dt: number): CompanionBodyFrame {
+  const { anim, rig, group } = runtime
+  const b = anim.body
+  const arm = (index: 0 | 1): CompanionBodyArm => {
+    const target = anim.arms[index]
+    const rigArm = rig.arms[index]
+    return {
+      target: rig.torso.localToWorld(target.target.clone()),
+      shoulder: rig.torso.localToWorld(rigArm.shoulder.position.clone()),
+      reach: (rigArm.upperLength + rigArm.lowerLength) * group.scale.x,
+      pole: target.pole.clone().transformDirection(rig.torso.matrixWorld),
+      contact: target.contact,
+      handX: target.handX,
+      handZ: target.handZ,
+    }
+  }
+  const gesture = anim.gesture
+  const camera = input.camera.getWorldPosition(new THREE.Vector3())
+  let cards: THREE.Vector3 | null = null
+  if (input.ownerIsHero) {
+    cards = heroFeltSpot(input.camera)
+  } else if (input.ownerSeat) {
+    const seat = input.ownerSeat.getWorldPosition(new THREE.Vector3())
+    const { edge, normal } = getFeltEdgeToward(seat.x, seat.z)
+    const spot = edge.clone().addScaledVector(normal, -0.45)
+    cards = new THREE.Vector3(spot.x, FELT_TOP_Y, spot.y)
+  }
+  return {
+    time: anim.time,
+    dt,
+    reducedMotion: input.reducedMotion,
+    hips: rig.hips,
+    torso: rig.torso,
+    head: rig.head,
+    hipX: rig.hips.position.x,
+    bob: rig.model.position.y,
+    headRx: rig.head.rotation.x,
+    headRy: rig.head.rotation.y,
+    headRz: rig.head.rotation.z,
+    face: {
+      smile: b.smile,
+      pout: b.pout,
+      kiss: b.kiss,
+      browUp: b.browUp,
+      browAngry: b.browAngry,
+      squint: b.squint,
+      gazeX: b.gazeX,
+      gazeY: b.gazeY,
+      blink: anim.blink,
+    },
+    arms: [arm(0), arm(1)],
+    gesture: gesture?.name ?? null,
+    gestureU: gesture ? (anim.time - gesture.start) / gesture.duration : 0,
+    trayHold: 1 - THREE.MathUtils.smoothstep(anim.trayOnHead, 0, 1),
+    cocktailInHand: anim.cocktailInHand,
+    talking: getCompanionLine(runtime),
+    // Feet stay planted (and step) while she stands, walks in and turns to leave.
+    planted: anim.phase === 'present' || anim.phase === 'entering' ||
+      (anim.phase === 'leaving' && group.scale.x > 0.9 * (anim.placement?.scale ?? 1)),
+    playerSide: anim.playerSide,
+    look: {
+      camera,
+      player: input.ownerIsHero ? null : anim.placement?.head ?? null,
+      cards,
+      weight: anim.phase !== 'present' ? 0 : gesture ? 0.3 : 1,
+    },
+  }
+}
+
+function driveRealisticBody(runtime: CompanionRuntime, input: CompanionUpdateInput, dt: number) {
+  const body = liveBody(runtime)
+  if (!body) return
+  try {
+    driveCompanionBody(body, buildBodyFrame(runtime, input, dt))
+  } catch (error) {
+    // Never take the room down: fall back to the toon body for good.
+    detachRealisticBody(runtime, error)
+  }
+}
+
+/**
+ * Development builds only: `window.__pokerDev.companion(playerId)` (hooks/useRoom)
+ * stands her by that player for screenshots, overriding the server's state on
+ * this client's render only. Returns `state` unchanged otherwise.
+ */
+export function resolveCompanionDevState(state: CompanionState): CompanionState {
+  if (process.env.NODE_ENV !== 'development' || typeof window === 'undefined') return state
+  const owner = (window as unknown as { __ladyLuckDevOwner?: string | null }).__ladyLuckDevOwner
+  if (owner === undefined || owner === null) return state
+  return { id: `dev-${owner}`, ownerId: owner, reason: 'streak', streak: 3, mood: 'flirt', since: 0, muted: false }
 }
 
 /** Force a gesture right now (dev harness / debugging). */
@@ -2386,7 +2696,7 @@ function beginEntrance(runtime: CompanionRuntime, state: NonNullable<CompanionSt
   anim.gesture = null
   anim.positionReady = false
   anim.random = createCompanionRandom(hashLadyLuckSeed(state.id))
-  anim.nextGestureAt = time + 3.2 + anim.random() * 1.5
+  anim.nextGestureAt = time + 4 + anim.random() * 2
   anim.lineCounter = 0
   anim.ownerFolded = false
   anim.exitFast = false
@@ -2565,22 +2875,25 @@ function buildTargets(runtime: CompanionRuntime, input: CompanionUpdateInput): P
   anim.stepInTarget = 0
   anim.cocktailInHand = false
 
-  // --- Idle: sassy contrapposto hip pop, sway, breathing, head bob, sly smile.
-  const sway = Math.sin(t * 1.25)
-  body.hipX = (0.03 * sway + 0.028) * motion
-  body.hipRz = (0.07 * sway + 0.085) * motion
-  body.hipRy = 0.09 * Math.sin(t * 0.62) * motion
-  body.torRz = -body.hipRz * 0.8
-  body.torRx = 0.02 + 0.012 * Math.sin(t * 2.1) * motion
-  body.torRy = -body.hipRy * 0.5
-  body.headRz = -0.12 + 0.05 * Math.sin(t * 1.25 + 0.6) * motion
-  body.headRx = 0.04 + 0.02 * Math.sin(t * 0.9) * motion
-  body.headRy = 0.06 * Math.sin(t * 0.47) * motion
-  body.bob = Math.abs(sway) * 0.012 * motion
-  body.smile = 0.8
-  body.browUp = 0.2
-  body.gazeX = 0.25 * Math.sin(t * 0.37)
-  body.gazeY = -0.05
+  // --- Idle: relaxed contrapposto (weight on her left leg, that hip up), a slow
+  // weight drift, breathing, and small unhurried head moves. Layered slow sines
+  // with unrelated periods, so nothing reads as a loop.
+  const drift = 0.6 * Math.sin(t * 0.41) + 0.4 * Math.sin(t * 0.17 + 1.3)
+  const breath = Math.sin(t * 1.7)
+  body.hipX = (0.03 + 0.012 * drift) * motion
+  body.hipRz = (0.075 + 0.02 * drift) * motion
+  body.hipRy = (0.04 * Math.sin(t * 0.23 + 0.5)) * motion
+  body.torRz = -body.hipRz * 0.75
+  body.torRx = 0.015 + 0.006 * breath * motion
+  body.torRy = -body.hipRy * 0.6
+  body.headRz = -0.06 + 0.025 * Math.sin(t * 0.31 + 0.6) * motion
+  body.headRx = 0.02 + 0.012 * Math.sin(t * 0.37) * motion
+  body.headRy = 0.05 * Math.sin(t * 0.19) * motion
+  body.bob = -0.004 * Math.max(0, drift) * motion
+  body.smile = 0.75
+  body.browUp = 0.15
+  body.gazeX = 0.12 * Math.sin(t * 0.29)
+  body.gazeY = -0.03
 
   // First-person hero view: she leans in toward "you" (the lens).
   if (input.ownerIsHero) {
@@ -2589,15 +2902,15 @@ function buildTargets(runtime: CompanionRuntime, input: CompanionUpdateInput): P
     const toLens = angleDelta(anim.yaw, yawToward(anim.position, lens))
     body.headRy += THREE.MathUtils.clamp(toLens * 0.75, -0.7, 0.7)
     body.torRy += THREE.MathUtils.clamp(toLens * 0.25, -0.3, 0.3)
-    body.torRx += 0.11
-    body.hipRx -= 0.03
+    body.torRx += 0.04
+    body.hipRx -= 0.02
     body.torRz -= 0.05 * anim.playerSide
     body.headRz -= 0.08 * anim.playerSide
     body.headRx += 0.04
   }
 
   // Left hand carries the tray waiter-style; right hand sits sassily on the hip.
-  setArm(arms[TRAY_ARM], 0.25, 0.1, 0.25, 1, -0.8, -0.3, 0, 0)
+  setArm(arms[TRAY_ARM], 0.34, 0.1, 0.2, 1, -0.8, -0.3, 0, 0)
   setArm(arms[GESTURE_ARM], -0.185, -0.03, -0.03, -1, 0.1, -0.35, 0.2, 1.1)
 
   // --- Blink (natural, every 2.5-5 s).
@@ -2612,20 +2925,21 @@ function buildTargets(runtime: CompanionRuntime, input: CompanionUpdateInput): P
     blink[1] = closed
   }
 
-  // --- Entrance: tray up high, free arm flung out: "ta-da!"
+  // --- Entrance: she walks in from beside the seat, tray steady, then settles
+  // her weight onto one hip, chin up, and gives him a slow smile.
   if (anim.phase === 'entering') {
     const u = (t - anim.phaseStart) / ENTRANCE_DURATION
-    const ta = keyframe(u, [[0, 0], [0.45, 0], [0.62, 1], [0.9, 1], [1, 0]])
+    const walk = keyframe(u, [[0, 1], [0.65, 1], [0.8, 0]])
+    const settle = keyframe(u, [[0.62, 0], [0.78, 1.1], [0.9, 1]])
     const into = createArmTarget()
-    setArm(into, 0.4, 0.72, 0.12, 1, -0.4, -0.4, 0, 0)
-    blendArm(arms[TRAY_ARM], into, ta)
-    setArm(into, -0.68, 0.62, 0.12, -0.4, -1, -0.3, -0.3, -0.5)
-    blendArm(arms[GESTURE_ARM], into, ta)
-    blendBody(body, 'smile', 1, ta)
-    blendBody(body, 'browUp', 0.8, ta)
-    blendBody(body, 'headRz', 0.14, ta)
-    blendBody(body, 'headRx', -0.12, ta)
-    blendBody(body, 'hipRz', 0.16, ta)
+    setArm(into, -0.2, 0.0, 0.08, -1, 0.2, -0.3, 0.1, 0.4)
+    blendArm(arms[GESTURE_ARM], into, walk * 0.7)
+    blendBody(body, 'hipRz', body.hipRz * (1 - walk) + 0.04 * Math.sin(t * 9) * walk, 1)
+    blendBody(body, 'torRz', -0.02 * Math.sin(t * 9) * walk, walk)
+    blendBody(body, 'hipRz', body.hipRz + 0.03 * settle, 1)
+    blendBody(body, 'headRx', body.headRx - 0.06 * settle, 1)
+    blendBody(body, 'smile', 1, settle)
+    blendBody(body, 'browUp', 0.5, settle)
   }
 
   // --- Sulky exit: hand on hip, chin up, head turned away, pout, stomp.
@@ -2638,9 +2952,9 @@ function buildTargets(runtime: CompanionRuntime, input: CompanionUpdateInput): P
     blendArm(arms[GESTURE_ARM], into, w)
     blendBody(body, 'headRy', -0.75 * side, w)
     blendBody(body, 'headRx', -0.2 * toss, w)
-    blendBody(body, 'headRz', 0.2 * side, w)
+    blendBody(body, 'headRz', 0.1 * side, w)
     blendBody(body, 'torRy', -0.3 * side, w)
-    blendBody(body, 'hipRz', -0.14, w)
+    blendBody(body, 'hipRz', -0.05, w)
     blendBody(body, 'smile', 0, w)
     blendBody(body, 'pout', 1, w)
     blendBody(body, 'browAngry', 1, w)
@@ -2689,8 +3003,8 @@ function applyGesture(
   const ps = anim.playerSide
   const winkEye: 0 | 1 = ps === 1 ? 0 : 1
 
-  const mouthWorld = () => rig.mouth.localToWorld(tmpVector.set(0, 0, 0.04)).clone()
-  const handWorld = (index: 0 | 1) => rig.arms[index].hand.localToWorld(tmpVector.set(0, -0.06, 0.02)).clone()
+  const mouthWorld = () => mouthPoint(runtime, new THREE.Vector3())
+  const handWorld = (index: 0 | 1) => handPoint(runtime, index, new THREE.Vector3())
   const sparkleAt = (origin: THREE.Vector3, count: number, speed = 1) => {
     if (reduced) return
     for (let index = 0; index < count; index += 1) {
@@ -2700,146 +3014,161 @@ function applyGesture(
     }
   }
 
+  // Weighted, eased motion for a real body: every move has a small
+  // anticipation, an eased travel, a touch of overshoot and a settle; torso,
+  // shoulders and head follow the arm; the face sells the moment.
+  const playerToward = (amount: number, weight: number) => {
+    blendBody(body, 'torRy', body.torRy + 0.12 * ps * amount, weight)
+    blendBody(body, 'headRy', body.headRy + 0.22 * ps * amount, weight)
+  }
   switch (gesture.name) {
-    case 'wink':
-    case 'fingerGuns': {
-      // Finger-guns + wink: "pew pew, you lucky thing".
-      const guns = gesture.name === 'fingerGuns'
-      const closed = keyframe(u, [[0, 0], [0.25, 0], [0.36, 1], [0.6, 1], [0.72, 0]])
+    case 'wink': {
+      // A slow, sure wink at her player: head dips toward him, chin down a touch, smirk.
+      const tilt = keyframe(u, [[0, 0], [0.1, -0.15], [0.32, 1.05], [0.42, 1], [0.8, 1], [1, 0]])
+      const closed = keyframe(u, [[0.3, 0], [0.38, 1], [0.58, 1], [0.68, 0]])
       blink[winkEye] = Math.max(blink[winkEye], closed)
-      blendBody(body, 'headRz', -0.22 * ps, w)
-      blendBody(body, 'headRx', 0.08, w)
+      blink[winkEye === 0 ? 1 : 0] = Math.max(blink[winkEye === 0 ? 1 : 0], closed * 0.18)
+      playerToward(tilt, 1)
+      blendBody(body, 'headRz', body.headRz + 0.1 * ps * tilt, 1)
+      blendBody(body, 'headRx', body.headRx + 0.06 * tilt, 1)
       blendBody(body, 'smile', 1, w)
-      blendBody(body, 'browUp', 0.9, w)
-      blendBody(body, 'hipRz', body.hipRz + 0.08, w)
-      const aim = keyframe(u, [[0, 0], [0.22, 1], [0.8, 1], [1, 0]])
-      const recoil = guns ? keyframe(u, [[0.3, 0], [0.36, 1], [0.44, 0], [0.52, 1], [0.6, 0]]) : 0
-      setArm(into, -0.24, 0.3 + recoil * 0.08, 0.42, -1, -1, 0, -0.6 - recoil * 0.6, 0.3)
-      blendArm(arms[GESTURE_ARM], into, aim)
-      if (fireOnce(gesture, 'spark', u > 0.36)) {
-        sparkleAt(rig.eyes[winkEye].group.localToWorld(tmpVector.set(0.02, 0.03, 0.05)).clone(), guns ? 2 : 1, 0.3)
-        if (guns) sparkleAt(handWorld(GESTURE_ARM), 5, 0.8)
-      }
-      if (guns && fireOnce(gesture, 'spark2', u > 0.52)) sparkleAt(handWorld(GESTURE_ARM), 4, 0.8)
+      blendBody(body, 'browUp', 0.5, w)
+      blendBody(body, 'squint', 0.25, w)
+      if (fireOnce(gesture, 'spark', u > 0.4)) sparkleAt(eyePoint(runtime, winkEye, new THREE.Vector3()), 1, 0.25)
+      break
+    }
+    case 'fingerGuns': {
+      // A toast: lifts the cocktail off her tray, raises it to him, "cheers", sets it back.
+      const grab = keyframe(u, [[0, 0], [0.16, 1], [0.24, 0]])
+      const raise = keyframe(u, [[0.16, 0], [0.38, 1.04], [0.46, 1], [0.74, 1], [0.9, 0]])
+      const back = keyframe(u, [[0.74, 0], [0.86, 1], [0.95, 0]])
+      const glassOnTray = worldToTorso(rig, rig.tray.localToWorld(new THREE.Vector3(0.05, 0.12, -0.02)), new THREE.Vector3())
+      setArm(into, glassOnTray.x, glassOnTray.y, glassOnTray.z, -1, -1, -0.2, -0.3, 0, 1)
+      blendArm(arms[GESTURE_ARM], into, Math.max(grab, back))
+      const clink = keyframe(u, [[0.5, 0], [0.55, 1], [0.62, 0]])
+      setArm(into, -0.13 + 0.06 * ps, 0.5 - clink * 0.035, 0.36 + clink * 0.03, -1, -1, -0.1, -0.35, 0.1)
+      blendArm(arms[GESTURE_ARM], into, raise)
+      anim.cocktailInHand = u > 0.17 && u < 0.88
+      playerToward(raise, 1)
+      blendBody(body, 'torRx', body.torRx + 0.04 * clink, 1)
+      blendBody(body, 'headRx', body.headRx - 0.05 * raise + 0.06 * clink, 1)
+      blendBody(body, 'smile', 1, w)
+      blendBody(body, 'browUp', 0.6, raise)
+      blink[winkEye] = Math.max(blink[winkEye], keyframe(u, [[0.52, 0], [0.57, 1], [0.66, 1], [0.72, 0]]))
+      if (fireOnce(gesture, 'clink', u > 0.55)) sparkleAt(handWorld(GESTURE_ARM).add(new THREE.Vector3(0, 0.25 * scale, 0)), 3, 0.4)
       break
     }
     case 'blowKiss': {
-      const toLips = keyframe(u, [[0, 0], [0.22, 1], [0.44, 1], [0.58, 0]])
-      const fling = keyframe(u, [[0.44, 0], [0.6, 1], [0.85, 1], [1, 0]])
-      setArm(into, -0.03, 0.62, 0.24, -1, -1.2, 0.2, -1.2, -0.2)
+      // Fingertips to her lips, eyes half closed, then a small open-palm send toward him.
+      const toLips = keyframe(u, [[0, 0], [0.26, 1], [0.48, 1], [0.6, 0]])
+      const send = keyframe(u, [[0.5, 0], [0.64, 1.05], [0.72, 1], [0.86, 1], [1, 0]])
+      const lips = worldToTorso(rig, mouthWorld().add(new THREE.Vector3(0, -0.01 * scale, 0)), new THREE.Vector3())
+      lips.z += 0.07
+      setArm(into, lips.x - 0.03, lips.y - 0.15, lips.z + 0.05, -1, -1.2, 0.1, -0.9, -0.2, 1)
       blendArm(arms[GESTURE_ARM], into, toLips)
-      setArm(into, -0.46, 0.5, 0.36, -0.6, -1, -0.2, -0.5, -0.9)
-      blendArm(arms[GESTURE_ARM], into, fling)
-      blendBody(body, 'kiss', 1, toLips)
-      blendBody(body, 'smile', 1, fling)
-      blendBody(body, 'headRz', -0.18 * ps, w)
-      blendBody(body, 'headRx', 0.08 * toLips - 0.1 * fling, 1)
-      blendBody(body, 'torRy', -0.2 * fling, 1)
-      blink[0] = Math.max(blink[0], 0.9 * toLips)
-      blink[1] = Math.max(blink[1], 0.9 * toLips)
-      if (fireOnce(gesture, 'heart', u > 0.56)) {
+      setArm(into, -0.22 + 0.06 * ps, 0.46, 0.36, -0.7, -1, -0.1, -0.5, -0.4)
+      blendArm(arms[GESTURE_ARM], into, send)
+      blendBody(body, 'kiss', 1, keyframe(u, [[0.12, 0], [0.26, 1], [0.56, 1], [0.66, 0]]))
+      blendBody(body, 'smile', 1, send)
+      playerToward(Math.max(toLips * 0.5, send), 1)
+      blendBody(body, 'headRx', body.headRx + 0.06 * toLips - 0.05 * send, 1)
+      blendBody(body, 'torRx', body.torRx + 0.05 * send, 1)
+      blink[0] = Math.max(blink[0], 0.6 * toLips)
+      blink[1] = Math.max(blink[1], 0.6 * toLips)
+      if (fireOnce(gesture, 'heart', u > 0.64)) {
         const origin = handWorld(GESTURE_ARM)
-        const direction = tmpVector2.set(Math.sin(runtime.group.rotation.y - 0.4), 0.8, Math.cos(runtime.group.rotation.y - 0.4))
+        const direction = tmpVector2.set(Math.sin(runtime.group.rotation.y + 0.4 * ps), 0.5, Math.cos(runtime.group.rotation.y + 0.4 * ps))
           .normalize()
-          .multiplyScalar(0.9 * scale)
-        spawnSprite(fx, 'heart', origin, direction, 2.2, 0.36 * scale, HEART_COLORS[0]!)
-        if (!reduced) {
-          for (let index = 0; index < 3; index += 1) {
-            const jitter = new THREE.Vector3((Math.random() - 0.5) * 0.4, 0.4 + Math.random() * 0.5, (Math.random() - 0.5) * 0.4).multiplyScalar(scale)
-            spawnSprite(fx, 'heart', origin, jitter.add(direction.clone().multiplyScalar(0.6)), 1.6 + Math.random() * 0.6, (0.14 + Math.random() * 0.08) * scale, HEART_COLORS[index % HEART_COLORS.length]!)
-          }
-        }
+          .multiplyScalar(0.7 * scale)
+        spawnSprite(fx, 'heart', origin, direction, 1.6, 0.16 * scale, HEART_COLORS[0]!)
       }
       break
     }
     case 'hairFlip': {
-      // Big confident hair toss: hand sweeps through the hair, head whips round.
-      const lift = keyframe(u, [[0, 0], [0.18, 1], [0.55, 1], [0.78, 0]])
-      setArm(into, -0.22, 0.8, -0.02, -1, 0.6, -0.2, -0.6, 1.2)
+      // Tucks a curl behind her ear: hand rises along her cheek, slides back, head tilts into it.
+      const lift = keyframe(u, [[0, 0], [0.08, -0.05], [0.32, 1], [0.62, 1], [0.86, 0]])
+      const slide = keyframe(u, [[0.32, 0], [0.55, 1], [0.7, 1]])
+      const ear = worldToTorso(rig, headPoint(runtime, -0.17, HEAD_CENTER_Y + 0.02, 0.02 - 0.08 * slide, new THREE.Vector3()), new THREE.Vector3())
+      setArm(into, ear.x - 0.01, ear.y - 0.17, ear.z + 0.02, -0.3, -1, 0.4, -0.9, 0.3, 1)
       blendArm(arms[GESTURE_ARM], into, lift)
-      const flip = keyframe(u, [[0, 0], [0.28, -0.3], [0.44, 1.35], [0.66, 0.4], [1, 0]])
-      blendBody(body, 'hairFlip', flip, 1)
-      blendBody(body, 'headRz', 0.34 * flip + 0.08, w)
-      blendBody(body, 'headRx', -0.26 * Math.max(0, flip), w)
-      blendBody(body, 'headRy', -0.35 * flip, w)
-      blendBody(body, 'torRy', -0.12 * flip, w)
-      blendBody(body, 'hipRz', body.hipRz + 0.1, w)
+      blendBody(body, 'headRz', body.headRz - 0.12 * lift, 1)
+      blendBody(body, 'headRx', body.headRx + 0.05 * lift, 1)
+      playerToward(lift, 1)
+      blendBody(body, 'torRz', body.torRz - 0.04 * lift, 1)
+      blendBody(body, 'hipRz', body.hipRz + 0.03 * lift, 1)
       blendBody(body, 'smile', 1, w)
-      blendBody(body, 'squint', 0.45, w)
-      blink[0] = Math.max(blink[0], 0.6 * Math.max(0, flip))
-      blink[1] = Math.max(blink[1], 0.6 * Math.max(0, flip))
-      if (fireOnce(gesture, 'sparkles', u > 0.44)) {
-        sparkleAt(rig.head.localToWorld(tmpVector.set(-0.22, HEAD_CENTER_Y + 0.1, -0.05)).clone(), 7)
-      }
+      blendBody(body, 'gazeY', -0.35 * keyframe(u, [[0.1, 0], [0.3, 1], [0.55, 1], [0.7, -0.3], [0.9, 0]]), w)
+      blendBody(body, 'browUp', 0.4, w)
       break
     }
     case 'lean': {
       // Leans on the chair back with a hand on the player's shoulder.
-      const lean = keyframe(u, [[0, 0], [0.2, 1], [0.82, 1], [1, 0]])
-      blendBody(body, 'hipRz', 0.16 * ps, lean)
-      blendBody(body, 'hipX', 0.05 * ps, lean)
-      blendBody(body, 'torRz', 0.14 * ps, lean)
-      blendBody(body, 'torRx', 0.18, lean)
-      blendBody(body, 'torRy', 0.25 * ps, lean)
-      blendBody(body, 'headRz', 0.22 * ps, lean)
-      blendBody(body, 'headRx', 0.12, lean)
+      const lean = keyframe(u, [[0, 0], [0.22, 1], [0.8, 1], [1, 0]])
+      blendBody(body, 'hipRz', 0.1 * ps, lean)
+      blendBody(body, 'hipX', 0.03 * ps, lean)
+      blendBody(body, 'torRz', 0.08 * ps, lean)
+      blendBody(body, 'torRx', 0.12, lean)
+      blendBody(body, 'torRy', 0.18 * ps, lean)
+      blendBody(body, 'headRz', 0.12 * ps, lean)
+      blendBody(body, 'headRx', 0.08, lean)
       blendBody(body, 'smile', 1, lean)
-      blendBody(body, 'browUp', 0.7, lean)
-      blendBody(body, 'squint', 0.35, lean)
-      const shoulder = anim.placement?.shoulder
-      if (shoulder) {
-        const local = worldToTorso(rig, shoulder, new THREE.Vector3())
-        setArm(into, local.x, local.y, local.z, -0.8, -0.4, -0.5, 0.4, 0.4)
+      blendBody(body, 'browUp', 0.5, lean)
+      blendBody(body, 'squint', 0.25, lean)
+      // Her hand rests on the top of his chair back (his shoulder is behind it).
+      const rest = anim.placement?.chairTop ?? anim.placement?.shoulder
+      if (rest) {
+        const local = worldToTorso(rig, rest, new THREE.Vector3())
+        setArm(into, local.x, local.y + 0.03, local.z, -0.8, -0.4, -0.5, 0.4, 0.4, 1)
       } else {
-        setArm(into, -0.5, 0.05, 0.35, -0.8, -0.4, -0.5, 0.4, 0.4)
+        setArm(into, -0.4, 0.1, 0.32, -0.8, -0.4, -0.5, 0.4, 0.4)
       }
       blendArm(arms[GESTURE_ARM], into, lean)
-      if (!reduced && fireOnce(gesture, 'heart', u > 0.35)) {
-        const origin = rig.head.localToWorld(tmpVector.set(0, HEAD_CENTER_Y + 0.25, 0.1)).clone()
-        spawnSprite(fx, 'heart', origin, new THREE.Vector3(0, 0.5, 0).multiplyScalar(scale), 2, 0.22 * scale, HEART_COLORS[1]!)
+      if (!reduced && fireOnce(gesture, 'heart', u > 0.4)) {
+        const origin = headPoint(runtime, 0, HEAD_CENTER_Y + 0.25, 0.1, new THREE.Vector3())
+        spawnSprite(fx, 'heart', origin, new THREE.Vector3(0, 0.4, 0).multiplyScalar(scale), 1.8, 0.18 * scale, HEART_COLORS[1]!)
       }
       break
     }
     case 'fan': {
-      // Flustered by the winner: fans herself, lashes fluttering.
-      const up = keyframe(u, [[0, 0], [0.15, 1], [0.85, 1], [1, 0]])
-      const flutter = Math.sin(elapsed * 18)
-      setArm(into, -0.2, 0.62 + flutter * 0.02, 0.24, -1, -1, 0, -1.1, 0.8 + flutter * 0.55)
+      // Flustered by the winner: hand to her chest, a little laugh, two flutters of the lashes.
+      const up = keyframe(u, [[0, 0], [0.08, -0.06], [0.26, 1.04], [0.34, 1], [0.8, 1], [1, 0]])
+      const laugh = keyframe(u, [[0.28, 0], [0.36, 1], [0.44, 0.3], [0.52, 0.9], [0.62, 0]])
+      setArm(into, -0.05, 0.3, 0.2, -1, -1, -0.3, -0.9, 0.2)
       blendArm(arms[GESTURE_ARM], into, up)
-      blendBody(body, 'headRx', -0.18, up)
-      blendBody(body, 'headRz', -0.12, up)
+      blendBody(body, 'headRx', body.headRx - 0.1 * up + 0.05 * laugh, 1)
+      blendBody(body, 'headRz', body.headRz + 0.06 * up, 1)
+      blendBody(body, 'torRx', body.torRx + 0.05 * laugh, 1)
+      blendBody(body, 'bob', body.bob - 0.008 * laugh, 1)
       blendBody(body, 'smile', 1, up)
-      blendBody(body, 'browUp', 1, up)
-      const flutterBlink = Math.max(0, Math.sin(elapsed * 14)) * 0.8 * up
-      blink[0] = Math.max(blink[0], flutterBlink)
-      blink[1] = Math.max(blink[1], flutterBlink)
-      if (!reduced && fireOnce(gesture, 'hearts', u > 0.3)) {
-        const origin = rig.head.localToWorld(tmpVector.set(0, HEAD_CENTER_Y + 0.3, 0.05)).clone()
-        for (let index = 0; index < 3; index += 1) {
-          spawnSprite(fx, 'heart', origin, new THREE.Vector3((index - 1) * 0.25, 0.5, 0).multiplyScalar(scale), 1.6, 0.15 * scale, HEART_COLORS[index]!)
+      blendBody(body, 'browUp', 0.9, up)
+      const flutter = keyframe(u, [[0.3, 0], [0.34, 0.85], [0.38, 0], [0.43, 0.85], [0.47, 0]])
+      blink[0] = Math.max(blink[0], flutter)
+      blink[1] = Math.max(blink[1], flutter)
+      if (!reduced && fireOnce(gesture, 'hearts', u > 0.34)) {
+        const origin = headPoint(runtime, 0, HEAD_CENTER_Y + 0.3, 0.05, new THREE.Vector3())
+        for (let index = 0; index < 2; index += 1) {
+          spawnSprite(fx, 'heart', origin, new THREE.Vector3((index - 0.5) * 0.25, 0.45, 0).multiplyScalar(scale), 1.5, 0.13 * scale, HEART_COLORS[index]!)
         }
       }
       break
     }
     case 'chaChing': {
-      // Tray balanced on her head, both hands rubbing fingers: money money money.
-      const up = keyframe(u, [[0, 0], [0.15, 1], [0.85, 1], [1, 0]])
-      anim.trayOnHeadTarget = up > 0.02 ? 1 : 0
-      const rub = Math.sin(elapsed * 22) * 0.03
-      setArm(into, 0.13 + rub, 0.3, 0.3, 1, -1, -0.2, -0.9, -0.4)
-      blendArm(arms[TRAY_ARM], into, up)
-      setArm(into, -0.13 - rub, 0.3, 0.3, -1, -1, -0.2, -0.9, -0.4)
-      blendArm(arms[GESTURE_ARM], into, up)
-      blendBody(body, 'bob', body.bob + Math.abs(Math.sin(elapsed * 7)) * 0.03, up)
-      blendBody(body, 'smile', 1, up)
-      blendBody(body, 'browUp', 1, up)
-      blendBody(body, 'headRz', 0.06 * Math.sin(elapsed * 7), up)
-      if (!reduced) {
-        const beat = Math.floor(elapsed / 0.22)
-        if (u > 0.12 && u < 0.8 && fireOnce(gesture, `coin${beat}`, true)) {
-          const origin = handWorld(beat % 2 === 0 ? 0 : 1)
-          const velocity = new THREE.Vector3((Math.random() - 0.5) * 0.8, 1.4 + Math.random() * 0.6, (Math.random() - 0.5) * 0.8).multiplyScalar(scale)
-          spawnSprite(fx, 'coin', origin, velocity, 1.1, 0.16 * scale, SPARKLE_COLORS[0]!)
+      // A shoulder shimmy: shoulders roll in counter-phase over steady hips, chin up, big grin.
+      const on = keyframe(u, [[0, 0], [0.12, 1], [0.82, 1], [1, 0]])
+      const beat = Math.sin(elapsed * 9.5) * on * (reduced ? 0.3 : 1)
+      blendBody(body, 'torRz', body.torRz + 0.06 * beat, 1)
+      blendBody(body, 'torRy', body.torRy + 0.05 * beat, 1)
+      blendBody(body, 'hipRz', body.hipRz - 0.015 * beat, 1)
+      blendBody(body, 'headRz', body.headRz - 0.04 * beat, 1)
+      blendBody(body, 'headRx', body.headRx - 0.06 * on, 1)
+      playerToward(on, 1)
+      blendBody(body, 'smile', 1, on)
+      blendBody(body, 'browUp', 0.7, on)
+      blendBody(body, 'squint', 0.2, on)
+      if (!reduced && fireOnce(gesture, 'coins', u > 0.5)) {
+        for (let index = 0; index < 3; index += 1) {
+          const velocity = new THREE.Vector3((index - 1) * 0.3, 1.1, 0.2).multiplyScalar(scale)
+          spawnSprite(fx, 'coin', handWorld(TRAY_ARM).add(new THREE.Vector3(0, 0.2 * scale, 0)), velocity, 1, 0.12 * scale, SPARKLE_COLORS[0]!)
         }
       }
       break
@@ -2847,41 +3176,38 @@ function applyGesture(
     case 'cheekKiss': {
       // Steps in beside the chair, bends to the player's cheek, then back out.
       const stepsIn = Boolean(anim.placement?.kiss)
-      anim.stepInTarget = stepsIn && u > 0.02 && u < 0.7 ? 1 : 0
-      const lean = keyframe(u, [[0, 0], [0.1, 0], [0.3, 1], [0.6, 1], [0.78, 0]])
+      anim.stepInTarget = stepsIn && u > 0.02 && u < 0.72 ? 1 : 0
+      const lean = keyframe(u, [[0, 0], [0.12, 0], [0.32, 1], [0.6, 1], [0.8, 0]])
       if (stepsIn) {
-        // Facing the head now: a forward bend brings her lips to his cheek.
-        blendBody(body, 'hipRx', 0.2, lean)
-        blendBody(body, 'torRx', 0.42, lean)
-        blendBody(body, 'torRy', 0.12 * ps, lean)
-        blendBody(body, 'headRz', 0.3 * ps, lean)
-        blendBody(body, 'headRx', 0.12, lean)
-        // Tray hoisted high and wide, clear of his head, waitress style.
-        setArm(into, 0.34, 0.9, -0.05, 1, 0, -0.6, 0, 0)
-        blendArm(arms[TRAY_ARM], into, keyframe(u, [[0.05, 0], [0.22, 1], [0.66, 1], [0.84, 0]]))
+        blendBody(body, 'hipRx', 0.12, lean)
+        blendBody(body, 'torRx', 0.32, lean)
+        blendBody(body, 'torRy', 0.1 * ps, lean)
+        blendBody(body, 'headRz', 0.22 * ps, lean)
+        blendBody(body, 'headRx', 0.1, lean)
+        setArm(into, 0.3, 0.42, 0.2, 1, -0.6, -0.4, 0, 0)
+        blendArm(arms[TRAY_ARM], into, keyframe(u, [[0.05, 0], [0.25, 1], [0.66, 1], [0.84, 0]]))
       } else {
-        blendBody(body, 'hipRz', 0.18 * ps, lean)
-        blendBody(body, 'torRz', 0.22 * ps, lean)
-        blendBody(body, 'torRx', 0.35, lean)
-        blendBody(body, 'torRy', 0.35 * ps, lean)
-        blendBody(body, 'headRz', 0.25 * ps, lean)
-        blendBody(body, 'headRx', 0.25, lean)
+        blendBody(body, 'hipRz', 0.12 * ps, lean)
+        blendBody(body, 'torRz', 0.14 * ps, lean)
+        blendBody(body, 'torRx', 0.26, lean)
+        blendBody(body, 'torRy', 0.25 * ps, lean)
+        blendBody(body, 'headRz', 0.2 * ps, lean)
+        blendBody(body, 'headRx', 0.18, lean)
       }
-      blendBody(body, 'kiss', 1, keyframe(u, [[0.2, 0], [0.35, 1], [0.6, 1], [0.7, 0]]))
-      blendBody(body, 'smile', 1, keyframe(u, [[0.6, 0], [0.75, 1], [1, 1]]))
-      blink[0] = Math.max(blink[0], lean * 0.95)
-      blink[1] = Math.max(blink[1], lean * 0.95)
+      blendBody(body, 'kiss', 1, keyframe(u, [[0.22, 0], [0.36, 1], [0.58, 1], [0.68, 0]]))
+      blendBody(body, 'smile', 1, keyframe(u, [[0.6, 0], [0.76, 1], [1, 1]]))
+      blink[0] = Math.max(blink[0], lean * 0.9)
+      blink[1] = Math.max(blink[1], lean * 0.9)
       const shoulder = anim.placement?.shoulder
       if (shoulder) {
         const local = worldToTorso(rig, shoulder, new THREE.Vector3())
-        setArm(into, local.x, local.y, local.z, -0.8, -0.4, -0.5, 0.4, 0.4)
+        setArm(into, local.x, local.y + 0.03, local.z, -0.8, -0.4, -0.5, 0.4, 0.4, 1)
         blendArm(arms[GESTURE_ARM], into, lean)
       }
       if (fireOnce(gesture, 'mark', u > 0.45)) {
         let origin: THREE.Vector3
         let size = 0.2 * scale
         if (input.ownerIsHero) {
-          // "Your" cheek is the screen: plant the kiss right on the lens.
           input.camera.updateMatrixWorld()
           origin = input.camera.localToWorld(new THREE.Vector3(0.28, -0.1, -1.6))
           size = 0.22
@@ -2893,31 +3219,30 @@ function applyGesture(
         }
         spawnSprite(fx, 'lips', origin, new THREE.Vector3(0, 0.03, 0), 2.6, size, new THREE.Color(PALETTE.lips))
         if (!reduced) {
-          spawnSprite(fx, 'heart', origin.clone().add(new THREE.Vector3(0, 0.1 * scale, 0)), new THREE.Vector3(0, 0.55, 0).multiplyScalar(scale), 1.8, 0.2 * scale, HEART_COLORS[1]!)
+          spawnSprite(fx, 'heart', origin.clone().add(new THREE.Vector3(0, 0.1 * scale, 0)), new THREE.Vector3(0, 0.45, 0).multiplyScalar(scale), 1.8, 0.18 * scale, HEART_COLORS[1]!)
         }
       }
       break
     }
     case 'cheer': {
-      // Tray hoisted high, free fist pumping, little hops, confetti.
-      const up = keyframe(u, [[0, 0], [0.12, 1], [0.85, 1], [1, 0]])
-      const hop = Math.max(0, Math.sin(elapsed * 9)) * (u < 0.7 ? 1 : 0)
-      setArm(into, 0.3, 0.95 + hop * 0.04, 0.1, 1, 0, -0.6, 0, 0)
+      // Small and confident: tray lifted a little, a "yes" fist by her chest with two
+      // short pumps, a happy bounce through the knees, chin up, open smile, confetti.
+      const up = keyframe(u, [[0, 0], [0.06, -0.08], [0.2, 1.05], [0.28, 1], [0.84, 1], [1, 0]])
+      const pump = keyframe(u, [[0.22, 0], [0.3, 1], [0.38, 0], [0.48, 1], [0.58, 0]])
+      setArm(into, 0.35, 0.17, 0.2, 1, -0.9, -0.3, 0, 0)
       blendArm(arms[TRAY_ARM], into, up)
-      setArm(into, -0.34, 0.92 + hop * 0.04, 0.12, -1, 0, -0.6, -0.2, -0.3 - Math.sin(elapsed * 12) * 0.4)
+      setArm(into, -0.14, 0.3 - pump * 0.06, 0.2, -1, -1, -0.4, -0.5, 0.2)
       blendArm(arms[GESTURE_ARM], into, up)
-      blendBody(body, 'bob', hop * 0.09 * (reduced ? 0 : 1), 1)
+      blendBody(body, 'bob', body.bob - (reduced ? 0 : 0.018) * pump, 1)
+      blendBody(body, 'torRx', body.torRx + 0.05 * pump, 1)
+      blendBody(body, 'headRx', body.headRx - 0.1 * up, 1)
+      blendBody(body, 'hipRz', body.hipRz + 0.04 * up, 1)
+      playerToward(up, 1)
       blendBody(body, 'smile', 1, up)
-      blendBody(body, 'browUp', 1, up)
-      blendBody(body, 'headRx', -0.2, up)
-      blendBody(body, 'hipRz', Math.sin(elapsed * 9) * 0.1, up)
-      if (!reduced && fireOnce(gesture, 'burst', u > 0.12)) {
-        const origin = rig.head.localToWorld(tmpVector.set(0, HEAD_CENTER_Y + 0.35, 0)).clone()
-        spawnConfetti(fx, origin, 36, scale)
-        for (let index = 0; index < 5; index += 1) {
-          const velocity = new THREE.Vector3((Math.random() - 0.5) * 1.3, 0.5 + Math.random() * 0.6, (Math.random() - 0.5) * 1.3).multiplyScalar(scale)
-          spawnSprite(fx, 'heart', origin, velocity, 1.8 + Math.random() * 0.6, (0.15 + Math.random() * 0.1) * scale, HEART_COLORS[index % 3]!)
-        }
+      blendBody(body, 'browUp', 0.9, up)
+      if (!reduced && fireOnce(gesture, 'burst', u > 0.24)) {
+        const origin = headPoint(runtime, 0, HEAD_CENTER_Y + 0.35, 0, new THREE.Vector3())
+        spawnConfetti(fx, origin, 28, scale)
       }
       break
     }
@@ -2925,11 +3250,11 @@ function applyGesture(
       const roll = keyframe(u, [[0, 0], [0.2, 1], [0.7, 1], [0.9, 0]])
       blendBody(body, 'gazeY', 0.9 * Math.sin(u * Math.PI), roll)
       blendBody(body, 'gazeX', Math.cos(u * Math.PI * 1.6) * 0.8, roll)
-      blendBody(body, 'headRx', -0.14, roll)
-      blendBody(body, 'headRy', -0.35, roll)
-      blendBody(body, 'pout', 1, roll)
+      blendBody(body, 'headRx', -0.1, roll)
+      blendBody(body, 'headRy', -0.25, roll)
+      blendBody(body, 'pout', 0.8, roll)
       blendBody(body, 'smile', 0, roll)
-      blendBody(body, 'browAngry', 0.7, roll)
+      blendBody(body, 'browAngry', 0.5, roll)
       break
     }
     case 'serve': {
@@ -2937,11 +3262,9 @@ function applyGesture(
       const spot = anim.serveSpot
       const reach = keyframe(u, [[0, 0], [0.18, 1], [0.3, 1], [0.55, 1], [0.72, 0]])
       const grab = keyframe(u, [[0, 0], [0.16, 1], [0.26, 0]])
-      // 1) right hand to the glass on the tray.
-      const trayGlass = worldToTorso(rig, rig.cocktail.getWorldPosition(new THREE.Vector3()), new THREE.Vector3())
-      setArm(into, trayGlass.x, trayGlass.y + 0.08, trayGlass.z + 0.02, -1, -1, -0.2, -0.4, 0)
+      const glassOnTray = worldToTorso(rig, rig.tray.localToWorld(new THREE.Vector3(0.05, 0.12, -0.02)), new THREE.Vector3())
+      setArm(into, glassOnTray.x, glassOnTray.y, glassOnTray.z, -1, -1, -0.2, -0.3, 0, 1)
       blendArm(arms[GESTURE_ARM], into, grab)
-      // 2) reach out and set it down toward the spot.
       const outU = keyframe(u, [[0.24, 0], [0.4, 1], [0.58, 1], [0.72, 0]])
       if (spot) {
         const local = worldToTorso(rig, spot, new THREE.Vector3())
@@ -2951,59 +3274,50 @@ function applyGesture(
         setArm(into, -0.3, 0.1, 0.5, -1, -0.6, -0.4, 0.3, 0)
       }
       blendArm(arms[GESTURE_ARM], into, outU)
-      blendBody(body, 'torRx', 0.3, outU)
-      blendBody(body, 'hipRx', 0.1, outU)
-      blendBody(body, 'torRy', -0.25, outU)
-      blendBody(body, 'headRx', 0.18, outU)
+      blendBody(body, 'torRx', 0.22, outU)
+      blendBody(body, 'hipRx', 0.08, outU)
+      blendBody(body, 'torRy', -0.18, outU)
+      blendBody(body, 'headRx', 0.14, outU)
       blendBody(body, 'smile', 1, reach)
-      blendBody(body, 'browUp', 0.8, reach)
-      anim.cocktailInHand = u > 0.2 && u < 0.46
+      blendBody(body, 'browUp', 0.6, reach)
+      anim.cocktailInHand = u > 0.18 && u < 0.46
       if (fireOnce(gesture, 'release', u > 0.46)) {
-        const from = rig.arms[GESTURE_ARM].hand.localToWorld(new THREE.Vector3(0, -0.05, 0))
+        const from = handPoint(runtime, GESTURE_ARM, new THREE.Vector3())
         serveCocktail(runtime, from, spot, scale)
         anim.cocktailServedUntil = anim.time + gesture.duration * 0.5
       }
-      // A wink as she lets go.
-      const closed = keyframe(u, [[0.5, 0], [0.56, 1], [0.7, 1], [0.76, 0]])
-      blink[winkEye] = Math.max(blink[winkEye], closed)
+      blink[winkEye] = Math.max(blink[winkEye], keyframe(u, [[0.5, 0], [0.56, 1], [0.7, 1], [0.76, 0]]))
       if (fireOnce(gesture, 'refill', u > 0.94)) {
-        sparkleAt(rig.cocktail.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.15 * scale, 0)), 4, 0.5)
+        sparkleAt(rig.cocktail.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.15 * scale, 0)), 3, 0.4)
       }
       break
     }
     case 'shoulderRub': {
-      // Steps behind the chair, tray balanced on her head, a friendly
-      // two-handed shoulder squeeze with a little bob, and a wink.
-      const on = keyframe(u, [[0, 0], [0.18, 1], [0.82, 1], [1, 0]])
+      // Steps behind his chair, tray held up clear in her left hand, her right hand
+      // gives his shoulder a gentle squeeze; she leans in and winks.
+      const on = keyframe(u, [[0, 0], [0.2, 1], [0.8, 1], [1, 0]])
       anim.standBehindTarget = on
-      anim.trayOnHeadTarget = on > 0.02 ? 1 : 0
-      const shoulders = anim.placement?.shoulders
-      const squeeze = Math.abs(Math.sin(elapsed * 8)) * (u > 0.25 && u < 0.78 ? 1 : 0)
-      if (shoulders) {
-        const a = worldToTorso(rig, shoulders[0], new THREE.Vector3())
-        const b = worldToTorso(rig, shoulders[1], new THREE.Vector3())
-        const [left, right] = a.x >= b.x ? [a, b] : [b, a]
-        setArm(into, left.x, left.y + 0.04 - squeeze * 0.025, left.z, 0.9, 0.2, 0.3, 0.8, 0)
-        blendArm(arms[TRAY_ARM], into, on)
-        setArm(into, right.x, right.y + 0.04 - squeeze * 0.025, right.z, -0.9, 0.2, 0.3, 0.8, 0)
-        blendArm(arms[GESTURE_ARM], into, on)
+      const squeeze = keyframe(u, [[0.34, 0], [0.4, 1], [0.48, 0], [0.56, 1], [0.64, 0]])
+      // Over the club chair's high back her hand finds the top of the back by his shoulder.
+      const shoulder = anim.placement?.chairTop ?? anim.placement?.shoulder ?? anim.placement?.shoulders?.[0] ?? null
+      if (shoulder) {
+        const local = worldToTorso(rig, shoulder, new THREE.Vector3())
+        setArm(into, local.x, local.y + 0.035 - squeeze * 0.015, local.z, -0.9, 0.1, 0.3, 0.6, 0, 1)
+        blendArm(arms[GESTURE_ARM], into, keyframe(u, [[0.12, 0], [0.3, 1], [0.76, 1], [0.9, 0]]))
       }
-      blendBody(body, 'hipRx', 0.12, on)
-      blendBody(body, 'torRx', 0.34, on)
-      blendBody(body, 'hipRz', 0, on)
-      blendBody(body, 'torRz', 0, on)
-      blendBody(body, 'headRx', -0.32, on)
-      blendBody(body, 'headRz', 0.18 * ps + Math.sin(elapsed * 4) * 0.05, on)
-      blendBody(body, 'bob', body.bob - squeeze * 0.02, on)
+      setArm(into, 0.32, 0.36, 0.12, 1, -0.7, -0.4, 0, 0)
+      blendArm(arms[TRAY_ARM], into, on)
+      blendBody(body, 'hipRx', 0.06, on)
+      blendBody(body, 'torRx', 0.18, on)
+      blendBody(body, 'torRy', 0.12 * ps, on)
+      blendBody(body, 'headRx', 0.08, on)
+      blendBody(body, 'headRz', 0.14 * ps, on)
       blendBody(body, 'smile', 1, on)
-      blendBody(body, 'browUp', 0.8, on)
-      const closed = keyframe(u, [[0.45, 0], [0.5, 1], [0.62, 1], [0.67, 0]])
-      blink[winkEye] = Math.max(blink[winkEye], closed)
-      if (!reduced && fireOnce(gesture, 'hearts', u > 0.5)) {
-        const origin = rig.head.localToWorld(tmpVector.set(0, HEAD_CENTER_Y + 0.2, 0.2)).clone()
-        for (let index = 0; index < 2; index += 1) {
-          spawnSprite(fx, 'heart', origin, new THREE.Vector3((index - 0.5) * 0.3, 0.55, 0).multiplyScalar(scale), 1.7, 0.16 * scale, HEART_COLORS[index]!)
-        }
+      blendBody(body, 'browUp', 0.5, on)
+      blink[winkEye] = Math.max(blink[winkEye], keyframe(u, [[0.5, 0], [0.55, 1], [0.66, 1], [0.71, 0]]))
+      if (!reduced && fireOnce(gesture, 'hearts', u > 0.55)) {
+        const origin = headPoint(runtime, 0, HEAD_CENTER_Y + 0.2, 0.2, new THREE.Vector3())
+        spawnSprite(fx, 'heart', origin, new THREE.Vector3(0, 0.45, 0).multiplyScalar(scale), 1.6, 0.15 * scale, HEART_COLORS[0]!)
       }
       break
     }
@@ -3044,6 +3358,7 @@ function applyPose(runtime: CompanionRuntime, targets: PoseTargets, dt: number) 
     }
     current.handX += (target.handX - current.handX) * Math.min(1, dt * 10)
     current.handZ += (target.handZ - current.handZ) * Math.min(1, dt * 10)
+    current.contact += (target.contact - current.contact) * Math.min(1, dt * 10)
   }
 
   const b = anim.body
@@ -3172,12 +3487,12 @@ function updateRootTransform(runtime: CompanionRuntime, input: CompanionUpdateIn
     if (input.reducedMotion) {
       scale = THREE.MathUtils.smoothstep(u, 0, 0.3)
     } else {
-      // Sashay in from beside the seat with two twirls, overshoot, settle.
-      const travel = keyframe(u, [[0, 1], [0.5, 0]])
-      offsetSide = travel * 1.1
-      spin = keyframe(u, [[0, -Math.PI * 4], [0.52, 0]])
-      scale = keyframe(u, [[0, 0.05], [0.2, 0.9], [0.48, 1.08], [0.62, 0.97], [0.75, 1]])
-      rig.hips.rotation.z += Math.sin(u * Math.PI * 6) * 0.18 * (1 - u)
+      // Walks in from beside the seat (her feet step it: companionRig plants them),
+      // turned a little toward where she is heading, then squares up to him.
+      const travel = keyframe(u, [[0, 1], [0.7, 0]])
+      offsetSide = travel * 0.9
+      spin = -anim.side * 0.5 * keyframe(u, [[0, 1], [0.55, 1], [0.8, 0]])
+      scale = keyframe(u, [[0, 0.92], [0.15, 1]])
     }
   } else if (anim.phase === 'leaving') {
     const duration = anim.exitFast ? FAST_EXIT_DURATION : EXIT_DURATION
@@ -3185,15 +3500,17 @@ function updateRootTransform(runtime: CompanionRuntime, input: CompanionUpdateIn
     if (input.reducedMotion) {
       scale = 1 - THREE.MathUtils.smoothstep(u, 0.5, 1)
     } else if (anim.exitFast) {
-      spin = keyframe(u, [[0, 0], [1, Math.PI * 3]])
-      scale = keyframe(u, [[0, 1], [0.3, 1.08], [1, 0]])
+      // Quick turn on her heel and gone in the puff.
+      spin = anim.side * keyframe(u, [[0, 0], [0.6, 1.2]])
+      scale = keyframe(u, [[0, 1], [0.55, 1], [0.85, 0.05], [1, 0]])
     } else {
-      // "Hmph" (0-0.5): stomp + turn away. Then spin out, shrink, puff of smoke.
-      const stomp = keyframe(u, [[0.05, 0], [0.12, 1], [0.2, 0], [0.26, 1], [0.34, 0]])
-      sink = -stomp * 0.03
-      spin = keyframe(u, [[0.5, 0], [1, Math.PI * 5]])
-      scale = keyframe(u, [[0, 1], [0.5, 1], [0.62, 1.06], [0.95, 0.05], [1, 0]])
-      sink += keyframe(u, [[0.55, 0], [1, 0.4]])
+      // "Hmph": a little foot stomp, she turns her back on him and walks off,
+      // vanishing into the puff of smoke.
+      const stomp = keyframe(u, [[0.05, 0], [0.12, 1], [0.2, 0]])
+      sink = -stomp * 0.012
+      spin = anim.side * keyframe(u, [[0.3, 0], [0.62, Math.PI * 0.85]])
+      offsetSide = keyframe(u, [[0.55, 0], [0.9, 0.55]])
+      scale = keyframe(u, [[0, 1], [0.76, 1], [0.92, 0.05], [1, 0]])
     }
   }
 
@@ -3213,9 +3530,16 @@ function placeTrayAndCocktail(runtime: CompanionRuntime, dt: number) {
   rig.model.updateMatrixWorld(true)
   const toModel = (object: THREE.Object3D, x: number, y: number, z: number) =>
     rig.model.worldToLocal(object.localToWorld(new THREE.Vector3(x, y, z)))
-  const hand = toModel(rig.arms[TRAY_ARM].hand, 0, -0.045, 0).add(new THREE.Vector3(0.05, 0.035, 0.06))
+  const body = liveBody(runtime)
+  const fromWorld = (point: THREE.Vector3) => rig.model.worldToLocal(point)
+  // Realistic body: the tray's underside sits on her upturned left palm, or on her curls.
+  const hand = body
+    ? fromWorld(getCompanionBodyAnchor(body, 'palmLeft', new THREE.Vector3())).add(new THREE.Vector3(0.06, 0.016, 0.02))
+    : toModel(rig.arms[TRAY_ARM].hand, 0, -0.045, 0).add(new THREE.Vector3(0.05, 0.035, 0.06))
   // Resting on the crown of her hair (not hovering a hand's width above it).
-  const head = toModel(rig.head, 0, HEAD_CENTER_Y + 0.27, -0.03)
+  const head = body
+    ? fromWorld(getCompanionBodyAnchor(body, 'crown', new THREE.Vector3())).add(new THREE.Vector3(0, 0.016, 0))
+    : toModel(rig.head, 0, HEAD_CENTER_Y + 0.27, -0.03)
   rig.tray.position.copy(hand).lerp(head, w)
   rig.tray.position.y += Math.sin(w * Math.PI) * 0.18
   const wobble = w * Math.sin(anim.time * 3.4) * 0.07
@@ -3224,7 +3548,13 @@ function placeTrayAndCocktail(runtime: CompanionRuntime, dt: number) {
   const cocktail = rig.cocktail
   if (anim.cocktailInHand) {
     cocktail.visible = true
-    cocktail.position.copy(toModel(rig.arms[GESTURE_ARM].hand, 0, -0.07, 0.02)).add(new THREE.Vector3(0, -0.06, 0))
+    if (body) {
+      // Glass in her fingers: its middle just off her right palm.
+      const grip = fromWorld(getCompanionBodyAnchor(body, 'palmRightOut', new THREE.Vector3()))
+      cocktail.position.copy(grip).add(new THREE.Vector3(0, -0.11, 0))
+    } else {
+      cocktail.position.copy(toModel(rig.arms[GESTURE_ARM].hand, 0, -0.07, 0.02)).add(new THREE.Vector3(0, -0.06, 0))
+    }
     cocktail.rotation.set(0, 0, 0)
     cocktail.scale.setScalar(1)
   } else if (anim.time < anim.cocktailServedUntil) {
@@ -3407,7 +3737,7 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
     anim.queuedGesture = null
     startGesture(anim, name, anim.time)
     if (name === 'serve') say(anim, 'serve', 2.4)
-    anim.nextGestureAt = anim.time + GESTURE_DURATIONS[name] + 1.6 + anim.random() * 2.6
+    anim.nextGestureAt = anim.time + GESTURE_DURATIONS[name] + 6 + anim.random() * 7
   }
 
   // Chatter: a short quip every ~6-12 s (flirty to her owner, sassy about others).
@@ -3423,9 +3753,11 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
   group.visible = true
   group.updateMatrixWorld(true)
   const targets = buildTargets(runtime, input)
+  anim.blink = targets.blink
   applyPose(runtime, targets, dt)
   updateRootTransform(runtime, input, dt)
   group.updateMatrixWorld(true)
+  driveRealisticBody(runtime, input, dt)
   placeTrayAndCocktail(runtime, dt)
 
   updateParticles(fx, dt, anim.time)

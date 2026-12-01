@@ -103,6 +103,167 @@ export function getDealFlightSeconds(distance: number, baseSeconds: number): num
   return clamp(0.24 + distance * 0.055, baseSeconds, 0.72)
 }
 
+// ---------------------------------------------------------------------------
+// How a dealt card moves. Pure curves of the card's own 0..1 progress (the
+// flight times above are unchanged), seeded so every client sees the same
+// spin, and written into a caller-owned sample (nothing allocated per frame).
+// ---------------------------------------------------------------------------
+
+/** Share of a dealt card's time spent in the air; the rest is its slide on the felt. */
+export const DEAL_TOUCHDOWN = 0.64
+/** Share of the distance covered when it touches down. */
+export const DEAL_TOUCHDOWN_TRAVEL = 0.86
+/** Peak loft above the straight hand-to-felt line (it is pitched low and flat). */
+export const DEAL_LOFT = 0.07
+/** In-plane turns (of PI) a pitched card makes on its way: least and extra. */
+export const DEAL_SPIN_TURNS_MIN = 1.1
+export const DEAL_SPIN_TURNS_EXTRA = 0.9
+
+export interface DealtCardSample {
+  /** 0..1 of the way from the hand to the card's resting spot (horizontal). */
+  travel: number
+  /** 1 at the hand's height, 0 once it is down on the felt. */
+  height: number
+  /** Extra lift above that line (the loft, then one small skip as it lands). */
+  lift: number
+  /** In-plane yaw still to unwind (radians); exactly 0 at rest. */
+  spin: number
+}
+
+export function createDealtCardSample(): DealtCardSample {
+  return { travel: 0, height: 1, lift: 0, spin: 0 }
+}
+
+/**
+ * A pitched card at `progress` (0 = leaving the hand, 1 = at rest): it flies
+ * low and flat while spinning, touches down short of its spot, then slides the
+ * rest of the way against the felt's friction and rocks a hair past square
+ * before it stops. `seed` is any 0..1 value fixed for this card; `spinScale`
+ * scales the number of turns (board cards barely turn).
+ */
+export function sampleDealtCard(progress: number, seed: number, spinScale: number, out: DealtCardSample): DealtCardSample {
+  const p = clamp01(progress)
+  const direction = seed < 0.5 ? -1 : 1
+  const turns = (DEAL_SPIN_TURNS_MIN + DEAL_SPIN_TURNS_EXTRA * ((seed * 7.31) % 1)) * Math.PI * spinScale
+  if (p >= 1) {
+    out.travel = 1
+    out.height = 0
+    out.lift = 0
+    out.spin = 0
+    return out
+  }
+  // The spin bleeds off all the way in: most of it in the air, the last of it against the cloth.
+  const unwound = Math.pow(1 - p, 1.6)
+  if (p < DEAL_TOUCHDOWN) {
+    const a = p / DEAL_TOUCHDOWN
+    out.travel = DEAL_TOUCHDOWN_TRAVEL * a
+    out.height = 1 - a * a
+    out.lift = DEAL_LOFT * Math.sin(a * Math.PI)
+    out.spin = direction * turns * unwound
+    return out
+  }
+  const s = (p - DEAL_TOUCHDOWN) / (1 - DEAL_TOUCHDOWN)
+  out.travel = DEAL_TOUCHDOWN_TRAVEL + (1 - DEAL_TOUCHDOWN_TRAVEL) * (1 - (1 - s) * (1 - s))
+  out.height = 0
+  // One low skip off the felt as the leading edge bites.
+  out.lift = s < 0.3 ? 0.012 * Math.sin((s / 0.3) * Math.PI) : 0
+  out.spin = direction * (turns * unwound - 0.07 * Math.sin(s * Math.PI) * (1 - s))
+  return out
+}
+
+/** A board card's time: slid out face down, turned up on its far edge, then rocking onto its prop. */
+export const BOARD_TURN_SLIDE_END = 0.42
+export const BOARD_TURN_FLIP_END = 0.88
+/** How far (radians) the turned card rocks past its resting lean before it settles. */
+export const BOARD_TURN_ROCK = 0.13
+
+export interface BoardTurnSample extends DealtCardSample {
+  /** 0 = lying face down, 1 = turned up at its resting lean. */
+  turn: number
+  /** Extra lean past the resting angle (radians) while it rocks to a stop; 0 at rest. */
+  rock: number
+}
+
+export function createBoardTurnSample(): BoardTurnSample {
+  return { travel: 0, height: 1, lift: 0, spin: 0, turn: 0, rock: 0 }
+}
+
+/**
+ * A community card at `progress` of its deal: it slides out face down (as
+ * sampleDealtCard), then its near edge is lifted and it turns over on its far
+ * edge, slow off the felt and quick onto its prop, and rocks once before it is
+ * still. At progress 1 it is exactly at rest (travel 1, turn 1, everything else 0).
+ */
+export function sampleBoardCardTurn(progress: number, seed: number, out: BoardTurnSample): BoardTurnSample {
+  const p = clamp01(progress)
+  if (p < BOARD_TURN_SLIDE_END) {
+    sampleDealtCard(p / BOARD_TURN_SLIDE_END, seed, 0.22, out)
+    out.turn = 0
+    out.rock = 0
+    return out
+  }
+  out.travel = 1
+  out.height = 0
+  out.lift = 0
+  out.spin = 0
+  if (p < BOARD_TURN_FLIP_END) {
+    const f = (p - BOARD_TURN_SLIDE_END) / (BOARD_TURN_FLIP_END - BOARD_TURN_SLIDE_END)
+    // Picked up gently, then it falls onto its prop: it arrives still moving.
+    out.turn = 0.45 * smooth(f) + 0.55 * Math.pow(f, 2.4)
+    out.rock = 0
+    return out
+  }
+  const u = (p - BOARD_TURN_FLIP_END) / (1 - BOARD_TURN_FLIP_END)
+  out.turn = 1
+  out.rock = p >= 1 ? 0 : BOARD_TURN_ROCK * Math.sin(u * Math.PI) * (1 - u)
+  return out
+}
+
+/** A folded hand's toss, as fractions of the fold cue: let go, touch down, stopped. */
+export const FOLD_RELEASE_AT = 0.42
+export const FOLD_LAND_AT = 0.66
+export const FOLD_STOP_AT = 0.9
+
+export interface FoldTossSample {
+  /** 0..1 from the release point to where the cards touch down. */
+  flight: number
+  /** 0..1 of the skid from the touch-down to where they stop. */
+  skid: number
+  /** Height above the straight line while in the air. */
+  arc: number
+  /** Yaw of the pair (radians): it keeps turning through the skid and stops. */
+  yaw: number
+  /** 0..1 how far the two cards have drifted apart. */
+  spread: number
+  /** 0 = solid, 1 = gone (they fade once they have stopped in the muck). */
+  fade: number
+}
+
+export function createFoldTossSample(): FoldTossSample {
+  return { flight: 0, skid: 0, arc: 0, yaw: 0, spread: 0, fade: 0 }
+}
+
+/**
+ * Mucked cards from the moment they leave the fingers (`t` is the fold cue's
+ * 0..1 progress, valid from FOLD_RELEASE_AT): a low spinning toss, then a skid
+ * that dies against the felt while the two cards slip apart. `seed` 0..1.
+ */
+export function sampleFoldToss(t: number, seed: number, out: FoldTossSample): FoldTossSample {
+  const direction = seed < 0.5 ? -1 : 1
+  const turn = (0.9 + 0.8 * ((seed * 5.17) % 1)) * direction
+  const f = clamp01((t - FOLD_RELEASE_AT) / (FOLD_LAND_AT - FOLD_RELEASE_AT))
+  const k = clamp01((t - FOLD_LAND_AT) / (FOLD_STOP_AT - FOLD_LAND_AT))
+  const slide = 1 - (1 - k) * (1 - k) * (1 - k)
+  out.flight = f
+  out.skid = slide
+  out.arc = Math.sin(f * Math.PI) * 0.09
+  // Constant spin in the air, braking with the skid.
+  out.yaw = turn * (f * 0.7 + slide * 0.3)
+  out.spread = slide
+  out.fade = smooth((t - 0.8) / 0.18)
+  return out
+}
+
 /** Who may deal with their hands: a seated, awake, in-hand player (or the hero, via first-person hands), no reduced motion. */
 export function canDealerDeal(options: {
   reducedMotion: boolean

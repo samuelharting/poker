@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react'
 import { PlayingCard } from '@/components/ui/PlayingCard'
 import type { Card } from '@/lib/poker/types'
 import { PEEK_STYLES, PEEK_STYLE_LABELS, usePeekStyle, type PeekStyle } from '@/lib/peekStyle'
+import { SettingSegmented } from './SettingsParts'
 
 const PREVIEW_CARDS: Card[] = [
   { rank: 'A', suit: 'spades' },
@@ -16,28 +17,25 @@ export function PeekStylePicker() {
   const [style, setStyle] = usePeekStyle()
 
   return (
-    <div className="settings-rule-row peek-style-row">
-      <div className="peek-style-head">
-        <div>
-          <div className="settings-rule-name">Card peek style</div>
-          <div className="settings-rule-copy">{PEEK_STYLE_LABELS[style].blurb}.</div>
+    <div className="sm-row sm-row-stack sm-peek-row">
+      <div className="sm-peek-head">
+        <div className="sm-row-text">
+          <div className="sm-row-label">How your cards flip up</div>
+          <div className="sm-row-help">{PEEK_STYLE_LABELS[style].blurb}.</div>
         </div>
         <PeekStylePreview key={style} style={style} />
       </div>
-      <div className="peek-style-options" role="radiogroup" aria-label="Card peek style">
-        {PEEK_STYLES.map(option => (
-          <button
-            key={option}
-            type="button"
-            role="radio"
-            aria-checked={style === option}
-            className={clsx('settings-pill', style === option && 'is-active')}
-            data-peek-style-option={option}
-            onClick={() => setStyle(option)}
-          >
-            {PEEK_STYLE_LABELS[option].name}
-          </button>
-        ))}
+      <div className="sm-row-control">
+        <SettingSegmented
+          label="Card peek style"
+          value={style}
+          options={PEEK_STYLES.map(option => ({
+            value: option,
+            label: PEEK_STYLE_LABELS[option].name,
+            dataAttr: { 'data-peek-style-option': option },
+          }))}
+          onChange={setStyle}
+        />
       </div>
     </div>
   )

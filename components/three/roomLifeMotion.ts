@@ -29,6 +29,82 @@ export function flameFlicker(time: number, phase: number): number {
   return 1 + 0.05 * Math.sin(time * 6.3 + phase) + 0.035 * Math.sin(time * 17.1 + phase * 2.3) - 0.12 * dip
 }
 
+/** Pendulum period of the bulb on its cord (seconds). */
+export const BULB_SWAY_PERIOD = 3.4
+/** Typical swing at the bulb, world units (~4 mm at the table's scale). */
+export const BULB_SWAY_AMPLITUDE = 0.022
+/** Damping ratio: a nudge dies away over ~7 s. */
+export const BULB_SWAY_DAMPING = 0.08
+/** Seconds between the small random nudges (a draught, someone brushing the cord). */
+export const BULB_NUDGE_MIN_SECONDS = 5
+export const BULB_NUDGE_MAX_SECONDS = 11
+
+/**
+ * The bare bulb swinging very slightly on its cord: a lightly damped 2D
+ * pendulum fed by a faint air drift and a small random nudge every few
+ * seconds. `x`/`z` are the bulb's world offset; the cord pivots at the ceiling.
+ * Deterministic (seeded), allocation-free, and still under reduced motion.
+ */
+export class BulbSway {
+  x = 0
+  z = 0
+  private vx = 0
+  private vz = 0
+  private nextNudge = 2.5
+  private seed: number
+
+  constructor(seed = 0xb0b) {
+    this.seed = seed >>> 0
+  }
+
+  private random() {
+    this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0
+    return this.seed / 0x100000000
+  }
+
+  update(time: number, delta: number, reducedMotion: boolean) {
+    if (reducedMotion || !Number.isFinite(time) || !Number.isFinite(delta)) {
+      this.x = 0
+      this.z = 0
+      this.vx = 0
+      this.vz = 0
+      return
+    }
+    const dt = Math.min(0.05, Math.max(0, delta))
+    const omega = (Math.PI * 2) / BULB_SWAY_PERIOD
+    const k = omega * omega
+    const c = 2 * BULB_SWAY_DAMPING * omega
+    const a = BULB_SWAY_AMPLITUDE
+    // Air drift: well below resonance, so it moves the bulb by ~0.35 amplitude.
+    const driveX = a * k * 0.35 * (Math.sin(time * 0.37) + 0.6 * Math.sin(time * 0.23 + 1.3))
+    const driveZ = a * k * 0.3 * (Math.sin(time * 0.29 + 2.2) + 0.6 * Math.sin(time * 0.17 + 0.4))
+    if (time >= this.nextNudge || this.nextNudge - time > BULB_NUDGE_MAX_SECONDS) {
+      const angle = this.random() * Math.PI * 2
+      const kick = a * omega * (0.35 + this.random() * 0.4)
+      this.vx += Math.cos(angle) * kick
+      this.vz += Math.sin(angle) * kick
+      this.nextNudge = time + BULB_NUDGE_MIN_SECONDS + this.random() * (BULB_NUDGE_MAX_SECONDS - BULB_NUDGE_MIN_SECONDS)
+    }
+    // Semi-implicit Euler: stable at any frame rate up to the 50ms clamp.
+    this.vx += (-k * this.x - c * this.vx + driveX) * dt
+    this.vz += (-k * this.z - c * this.vz + driveZ) * dt
+    this.x += this.vx * dt
+    this.z += this.vz * dt
+    const limit = a * 3
+    if (!(Math.abs(this.x) <= limit) || !(Math.abs(this.z) <= limit)) {
+      this.x = clampSigned(this.x, limit)
+      this.z = clampSigned(this.z, limit)
+      this.vx = 0
+      this.vz = 0
+    }
+  }
+}
+
+function clampSigned(value: number, limit: number) {
+  if (!Number.isFinite(value)) return 0
+  return Math.max(-limit, Math.min(limit, value))
+}
+
 interface Flame {
   material: THREE.MeshStandardMaterial
   base: number

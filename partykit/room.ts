@@ -29,6 +29,7 @@ import {
   voteRunItTwice,
 } from '../lib/poker/engine'
 import { withVisibleHandOdds } from '../lib/poker/odds'
+import { GIF_COOLDOWN_MS, normalizeGifDimension, normalizeGifUrl, type GifEvent } from '../lib/tableGifs'
 import {
   getShowdownMinimumDurationMs,
   isTrueShowdown,
@@ -422,6 +423,8 @@ export default class PokerRoom implements PartyServer {
   private autoBeerTimer: ReturnType<typeof setInterval> | null = null
   /** Last chip flick per sender (cosmetic prank rate limit). */
   private lastChipFlickAt = new Map<string, number>()
+  /** Last GIF per sender (rate limit, GIF_COOLDOWN_MS). */
+  private lastGifAt = new Map<string, number>()
   /** Sticky notes currently on foreheads, by target id. Cleared when the next hand starts. */
   private stickyNotes = new Map<string, StickyNote>()
   /** Last note per sender (cooldown, one per hand) and per-target counts for the current hand. */
@@ -879,6 +882,7 @@ export default class PokerRoom implements PartyServer {
     this.drinkLedger = {}
     this.drinkWearOffHand = 0
     this.lastChipFlickAt.clear()
+    this.lastGifAt.clear()
     this.stickyNotes.clear()
     this.stickyLastByPlayer.clear()
     this.stickyTargetCounts.clear()
@@ -1061,6 +1065,9 @@ export default class PokerRoom implements PartyServer {
           break
         case 'table_emote':
           this.handleTableEmote(sender, msg.emote, msg.targetId)
+          break
+        case 'table_gif':
+          this.handleTableGif(sender, msg.url, msg.width, msg.height)
           break
         case 'order_drink':
           this.handleOrderDrink(sender, msg.kind)
@@ -1492,6 +1499,7 @@ export default class PokerRoom implements PartyServer {
       showCards: 'none',
       isConnected: isBot || Boolean(this.data.playerToConnection[playerId]),
       seatIndex,
+      seatedAt: Date.now(),
       hasActedThisRound: false,
     }
 
@@ -2722,6 +2730,51 @@ export default class PokerRoom implements PartyServer {
     this.appendChatEntry(playerId, nickname, message, now)
 
     this.broadcastState()
+  }
+
+  /**
+   * A seated player's GIF pops above their seat for everyone. Only a GIPHY /
+   * Tenor media URL rebuilt from its parsed parts is ever broadcast (other
+   * clients load it), never the raw input. Nothing is stored.
+   */
+  private handleTableGif(conn: Connection, rawUrl: string, rawWidth?: number, rawHeight?: number) {
+    const playerId = this.data.connectionToPlayer[conn.id]
+    if (!playerId) {
+      this.sendActionFailed(conn, 'Join the room before sending a GIF')
+      return
+    }
+    // The GIF hangs above the sender's seat: rail spectators have none.
+    if (!this.getPlayer(playerId) || this.data.spectatorIds[playerId] || this.data.pendingSpectators[playerId]) {
+      this.sendActionFailed(conn, 'Take a seat to send a GIF')
+      return
+    }
+    const url = normalizeGifUrl(rawUrl)
+    if (!url) {
+      this.sendActionFailed(conn, 'Only GIPHY or Tenor GIF links can be shown')
+      return
+    }
+    const now = Date.now()
+    const lastAt = this.lastGifAt.get(playerId)
+    if (lastAt !== undefined && now - lastAt < GIF_COOLDOWN_MS) {
+      const seconds = Math.ceil((GIF_COOLDOWN_MS - (now - lastAt)) / 1000)
+      this.sendActionFailed(conn, `Easy. Next GIF in ${seconds}s.`)
+      return
+    }
+    this.lastGifAt.set(playerId, now)
+    const width = normalizeGifDimension(rawWidth)
+    const height = normalizeGifDimension(rawHeight)
+    const event: GifEvent = {
+      id: generateId(12),
+      playerId,
+      url,
+      sentAt: now,
+      ...(width ? { width } : {}),
+      ...(height ? { height } : {}),
+    }
+    for (const target of Array.from(this.room.getConnections())) {
+      this.sendMessage(target, { type: 'gif_event', event })
+    }
+    this.sendActionResult(conn)
   }
 
   private handleOrderDrink(conn: Connection, kind: DrinkKind) {
@@ -4491,8 +4544,10 @@ export default class PokerRoom implements PartyServer {
   }
 
   private withPublicPlayerMetadata(player: SeatPlayer): SeatPlayer {
+    const seatedAt = this.data.gameState.players.find(seated => seated.id === player.id)?.seatedAt
     return {
       ...player,
+      ...(seatedAt !== undefined ? { seatedAt } : {}),
       avatar: this.data.playerProfiles[player.id]?.avatar,
       venmoUsername: this.data.playerProfiles[player.id]?.venmoUsername,
       stats: this.getPublicStats(player.id),
@@ -4663,6 +4718,7 @@ export default class PokerRoom implements PartyServer {
     }
     for (const map of [
       this.lastChipFlickAt,
+      this.lastGifAt,
       this.stickyLastByPlayer,
       this.stickyTargetCounts,
       this.foldStreaks,

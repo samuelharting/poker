@@ -3,9 +3,15 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
 import {
   getAvatarModelConfig,
+  pickRocketboxModel,
+  ROCKETBOX_AVATAR_MODELS,
+  ROCKETBOX_BODY_SKIN_TONE,
+  ROCKETBOX_TEMPLATE_KEY,
   type RealisticAvatarModelConfig,
   type RealisticAvatarModelKey,
+  type RocketboxAvatarModelId,
 } from './avatarModelCatalog'
+import { adaptRocketboxRig, REALISTIC_RIG_KEY } from './avatarRigAdapter'
 import { attachHairSway, prepareHairSwayTemplate } from './avatarBodyHair'
 
 export const AVATAR_CLIP_NAMES = {
@@ -94,6 +100,71 @@ export async function createAvatarAssetInstance(
   return createAvatarAssetInstanceFromTemplate(template)
 }
 
+const rocketboxSourceCache = new Map<RocketboxAvatarModelId, Promise<GLTF>>()
+
+/** The Rocketbox GLB as loaded (shared, never mutated): the seat rig and the first-person hands both read it. */
+export function loadRocketboxSource(modelId: RocketboxAvatarModelId): Promise<GLTF> {
+  const cached = rocketboxSourceCache.get(modelId)
+  if (cached) return cached
+  const path = ROCKETBOX_AVATAR_MODELS[modelId].path
+  const request = withTimeout(avatarLoader.loadAsync(path), AVATAR_LOAD_TIMEOUT_MS, `Timed out loading avatar asset ${path}`)
+  request.catch(() => {
+    if (rocketboxSourceCache.get(modelId) === request) rocketboxSourceCache.delete(modelId)
+  })
+  rocketboxSourceCache.set(modelId, request)
+  return request
+}
+
+const rocketboxRigCache = new Map<RocketboxAvatarModelId, Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>>()
+
+/**
+ * A realistic (Rocketbox) person fitted to the template Quaternius rig (see
+ * avatarRigAdapter), cached per person; the template carries the profile's
+ * model key so seat bookkeeping is unchanged.
+ */
+export async function loadRocketboxAvatarTemplate(
+  modelKey: RealisticAvatarModelKey,
+  modelId: RocketboxAvatarModelId
+): Promise<AvatarAssetTemplate> {
+  let rig = rocketboxRigCache.get(modelId)
+  if (!rig) {
+    const request = Promise.all([
+      loadRocketboxSource(modelId),
+      loadAvatarAssetTemplate(ROCKETBOX_TEMPLATE_KEY),
+    ]).then(([gltf, template]) => adaptRocketboxRig(gltf.scene, template.scene, template.animations))
+    // A failed load or fit must be retryable.
+    request.catch(() => {
+      if (rocketboxRigCache.get(modelId) === request) rocketboxRigCache.delete(modelId)
+    })
+    rocketboxRigCache.set(modelId, request)
+    rig = request
+  }
+  const { scene, animations } = await rig
+  scene.userData.avatarSkinTone = [...ROCKETBOX_BODY_SKIN_TONE[modelId]]
+  const base = getAvatarModelConfig(ROCKETBOX_TEMPLATE_KEY)
+  const model = ROCKETBOX_AVATAR_MODELS[modelId]
+  const config: RealisticAvatarModelConfig = { ...base, label: model.label, path: model.path }
+  return { modelKey, path: model.path, config, scene, animations, clips: getAvatarClipSet(animations) }
+}
+
+/**
+ * The seat's avatar: the realistic person for this profile key and player, or
+ * the Quaternius model of the same key when the realistic one fails to load or fit.
+ */
+export async function createAvatarAssetInstanceForSeat(
+  modelKey: RealisticAvatarModelKey,
+  seed: string,
+  person?: RocketboxAvatarModelId
+): Promise<AvatarAssetInstance> {
+  try {
+    const template = await loadRocketboxAvatarTemplate(modelKey, person ?? pickRocketboxModel(modelKey, seed))
+    return createAvatarAssetInstanceFromTemplate(template)
+  } catch (error) {
+    console.warn(`Realistic avatar for ${modelKey} unavailable; using the stylised model.`, error)
+    return createAvatarAssetInstance(modelKey)
+  }
+}
+
 /**
  * SkeletonUtils.clone gives every skinned mesh its own Skeleton copy, even when
  * the GLB's meshes shared one. Each Skeleton recomputes its bone matrices and
@@ -152,6 +223,7 @@ export function createAvatarAssetInstanceFromTemplate(
 
   const root = new THREE.Group()
   root.name = `avatar-${template.modelKey}`
+  if (template.scene.userData[REALISTIC_RIG_KEY]) root.userData[REALISTIC_RIG_KEY] = template.scene.userData[REALISTIC_RIG_KEY]
   root.position.set(...template.config.position)
   root.rotation.set(...template.config.rotation)
   root.scale.set(...template.config.scale)

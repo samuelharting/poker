@@ -5,6 +5,7 @@ import Link from 'next/link'
 import type { TableState } from '@/lib/poker/types'
 import type { RoomNotice, SessionEnded } from '@/hooks/useRoom'
 import { getRebuyStatus, requestRebuy } from '@/components/table/LedgerPanel'
+import { useBannerLane } from '@/lib/bannerLane'
 import './membership-layer.css'
 
 const NOTICE_LIFETIME_MS = 5_000
@@ -53,6 +54,8 @@ export function MembershipLayer({
     const timer = window.setTimeout(() => onDismissNotice(latestNotice.id), NOTICE_LIFETIME_MS)
     return () => window.clearTimeout(timer)
   }, [latestNotice, onDismissNotice])
+  // One toast at a time in the top lane (bounty, Lady Luck, notices).
+  const noticeHasLane = useBannerLane(latestNotice ? `notice:${latestNotice.id}` : null)
 
   if (sessionEnded) {
     const copy = SESSION_COPY[sessionEnded.reason]
@@ -86,7 +89,7 @@ export function MembershipLayer({
 
   return (
     <>
-      {latestNotice && (
+      {latestNotice && noticeHasLane && (
         <div
           className="membership-notice"
           data-kind={latestNotice.kind}

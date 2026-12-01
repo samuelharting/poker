@@ -37,6 +37,8 @@ interface HarnessApi {
   mute: () => void
   act: (cue: 'fold' | 'check' | 'call' | 'bet' | 'raise' | 'all_in') => void
   line: () => string | null
+  /** Dev inspection: the live companion runtime (body slot, morph influences). */
+  runtime: () => unknown
 }
 
 declare global {
@@ -137,7 +139,7 @@ export default function CompanionHarness() {
       return root
     })
 
-    const companion = createCompanion(scene)
+    const companion = createCompanion(scene, { realisticModel: true })
     let state: CompanionState = null
     let ownerSeat = 4
     let ownerIsHero = false
@@ -186,7 +188,7 @@ export default function CompanionHarness() {
       camera.lookAt(focus.x, focus.y + height, focus.z)
     }
 
-    const tick = (delta: number) => {
+    const tick = (delta: number, render = true) => {
       time += delta
       placeCamera(delta)
       camera.updateMatrixWorld()
@@ -207,6 +209,7 @@ export default function CompanionHarness() {
         },
       })
       placeCamera(0)
+      if (!render) return
       postFx.composer.render()
       const bubble = bubbleRef.current
       if (bubble) {
@@ -227,7 +230,8 @@ export default function CompanionHarness() {
     let frame = 0
     let last = performance.now()
     const loop = (now: number) => {
-      const delta = Math.min(0.05, (now - last) / 1000)
+      // Headless rAF timestamps can trail performance.now(): never step backwards.
+      const delta = Math.max(0, Math.min(0.05, (now - last) / 1000))
       last = now
       if (!paused) tick(delta)
       frame = requestAnimationFrame(loop)
@@ -258,7 +262,7 @@ export default function CompanionHarness() {
       },
       step(seconds) {
         const steps = Math.max(1, Math.round(seconds * 60))
-        for (let index = 0; index < steps; index += 1) tick(1 / 60)
+        for (let index = 0; index < steps; index += 1) tick(1 / 60, index === steps - 1)
       },
       pause(next) {
         paused = next
@@ -286,6 +290,9 @@ export default function CompanionHarness() {
       },
       line() {
         return getCompanionLine(companion)
+      },
+      runtime() {
+        return companion
       },
     }
     apiRef.current = api

@@ -11,7 +11,7 @@ import type { SocialSnapshot } from '@/shared/protocol'
 import { BUZZ, isSober, normalizeDrinkState } from '@/lib/drinks'
 import { getHandOddsView, type SeatOddsView } from '@/lib/poker/handOddsView'
 
-import { REALISTIC_AVATAR_MODEL_KEYS, type RealisticAvatarModelKey } from './avatarModelCatalog'
+import { REALISTIC_AVATAR_MODEL_KEYS, assignRealisticPeople, rocketboxPersonForSeat, type RealisticAvatarModelKey, type RocketboxAvatarModelId } from './avatarModelCatalog'
 
 export type ThreeActionCue = 'ready' | 'fold' | 'check' | 'call' | 'bet' | 'raise' | 'all_in'
 export type ThreeBlindRole = 'small' | 'big' | null
@@ -32,6 +32,8 @@ export type ThreeAvatarBrowWeight = 'low' | 'medium' | 'high'
 
 export interface ThreeAvatarProfile {
   modelKey: RealisticAvatarModelKey
+  /** The realistic person this player sits as: one per table seat, so no two seated players are twins. */
+  realisticPerson?: RocketboxAvatarModelId
   accentColor: string
   skinColor: string
   hairColor: string
@@ -366,9 +368,17 @@ export function createThreeTableViewModel(state: TableState, yourId: string): Th
   const visualSeatByRelative = spreadVisualSeats(
     state.players.map(player => getVisualSeat(player.seatIndex, heroSeatIndex))
   )
+  // Who sits as which realistic person: one pure function of the seated players (picks,
+  // seat order, server sit-down time), so every client agrees.
+  const people = assignRealisticPeople(state.players.map(player => ({
+    id: player.id,
+    seatIndex: player.seatIndex,
+    seatedAt: player.seatedAt,
+    person: player.avatar?.person,
+  })))
   const players = state.players
     .map((player): ThreePlayerView => {
-      const avatarProfile = createAvatarProfile(player)
+      const avatarProfile = createAvatarProfile(player, people.get(player.id))
       const actionCue = player.lastAction ? getActionCue(player.lastAction) : 'ready'
       const actionAmount = getActionAmount(player)
       const winner = winnersByPlayerId.get(player.id)
@@ -545,7 +555,7 @@ export function createThreeChatMessages(
   }, [])
 }
 
-function createAvatarProfile(player: SeatPlayer): ThreeAvatarProfile {
+function createAvatarProfile(player: SeatPlayer, person?: RocketboxAvatarModelId): ThreeAvatarProfile {
   const seed = hashPlayerIdentity(`${player.id}:${player.nickname}`)
   const shirt = pickSeeded(AVATAR_SHIRT_COLORS, seed + 11)
   const customization = player.avatar
@@ -553,6 +563,7 @@ function createAvatarProfile(player: SeatPlayer): ThreeAvatarProfile {
 
   return {
     modelKey: customization?.modelKey ?? pickSeeded(REALISTIC_AVATAR_MODEL_KEYS, seed + 43),
+    realisticPerson: person ?? rocketboxPersonForSeat(player.seatIndex),
     accentColor: pickSeeded(AVATAR_ACCENT_COLORS, seed),
     skinColor: pickSeeded(AVATAR_SKIN_COLORS, seed + 3),
     hairColor: pickSeeded(AVATAR_HAIR_COLORS, seed + 5),

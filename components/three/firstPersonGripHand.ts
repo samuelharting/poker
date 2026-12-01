@@ -10,7 +10,11 @@ import {
   type GripSpec,
   type HandColors,
   type HandHullMaterial,
+  getGripShapePoses,
 } from './firstPersonHandMesh'
+import { ROCKETBOX_BODY_SKIN_TONE, type RocketboxAvatarModelId } from './avatarModelCatalog'
+import { setAvatarSkinTone } from './avatarStyle'
+import { buildRealisticHandGeometry, createRealisticHandMaterial, fitRealisticGripAxis, getActiveRealisticHand, realisticGripPoses } from './firstPersonHandRealistic'
 
 /**
  * The hand that holds a first-person glass (beer, water, the hero's shot): the
@@ -40,7 +44,7 @@ export interface GripHand {
   mesh: THREE.Mesh
   ink: THREE.Mesh
   geometry: THREE.BufferGeometry
-  material: THREE.MeshToonMaterial
+  material: THREE.MeshStandardMaterial
   hull: HandHullMaterial
   colors: HandColors
   scale: number
@@ -62,8 +66,15 @@ export function createGripHand(options: GripHandOptions): GripHand {
     sleeve: new THREE.Color(options.sleeve),
     cuff: new THREE.Color('#f4efe6'),
   }
-  const geometry = buildGripHandGeometry(options.spec)
-  const material = createHandMaterial(colors)
+  // The hero's own realistic arm when it is loaded (see firstPersonHands), else the drawn hand.
+  const realistic = getActiveRealisticHand()
+  // A realistic palm is thicker: its glass axis sits further off the palm (built and placed with it).
+  const spec: GripSpec = realistic ? { ...options.spec, axis: fitRealisticGripAxis(realistic.source, options.spec) } : options.spec
+  const geometry = realistic
+    ? buildRealisticHandGeometry(realistic.source, realisticGripPoses(realistic.source, spec, getGripShapePoses(options.spec)), realistic.relaxed)
+    : buildGripHandGeometry(options.spec)
+  const material = realistic ? createRealisticHandMaterial(realistic.source) : createHandMaterial(colors)
+  if (realistic && realistic.person in ROCKETBOX_BODY_SKIN_TONE) setAvatarSkinTone(material, ROCKETBOX_BODY_SKIN_TONE[realistic.person as RocketboxAvatarModelId])
   const hull = createHandHullMaterial()
   const mesh = new THREE.Mesh(geometry, material)
   mesh.name = 'first-person-grip-hand'
@@ -76,6 +87,8 @@ export function createGripHand(options: GripHandOptions): GripHand {
   }
   mesh.renderOrder = 9
   ink.renderOrder = 8
+  // Physically lit hands have no cartoon ink: the hull stays (same morphs) but is not drawn.
+  ink.visible = false
   mesh.add(ink)
   const group = new THREE.Group()
   group.name = 'first-person-grip'
@@ -83,7 +96,7 @@ export function createGripHand(options: GripHandOptions): GripHand {
   // Rotate the hand into the glass's frame, then move it so its grip axis is the glass axis.
   group.quaternion.setFromAxisAngle(yawAxis, options.yaw).multiply(GLASS_FRAME)
   group.scale.setScalar(options.scale)
-  const [axisY, axisZ] = options.spec.axis
+  const [axisY, axisZ] = spec.axis
   scratchAxis.set(0, axisY * options.scale, axisZ * options.scale).applyQuaternion(group.quaternion)
   group.position.set(options.axisX ?? 0, options.height, 0).sub(scratchAxis)
   return { group, mesh, ink, geometry, material, hull, colors, scale: options.scale }
@@ -126,7 +139,6 @@ export function disposeGripHand(hand: GripHand | null) {
   if (!hand) return
   hand.group.removeFromParent()
   hand.geometry.dispose()
-  hand.material.gradientMap?.dispose()
   hand.material.dispose()
   hand.hull.material.dispose()
 }

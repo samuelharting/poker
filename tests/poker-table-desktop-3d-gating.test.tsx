@@ -772,8 +772,8 @@ describe('PokerTable desktop 3D gate', () => {
     expect(markup).toContain('hero-bottom-summary-stack')
     expect(markup).toContain('$960')
     expect(markup).not.toContain('class="seat-position seat-0 hero-seat-position"')
-    expect(markup).toContain('check-fold-pre-action-dock')
-    expect(markup).toContain('pre-action-chip')
+    expect(markup).toContain('betting-tray action-area')
+    expect(markup).toContain('data-pre-action=')
     expect(markup).not.toContain('own-hand-pre-action-button')
   })
 
@@ -1193,13 +1193,13 @@ describe('PokerTable desktop 3D gate', () => {
     expect(markup).not.toContain('table-seat-placeholder')
     expect(markup).not.toContain('player-action-badge')
     expect(markup).not.toContain('chip-stack')
-    expect(markup).toContain('check-fold-pre-action-dock')
-    expect(markup).toContain('pre-action-chip')
+    expect(markup).toContain('mobile-betting-panel action-area')
+    expect(markup).toContain('data-pre-action=')
     expect(markup).toContain('aria-label="Pre-action: ')
     expect(markup).not.toContain('own-hand-pre-action-button')
   })
 
-  it('renders the compact 2D action tray: Fold / Call / Raise, sizing behind Raise', () => {
+  it('renders the stable 2D action area: Fold / Call / Raise slots, sizing row always in place', () => {
     const socialState: SocialSnapshot = {
       active: [],
       chatLog: [],
@@ -1268,20 +1268,22 @@ describe('PokerTable desktop 3D gate', () => {
 
     expect(markup).toContain('mobile-betting-panel')
     expect(markup).toContain('mobile-tray-timer')
-    // Compact by default: Fold / Call / Raise. Sizing opens only after tapping Raise.
-    expect(markup).not.toContain('mobile-bet-row')
-    expect(markup).not.toContain('mobile-raise-control')
-    expect(markup).not.toContain('aria-label="Bet amount"')
+    // One fixed band: the sizing row is always in place (no opener that pops it in).
+    expect(markup).toContain('mobile-betting-panel action-area')
+    expect(markup).toContain('mobile-bet-row')
+    expect(markup).toContain('mobile-raise-control')
+    expect(markup).toContain('aria-label="Bet amount"')
     expect(markup).toContain('mobile-main-actions')
     expect(markup).toContain('data-count="3"')
     expect(markup).toContain('data-action="fold"')
     expect(markup).toContain('data-action="call"')
-    expect(markup).toContain('data-action="open-raise"')
+    expect(markup).toContain('data-action="raise"')
+    expect(markup).not.toContain('data-action="open-raise"')
     expect(markup).not.toContain('data-action="all_in"')
     expect(markup).toContain('Fold')
-    expect(markup).toContain('CALL')
+    expect(markup).toContain('>Call</span>')
     expect(markup).not.toContain('CHECK / CALL')
-    expect(markup).toContain('>Raise</span>')
+    expect(markup).toContain('>Raise to</span>')
     // The hero status line no longer repeats the call amount.
     expect(markup).toContain('Your turn')
     expect(markup).not.toContain('To call $')

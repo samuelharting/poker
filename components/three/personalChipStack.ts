@@ -381,12 +381,15 @@ export class PersonalChipStack {
       if (index < 0) return
       const chip = chips[index]!
       // A hand-placed wobble, fixed per chip so it doesn't shimmer.
-      const wobble = (this.yaw[index]! / (Math.PI * 2) - 0.5) * 0.01
+      // (x and z from different digits of the chip's yaw, so the slop has no one direction.)
+      const turn = this.yaw[index]! / (Math.PI * 2)
+      const wobbleX = (turn - 0.5) * 0.014
+      const wobbleZ = ((turn * 17) % 1 - 0.5) * 0.014
       const target = this.place(slot.key.slice(0, slot.key.lastIndexOf(':')), slot.x, slot.z, slot.level, this.targets[index]!)
       target.set(
-        target.x + wobble,
+        target.x + wobbleX,
         this.chipHeight / 2 + slot.level * this.levelHeight,
-        target.z - wobble * 0.7
+        target.z + wobbleZ
       )
       this.slotKey[index] = slot.key
       chip.userData.denomination = slot.denomination

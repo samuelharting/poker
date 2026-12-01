@@ -1,0 +1,256 @@
+/* Table GIFs: pop-up cards above a sender's seat, and the GIF picker in the
+   Table talk dock. Cards live in one fixed layer (components/table/TableGifs.tsx
+   positions them with transform), never take clicks, and sit under modals. */
+
+.table-gif-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 223;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.table-gif-card {
+  position: fixed;
+  left: 0;
+  top: 0;
+  transform: translate3d(-9999px, -9999px, 0);
+  will-change: transform;
+}
+
+.table-gif-card[data-placed='false'] {
+  visibility: hidden;
+}
+
+.table-gif-card-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  box-sizing: border-box;
+  border-radius: 14px;
+  border: 1px solid var(--pn-line-strong, rgba(217, 164, 65, 0.55));
+  background: var(--c-ink-800, #101a1b);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  transform-origin: 50% 100%;
+  animation: table-gif-pop-in 260ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+.table-gif-card[data-side='below'] .table-gif-card-inner { transform-origin: 50% 0; }
+.table-gif-card[data-side='right'] .table-gif-card-inner { transform-origin: 0 50%; }
+.table-gif-card[data-side='left'] .table-gif-card-inner { transform-origin: 100% 50%; }
+
+.table-gif-card-inner.is-leaving {
+  animation: table-gif-pop-out 240ms ease-in both;
+}
+
+.table-gif-media {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 9px;
+  background: var(--c-ink-900, #0a1112);
+}
+
+/* The tail points back at the sender. */
+.table-gif-tail {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: var(--c-ink-800, #101a1b);
+  border: 1px solid var(--pn-line-strong, rgba(217, 164, 65, 0.55));
+  transform: rotate(45deg);
+}
+
+.table-gif-card[data-side='above'] .table-gif-tail {
+  left: calc(50% - 6px);
+  bottom: -7px;
+  border-top: 0;
+  border-left: 0;
+}
+
+.table-gif-card[data-side='below'] .table-gif-tail {
+  left: calc(50% - 6px);
+  top: -7px;
+  border-bottom: 0;
+  border-right: 0;
+}
+
+.table-gif-card[data-side='right'] .table-gif-tail {
+  left: -7px;
+  top: calc(50% - 6px);
+  border-top: 0;
+  border-right: 0;
+}
+
+.table-gif-card[data-side='left'] .table-gif-tail {
+  right: -7px;
+  top: calc(50% - 6px);
+  border-bottom: 0;
+  border-left: 0;
+}
+
+@keyframes table-gif-pop-in {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes table-gif-pop-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.85); }
+}
+
+.table-gif-layer[data-reduced-motion='true'] .table-gif-card-inner,
+.table-gif-layer[data-reduced-motion='true'] .table-gif-card-inner.is-leaving {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table-gif-card-inner,
+  .table-gif-card-inner.is-leaving {
+    animation: none;
+  }
+}
+
+/* Picker (inside the Table talk panel). */
+/* A full-width pill under the emoji row (the row is an 8 / 4 column grid). */
+.social-dock-reactions .social-dock-gif-toggle {
+  grid-column: 1 / -1;
+  aspect-ratio: auto;
+  min-height: 32px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  border-radius: 999px;
+  background: var(--c-ink-800, #101a1b);
+  color: var(--c-text-1, #f4efe4);
+  font-family: var(--font-ui, system-ui);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.social-dock-reactions .social-dock-gif-toggle:hover:not(:disabled) {
+  border-color: var(--c-brass-400, #f2c766);
+}
+
+.social-dock-reactions .social-dock-gif-toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.social-dock-reactions .social-dock-gif-toggle[aria-pressed='true'] {
+  border-color: var(--c-brass-400, #f2c766);
+  color: var(--c-ink-950, #05090a);
+  background: var(--c-brass-400, #f2c766);
+}
+
+.gif-picker {
+  display: grid;
+  gap: 8px;
+  max-height: min(46vh, 360px);
+  overflow-y: auto;
+  padding: var(--sp-2, 8px) var(--sp-3, 12px);
+  border-top: 1px solid var(--line-soft, rgba(255, 255, 255, 0.08));
+}
+
+.gif-picker-paste button {
+  min-height: 38px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--c-brass-400, #f2c766);
+  color: var(--c-ink-950, #05090a);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.gif-picker-paste button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gif-picker-search,
+.gif-picker-paste input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--pn-line-strong, rgba(217, 164, 65, 0.55));
+  background: var(--c-ink-900, #0a1112);
+  color: var(--c-text-1, #f4efe4);
+  font: inherit;
+}
+
+.gif-picker-paste {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+
+.gif-picker-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--c-ember-300, #ffb27f);
+  font-size: 12px;
+}
+
+.gif-picker-section {
+  display: grid;
+  gap: 6px;
+}
+
+.gif-picker-label,
+.gif-picker-attribution,
+.gif-picker-note {
+  margin: 0;
+  color: var(--c-text-3, #8a9792);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.gif-picker-note {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+
+.gif-picker-attribution {
+  justify-self: end;
+}
+
+.gif-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gif-picker-grid.is-recent {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.gif-picker-tile {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--c-ink-900, #0a1112);
+  cursor: pointer;
+}
+
+.gif-picker-tile:hover,
+.gif-picker-tile:focus-visible {
+  border-color: var(--c-brass-400, #f2c766);
+}
+
+.gif-picker-tile .table-gif-media {
+  border-radius: 0;
+}

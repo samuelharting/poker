@@ -11,8 +11,9 @@ import {
   openSettings,
   openSettingsTab,
   otherViewport,
-  ruleRow,
   saveTableSettings,
+  setSwitch,
+  settingSwitch,
   snap,
   tableScene,
   visible,
@@ -23,7 +24,7 @@ import {
 
 for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
   test.describe(`settings and room controls (${viewport})`, () => {
-    test('room actions, card colors, sound, game setup, rules and outfit', async ({ browser }) => {
+    test('table view, card colors, sound, game setup, rules and avatar', async ({ browser }) => {
       const host = await newPlayer(browser, `Set${viewport === 'desktop' ? 'Desk' : 'Mob'}`, viewport)
       const players: Player[] = [host]
       try {
@@ -36,18 +37,22 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
             },
           })
         })
-        const { roomCode, roomUrl } = await createTable(host)
+        await createTable(host)
         const page = host.page
 
-        // Room actions: copy code + share link.
+        // Table view: one 3D | 2D choice (phones: 2D only).
         const menu = await openSettings(page)
-        await expect(menu.getByText(`Room code: ${roomCode}`)).toBeVisible()
-        await menu.getByRole('button', { name: 'Copy code' }).click()
-        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(roomCode)
-        await menu.getByRole('button', { name: 'Share link' }).click()
-        await expect.poll(() => page.evaluate(() => (
-          (window as unknown as { __qaShare?: { url?: string } }).__qaShare?.url ?? ''
-        ))).toBe(roomUrl)
+        const view3d = menu.locator('[data-table-view="3d"]')
+        const view2d = menu.locator('[data-table-view="2d"]')
+        if (viewport === 'mobile') {
+          await expect(view3d).toBeDisabled()
+          await expect(menu.getByText('3D needs a bigger screen.')).toBeVisible()
+        } else {
+          await view2d.click()
+          await expect(tableScene(page)).toHaveAttribute('data-layout', '2d')
+          await view3d.click()
+          await expect(view3d).toHaveAttribute('aria-pressed', 'true')
+        }
 
         // Cards: 2-color / 4-color suits.
         await menu.getByRole('button', { name: '4-color suits' }).click()
@@ -56,12 +61,11 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
         await menu.getByRole('button', { name: '2-color suits' }).click()
         await expect(tableScene(page)).toHaveAttribute('data-suit-colors', 'two')
 
-        // Soundscape: mute / sound on / volume + the HUD mute toggle stays in sync.
-        await menu.getByRole('button', { name: 'Muted', exact: true }).click()
-        await expect(menu.getByRole('button', { name: 'Muted', exact: true })).toHaveAttribute('aria-pressed', 'true')
+        // Sound: mute / sound on / volume + the HUD mute toggle stays in sync.
+        await openSettingsTab(page, 'Sound')
+        await setSwitch(menu, 'Table sounds', false)
         await expect(visible(page.getByRole('button', { name: 'Unmute table sounds' })).first()).toBeVisible()
-        await menu.getByRole('button', { name: 'Sound on' }).click()
-        await expect(menu.getByRole('button', { name: 'Sound on' })).toHaveAttribute('aria-pressed', 'true')
+        await setSwitch(menu, 'Table sounds', true)
         await menu.getByLabel('Table sound volume').fill('30')
         await expect(menu.getByText('Volume 30%')).toBeVisible()
         await closeSettings(page)
@@ -102,34 +106,34 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
 
         // Settings dialog re-hydrates from the live table values.
         await closeSettings(page)
-        const reopened = await openSettingsTab(page, 'Settings')
+        const reopened = await openSettingsTab(page, 'Game rules')
         await expect(reopened.getByLabel('Small blind')).toHaveValue('25')
         await expect(reopened.getByLabel('Big blind')).toHaveValue('50')
         await expect(reopened.getByLabel('Starting stack')).toHaveValue('5000')
-        await expect(reopened.getByLabel('Action timer (seconds)')).toHaveValue('45')
-        await expect(ruleRow(reopened, 'Rabbit hunting').getByRole('button', { name: 'On', exact: true })).toHaveAttribute('aria-pressed', 'true')
-        await expect(ruleRow(reopened, '7 / 2 rule').getByRole('button', { name: 'On', exact: true })).toHaveAttribute('aria-pressed', 'true')
+        await expect(reopened.getByLabel('Turn timer (seconds)')).toHaveValue('45')
+        await expect(settingSwitch(reopened, 'Rabbit hunting')).toHaveAttribute('aria-checked', 'true')
+        await expect(settingSwitch(reopened, '7-2 bounty')).toHaveAttribute('aria-checked', 'true')
 
         // A too-small buy-in is clamped to 10 big blinds before it is sent.
         await reopened.getByLabel('Starting stack').fill('100')
         await reopened.getByRole('button', { name: 'Save table settings' }).click()
         await waitForSnapshot(host, state => state.startingStack === 500, 'buy-in clamped to 10 BB')
 
-        // Outfit tab: change a hat, save, and see it on the server.
-        const outfit = await openSettingsTab(page, 'Outfit')
-        const hatGroup = outfit.locator('fieldset', { hasText: 'Hat' }).first()
-        const inactiveHat = hatGroup.locator('button[aria-pressed="false"]').first()
-        const hatOption = await inactiveHat.getAttribute('data-option')
-        await inactiveHat.click()
-        await expect(outfit.getByText('Previewing unsaved changes.')).toBeVisible()
-        await outfit.getByRole('button', { name: 'Save avatar' }).click()
-        await expect(outfit.getByRole('button', { name: 'Avatar saved' })).toBeDisabled()
+        // My avatar: change the idle tell, save, and see it on the server.
+        const avatar = await openSettingsTab(page, 'My avatar')
+        const tellGroup = avatar.locator('fieldset', { hasText: 'Idle tell' }).first()
+        const inactiveTell = tellGroup.locator('button[aria-pressed="false"]').first()
+        const tellOption = await inactiveTell.getAttribute('data-option')
+        await inactiveTell.click()
+        await expect(avatar.getByText('Previewing unsaved changes.')).toBeVisible()
+        await avatar.getByRole('button', { name: 'Save avatar' }).click()
+        await expect(avatar.getByRole('button', { name: 'Avatar saved' })).toBeDisabled()
         await waitForSnapshot(host, (state, tap) => (
-          state.lobbyPlayers.find((player: { id: string }) => player.id === tap.yourId)?.avatar?.hat === hatOption
-        ), 'avatar hat saved on the server')
+          state.lobbyPlayers.find((player: { id: string }) => player.id === tap.yourId)?.avatar?.idleTell === tellOption
+        ), 'avatar idle tell saved on the server')
 
-        // Leave game returns home and forgets the seat.
-        const general = await openSettingsTab(page, 'Settings')
+        // Leave game (in the menu header) returns home and forgets the seat.
+        const general = await openSettings(page)
         await general.getByRole('button', { name: 'Leave game' }).click()
         await expect(page).toHaveURL(new RegExp(`^${appUrl}/?$`), { timeout: 30_000 })
       } catch (error) {
@@ -150,11 +154,12 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
         await expect(tableScene(host.page)).toHaveAttribute('data-player-count', '2')
 
         // Guest sees read-only settings and roster.
-        const guestMenu = await openSettingsTab(guest.page, 'Settings')
-        await expect(guestMenu.getByText('Only the game creator can change blinds, stacks, timing, and table rules.')).toBeVisible()
+        const guestMenu = await openSettingsTab(guest.page, 'Table rules')
+        await expect(guestMenu.getByText('Only the host can change these.')).toBeVisible()
         await expect(guestMenu.getByRole('button', { name: 'Save table settings' })).toHaveCount(0)
-        await guestMenu.getByRole('button', { name: /^Players \(\d+\)$/ }).click()
-        await expect(guestMenu.getByText('Only the game creator can manage players')).toBeVisible()
+        await expect(guestMenu.getByRole('tab', { name: 'Table tools' })).toHaveCount(0)
+        await guestMenu.getByRole('tab', { name: /^Players \(\d+\)/ }).click()
+        await expect(guestMenu.getByText('Only the host can manage players.')).toBeVisible()
         await expect(guestMenu.getByRole('button', { name: 'Add chips' })).toHaveCount(0)
         await closeSettings(guest.page)
         await expect(visible(guest.page.getByRole('button', { name: 'Add bot', exact: true }))).toHaveCount(0)

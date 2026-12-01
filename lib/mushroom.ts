@@ -23,7 +23,7 @@ export const MUSHROOM_HOLD_EXPIRES_HANDS = 20
 /** A spiked glass nobody drinks within this many hands fizzles out. */
 export const MUSHROOM_SPIKE_EXPIRES_HANDS = 25
 /** The trip lasts the rest of the hand it starts in plus this many full hands. */
-export const TRIP_HANDS = 3
+export const TRIP_HANDS = 1
 /** Safety net for an idle table: a trip never lasts longer than this. */
 export const TRIP_MAX_MS = 6 * 60_000
 /** Chance a new mushroom goes to a human when bots are also seated. */

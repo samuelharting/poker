@@ -39,6 +39,8 @@ export type PokerSoundTimelineCueKind =
   /** Local-only: you squeeze your hole cards up to peek, then set them back down. */
   | 'card_peek'
   | 'card_settle'
+  /** Local-only: the last seconds of your own turn clock. */
+  | 'timer_warning'
 
 export type PokerSoundCueKind = PokerSoundEventKind | PokerSoundTimelineCueKind
 

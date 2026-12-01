@@ -1,7 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import {
-  getCardBackTexture,
   getCardFaceTexture,
   type CardSuit,
   type SuitColorMode,
@@ -17,6 +16,8 @@ import {
   BOARD_Z,
   FELT_TOP_Y,
 } from './tableArt'
+import { createBoardTurnSample, sampleBoardCardTurn } from './dealerDeal'
+import { hashMotionSeed, motionUnit } from './tableWagerLayout'
 
 export interface CardFace {
   rank: string
@@ -24,6 +25,241 @@ export interface CardFace {
 }
 
 const CARD_THICKNESS = 0.012
+
+// ---------------------------------------------------------------------------
+// Card stock textures: the printed back (canvas, sRGB) and the finish maps
+// (linen emboss normal + roughness, computed into linear DataTextures so they
+// need no canvas read-back). Cached, shared by every card, created on first use.
+// ---------------------------------------------------------------------------
+
+const cardTextures = new Map<string, THREE.Texture>()
+
+function shareCardTexture<T extends THREE.Texture>(key: string, texture: T) {
+  texture.name = key
+  // Shared by every card: per-seat disposal (disposeObject) must leave it alone.
+  texture.userData.shared = true
+  texture.generateMipmaps = true
+  texture.minFilter = THREE.LinearMipmapLinearFilter
+  texture.magFilter = THREE.LinearFilter
+  texture.matrixAutoUpdate = false
+  texture.updateMatrix()
+  cardTextures.set(key, texture)
+  return texture
+}
+
+/** Frees the GPU copies (scene teardown). The cached objects re-upload if they are used again. */
+export function disposeCardTextures() {
+  for (const texture of cardTextures.values()) texture.dispose()
+}
+
+function cardRoundedRect(context: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) {
+  context.beginPath()
+  context.moveTo(x + radius, y)
+  context.arcTo(x + width, y, x + width, y + height, radius)
+  context.arcTo(x + width, y + height, x, y + height, radius)
+  context.arcTo(x, y + height, x, y, radius)
+  context.arcTo(x, y, x + width, y, radius)
+  context.closePath()
+}
+
+/**
+ * The printed back: a classic casino design, a red panel filled with a fine
+ * white diamond lattice inside a plain white border, with a small centre
+ * lozenge. Symmetric under a half turn, like every real back.
+ */
+function getCasinoCardBackTexture() {
+  const cached = cardTextures.get('casino-card-back') as THREE.CanvasTexture | undefined
+  if (cached) return cached
+  const width = 768
+  const height = Math.round(width * (88 / 63))
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext('2d')
+  if (context) {
+    const paper = '#f4efe2'
+    // Stock right to the canvas edge: the mesh's rounded corners run a hair
+    // past the artwork and must never sample a dark texel.
+    context.fillStyle = paper
+    context.fillRect(0, 0, width, height)
+
+    const inset = width * 0.064
+    const panelRadius = width * 0.045
+    cardRoundedRect(context, inset, inset, width - inset * 2, height - inset * 2, panelRadius)
+    const body = context.createLinearGradient(0, 0, 0, height)
+    body.addColorStop(0, '#c22a3a')
+    body.addColorStop(0.5, '#b32233')
+    body.addColorStop(1, '#c22a3a')
+    context.fillStyle = body
+    context.fill()
+
+    context.save()
+    context.clip()
+    // Diamond lattice: a bold grid with a finer one woven between its lines.
+    const step = (width - inset * 2) / 15
+    for (const [shift, alpha, line] of [[0, 0.72, width * 0.0042], [step / 2, 0.34, width * 0.0022]] as const) {
+      context.strokeStyle = `rgba(255, 246, 232, ${alpha})`
+      context.lineWidth = line
+      context.beginPath()
+      for (let offset = inset + shift - height; offset < width + height; offset += step) {
+        context.moveTo(offset, 0)
+        context.lineTo(offset + height, height)
+        context.moveTo(width - offset, 0)
+        context.lineTo(width - offset - height, height)
+      }
+      context.stroke()
+    }
+    // A pinpoint in every other diamond.
+    context.fillStyle = 'rgba(255, 246, 232, 0.6)'
+    for (let row = -1; row * (step / 2) < height; row += 1) {
+      for (let column = -1; column * step < width; column += 1) {
+        const x = inset + column * step + (row % 2 === 0 ? step / 2 : 0)
+        const y = inset + row * (step / 2) + step / 2
+        context.beginPath()
+        context.arc(x, y, width * 0.0032, 0, Math.PI * 2)
+        context.fill()
+      }
+    }
+    context.restore()
+
+    // White keyline just inside the panel, the way the lattice is framed on real backs.
+    context.strokeStyle = paper
+    context.lineWidth = width * 0.011
+    cardRoundedRect(context, inset * 1.42, inset * 1.42, width - inset * 2.84, height - inset * 2.84, panelRadius * 0.7)
+    context.stroke()
+    context.lineWidth = width * 0.004
+    cardRoundedRect(context, inset * 1.72, inset * 1.72, width - inset * 3.44, height - inset * 3.44, panelRadius * 0.5)
+    context.stroke()
+
+    // Centre lozenge.
+    const cx = width / 2
+    const cy = height / 2
+    const lozenge = (halfWidth: number, halfHeight: number) => {
+      context.beginPath()
+      context.moveTo(cx, cy - halfHeight)
+      context.lineTo(cx + halfWidth, cy)
+      context.lineTo(cx, cy + halfHeight)
+      context.lineTo(cx - halfWidth, cy)
+      context.closePath()
+    }
+    lozenge(width * 0.17, width * 0.235)
+    context.fillStyle = paper
+    context.fill()
+    lozenge(width * 0.145, width * 0.2)
+    context.fillStyle = '#b32233'
+    context.fill()
+    lozenge(width * 0.1, width * 0.14)
+    context.strokeStyle = paper
+    context.lineWidth = width * 0.006
+    context.stroke()
+    lozenge(width * 0.045, width * 0.063)
+    context.fillStyle = paper
+    context.fill()
+
+    // Faint edge wear on the white border.
+    const wear = context.createLinearGradient(0, 0, 0, height)
+    wear.addColorStop(0, 'rgba(120, 95, 50, 0.08)')
+    wear.addColorStop(0.05, 'rgba(120, 95, 50, 0)')
+    wear.addColorStop(0.95, 'rgba(120, 95, 50, 0)')
+    wear.addColorStop(1, 'rgba(120, 95, 50, 0.08)')
+    context.fillStyle = wear
+    context.fillRect(0, 0, width, height)
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  // The fine lattice is seen at grazing angles on the felt: full anisotropy keeps it from smearing.
+  texture.anisotropy = 16
+  return shareCardTexture('casino-card-back', texture)
+}
+
+/** Embossed cells across the card's width / along its length ("linen" or air-cushion finish). */
+const CARD_LINEN_REPEAT = new THREE.Vector2(7, 7 * (88 / 63))
+
+/** Tileable tangent-space normal map of a linen finish: a fine crosshatch of pressed dimples. */
+function getCardLinenNormalTexture() {
+  const cached = cardTextures.get('card-linen-normal') as THREE.DataTexture | undefined
+  if (cached) return cached
+  const size = 64
+  const cells = 8
+  const data = new Uint8Array(size * size * 4)
+  const frequency = (Math.PI * 2 * cells) / size
+  for (let j = 0; j < size; j += 1) {
+    for (let i = 0; i < size; i += 1) {
+      // height = sin(fu) * sin(fv) plus a finer weave; the slopes are analytic.
+      const u = (i + 0.5) * frequency
+      const v = (j + 0.5) * frequency
+      const dx = Math.cos(u) * Math.sin(v) + 0.35 * Math.cos(u * 2 + v * 2)
+      const dy = Math.sin(u) * Math.cos(v) + 0.35 * Math.cos(u * 2 + v * 2)
+      const nx = -dx * 0.55
+      const ny = -dy * 0.55
+      const length = Math.hypot(nx, ny, 1)
+      const offset = (j * size + i) * 4
+      data[offset] = Math.round((nx / length * 0.5 + 0.5) * 255)
+      data[offset + 1] = Math.round((ny / length * 0.5 + 0.5) * 255)
+      data[offset + 2] = Math.round((1 / length * 0.5 + 0.5) * 255)
+      data[offset + 3] = 255
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat)
+  texture.colorSpace = THREE.NoColorSpace
+  texture.wrapS = THREE.RepeatWrapping
+  texture.wrapT = THREE.RepeatWrapping
+  texture.repeat.copy(CARD_LINEN_REPEAT)
+  texture.anisotropy = 8
+  texture.needsUpdate = true
+  return shareCardTexture('card-linen-normal', texture)
+}
+
+/** Tileable roughness (green channel): the coating is a touch glossier on the emboss ridges and wears unevenly. */
+function getCardFinishRoughnessTexture() {
+  const cached = cardTextures.get('card-finish-roughness') as THREE.DataTexture | undefined
+  if (cached) return cached
+  const size = 64
+  const data = new Uint8Array(size * size * 4)
+  const tau = Math.PI * 2
+  for (let j = 0; j < size; j += 1) {
+    for (let i = 0; i < size; i += 1) {
+      const u = (i + 0.5) / size
+      const v = (j + 0.5) / size
+      const blotch = Math.sin(tau * (u + 2 * v)) * Math.sin(tau * (2 * u - v) + 1.3) * 0.5 + Math.sin(tau * (3 * u + v) + 0.7) * 0.25
+      const tooth = Math.sin(tau * 8 * u) * Math.sin(tau * 8 * v)
+      const roughness = 0.5 + blotch * 0.09 - tooth * 0.05
+      const offset = (j * size + i) * 4
+      data[offset] = 255
+      data[offset + 1] = Math.round(Math.min(1, Math.max(0, roughness)) * 255)
+      data[offset + 2] = 0
+      data[offset + 3] = 255
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat)
+  texture.colorSpace = THREE.NoColorSpace
+  texture.wrapS = THREE.RepeatWrapping
+  texture.wrapT = THREE.RepeatWrapping
+  texture.repeat.copy(CARD_LINEN_REPEAT)
+  texture.anisotropy = 4
+  texture.needsUpdate = true
+  return shareCardTexture('card-finish-roughness', texture)
+}
+
+/**
+ * How a card was set down: a hair off its spot and not quite square. Fixed for
+ * a given id (so it never shimmers) and purely a transform: it never affects
+ * which face a card shows. `x`/`z` are in table units, `yaw` in radians.
+ */
+export function getCardPlacementJitter(id: string) {
+  let hash = 2166136261
+  for (let index = 0; index < id.length; index += 1) {
+    hash ^= id.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  const unit = (salt: number) => {
+    let value = (hash ^ Math.imul(salt, 0x9e3779b1)) >>> 0
+    value = Math.imul(value ^ (value >>> 16), 0x85ebca6b) >>> 0
+    value = Math.imul(value ^ (value >>> 13), 0xc2b2ae35) >>> 0
+    return ((value ^ (value >>> 16)) >>> 0) / 4294967295 * 2 - 1
+  }
+  return { x: unit(1) * 0.012, z: unit(2) * 0.008, yaw: unit(3) * 0.022 }
+}
 
 function roundedCardShape(width: number, depth: number, radius: number) {
   const shape = new THREE.Shape()
@@ -186,7 +422,21 @@ function getCardGeometry() {
 export const CARD_LIGHT_MIN = 0.5
 export const CARD_LIGHT_MAX = 0.9
 
-function clampCardLighting(material: THREE.MeshStandardMaterial) {
+/**
+ * `sheen` (0 = none) lets a capped sliver of the coating's specular highlight
+ * ride on top of the clamped print, so the stock reads as coated paper/plastic
+ * (the highlight follows the linen emboss and the card's bow) without ever
+ * washing out a rank: the cap is a few percent of full white.
+ */
+function clampCardLighting<T extends THREE.MeshStandardMaterial>(material: T, sheen = 0): T {
+  const sheenCode = sheen > 0
+    ? /* glsl */ `
+        float cardGloss = dot(totalSpecular, cardLuma);
+        #ifdef USE_CLEARCOAT
+          cardGloss += dot(clearcoatSpecularDirect + clearcoatSpecularIndirect, cardLuma) * material.clearcoat;
+        #endif
+        outgoingLight += vec3(1.0, 0.985, 0.95) * min(cardGloss * 0.7, ${sheen.toFixed(3)});`
+    : ''
   material.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <opaque_fragment>',
@@ -194,14 +444,18 @@ function clampCardLighting(material: THREE.MeshStandardMaterial) {
         const vec3 cardLuma = vec3(0.2126, 0.7152, 0.0722);
         float cardAlbedo = max(dot(diffuseColor.rgb, cardLuma), 0.04);
         float cardLight = dot(outgoingLight, cardLuma) / cardAlbedo;
-        outgoingLight = diffuseColor.rgb * vec3(1.0, 0.985, 0.95) * clamp(cardLight, ${CARD_LIGHT_MIN.toFixed(2)}, ${CARD_LIGHT_MAX.toFixed(2)});
+        outgoingLight = diffuseColor.rgb * vec3(1.0, 0.985, 0.95) * clamp(cardLight, ${CARD_LIGHT_MIN.toFixed(2)}, ${CARD_LIGHT_MAX.toFixed(2)});${sheenCode}
       }
       #include <opaque_fragment>`
     )
   }
-  material.customProgramCacheKey = () => 'poker-card-clamped-light'
+  material.customProgramCacheKey = () => `poker-card-clamped-light-${sheen.toFixed(3)}`
   return material
 }
+
+/** Highlight ceilings (fraction of full white) for the printed face and the back. */
+const CARD_FACE_SHEEN = 0.045
+const CARD_BACK_SHEEN = 0.08
 
 /**
  * Printed faces are two-tone (paper + one suit ink), so when a card is
@@ -216,8 +470,8 @@ interface CardFaceUniforms {
   uCardSharp: { value: number }
 }
 
-function sharpenCardFace(material: THREE.MeshStandardMaterial) {
-  clampCardLighting(material)
+function sharpenCardFace<T extends THREE.MeshStandardMaterial>(material: T): T {
+  clampCardLighting(material, CARD_FACE_SHEEN)
   const uniforms: CardFaceUniforms = { uCardInk: { value: new THREE.Color('#111111') }, uCardSharp: { value: 0 } }
   material.userData.cardFace = uniforms
   const clamp = material.onBeforeCompile
@@ -272,11 +526,28 @@ function sharpenCardFace(material: THREE.MeshStandardMaterial) {
   return material
 }
 
+/** The cut edge of the stock: bright white board, uncoated. */
 const edgeMaterial = () => clampCardLighting(new THREE.MeshStandardMaterial({
-  color: '#efe3c8',
-  roughness: 0.6,
+  color: '#f6f2e8',
+  roughness: 0.7,
   metalness: 0,
 }))
+
+/** Coated card stock: a thin clear varnish over a linen-embossed sheet. */
+function createCardStockMaterial(normalStrength: number) {
+  return new THREE.MeshPhysicalMaterial({
+    color: '#ffffff',
+    // The roughness map carries the value (about 0.5, uneven).
+    roughness: 1,
+    roughnessMap: getCardFinishRoughnessTexture(),
+    metalness: 0,
+    normalMap: getCardLinenNormalTexture(),
+    normalScale: new THREE.Vector2(normalStrength, normalStrength),
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.32,
+    envMapIntensity: 0.4,
+  })
+}
 
 export interface CardMesh {
   group: THREE.Group
@@ -350,18 +621,9 @@ export function createCardMesh(width: number): CardMesh {
   const geometry = getCardGeometry()
   const group = new THREE.Group()
   group.name = 'playing-card'
-  const faceMaterial = sharpenCardFace(new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    roughness: 0.55,
-    metalness: 0,
-    envMapIntensity: 0.4,
-  }))
-  const backMaterial = clampCardLighting(new THREE.MeshStandardMaterial({
-    map: getCardBackTexture(),
-    roughness: 0.5,
-    metalness: 0,
-    envMapIntensity: 0.4,
-  }))
+  const faceMaterial = sharpenCardFace(createCardStockMaterial(0.3))
+  const backMaterial = clampCardLighting(createCardStockMaterial(0.4), CARD_BACK_SHEEN)
+  backMaterial.map = getCasinoCardBackTexture()
 
   const faceMesh = new THREE.Mesh(geometry.face, faceMaterial)
   faceMesh.castShadow = false
@@ -392,7 +654,7 @@ export function setCardFace(card: CardMesh, face: CardFace | null, mode: SuitCol
   if (sameFace && card.suitMode === mode && card.faceMaterial.map) return
   card.face = face
   card.suitMode = mode
-  card.faceMaterial.map = face ? getCardFaceTexture(face.rank, face.suit, mode) : getCardBackTexture()
+  card.faceMaterial.map = face ? getCardFaceTexture(face.rank, face.suit, mode) : getCasinoCardBackTexture()
   const faceUniforms = card.faceMaterial.userData.cardFace as CardFaceUniforms | undefined
   if (faceUniforms) {
     // Only a printed face is two-tone; the back art (shown while face-down) is not.
@@ -504,6 +766,10 @@ interface BoardSlot {
   launched: boolean
   /** The card flies from `origin` (the dealer's hand) instead of the deck point. */
   fromHand: boolean
+  /** Where this particular card came to rest: a hair off its spot, not quite square. */
+  slop: { x: number; z: number; yaw: number }
+  /** 0..1, fixed for this card: which way and how much it turns as it is pitched (same on every client). */
+  spinSeed: number
 }
 
 export interface BoardRuntime {
@@ -635,6 +901,8 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
       origin: new THREE.Vector3(),
       launched: false,
       fromHand: false,
+      slop: { x: 0, z: 0, yaw: 0 },
+      spinSeed: 0,
     }
   })
 
@@ -681,6 +949,8 @@ export function syncBoardRuntime(
       slot.dealtAt = base + (dealOffsets ? dealOffsets[Math.min(dealtThisSync, dealOffsets.length - 1)] ?? 0 : dealtThisSync * 0.16)
       slot.launched = false
       slot.fromHand = false
+      slot.slop = getCardPlacementJitter(`board:${index}:${key}`)
+      slot.spinSeed = motionUnit(hashMotionSeed(`board:${index}:${key}`), 1)
       slot.dim = 1
       slot.card.faceMaterial.color.setScalar(1)
       startAt = base
@@ -697,6 +967,16 @@ export function syncBoardRuntime(
 
 const scratch = new THREE.Vector3()
 const slotTarget = new THREE.Vector3()
+const boardTurn = createBoardTurnSample()
+
+/**
+ * Seconds from a board card leaving the hand to lying at rest (slide, turn,
+ * rock: see sampleBoardCardTurn for how that time is shared out). Reveal
+ * timing elsewhere counts on this total; retune the shares, not the total.
+ */
+export const BOARD_DEAL_SECONDS = 0.62
+/** How far toward the seated player (of its resting spot) a board card lies face down before it is turned. */
+const BOARD_FACE_DOWN_FORWARD = 0.35
 
 /** Face brightness of board cards outside the winning hand once the winners are lit. */
 const BOARD_LOSER_DIM = 0.55
@@ -709,7 +989,11 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
       slot.stand.visible = false
       return
     }
-    slotTarget.set(BOARD_XS[index]!, FELT_TOP_Y + 0.008, BOARD_Z)
+    // A dealt card never lands dead on its mark. The in-plane turn would dip
+    // one bottom corner of the propped card into the felt, so it rides up by that much.
+    const slop = slot.slop
+    const slopLift = Math.abs(slop.yaw) * (BOARD_CARD_WIDTH / 2) * Math.sin(BOARD_TILT)
+    slotTarget.set(BOARD_XS[index]! + slop.x, FELT_TOP_Y + 0.008 + slopLift, BOARD_Z + slop.z)
 
     if (slot.leavingAt !== Number.NEGATIVE_INFINITY) {
       const leave = reducedMotion ? 1 : THREE.MathUtils.clamp((time - slot.leavingAt) / BOARD_CLEAR_SECONDS, 0, 1)
@@ -729,7 +1013,7 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
       const leaveTilt = BOARD_TILT * (1 - flip)
       scratch.y += proppedLift(leaveTilt, STAND_SINK * (1 - flip))
       group.position.copy(scratch)
-      group.rotation.set(leaveTilt, slide * (index - 2) * 0.05, Math.PI * flip)
+      group.rotation.set(leaveTilt, slop.yaw * (1 - slide) + slide * (index - 2) * 0.05, Math.PI * flip)
       slot.stand.visible = false
       group.scale.setScalar(BOARD_CARD_WIDTH * (1 - slide * 0.18))
       slot.highlightMesh.visible = false
@@ -744,25 +1028,32 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
       slot.stand.visible = false
       return
     }
-    const progress = reducedMotion ? 1 : THREE.MathUtils.clamp((time - slot.dealtAt) / 0.62, 0, 1)
-    const travel = 1 - Math.pow(1 - Math.min(1, progress / 0.62), 3)
-    const flip = THREE.MathUtils.smoothstep(progress, 0.45, 1)
+    const progress = reducedMotion ? 1 : THREE.MathUtils.clamp((time - slot.dealtAt) / BOARD_DEAL_SECONDS, 0, 1)
     if (!slot.launched) {
       // First frame in the air: ask where the dealer's hand is right now.
       slot.launched = true
       slot.fromHand = !reducedMotion && board.launch !== undefined && board.launch(index, slot.origin)
     }
-    scratch.lerpVectors(slot.fromHand ? slot.origin : DEAL_DECK_POINT, slotTarget, travel)
+    const origin = slot.fromHand ? slot.origin : DEAL_DECK_POINT
     const launch = reducedMotion ? 1 : THREE.MathUtils.clamp((time - slot.dealtAt) / DEAL_LAUNCH_SECONDS, 0, 1)
     group.scale.setScalar(BOARD_CARD_WIDTH * Math.max(0.001, launch))
-    scratch.y += Math.sin(travel * Math.PI) * 0.35 + (1 - flip) * 0.06
-    const landing = progress >= 1 ? 0 : Math.sin(THREE.MathUtils.clamp((progress - 0.88) / 0.12, 0, 1) * Math.PI) * 0.015
-    group.position.set(scratch.x, scratch.y + landing, scratch.z)
-    // Face down (rotation PI) while travelling, flipping over the long edge,
-    // then propped slightly toward the seated player so the board reads easily.
-    const prop = BOARD_TILT * flip
-    group.rotation.set(prop, (1 - travel) * 0.6, Math.PI * (1 - flip))
-    group.position.y += proppedLift(prop, STAND_SINK * flip)
+    // Pitched low and flat, face down, it lands short and slides to a stop just
+    // in front of its spot; then the near edge is lifted and it turns over on
+    // its far edge (which skids back to the card's foot) and rocks onto its
+    // lean toward the seated player. The last frame is the resting pose exactly.
+    const turn = sampleBoardCardTurn(progress, slot.spinSeed, boardTurn)
+    const angle = Math.PI + (BOARD_TILT - Math.PI) * turn.turn - turn.rock
+    // The edge it turns on: the far edge of the face-down card, the foot of the propped one.
+    const hingeDown = slotTarget.z + BOARD_FACE_DOWN_FORWARD - BOARD_CARD_DEPTH / 2
+    const hingeUp = slotTarget.z + STAND_Z_OFFSET
+    const hingeZ = hingeDown + (hingeUp - hingeDown) * turn.turn
+    const restZ = hingeZ - (BOARD_CARD_DEPTH / 2) * Math.cos(angle)
+    group.position.set(
+      origin.x + (slotTarget.x - origin.x) * turn.travel,
+      slotTarget.y + (origin.y - slotTarget.y) * turn.height + turn.lift + (BOARD_CARD_DEPTH / 2) * Math.max(0, Math.sin(angle)),
+      origin.z + (restZ - origin.z) * turn.travel
+    )
+    group.rotation.set(angle, slop.yaw + turn.spin, 0)
     // The dark stands were removed: the card rests directly on the felt.
     slot.stand.visible = false
 

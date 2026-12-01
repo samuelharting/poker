@@ -29,8 +29,18 @@ import {
   HAND_SCALE,
   type HandColors,
   type HandHullMaterial,
+  getHandShapePoses,
 } from './firstPersonHandMesh'
 import { getActionPlaybackSnapshot, type ThreeActionPlaybackState } from './actionPlayback'
+import { loadRocketboxSource } from './avatarAssetLoader'
+import { ROCKETBOX_BODY_SKIN_TONE, type RocketboxAvatarModelId } from './avatarModelCatalog'
+import { setAvatarSkinTone } from './avatarStyle'
+import {
+  buildRealisticHandGeometry,
+  createRealisticHandMaterial,
+  createRealisticHandSource,
+  setActiveRealisticHand,
+} from './firstPersonHandRealistic'
 import { getPokerActionMotionProfile } from './pokerActionPose'
 import type { ThreeActionCue } from './tableViewModel'
 
@@ -55,7 +65,7 @@ export interface FirstPersonHands {
   right: THREE.Mesh
   left: THREE.Mesh
   geometry: THREE.BufferGeometry
-  material: THREE.MeshToonMaterial
+  material: THREE.MeshStandardMaterial
   /** Silhouette ink: a back-face hull of each hand (a child mesh, one extra draw per hand). */
   hull: HandHullMaterial
   hulls: THREE.Mesh[]
@@ -84,6 +94,22 @@ export interface FirstPersonHands {
   /** Dev/test: force a gesture on a fixed clock (scripts/snap-fp-hands.mjs). */
   /** Dev/test: hide the rig entirely (perf comparisons). */
   forceHide?: boolean
+  /** The realistic person whose arms the hands are (null: the procedural hands). */
+  realisticPerson: RocketboxAvatarModelId | null
+  realisticGeneration: number
+  /** The realistic arms are on (false while they load: the drawn hands are not shown meanwhile). */
+  realisticReady: boolean
+  /** The realistic arms failed to load: the drawn hands stand in. */
+  realisticFailed: boolean
+  /** When the realistic arms were asked for (frame time, s): after a while the drawn hands stand in. */
+  realisticRequestedAt: number
+  /**
+   * Set by the room: starts the shader link for `probe` (a throwaway mesh with
+   * the new look) and calls `swap` once it is done, so changing to the
+   * realistic arms never stalls a frame on a link. Unset: swap at once.
+   */
+  linkBeforeSwap?: (probe: THREE.Object3D, swap: () => void) => void
+  disposed: boolean
   debugForce: { cue: ThreeActionCue; elapsedMs: number; peeking?: boolean; winnerSeconds?: number; flickSeconds?: number } | null
 }
 
@@ -116,6 +142,8 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     ink.castShadow = false
     ink.receiveShadow = false
     ink.renderOrder = 8
+    // Physically lit hands have no cartoon ink: the hull stays (same morphs) but is not drawn.
+    ink.visible = false
     mesh.add(ink)
     hulls.push(ink)
     root.add(mesh)
@@ -172,11 +200,78 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     winnerSince: -1,
     lastTime: 0,
     measureAt: 0,
+    realisticPerson: null,
+    realisticGeneration: 0,
+    realisticReady: false,
+    realisticFailed: false,
+    realisticRequestedAt: 0,
+    disposed: false,
     debugForce: null,
   }
   hands.input.anchors = hands.anchors
   root.visible = false
   return hands
+}
+
+/**
+ * Swaps the hands to the hero's own realistic arms (their person's body, cut and
+ * posed in firstPersonHandRealistic) once that GLB is loaded; the procedural
+ * hands stay until then, or for good if it fails.
+ */
+function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarModelId | null) {
+  hands.realisticPerson = person
+  hands.realisticReady = false
+  hands.realisticFailed = false
+  const generation = ++hands.realisticGeneration
+  if (!person) return
+  loadRocketboxSource(person)
+    .then(gltf => {
+      if (hands.disposed || hands.realisticGeneration !== generation) return
+      const source = createRealisticHandSource(gltf.scene)
+      if (!source) {
+        hands.realisticFailed = true
+        return
+      }
+      const shapes = getHandShapePoses()
+      const geometry = buildRealisticHandGeometry(source, shapes, shapes[0]!)
+      const material = createRealisticHandMaterial(source)
+      setAvatarSkinTone(material, ROCKETBOX_BODY_SKIN_TONE[person])
+      const swap = () => {
+        if (hands.disposed || hands.realisticGeneration !== generation) {
+          geometry.dispose()
+          material.dispose()
+          return
+        }
+        hands.geometry.dispose()
+        hands.material.dispose()
+        hands.geometry = geometry
+        hands.material = material
+        for (const mesh of [hands.right, hands.left]) {
+          mesh.geometry = geometry
+          mesh.material = material
+          mesh.updateMorphTargets()
+        }
+        for (const ink of hands.hulls) {
+          ink.geometry = geometry
+          ink.updateMorphTargets()
+        }
+        setActiveRealisticHand({ person, source, relaxed: shapes[0]! })
+        hands.realisticReady = true
+      }
+      if (!hands.linkBeforeSwap) {
+        swap()
+        return
+      }
+      // Same geometry, material and shadow flags as the drawn hands: the same program.
+      const probe = new THREE.Mesh(geometry, material)
+      probe.castShadow = hands.right.castShadow
+      probe.receiveShadow = hands.right.receiveShadow
+      hands.linkBeforeSwap(probe, swap)
+    })
+    .catch(error => {
+      if (hands.realisticGeneration === generation) hands.realisticFailed = true
+      console.warn('Realistic first-person hands unavailable; keeping the drawn hands.', error)
+    })
 }
 
 /** Resting hands sit this far from the lens; the ink width is sized for it. */
@@ -288,7 +383,7 @@ export interface HeroHandsFrame {
   height: number
   reducedMotion: boolean
   /** The hero is seated at the table (not a spectator). */
-  hero: { id: string; avatarProfile: { skinColor: string; sleeveColor: string } } | null
+  hero: { id: string; avatarProfile: { skinColor: string; sleeveColor: string; realisticPerson?: RocketboxAvatarModelId } } | null
   /** The camera is the hero's eyes (not the full-table spectator view). */
   firstPerson: boolean
   host: HTMLElement | null
@@ -474,6 +569,18 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     colors.sleeve.set(frame.hero.avatarProfile.sleeveColor)
   }
 
+  const person = frame.hero.avatarProfile.realisticPerson ?? null
+  if (person !== hands.realisticPerson) {
+    requestRealisticHands(hands, person)
+    hands.realisticRequestedAt = frame.time
+  }
+  // While the person's own arms load, show no hands rather than the drawn ones (they would pop).
+  if (person && !hands.realisticReady && !hands.realisticFailed && frame.time - hands.realisticRequestedAt < 12) {
+    hands.root.visible = false
+    hands.wasHidden = true
+    return
+  }
+
   if (frame.time - hands.measureAt > 0.35 || hands.wasHidden) {
     hands.measureAt = frame.time
     measureLayout(hands, frame)
@@ -635,10 +742,10 @@ export function getHeroDealTipWorld(hands: FirstPersonHands, camera: THREE.Persp
 
 export function disposeFirstPersonHands(hands: FirstPersonHands | null) {
   if (!hands) return
+  hands.disposed = true
+  setActiveRealisticHand(null)
   hands.cards.forEach(card => disposeCardMesh(card))
   hands.geometry.dispose()
-  const map = hands.material.gradientMap
-  map?.dispose()
   hands.material.dispose()
   hands.hull.material.dispose()
   hands.root.removeFromParent()

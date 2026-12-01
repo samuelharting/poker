@@ -124,6 +124,8 @@ export interface SurfaceSpec {
   flat?: boolean
   clearcoat?: number
   clearcoatRoughness?: number
+  /** MeshPhysicalMaterial anisotropy (the brass is brushed, 0.5); 0 = isotropic. */
+  anisotropy?: number
 }
 
 export interface FeltSpec {
@@ -340,16 +342,22 @@ const BASEMENT: TableThemeDef = {
   blurb: 'A cozy, dim home game: wood paneling, a bare bulb, a fridge and cold ones.',
   background: '#0b0705',
   fog: { color: '#0b0705', density: 0.02 },
-  environmentIntensity: 0.16,
+  // Scales the procedural basement probe (sceneLighting BASEMENT_ENV), which
+  // is far darker than the generic room the other themes reflect.
+  environmentIntensity: 1.4,
   lights: {
-    key: { color: '#ffb868', intensity: 78 },
-    rimLeft: { color: '#e09a62', intensity: 26 },
-    rimRight: { color: '#f2b070', intensity: 28 },
-    bounce: { color: '#5fae7a', intensity: 4.5 },
-    front: { color: '#ffc890', intensity: 7 },
-    fill: { sky: '#a88a68', ground: '#150c06', intensity: 0.26 },
+    // Tungsten bulb, a little less orange so skin reads as skin, not tan.
+    key: { color: '#ffc488', intensity: 96 },
+    // Faint warm backlight on hair and shoulders only (no stage rim look).
+    rimLeft: { color: '#d8ad84', intensity: 16 },
+    rimRight: { color: '#e2b68a', intensity: 17 },
+    // Felt bounce under chins, desaturated (real bounce off green cloth).
+    bounce: { color: '#86ad8e', intensity: 4.5 },
+    // Soft fill from the camera side: hands, arms on the rail, near faces.
+    front: { color: '#ffd2a4', intensity: 12 },
+    fill: { sky: '#b09a80', ground: '#24170c', intensity: 0.5 },
   },
-  bloom: { scale: 0.8, threshold: 0.98, radius: 0.3 },
+  bloom: { scale: 1, threshold: 0.98, radius: 0.34 },
   cone: { color: '#ffcf8a' },
   felt: {
     palette: {
@@ -365,31 +373,41 @@ const BASEMENT: TableThemeDef = {
     envMapIntensity: 0.2,
     bumpScale: 0.5,
   },
-  rail: { color: '#d8b48c', roughness: 0.82, clearcoat: 0, envMapIntensity: 0.4 },
-  brass: { color: '#9c7a55', roughness: 1, metalness: 0.55, envMapIntensity: 0.3 },
-  apron: { color: '#c89a6a', roughness: 0.7, clearcoat: 0.1, clearcoatRoughness: 0.6 },
+  // The rail albedo is a neutral hide grain, so `color` IS the leather dye (a worn cognac tan).
+  // Rail, brass and apron carry roughness maps (means ~0.91, ~0.58, ~0.85): `roughness` multiplies them.
+  rail: { color: '#c08252', roughness: 0.7, clearcoat: 0.08, clearcoatRoughness: 0.6, envMapIntensity: 0.55 },
+  // Old dulled brass, not brushed: with anisotropy the key light smeared along the inlay at
+  // the felt's far left/right into a blown white neon-like streak.
+  brass: { color: '#9a7850', roughness: 0.95, metalness: 0.8, envMapIntensity: 0.45, anisotropy: 0 },
+  // Satin-varnished oak: the tint is near white so the grain map's own browns show.
+  apron: { color: '#ecd8c0', roughness: 0.66, clearcoat: 0.5, clearcoatRoughness: 0.3, envMapIntensity: 0.6 },
   shell: {
+    // Basement surfaces carry baked roughness maps, so `roughness` here is a multiplier (1 = as painted).
+    // The braided rug is a separate mesh in the prop set; this is the bare sealed slab (8-unit tiles).
     floor: {
-      texture: { kind: 'basement-floor' },
+      texture: { kind: 'basement-floor', repeat: [5, 5] },
       color: '#ffffff',
-      roughness: 0.92,
+      roughness: 1,
       metalness: 0,
-      envMapIntensity: 0.1,
+      envMapIntensity: 0.35,
       flat: true,
     },
+    // Paneling dye slightly darkened and desaturated: at #fff the lit wall was a bright
+    // orange cabin that out-shone the faces in front of it.
     backWall: {
       texture: { kind: 'basement-paneling', repeat: [5, 1.4] },
-      color: '#ffffff',
-      roughness: 0.82,
+      color: '#d2c3b6',
+      roughness: 1,
       metalness: 0,
-      envMapIntensity: 0.15,
+      envMapIntensity: 0.55,
     },
     sideWalls: {
       texture: { kind: 'basement-paneling', repeat: [4, 1.4] },
-      color: '#ffffff',
-      roughness: 0.82,
+      color: '#d2c3b6',
+      roughness: 1,
       metalness: 0,
-      envMapIntensity: 0.15,
+      // Dimmer than the back wall: the side walls are far from the bulb, so the room falls off.
+      envMapIntensity: 0.38,
     },
     wainscot: null,
     sideWainscot: null,

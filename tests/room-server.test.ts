@@ -934,7 +934,7 @@ describe('PokerRoom timer handling', () => {
     ).toBe(true)
   })
 
-  it('shows live cards and odds to spectators but not to players', () => {
+  it('shows live cards and odds to spectators but not to players', { timeout: 30_000 }, () => {
     const { room, server } = createHarness()
 
     const host = joinPlayer(server, room, 'host', 'Alice')

@@ -10,11 +10,13 @@ import {
 import {
   getFeltTexture,
   getBrushedMetalTexture,
-  getFeltWeaveTexture,
-  getLeatherBumpTexture,
-  getRailLeatherTexture,
-  getTuftedLeatherTexture,
-  getWalnutTexture,
+  getBrushedMetalNormalTexture,
+  getFeltFibreDataTexture,
+  getFeltFibreNormalTexture,
+  getFeltNapTexture,
+  getRailLeatherMaps,
+  getTableWoodMaps,
+  getTuftedLeatherMaps,
   type FeltLayout,
 } from './sceneTextures'
 
@@ -66,12 +68,24 @@ export function getFeltEdgeToward(seatX: number, seatZ: number) {
   return { edge, normal }
 }
 
+interface SweepOptions {
+  segments?: number
+  /** Join the last profile point back to the first (beads, closed mouldings). */
+  closeProfile?: boolean
+  /** World length of one texture tile around the table (snapped so the wrap closes without a seam). */
+  uTile?: number
+  /** World length of one texture tile along the profile; left out, V runs 0..1 over the whole profile. */
+  vTile?: number
+}
+
 /**
  * Sweeps a 2D cross-section around the felt ellipse. Profile points are
  * (outward offset from the felt edge, height). Normals come from the mesh so
- * the padded rail shades as one smooth cushion.
+ * the padded rail shades as one smooth cushion. U follows the perimeter and V
+ * the profile's arc length, so textures keep their proportions on every part.
  */
-function sweepAroundEllipse(profile: Profile, segments = 192, closeProfile = false) {
+function sweepAroundEllipse(profile: Profile, options: SweepOptions = {}) {
+  const { segments = 192, closeProfile = false, uTile = 1.6, vTile } = options
   const positions: number[] = []
   const uvs: number[] = []
   const indices: number[] = []
@@ -89,6 +103,16 @@ function sweepAroundEllipse(profile: Profile, segments = 192, closeProfile = fal
     previous = point
     perimeterAt.push(perimeter)
   }
+  // A whole number of tiles around the table: the pattern meets itself cleanly.
+  const uScale = Math.max(1, Math.round(perimeter / uTile)) / perimeter
+
+  const arcAt: number[] = [0]
+  for (let column = 1; column < columns; column += 1) {
+    const [offset, height] = profile[column]!
+    const [previousOffset, previousHeight] = profile[column - 1]!
+    arcAt.push(arcAt[column - 1]! + Math.hypot(offset - previousOffset, height - previousHeight))
+  }
+  const vScale = 1 / (vTile ?? (arcAt[columns - 1] || 1))
 
   for (let segment = 0; segment <= segments; segment += 1) {
     const t = (segment / segments) * Math.PI * 2
@@ -100,7 +124,7 @@ function sweepAroundEllipse(profile: Profile, segments = 192, closeProfile = fal
     ).normalize()
     profile.forEach(([offset, height], column) => {
       positions.push(x + normal.x * offset, height, z + normal.y * offset)
-      uvs.push(perimeterAt[segment]! / 1.6, column / Math.max(1, columns - 1))
+      uvs.push(perimeterAt[segment]! * uScale, arcAt[column]! * vScale)
     })
   }
 
@@ -124,83 +148,154 @@ function sweepAroundEllipse(profile: Profile, segments = 192, closeProfile = fal
   return geometry
 }
 
+/**
+ * Bevels a profile: every inner corner is cut back by `radius` and replaced
+ * with a short arc, so mouldings catch a highlight along their edges instead
+ * of shading as one soft blob (the sweep smooths normals across the profile).
+ */
+function roundCorners(points: Profile, radius: number, steps = 4): Profile {
+  const out: Array<readonly [number, number]> = [points[0]!]
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const [px, py] = points[index - 1]!
+    const [cx, cy] = points[index]!
+    const [nx, ny] = points[index + 1]!
+    const inLength = Math.hypot(cx - px, cy - py)
+    const outLength = Math.hypot(nx - cx, ny - cy)
+    const cut = Math.min(radius, inLength * 0.45, outLength * 0.45)
+    if (cut < 1e-4) {
+      out.push([cx, cy])
+      continue
+    }
+    const ax = cx - ((cx - px) / inLength) * cut
+    const ay = cy - ((cy - py) / inLength) * cut
+    const bx = cx + ((nx - cx) / outLength) * cut
+    const by = cy + ((ny - cy) / outLength) * cut
+    for (let step = 0; step <= steps; step += 1) {
+      const t = step / steps
+      const k = 1 - t
+      out.push([k * k * ax + 2 * k * t * cx + t * t * bx, k * k * ay + 2 * k * t * cy + t * t * by])
+    }
+  }
+  out.push(points[points.length - 1]!)
+  return out
+}
+
+/** Inner edge of the cushion roll: it overhangs the trim at the felt. */
+const RAIL_INNER = 0.05
+/** Widest point of the roll; below it the hide tucks under on both sides. */
+const RAIL_EQUATOR_Y = FELT_TOP_Y + 0.07
+/** Superellipse exponent of the crown: above 2 the shoulders fill out like real padding. */
+const RAIL_FULLNESS = 2.6
+
+/** Crown height (0..1) across the roll, u from the inner edge (0) to the outer (1). */
+function railCrownHeight(u: number, crown: number) {
+  // Slightly asymmetric: a fuller outer shoulder where players rest arms.
+  return RAIL_EQUATOR_Y + crown * (RAIL_PEAK_Y - RAIL_EQUATOR_Y) * (0.94 + 0.06 * u)
+}
+
+/**
+ * Padded rail cross-section: a full, rounded roll that tucks under itself at
+ * the felt (leaving a shadowed crevice over the trim) and again above the wood.
+ */
 function railCushionProfile(): Profile {
   const points: Array<readonly [number, number]> = []
-  const inner = 0.06
-  const outer = RAIL_WIDTH
-  const base = FELT_TOP_Y + 0.02
-  const steps = 18
+  const power = 2 / RAIL_FULLNESS
+  const tuckOffset = 0.115
+  const tuckY = FELT_TOP_Y + 0.012
+  for (let step = 0; step < 6; step += 1) {
+    const s = (step / 6) * (Math.PI / 2)
+    points.push([
+      tuckOffset - (tuckOffset - RAIL_INNER) * Math.sin(s),
+      tuckY + (RAIL_EQUATOR_Y - tuckY) * (1 - Math.cos(s)),
+    ])
+  }
+  const steps = 34
   for (let step = 0; step <= steps; step += 1) {
     const angle = Math.PI - (step / steps) * Math.PI
-    const u = (Math.cos(angle) + 1) / 2
-    const offset = inner + u * (outer - inner)
-    // Slightly asymmetric: a fuller outer shoulder where players rest arms.
-    const bulge = Math.sin((step / steps) * Math.PI)
-    const height = base + bulge * (RAIL_PEAK_Y - base) * (0.92 + 0.08 * u)
-    points.push([offset, height])
+    const cos = Math.cos(angle)
+    const u = (Math.sign(cos) * Math.abs(cos) ** power + 1) / 2
+    const crown = Math.max(0, Math.sin(angle)) ** power
+    points.push([RAIL_INNER + u * (RAIL_WIDTH - RAIL_INNER), railCrownHeight(u, crown)])
   }
-  points.push([outer + 0.02, base - 0.08])
-  points.push([outer - 0.02, base - 0.16])
+  const underY = FELT_TOP_Y - 0.005
+  for (let step = 1; step <= 6; step += 1) {
+    const s = (step / 6) * (Math.PI / 2)
+    points.push([
+      RAIL_WIDTH - 0.04 * (1 - Math.cos(s)),
+      RAIL_EQUATOR_Y - (RAIL_EQUATOR_Y - underY) * Math.sin(s),
+    ])
+  }
+  points.push([RAIL_WIDTH - 0.06, FELT_TOP_Y - 0.03])
   return points
 }
 
 /** Height of the cushion at a given outward offset (mirrors railCushionProfile). */
 function railHeightAt(offset: number) {
-  const inner = 0.06
-  const u = THREE.MathUtils.clamp((offset - inner) / (RAIL_WIDTH - inner), 0, 1)
-  const angle = Math.acos(2 * u - 1)
-  const base = FELT_TOP_Y + 0.02
-  return base + Math.sin(angle) * (RAIL_PEAK_Y - base) * (0.92 + 0.08 * u)
+  const u = THREE.MathUtils.clamp((offset - RAIL_INNER) / (RAIL_WIDTH - RAIL_INNER), 0, 1)
+  const crown = (1 - Math.abs(2 * u - 1) ** RAIL_FULLNESS) ** (1 / RAIL_FULLNESS)
+  return railCrownHeight(u, crown)
 }
 
-/**
- * Brass-rimmed drink wells set into the padded rail, one in each gap between
- * neighbouring seats. Two merged meshes for the whole ring of them.
- */
-function addCupHolders(group: THREE.Group, brassMaterial: THREE.Material) {
+const CUP_OFFSET = RAIL_WIDTH * 0.55
+const CUP_HOLE_RADIUS = 0.116
+
+/** Drink-well centres (table-local XZ): one in each gap between neighbouring seats. */
+function cupHolderSpots() {
   const angles = Object.values(TABLE_SEAT_POSITIONS)
     .map(([x, , z]) => Math.atan2(z / TABLE_FELT_SEMI_AXIS_Z, x / TABLE_FELT_SEMI_AXIS_X))
     .sort((a, b) => a - b)
-  const offset = RAIL_WIDTH * 0.55
-  const top = railHeightAt(offset)
-  const rings: THREE.BufferGeometry[] = []
-  const wells: THREE.BufferGeometry[] = []
-  angles.forEach((angle, index) => {
+  return angles.map((angle, index) => {
     const next = index === angles.length - 1 ? angles[0]! + Math.PI * 2 : angles[index + 1]!
     const t = (angle + next) / 2
     const normal = new THREE.Vector2(Math.cos(t) / TABLE_FELT_SEMI_AXIS_X, Math.sin(t) / TABLE_FELT_SEMI_AXIS_Z).normalize()
-    const x = Math.cos(t) * TABLE_FELT_SEMI_AXIS_X + normal.x * offset
-    const z = Math.sin(t) * TABLE_FELT_SEMI_AXIS_Z + normal.y * offset
-    // The ring sits slightly sunk and a short brass collar runs down into the
-    // padding, so it reads as set into the leather even where the cushion curves away.
-    const ring = new THREE.TorusGeometry(0.125, 0.016, 8, 32)
-    ring.rotateX(Math.PI / 2)
-    ring.translate(x, top - 0.01, z)
-    rings.push(ring)
-    // Dark liner (not brass): a bright collar edge read as a horizontal light bar.
-    wells.push(new THREE.CylinderGeometry(0.121, 0.121, 0.06, 32, 1, true).translate(x, top - 0.036, z))
-    // The well's dark top sits just proud of the cushion's crest (hidden under
-    // the rim's inner lip): flush with it, the leather ridge z-fought through
-    // as a pale band across every holder.
-    const well = new THREE.CylinderGeometry(0.118, 0.1, 0.03, 28)
-    well.translate(x, top - 0.011, z)
-    wells.push(well)
+    return {
+      x: Math.cos(t) * TABLE_FELT_SEMI_AXIS_X + normal.x * CUP_OFFSET,
+      z: Math.sin(t) * TABLE_FELT_SEMI_AXIS_Z + normal.y * CUP_OFFSET,
+    }
   })
-  const ringMerged = mergeGeometries(rings, false)
-  const wellMerged = mergeGeometries(wells, false)
-  rings.forEach(part => part.dispose())
-  wells.forEach(part => part.dispose())
-  if (ringMerged) {
-    const mesh = new THREE.Mesh(ringMerged, brassMaterial)
-    mesh.name = 'cup-holder-rims'
+}
+
+/**
+ * Drop-in cup holders: a bevelled, brushed-metal flange sitting on the hide and
+ * a real dark cup sunk into the cushion (the rail shader cuts the matching hole).
+ */
+function addCupHolders(group: THREE.Group, brassMaterial: THREE.Material, spots: ReadonlyArray<{ x: number; z: number }>) {
+  const top = railHeightAt(CUP_OFFSET)
+  const lathe = (points: ReadonlyArray<readonly [number, number]>, segments: number) =>
+    new THREE.LatheGeometry(points.map(([radius, y]) => new THREE.Vector2(radius, y)), segments)
+  const rims: THREE.BufferGeometry[] = []
+  const walls: THREE.BufferGeometry[] = []
+  const floors: THREE.BufferGeometry[] = []
+  const cupDepth = 0.125
+  for (const { x, z } of spots) {
+    // Flange: a skirt down into the padding (the cushion falls away across the
+    // rail), a rolled outer edge, a flat land and a rounded lip into the cup.
+    rims.push(lathe([
+      [0.15, -0.026], [0.156, -0.008], [0.1545, 0.003], [0.148, 0.0095], [0.124, 0.011],
+      [0.116, 0.008], [0.1115, 0.001], [0.11, -0.03],
+    ], 44).translate(x, top, z))
+    walls.push(lathe([[0.11, -0.03], [0.106, -cupDepth]], 36).translate(x, top, z))
+    floors.push(new THREE.CircleGeometry(0.106, 36).rotateX(-Math.PI / 2).translate(x, top - cupDepth, z))
+  }
+  const add = (parts: THREE.BufferGeometry[], material: THREE.Material, name: string) => {
+    const merged = mergeGeometries(parts, false)
+    parts.forEach(part => part.dispose())
+    if (!merged) return
+    const mesh = new THREE.Mesh(merged, material)
+    mesh.name = name
+    mesh.receiveShadow = true
     group.add(mesh)
   }
-  if (wellMerged) {
-    // Unlit near-black: a lit disc picked up the blue room fill and read as a blue button.
-    const mesh = new THREE.Mesh(wellMerged, new THREE.MeshBasicMaterial({ color: '#0b0605' }))
-    mesh.name = 'cup-holder-wells'
-    group.add(mesh)
-  }
+  add(rims, brassMaterial, 'cup-holder-rims')
+  // Dark anodised cup wall: lit, so the far side of the cup catches a little light.
+  add(walls, new THREE.MeshStandardMaterial({
+    color: '#1d1712',
+    roughness: 0.58,
+    metalness: 0.45,
+    envMapIntensity: 0.2,
+  }), 'cup-holder-wells')
+  // Unlit near-black floor: a lit disc picked up the blue room fill and read as a blue button.
+  add(floors, new THREE.MeshBasicMaterial({ color: '#070403' }), 'cup-holder-floors')
 }
 
 export interface TableArt {
@@ -232,27 +327,67 @@ export function createStylizedTable(): TableArt {
 
   const feltTexture = getFeltTexture(FELT_LAYOUT)
   feltTexture.flipY = true
-  // Cloth weave as a finely repeated bump: reads as baize under the key light
-  // without touching the printed layout's colours.
-  const feltWeave = getFeltWeaveTexture()
-  feltWeave.repeat.set(150, 96)
-  feltWeave.updateMatrix()
-  const feltMaterial = new THREE.MeshStandardMaterial({
+  // Wool fibre as a tiled normal + roughness pair. One tile spans about 2.4
+  // world units, so single fibres are a few pixels long from the seat and melt
+  // into a soft grain across the table (the old weave was under a pixel: flat).
+  const feltTile = 2.4
+  const feltFibreNormal = getFeltFibreNormalTexture()
+  const feltFibreData = getFeltFibreDataTexture()
+  for (const texture of [feltFibreNormal, feltFibreData]) {
+    texture.repeat.set((TABLE_FELT_SEMI_AXIS_X * 2) / feltTile, (TABLE_FELT_SEMI_AXIS_Z * 2) / feltTile)
+    texture.updateMatrix()
+  }
+  const feltMaterial = new THREE.MeshPhysicalMaterial({
     map: feltTexture,
     color: '#b4b4b4',
-    bumpMap: feltWeave,
-    bumpScale: 0.35,
-    roughness: 0.94,
+    normalMap: feltFibreNormal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap: feltFibreData,
+    roughness: 1,
     metalness: 0,
     envMapIntensity: 0.35,
+    // The fuzzy grazing-angle glow of napped cloth. The nap map breaks it into
+    // brushed patches; the shader tints it with the cloth's own colour.
+    sheen: 1,
+    sheenColor: new THREE.Color('#a9b3ad'),
+    sheenRoughness: 0.55,
+    sheenColorMap: getFeltNapTexture(),
   })
-  // The key spot sits right over the felt: compress the lit result above a knee
-  // (scaling all channels together) so bright cloth stays emerald and never
-  // washes out to mint, exactly like the card and chip clamps.
   feltMaterial.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      /* glsl */ `{
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <roughnessmap_fragment>',
+        /* glsl */ `#include <roughnessmap_fragment>
+      #ifdef USE_ROUGHNESSMAP
+        // Fibre shade from the data map's blue channel (mean 0.5): it runs
+        // through cloth and print alike, so the print reads as ink in the wool.
+        diffuseColor.rgb *= 0.9 + 0.2 * texelRoughness.b;
+      #endif
+      #ifdef USE_MAP
+      {
+        // Contact shadow where the cushion roll overhangs the cloth.
+        float feltEdge = length((vMapUv - 0.5) * 2.0);
+        float feltTuck = smoothstep(0.9, 1.0, feltEdge);
+        diffuseColor.rgb *= 1.0 - 0.5 * feltTuck * feltTuck;
+      }
+      #endif`
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        /* glsl */ `#include <lights_physical_fragment>
+      #ifdef USE_SHEEN
+      {
+        float feltPeak = max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 1e-3));
+        material.sheenColor *= mix(vec3(1.0), diffuseColor.rgb / feltPeak, 0.65);
+      }
+      #endif`
+      )
+      // The key spot sits right over the felt: compress the lit result above a knee
+      // (scaling all channels together) so bright cloth stays emerald and never
+      // washes out to mint, exactly like the card and chip clamps.
+      .replace(
+        '#include <opaque_fragment>',
+        /* glsl */ `{
         float feltLuma = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
         const float feltKnee = 0.27;
         float over = max(feltLuma - feltKnee, 0.0);
@@ -264,40 +399,77 @@ export function createStylizedTable(): TableArt {
         outgoingLight = squeezed;
       }
       #include <opaque_fragment>`
-    )
+      )
   }
-  feltMaterial.customProgramCacheKey = () => 'poker-felt-soft-knee'
+  feltMaterial.customProgramCacheKey = () => 'poker-felt-wool-v2'
   const felt = new THREE.Mesh(feltGeometry, feltMaterial)
   felt.name = 'printed-felt'
   felt.receiveShadow = true
   group.add(felt)
 
-  const leatherBump = getLeatherBumpTexture()
-  leatherBump.repeat.set(1, 1)
-  leatherBump.updateMatrix()
-  // Oxblood leather with panel seams and saddle stitching painted into the wrap.
+  // Padded hide: a neutral grain albedo dyed by the material colour (so each
+  // theme's rail colour is the leather colour), pebble grain and puckered
+  // stitching in the normal map, polished wear in the roughness map.
+  const cupSpots = cupHolderSpots()
+  const hide = getRailLeatherMaps()
   const railMaterial = new THREE.MeshPhysicalMaterial({
-    color: '#ffffff',
-    map: getRailLeatherTexture(),
-    roughness: 0.46,
-    metalness: 0.02,
-    bumpMap: leatherBump,
-    bumpScale: 0.32,
+    color: '#8a3830',
+    map: hide.map,
+    normalMap: hide.normalMap,
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    roughnessMap: hide.roughnessMap,
+    // The roughness map averages ~0.91: effective roughness lands near 0.47.
+    roughness: 0.52,
+    metalness: 0,
     envMapIntensity: 1.05,
     // A waxed top coat: a tight highlight riding over the grain.
     clearcoat: 0.05,
     clearcoatRoughness: 0.5,
   })
-  const rail = new THREE.Mesh(sweepAroundEllipse(railCushionProfile()), railMaterial)
+  // Cut the cup-holder mouths out of the cushion and shade the hide pressed
+  // down around each flange. Positions are table-local (the rail never moves
+  // inside the table group), baked in as constants: no uniforms to keep in step.
+  const cupList = cupSpots.map(({ x, z }) => `vec2(${x.toFixed(4)}, ${z.toFixed(4)})`).join(', ')
+  railMaterial.onBeforeCompile = shader => {
+    shader.vertexShader = `varying vec3 vRailPosition;\n${shader.vertexShader}`.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\n  vRailPosition = position;'
+    )
+    shader.fragmentShader = /* glsl */ `varying vec3 vRailPosition;
+      const vec2 RAIL_CUPS[${cupSpots.length}] = vec2[${cupSpots.length}](${cupList});
+      float railCupDistance() {
+        float nearest = 1e3;
+        for (int cup = 0; cup < ${cupSpots.length}; cup++) nearest = min(nearest, distance(vRailPosition.xz, RAIL_CUPS[cup]));
+        return nearest;
+      }
+      ${shader.fragmentShader}`
+      .replace(
+        '#include <clipping_planes_fragment>',
+        /* glsl */ `#include <clipping_planes_fragment>
+      float railCup = railCupDistance();
+      if (railCup < ${CUP_HOLE_RADIUS.toFixed(4)} && vRailPosition.y > ${(RAIL_EQUATOR_Y + 0.04).toFixed(4)}) discard;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `#include <map_fragment>
+      diffuseColor.rgb *= 1.0 - 0.42 * (1.0 - smoothstep(0.15, 0.215, railCup));`
+      )
+  }
+  railMaterial.customProgramCacheKey = () => `poker-rail-cups-${cupList}`
+  const rail = new THREE.Mesh(
+    sweepAroundEllipse(railCushionProfile(), { segments: 256, uTile: 2.2 }),
+    railMaterial
+  )
   rail.name = 'padded-leather-rail'
   rail.castShadow = true
   rail.receiveShadow = true
   group.add(rail)
 
   // Brushed, slightly aged brass: a polished finish turned the key spot into
-  // one blown white streak along the inner rail.
+  // one blown white streak along the inner rail. The brushing is real relief
+  // (normal map) plus anisotropy, so highlights smear across the scratches.
   const brushed = getBrushedMetalTexture()
-  const brassMaterial = new THREE.MeshStandardMaterial({
+  const brassMaterial = new THREE.MeshPhysicalMaterial({
     color: '#c99a4c',
     // The roughness map averages ~0.58, so the base value is high: effective
     // roughness lands near the old 0.5 with fine streaks, instead of a mirror.
@@ -305,73 +477,105 @@ export function createStylizedTable(): TableArt {
     metalness: 0.9,
     envMapIntensity: 0.55,
     roughnessMap: brushed,
-    bumpMap: brushed,
-    bumpScale: 0.12,
+    normalMap: getBrushedMetalNormalTexture(),
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    anisotropy: 0.5,
+    // Scratches run along U, so the rough direction is across them (V).
+    anisotropyRotation: Math.PI / 2,
   })
+  // A slim bevelled trim bead where the cloth is stapled under the rail.
   const inlay = new THREE.Mesh(
-    sweepAroundEllipse([
+    sweepAroundEllipse(roundCorners([
       [-0.02, FELT_TOP_Y + 0.002],
-      [0.0, FELT_TOP_Y + 0.05],
-      [0.07, FELT_TOP_Y + 0.055],
-      [0.08, FELT_TOP_Y + 0.02],
-    ]),
+      [-0.012, FELT_TOP_Y + 0.02],
+      [0.0, FELT_TOP_Y + 0.028],
+      [0.028, FELT_TOP_Y + 0.028],
+      [0.036, FELT_TOP_Y + 0.012],
+    ], 0.008, 3)),
     brassMaterial
   )
   inlay.name = 'brass-felt-inlay'
   inlay.receiveShadow = true
   group.add(inlay)
 
-  // Brass beading where the leather cushion meets the walnut skirt: a thin
-  // rounded bead that catches the key light and finishes the rail edge.
-  const railBead = new THREE.Mesh(
-    sweepAroundEllipse([
-      [RAIL_WIDTH - 0.05, FELT_TOP_Y - 0.1],
-      [RAIL_WIDTH - 0.01, FELT_TOP_Y - 0.115],
-      [RAIL_WIDTH + 0.025, FELT_TOP_Y - 0.15],
-      [RAIL_WIDTH + 0.02, FELT_TOP_Y - 0.19],
-      [RAIL_WIDTH - 0.02, FELT_TOP_Y - 0.21],
-      [RAIL_WIDTH - 0.06, FELT_TOP_Y - 0.17],
-    ], 192, true),
-    brassMaterial
-  )
+  // Brass beading in the cove under the wood cap: a thin round bead that
+  // catches the key light and finishes the apron.
+  const beadProfile: Array<readonly [number, number]> = []
+  for (let step = 0; step < 10; step += 1) {
+    const angle = Math.PI - (step / 10) * Math.PI * 2
+    beadProfile.push([RAIL_WIDTH - 0.04 + Math.cos(angle) * 0.014, FELT_TOP_Y - 0.322 + Math.sin(angle) * 0.014])
+  }
+  const railBead = new THREE.Mesh(sweepAroundEllipse(beadProfile, { closeProfile: true }), brassMaterial)
   railBead.name = 'brass-rail-bead'
   railBead.castShadow = true
   group.add(railBead)
 
-  addCupHolders(group, brassMaterial)
+  addCupHolders(group, brassMaterial, cupSpots)
 
+  // Shadow gaps: the dark floor of the crevice under the cushion roll at the
+  // felt, and the recessed reveal between the hide and the wood cap. Matte
+  // near-black, so both joints read as depth whatever the lighting does.
+  const gapParts = [
+    sweepAroundEllipse([
+      [0.03, FELT_TOP_Y + 0.016],
+      [0.04, FELT_TOP_Y + 0.01],
+      [0.125, FELT_TOP_Y + 0.01],
+    ]),
+    sweepAroundEllipse([
+      [RAIL_WIDTH - 0.047, FELT_TOP_Y],
+      [RAIL_WIDTH - 0.04, FELT_TOP_Y - 0.008],
+      [RAIL_WIDTH - 0.04, FELT_TOP_Y - 0.056],
+      [RAIL_WIDTH - 0.05, FELT_TOP_Y - 0.06],
+    ]),
+  ]
+  const gapGeometry = mergeGeometries(gapParts, false)
+  gapParts.forEach(part => part.dispose())
+  if (gapGeometry) {
+    const gaps = new THREE.Mesh(gapGeometry, new THREE.MeshStandardMaterial({
+      color: '#080605',
+      roughness: 1,
+      metalness: 0,
+      envMapIntensity: 0,
+    }))
+    gaps.name = 'rail-shadow-gaps'
+    gaps.receiveShadow = true
+    group.add(gaps)
+  }
+
+  const wood = getTableWoodMaps()
   const woodMaterial = new THREE.MeshPhysicalMaterial({
-    color: '#ffffff',
-    map: getWalnutTexture(),
-    roughness: 0.44,
-    metalness: 0.05,
+    // The grain map is a mid oak-walnut; this tint takes it down to the lounge's dark walnut.
+    color: '#b08d7c',
+    map: wood.map,
+    normalMap: wood.normalMap,
+    normalScale: new THREE.Vector2(0.6, 0.6),
+    roughnessMap: wood.roughnessMap,
+    // The roughness map averages ~0.83: effective roughness lands near 0.44.
+    roughness: 0.53,
+    metalness: 0,
     envMapIntensity: 0.9,
-    // French-polish lacquer over the veneer.
+    // Varnish over the veneer: the coat stays smooth while the grain underneath keeps its relief.
     clearcoat: 0.45,
     clearcoatRoughness: 0.2,
   })
   const apron = new THREE.Mesh(
     // A deep wooden skirt: hides the players' legs and grounds the table.
-    sweepAroundEllipse([
-      [RAIL_WIDTH - 0.02, FELT_TOP_Y - 0.14],
-      [RAIL_WIDTH - 0.04, FELT_TOP_Y - 0.32],
-      [RAIL_WIDTH - 0.1, FELT_TOP_Y - 0.36],
-      [RAIL_WIDTH - 0.12, FELT_TOP_Y - 1.5],
-      [RAIL_WIDTH - 0.02, FELT_TOP_Y - 1.58],
-      [RAIL_WIDTH - 0.02, FELT_TOP_Y - 1.66],
+    // Cap band, cove, long skirt and a base moulding, every edge bevelled.
+    sweepAroundEllipse(roundCorners([
+      [RAIL_WIDTH - 0.07, FELT_TOP_Y - 0.05],
+      [RAIL_WIDTH - 0.005, FELT_TOP_Y - 0.05],
+      [RAIL_WIDTH - 0.005, FELT_TOP_Y - 0.29],
+      [RAIL_WIDTH - 0.045, FELT_TOP_Y - 0.315],
+      [RAIL_WIDTH - 0.06, FELT_TOP_Y - 0.35],
+      [RAIL_WIDTH - 0.075, FELT_TOP_Y - 1.44],
+      [RAIL_WIDTH - 0.03, FELT_TOP_Y - 1.475],
+      [RAIL_WIDTH - 0.018, FELT_TOP_Y - 1.51],
+      [RAIL_WIDTH - 0.018, FELT_TOP_Y - 1.66],
       [0.2, FELT_TOP_Y - 1.7],
-    ]),
+    ], 0.02, 4), { uTile: 3.2, vTile: 1.6 }),
     woodMaterial
   )
   apron.name = 'wood-apron'
-  // Map V to real height (one texture tile per 1.6 units, like U) so the
-  // walnut grain isn't stretched down the tall skirt.
-  const apronPositions = apron.geometry.getAttribute('position')
-  const apronUvs = apron.geometry.getAttribute('uv')
-  for (let index = 0; index < apronUvs.count; index += 1) {
-    apronUvs.setY(index, (FELT_TOP_Y - apronPositions.getY(index)) / 1.6)
-  }
-  apronUvs.needsUpdate = true
   apron.castShadow = true
   apron.receiveShadow = true
   group.add(apron)
@@ -385,24 +589,25 @@ export function createStylizedTable(): TableArt {
   underside.position.y = FELT_TOP_Y - 1.7
   group.add(underside)
 
-  const pedestalMaterial = new THREE.MeshStandardMaterial({
-    color: '#241611',
-    roughness: 0.4,
-    metalness: 0.2,
-    envMapIntensity: 0.8,
-  })
-  const pedestal = new THREE.Mesh(
-    new THREE.LatheGeometry([
-      new THREE.Vector2(0.9, -1.98),
-      new THREE.Vector2(1.9, -1.96),
-      new THREE.Vector2(1.96, -1.84),
-      new THREE.Vector2(1.1, -1.7),
-      new THREE.Vector2(0.62, -1.2),
-      new THREE.Vector2(0.58, -0.6),
-      new THREE.Vector2(0.9, -0.24),
-    ], 48),
-    pedestalMaterial
-  )
+  // Turned pedestal in the same wood, stained darker (themes leave it alone).
+  const pedestalMaterial = woodMaterial.clone()
+  pedestalMaterial.color.set('#6a5346')
+  pedestalMaterial.envMapIntensity = 0.8
+  const pedestalGeometry = new THREE.LatheGeometry([
+    new THREE.Vector2(0.9, -1.98),
+    new THREE.Vector2(1.9, -1.96),
+    new THREE.Vector2(1.96, -1.84),
+    new THREE.Vector2(1.1, -1.7),
+    new THREE.Vector2(0.62, -1.2),
+    new THREE.Vector2(0.58, -0.6),
+    new THREE.Vector2(0.9, -0.24),
+  ], 48)
+  // Run the grain up the turning: the map's grain follows U, the lathe's height follows V.
+  const pedestalUvs = pedestalGeometry.getAttribute('uv')
+  for (let index = 0; index < pedestalUvs.count; index += 1) {
+    pedestalUvs.setXY(index, pedestalUvs.getY(index) * 1.2, pedestalUvs.getX(index) * 4)
+  }
+  const pedestal = new THREE.Mesh(pedestalGeometry, pedestalMaterial)
   pedestal.scale.x = 1.5
   pedestal.name = 'table-pedestal'
   pedestal.castShadow = true
@@ -638,24 +843,26 @@ export function createStylizedChair(
 
   // Lifted a little: the old mix read near-black at play distance.
   const leather = new THREE.Color(upholstery).lerp(HOUSE_LEATHER, 0.45).offsetHSL(0, 0.03, 0.04).multiplyScalar(1.12)
-  const tuftColor = getTuftedLeatherTexture()
-  tuftColor.repeat.set(3.4, 3.4)
-  tuftColor.updateMatrix()
-  const tuftBump = getTuftedLeatherTexture(true)
-  tuftBump.repeat.set(3.4, 3.4)
-  tuftBump.updateMatrix()
+  // Pillowed diamonds, sunk buttons and grain are real relief (a normal map
+  // from the tufting height field); the neutral albedo takes the chair colour.
+  const tufting = getTuftedLeatherMaps()
+  for (const texture of [tufting.map, tufting.normalMap]) {
+    texture.repeat.set(3.4, 3.4)
+    texture.updateMatrix()
+  }
   const upholsteryMaterial = new THREE.MeshPhysicalMaterial({
     color: leather,
-    map: tuftColor,
-    bumpMap: tuftBump,
-    bumpScale: 2.4,
-    roughness: 0.5,
-    metalness: 0.04,
-    envMapIntensity: 1.1,
-    clearcoat: 0.28,
-    clearcoatRoughness: 0.4,
-    sheen: 0.55,
-    sheenRoughness: 0.45,
+    map: tufting.map,
+    normalMap: tufting.normalMap,
+    normalScale: new THREE.Vector2(1, 1),
+    roughness: 0.56,
+    metalness: 0,
+    envMapIntensity: 1,
+    // Worn-in hide: a soft waxed coat, not a lacquer shell.
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.5,
+    sheen: 0.4,
+    sheenRoughness: 0.5,
     sheenColor: new THREE.Color('#a86a6c'),
   })
   const frameMaterial = new THREE.MeshStandardMaterial({

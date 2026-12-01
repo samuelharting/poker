@@ -82,8 +82,9 @@ describe('drink components', () => {
     const passedOut = drinks({ level: 10, beers: 10, passedOut: true })
     const controls = renderWithDrinks(<DrinkControls variant="mobile" />, passedOut)
     expect(controls).toContain('Out cold</span>')
-    // Beer, water and shot are all off while out cold.
-    expect(controls.match(/disabled=""/g)).toHaveLength(3)
+    // Beer and water are both off while out cold (the shot button was removed).
+    expect(controls.match(/disabled=""/g)).toHaveLength(2)
+    expect(controls).not.toContain('is-shot')
 
     const vision = renderWithDrinks(<DrunkVisionLayer />, passedOut)
     expect(vision).not.toContain('passed out')

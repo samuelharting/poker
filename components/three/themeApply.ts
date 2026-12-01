@@ -12,7 +12,7 @@ import {
   type TableThemeId,
 } from './tableThemes'
 import { buildThemeProps, disposeThemeBuild, type ThemeBuild } from './themeProps'
-import { createSurfaceTexture, createThemedFeltTexture } from './themeTextures'
+import { createSurfaceSet, createThemedFeltTexture } from './themeTextures'
 
 /**
  * Applies a table theme to a live scene, in place.
@@ -45,13 +45,23 @@ export interface ThemeHost {
    * saved baselines re-read afterwards, so a switch is never undone by one.
    */
   retheme?: (apply: () => void) => void
+  /**
+   * Background shader links (shaderWarmup.ts), when the room has them: a switch
+   * starts the new look's links and holds the last frame until they are done
+   * instead of freezing the page on them.
+   */
+  shaders?: {
+    readonly deferred: boolean
+    start: (root: THREE.Object3D) => void
+    hold: (maxWaitMs?: number) => void
+  }
 }
 
 /** Properties the theme layer may change on an existing material. */
 const PATCH_KEYS = [
   'color', 'roughness', 'metalness', 'envMapIntensity', 'emissive', 'emissiveIntensity',
   'map', 'bumpMap', 'bumpScale', 'emissiveMap', 'clearcoat', 'clearcoatRoughness',
-  'sheen', 'sheenRoughness',
+  'sheen', 'sheenRoughness', 'normalMap', 'roughnessMap', 'anisotropy',
 ] as const
 
 type PatchKey = (typeof PATCH_KEYS)[number]
@@ -199,6 +209,9 @@ function setIfPresent(material: THREE.Material, key: PatchKey, value: unknown) {
   if (key in material) (material as unknown as Record<string, unknown>)[key] = value
 }
 
+/** Materials already patched during the current applyShellAndTable pass. */
+const patchedThisPass = new Set<THREE.Material>()
+
 function patchSurface(
   state: ThemeState,
   mesh: THREE.Mesh | null | undefined,
@@ -210,9 +223,15 @@ function patchSurface(
   baselineOf(state, material)
   if (!spec) return
   state.patchedMeshes.push(mesh)
+  // Meshes can share a material (the two side walls): paint and upload its maps once per apply.
+  if (patchedThisPass.has(material)) return
+  patchedThisPass.add(material)
   if (spec.texture) {
-    const texture = createSurfaceTexture(state.patchTextures, spec.texture.kind, spec.texture.repeat, anisotropy)
-    material.map = texture
+    // Kinds with a PBR recipe (the basement) also bring normal and roughness maps; the rest leave them alone.
+    const set = createSurfaceSet(state.patchTextures, spec.texture.kind, spec.texture.repeat, anisotropy)
+    material.map = set.map
+    if (set.normalMap) material.normalMap = set.normalMap
+    if (set.roughnessMap) material.roughnessMap = set.roughnessMap
   } else if (spec.plain) {
     material.map = null
   }
@@ -230,6 +249,7 @@ function patchSurface(
   if (spec.emissiveIntensity !== undefined) material.emissiveIntensity = spec.emissiveIntensity
   if (spec.clearcoat !== undefined) setIfPresent(material, 'clearcoat', spec.clearcoat)
   if (spec.clearcoatRoughness !== undefined) setIfPresent(material, 'clearcoatRoughness', spec.clearcoatRoughness)
+  if (spec.anisotropy !== undefined) setIfPresent(material, 'anisotropy', spec.anisotropy)
   material.needsUpdate = true
 }
 
@@ -261,6 +281,7 @@ function applyShellAndTable(state: ThemeState, host: ThemeHost, def: TableThemeD
   const anisotropy = Math.min(16, host.renderer.capabilities.getMaxAnisotropy())
   const { shell } = def
   state.patchedMeshes.length = 0
+  patchedThisPass.clear()
   patchSurface(state, parts.floor, shell.floor, anisotropy)
   patchSurface(state, parts.backWall, shell.backWall, anisotropy)
   // The side walls may share a material; patching it twice is harmless (the second pass re-applies the same spec).
@@ -358,6 +379,12 @@ function compileChanges(host: ThemeHost, state: ThemeState) {
     proxy.receiveShadow = mesh.receiveShadow
     proxies.add(proxy)
   }
+  if (host.shaders?.deferred) {
+    if (proxies.children.length > 0) host.shaders.start(proxies)
+    if (state.build) host.shaders.start(state.build.group)
+    host.shaders.hold()
+    return
+  }
   try {
     if (postFx) renderer.setRenderTarget(postFx.composer.readBuffer)
     if (proxies.children.length > 0) renderer.compile(proxies, camera, scene)
@@ -384,6 +411,36 @@ function createState(): ThemeState {
     chill: false,
     fxLite: false,
   }
+}
+
+/** What a prop material asks to borrow from a patched shell surface (see themeProps `shellMaps`). */
+interface ShellMapShare {
+  from: 'backWall' | 'floor'
+  keys: ReadonlyArray<'map' | 'normalMap' | 'roughnessMap' | 'color' | 'envMapIntensity'>
+}
+
+/**
+ * Prop materials that reuse the maps the theme just painted onto the shell
+ * (the paneling sheets, the block wall's relief) instead of uploading the same
+ * pixels again. The textures stay owned by the patch layer; disposing the
+ * build's materials never frees them.
+ */
+function shareShellMaps(root: THREE.Object3D, parts: RoomParts) {
+  const sources = { backWall: singleMaterial(parts.backWall), floor: singleMaterial(parts.floor) }
+  root.traverse(object => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh) return
+    const material = mesh.material as THREE.MeshStandardMaterial
+    const share = material.userData?.shellMaps as ShellMapShare | undefined
+    const source = share ? sources[share.from] : null
+    if (!share || !source) return
+    for (const key of share.keys) {
+      if (key === 'color') material.color.copy(source.color)
+      else if (key === 'envMapIntensity') material.envMapIntensity = source.envMapIntensity
+      else material[key] = source[key]
+    }
+    material.needsUpdate = true
+  })
 }
 
 function removeBuild(host: ThemeHost, state: ThemeState) {
@@ -430,6 +487,7 @@ export function applyTableTheme(host: ThemeHost, id: TableThemeId, options: Them
     state.applied = id
     state.chill = options.chill
     if (build) {
+      shareShellMaps(build.group, parts)
       state.build = build
       host.scene.add(build.group)
       freezeStatic(build.group)
@@ -440,6 +498,13 @@ export function applyTableTheme(host: ThemeHost, id: TableThemeId, options: Them
     compileChanges(host, state)
     applyThemeVisibility(host.scene, def, options.chill)
     applyBuildVisibility(state)
+    if (typeof performance.mark === 'function') {
+      performance.mark('p3d:theme-start', { startTime: t0 })
+      performance.mark('p3d:theme-patch', { startTime: t1 })
+      performance.mark('p3d:theme-props', { startTime: t2 })
+      performance.mark('p3d:theme-freeze', { startTime: t3 })
+      performance.mark('p3d:theme-compile')
+    }
     if (process.env.NODE_ENV !== 'production') {
       console.info(`[theme ${id}] patch ${(t1 - t0).toFixed(0)}ms, props ${(t2 - t1).toFixed(0)}ms, freeze ${(t3 - t2).toFixed(0)}ms, compile ${(performance.now() - t3).toFixed(0)}ms`)
     }

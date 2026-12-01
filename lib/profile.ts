@@ -9,6 +9,21 @@ export const AVATAR_MODEL_KEYS = [
   'adventurer',
 ] as const
 
+/**
+ * The realistic people a player can sit as (Microsoft Rocketbox, see
+ * components/three/avatarModelCatalog). Optional: no pick means the table chooses.
+ */
+export const AVATAR_PERSON_OPTIONS = [
+  'male-adult-03',
+  'male-adult-04',
+  'male-adult-10',
+  'male-adult-12',
+  'female-adult-01',
+  'female-adult-09',
+  'female-adult-12',
+  'female-adult-15',
+] as const
+
 export const AVATAR_HAT_OPTIONS = [
   'none',
   'fedora',
@@ -53,6 +68,7 @@ export const AVATAR_CELEBRATION_OPTIONS = [
 ] as const
 
 export type PlayerAvatarModelKey = (typeof AVATAR_MODEL_KEYS)[number]
+export type PlayerAvatarPerson = (typeof AVATAR_PERSON_OPTIONS)[number]
 export type PlayerAvatarHatStyle = (typeof AVATAR_HAT_OPTIONS)[number]
 export type PlayerAvatarGlassesStyle = (typeof AVATAR_GLASSES_OPTIONS)[number]
 export type PlayerAvatarJacketStyle = (typeof AVATAR_JACKET_OPTIONS)[number]
@@ -62,6 +78,8 @@ export type PlayerAvatarCelebration = (typeof AVATAR_CELEBRATION_OPTIONS)[number
 
 export interface PlayerAvatarCustomization {
   modelKey: PlayerAvatarModelKey
+  /** The realistic person picked to sit as (absent: the table picks one). */
+  person?: PlayerAvatarPerson
   hat: PlayerAvatarHatStyle
   glasses: PlayerAvatarGlassesStyle
   jacket: PlayerAvatarJacketStyle
@@ -149,6 +167,8 @@ export function normalizePlayerAvatarCustomization(input: unknown): PlayerAvatar
     celebration: includesOption(AVATAR_CELEBRATION_OPTIONS, candidate.celebration)
       ? candidate.celebration
       : DEFAULT_PLAYER_AVATAR_CUSTOMIZATION.celebration,
+    // Strict allowlist; anything else (or nothing) means no pick.
+    ...(includesOption(AVATAR_PERSON_OPTIONS, candidate.person) ? { person: candidate.person } : {}),
   }
 }
 

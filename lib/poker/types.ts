@@ -85,6 +85,11 @@ export interface SeatPlayer {
   lastAction?: string
   lastActionId?: string
   seatIndex: number    // 0-7
+  /**
+   * When the player took this seat (server clock, ms). Public: every client orders seated
+   * players the same way with it (who keeps a realistic person two players picked).
+   */
+  seatedAt?: number
   hasActedThisRound: boolean
   equityPercent?: number
   /** Public drink state (beers, drunk level, pass-out). Absent means sober. */
