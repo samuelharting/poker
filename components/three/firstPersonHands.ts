@@ -13,6 +13,7 @@ import {
   createHandVelocity,
   type HandVelocity,
   MIN_HAND_DEPTH,
+  MAX_REACH_Y,
   type HandPose,
   type HeroHandsAnchors,
   type HeroDealInput,
@@ -54,9 +55,9 @@ import type { ThreeActionCue } from './tableViewModel'
 
 const CARD_WIDTH = 0.082
 /** A dealing wrist keeps this far (NDC) left of the action tray: half a drawn hand, the cocked swing and a margin. */
-const HAND_CLEAR_OF_TRAY = 0.1
+const HAND_CLEAR_OF_TRAY = 0.1 * (HAND_SCALE / 0.66)
 /** Half a drawn hand's width on screen (NDC). */
-const HAND_HALF_WIDTH = 0.075
+const HAND_HALF_WIDTH = 0.075 * (HAND_SCALE / 0.66)
 /** Everything the rig draws must stay clear of the lens plane. */
 const MIN_FORWARD = MIN_HAND_DEPTH
 
@@ -72,6 +73,9 @@ export interface FirstPersonHands {
   colors: HandColors
   colorKey: string
   cards: CardMesh[]
+  /** A soft contact shadow under each hand (right, left), lying in the table's plane: the hands sit on the rail instead of floating over it. */
+  shadows: THREE.Mesh[]
+  shadowMaterial: THREE.MeshBasicMaterial
   /** Smoothed pose actually drawn. */
   shown: HeroHandsPose
   /** Spring velocities that carry each drawn hand to its target (no sudden starts). */
@@ -165,8 +169,24 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     })
     root.add(card.group)
   }
+  const shadowMaterial = createContactShadowMaterial()
+  const shadowGeometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
+  const shadows = [0, 1].map(index => {
+    // One material each (the same program): each hand's shadow fades on its own.
+    const shadow = new THREE.Mesh(shadowGeometry, index === 0 ? shadowMaterial : shadowMaterial.clone())
+    shadow.name = index === 0 ? 'first-person-hand-shadow-right' : 'first-person-hand-shadow-left'
+    shadow.frustumCulled = false
+    shadow.castShadow = false
+    shadow.receiveShadow = false
+    shadow.renderOrder = 7
+    shadow.visible = false
+    root.add(shadow)
+    return shadow
+  })
   camera.add(root)
   const hands: FirstPersonHands = {
+    shadows,
+    shadowMaterial,
     root,
     right,
     left,
@@ -272,6 +292,92 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
       if (hands.realisticGeneration === generation) hands.realisticFailed = true
       console.warn('Realistic first-person hands unavailable; keeping the drawn hands.', error)
     })
+}
+
+/** Contact shadow under a hand: darkest under the palm, gone by the edge of the quad. */
+function createContactShadowMaterial() {
+  const size = 64
+  let texture: THREE.Texture | null = null
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const context = canvas.getContext('2d')
+    if (context) {
+      const gradient = context.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
+      gradient.addColorStop(0, 'rgba(255,255,255,1)')
+      gradient.addColorStop(0.45, 'rgba(255,255,255,0.62)')
+      gradient.addColorStop(0.8, 'rgba(255,255,255,0.14)')
+      gradient.addColorStop(1, 'rgba(255,255,255,0)')
+      context.fillStyle = gradient
+      context.fillRect(0, 0, size, size)
+      texture = new THREE.CanvasTexture(canvas)
+    }
+  }
+  return new THREE.MeshBasicMaterial({
+    name: 'first-person-hand-contact-shadow',
+    color: '#0a0604',
+    alphaMap: texture,
+    // Blended, but drawn in the opaque queue (render order 7, before the hands at 9): a
+    // `transparent` material is drawn after every opaque mesh, so with the depth test off
+    // it would darken the hands themselves instead of the rail under them.
+    transparent: false,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.SrcAlphaFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendEquation: THREE.AddEquation,
+    opacity: HAND_SHADOW_OPACITY,
+    depthWrite: false,
+    depthTest: false,
+    side: THREE.DoubleSide,
+    fog: false,
+  })
+}
+
+/** How dark the contact shadow gets under a resting hand. */
+export const HAND_SHADOW_OPACITY = 0.36
+/** The shadow's footprint under a flat hand (metres at life size: across the knuckles, along the fingers). */
+const HAND_SHADOW_WIDTH = 0.15
+const HAND_SHADOW_LENGTH = 0.2
+const shadowUp = new THREE.Vector3()
+const shadowForward = new THREE.Vector3()
+const shadowRight = new THREE.Vector3()
+const shadowFingers = new THREE.Vector3()
+const shadowBasis = new THREE.Matrix4()
+const shadowQuat = new THREE.Quaternion()
+
+/**
+ * Lays a hand's contact shadow in the table's plane (world up, seen from the
+ * camera the hands ride on), under the palm and turned with the fingers. It
+ * fades as the hand leaves the table (fists in the air on a win) and narrows
+ * under a hand standing on its edge.
+ */
+function applyHandShadow(shadow: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose, camera: THREE.Camera) {
+  // Above the line a pushing hand never passes, the hand is in the air.
+  const lifted = (pose.y - MAX_REACH_Y) / 0.08
+  const grounded = 1 - (lifted <= 0 ? 0 : lifted >= 1 ? 1 : lifted * lifted * (3 - 2 * lifted))
+  const strength = grounded * (pose.show < 1 ? Math.max(0, pose.show) : 1)
+  shadow.visible = mesh.visible && strength > 0.02
+  if (!shadow.visible) return
+  // World up in the camera's own frame (the hands' parent).
+  shadowQuat.copy(camera.quaternion).invert()
+  shadowUp.set(0, 1, 0).applyQuaternion(shadowQuat)
+  // The fingers' direction, flattened into the table plane.
+  shadowFingers.set(0, 0, -1).applyQuaternion(mesh.quaternion)
+  shadowForward.copy(shadowFingers).addScaledVector(shadowUp, -shadowForward.dot(shadowUp))
+  if (shadowForward.lengthSq() < 1e-6) shadowForward.set(0, 0, -1).addScaledVector(shadowUp, shadowUp.z)
+  shadowForward.normalize()
+  shadowRight.crossVectors(shadowForward, shadowUp).normalize()
+  shadowBasis.makeBasis(shadowRight, shadowUp, shadowForward.clone().negate())
+  shadow.quaternion.setFromRotationMatrix(shadowBasis)
+  // Under the palm (along the drawn fingers, not the flattened ones: the plane is seen at a
+  // grazing angle, where a step along it barely moves on screen), a touch toward the player:
+  // the bulb hangs ahead of the hero.
+  shadow.position.copy(mesh.position).addScaledVector(shadowFingers, 0.06 * HAND_SCALE).addScaledVector(shadowUp, -0.02 * HAND_SCALE).addScaledVector(shadowForward, -0.012 * HAND_SCALE)
+  // A hand on its edge (cupping the cards, a fist) covers a narrower strip.
+  const onEdge = Math.min(1, Math.abs(pose.roll) / 0.9)
+  shadow.scale.set(HAND_SHADOW_WIDTH * HAND_SCALE * (1 - 0.45 * onEdge), 1, HAND_SHADOW_LENGTH * HAND_SCALE)
+  ;(shadow.material as THREE.MeshBasicMaterial).opacity = HAND_SHADOW_OPACITY * strength
 }
 
 /** Resting hands sit this far from the lens; the ink width is sized for it. */
@@ -485,19 +591,21 @@ function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame) {
   anchors.cardsHalfW = clamp((cardsRight - cardsLeft) / width, 0.08, 0.3)
   anchors.cardsTopY = clamp(cardsTopPx === null ? anchors.cardsY + 0.2 : toNdcY(cardsTopPx), anchors.cardsY + 0.05, -0.2)
   // Dealing: wrists just outside the pot readout / bet label and the hole cards, a hand's width clear.
-  const dealClear = 58
+  // Pixel clearances were tuned for a ~850 px tall view: the drawn hand grows with the view's height.
+  const handPx = clamp(height / 850, 0.6, 1.6)
+  const dealClear = 58 * (HAND_SCALE / 0.66) * handPx
   const clearLeftPx = Math.min(cardsLeft, avoidLeft) - dealClear
   const clearRightPx = Math.max(cardsRight, avoidRight) + dealClear
   const dealRight = getDealRightX(toNdcX(clearRightPx), anchors, trayLeft < width ? toNdcX(trayLeft) : null)
   const dealLeft = clamp(toNdcX(clearLeftPx), -0.52, -0.22)
   hands.layoutTarget.dealRightX = dealRight
   hands.layoutTarget.dealLeftX = dealLeft
-  const clearance = 62
+  const clearance = 84 * handPx
   // Left hand just left of the cards; right hand just right of them, tucked toward the tray when it
   // is close but never under the cards (a hand half under the card row is a ghost, one half under the
   // tray's glass is still seen).
   hands.layoutTarget.restLeftX = clamp(toNdcX(cardsLeft - clearance), -0.6, -0.12)
-  hands.layoutTarget.restRightX = clamp(toNdcX(clamp(trayLeft - 70, cardsRight + 40, cardsRight + clearance)), 0.12, 0.6)
+  hands.layoutTarget.restRightX = clamp(toNdcX(clamp(trayLeft - 70 * handPx, cardsRight + 52 * handPx, cardsRight + clearance)), 0.12, 0.6)
 }
 
 function projectToNdc(point: THREE.Vector3, camera: THREE.Camera, out: { x: number; y: number }) {
@@ -705,11 +813,13 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   hands.hull.width.value = getHullWidth(1.5, renderPx, HAND_DEPTH_FOR_INK, tanHalf)
   applyHand(hands.right, shown.right, 1, tanHalf, aspect, true)
   applyHand(hands.left, shown.left, -1, tanHalf, aspect, true)
+  applyHandShadow(hands.shadows[0]!, hands.right, shown.right, camera)
+  applyHandShadow(hands.shadows[1]!, hands.left, shown.left, camera)
   applyCards(hands, tanHalf, aspect)
 }
 
 /** Wrist to fingertip along the drawn hand (metres, at HAND_SCALE). */
-const HAND_REACH = 0.12
+const HAND_REACH = 0.12 * (HAND_SCALE / 0.66)
 
 /**
  * Where the drawn right-hand fingertips are in the world while the hero deals by
@@ -748,5 +858,9 @@ export function disposeFirstPersonHands(hands: FirstPersonHands | null) {
   hands.geometry.dispose()
   hands.material.dispose()
   hands.hull.material.dispose()
+  hands.shadows[0]?.geometry.dispose()
+  hands.shadowMaterial.alphaMap?.dispose()
+  hands.shadowMaterial.dispose()
+  ;(hands.shadows[1]?.material as THREE.Material | undefined)?.dispose()
   hands.root.removeFromParent()
 }

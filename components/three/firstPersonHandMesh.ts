@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { AVATAR_SKIN_WRAP_GLSL, applyAvatarLightingPatch } from './avatarStyle'
+import { HAND_SIZE } from './firstPersonHandPose'
 
 /**
  * One cel-shaded hand and forearm as a SINGLE mesh: palm, thumb, four fingers,
@@ -17,8 +18,8 @@ import { AVATAR_SKIN_WRAP_GLSL, applyAvatarLightingPatch } from './avatarStyle'
  * point -Z, the thumb is on -X and the forearm runs back along +Z.
  */
 
-/** Hands are drawn a bit smaller than life so they stay low-profile. */
-export const HAND_SCALE = 0.66
+/** The drawn size of the hands (see HAND_SIZE: close to life size). */
+export const HAND_SCALE = HAND_SIZE
 
 export const HAND_MORPH = { fist: 0, open: 1, pinch: 2, flutter: 3 } as const
 
@@ -414,8 +415,9 @@ function buildShape(shape: Shape, pose?: PoseOverride): Built {
   pieces.push(part(cuff, identity, CUFF, 0.98).applyMatrix4(forearm))
   cuff.dispose()
   // The sleeve darkens with distance so it sinks into the shadow at the bottom of the view.
-  const sleeve = alongZ(0.62, 0.0445, 0.064, 0.082, 18, 0.8)
-  pieces.push(part(sleeve, identity, SLEEVE, (_x, _y, z) => 0.96 - 0.62 * smoothstep(0.09, 0.62, z)).applyMatrix4(forearm))
+  // (Long enough to run out of the bottom of the view at life size, short enough to stay clear of the lens.)
+  const sleeve = alongZ(0.4, 0.0445, 0.057, 0.082, 18, 0.8)
+  pieces.push(part(sleeve, identity, SLEEVE, (_x, _y, z) => 0.96 - 0.62 * smoothstep(0.09, 0.4, z)).applyMatrix4(forearm))
   sleeve.dispose()
 
   const merged = mergeGeometries(pieces, false)

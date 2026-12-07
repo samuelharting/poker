@@ -72,20 +72,35 @@ export function createHeroHandsPose(): HeroHandsPose {
   }
 }
 
+/**
+ * The drawn size of the hero's hands and forearms (1 = life size at HAND_DEPTH).
+ * Close to life size: at the old 0.66 the hands read as a doll's next to the
+ * chips and cards they handle.
+ */
+export const HAND_SIZE = 0.96
+/** Screen-space measures below were tuned at 0.66; they grow with the drawn hand. */
+const K = HAND_SIZE / 0.66
 /** Hands sit this far in front of the lens: close enough to read as yours, never near the 0.1 clip plane. */
 export const HAND_DEPTH = 0.72
 export const MIN_HAND_DEPTH = 0.45
 /** Fingers lean up the screen this much when the hand lies on the rail. */
-export const REST_PITCH = 0.5
-/** Resting hands: low on the screen, either side of the hole cards. */
-export const REST_Y = -0.8
-export const REST_X = 0.27
+export const REST_PITCH = 0.62
+/**
+ * Resting hands: wrists on the near edge of the rail either side of the hole
+ * cards, high enough that the whole hand, the wrist and the cuff are in view
+ * (not just fingertips over the bottom edge of the screen).
+ */
+export const REST_Y = -0.58
+export const REST_X = 0.3
+/** Resting hands turn in toward the cards, so the forearms run out to the elbows instead of straight down the screen. */
+export const REST_YAW_RIGHT = 0.3
+export const REST_YAW_LEFT = 0.34
 /**
  * Pushing chips: the wrist sits this far (NDC) below the pile, so the fingertips
  * stop at the pile's near edge and the hand pushes from behind instead of
  * covering the chips it is moving.
  */
-const WRIST_BELOW = 0.17
+const WRIST_BELOW = 0.17 * K
 /** Beyond the hole-card tray's half width (NDC), how far its influence on a passing hand reaches. */
 const CARDS_CLEAR_FADE = 0.1
 /** The hand trails the chips by this long (s): the pile leads, the hand follows. */
@@ -100,9 +115,9 @@ export const MAX_REACH_Y = -0.27
  * card leaves the drawn fingertips (see getHeroDealTipWorld).
  */
 export const DEAL_RIGHT_X = 0.34
-export const DEAL_RIGHT_Y = -0.44
+export const DEAL_RIGHT_Y = -0.5
 export const DEAL_LEFT_X = -0.34
-export const DEAL_LEFT_Y = -0.48
+export const DEAL_LEFT_Y = -0.54
 /** Wager chips leave the stack this long after the action starts (see syncWagers). */
 export const WAGER_DEPART_SECONDS = 0.25
 const WIN_HOLD_SECONDS = 3.2
@@ -154,9 +169,9 @@ function cardColumn(anchors: HeroHandsAnchors) {
 }
 
 /** Wrist to fingertips as drawn on screen (NDC) for a hand reaching up the felt. */
-const HAND_SCREEN_REACH = 0.23
+const HAND_SCREEN_REACH = 0.23 * K
 /** Half the drawn hand's width on screen (NDC). */
-const HAND_SCREEN_HALF_W = 0.075
+const HAND_SCREEN_HALF_W = 0.075 * K
 
 /**
  * Keeps a wrist low enough that the fingers stop just short of the pot label
@@ -250,7 +265,7 @@ function setRest(hand: HandPose, side: 1 | -1, anchors: HeroHandsAnchors) {
   hand.depth = HAND_DEPTH
   hand.pitch = REST_PITCH
   // The hands are not mirror images: the left lies a touch flatter and more turned in.
-  hand.yaw = side === 1 ? 0.14 : 0.19
+  hand.yaw = side === 1 ? REST_YAW_RIGHT : REST_YAW_LEFT
   hand.roll = side === 1 ? 0.05 : 0.08
   hand.fist = 0
   hand.open = 0
@@ -354,7 +369,7 @@ function poseDealLeft(deal: HeroDealInput, left: HandPose, anchors: HeroHandsAnc
   left.x = lerp(left.x, anchors.dealLeftX + 0.03 * deal.cock - 0.02 * deal.snap, w)
   left.y = lerp(left.y, anchors.dealLeftY - 0.05 * deal.cock + 0.07 * deal.snap, w)
   left.pitch = REST_PITCH + w * (0.12 - 0.28 * deal.cock + 0.35 * deal.snap)
-  left.yaw = 0.19 + w * 0.1
+  left.yaw = REST_YAW_LEFT + w * 0.06
   left.pinch = deal.pinch * w
   left.fist = 0.4 * deal.cock * w
   left.open = 0.9 * deal.snap * w
@@ -390,24 +405,27 @@ function poseIdle(input: HeroHandsInput, out: HeroHandsPose) {
 }
 
 function posePeek(out: HeroHandsPose, anchors: HeroHandsAnchors) {
-  // Thumb and finger pinch the near corner of each card, lifting it.
-  // The hands sit just outside the cards with the fingers turned in under their
-  // outer edges (the card tray is drawn over them), so most of each hand shows.
-  const lift = 0.012
+  // Both hands hold the hole cards by their top corners: the wrists slide in
+  // from the rail to just outside the cards, the fingers turn in and close on
+  // the corners, thumbs tucked behind the edges. The hands stay beside and
+  // above the card tray (a DOM overlay drawn over the canvas), so all of each
+  // hand but the thumb tip shows.
   const right = out.right
   const left = out.left
-  right.x = anchors.cardsX + anchors.cardsHalfW + 0.075
-  right.y = anchors.cardsY - 0.075 + lift
-  right.pitch = 0.6
-  right.yaw = 0.78
-  right.roll = 0.16
-  right.pinch = 1
-  left.x = anchors.cardsX - anchors.cardsHalfW - 0.085
-  left.y = anchors.cardsY - 0.085 + lift
-  left.pitch = 0.58
-  left.yaw = 0.82
-  left.roll = 0.2
-  left.pinch = 0.9
+  right.x = anchors.cardsX + anchors.cardsHalfW + PEEK_SIDE
+  right.y = anchors.cardsTopY - PEEK_BELOW
+  right.pitch = REST_PITCH + 0.06
+  right.yaw = 0.62
+  right.roll = -0.16
+  right.fist = 0.26
+  right.pinch = 0.36
+  left.x = anchors.cardsX - anchors.cardsHalfW - PEEK_SIDE - 0.008
+  left.y = anchors.cardsTopY - PEEK_BELOW - 0.012
+  left.pitch = REST_PITCH + 0.04
+  left.yaw = 0.66
+  left.roll = -0.12
+  left.fist = 0.22
+  left.pinch = 0.32
 }
 
 /**
@@ -441,14 +459,14 @@ function poseCheck(e: number, input: HeroHandsInput, hand: HandPose) {
   const second = knuckle || fingers ? checkRap(e, knuckle ? 0.4 : 0.43) * 0.8 : 0
   const strike = Math.max(first, second)
   // Hover a hand's height above the spot, wrist cocked up; each rap drops onto the rail.
-  const hover = 0.095 * (1 - strike)
+  const hover = 0.08 * (1 - strike)
   const tapX = anchors.restRightX - 0.03
-  const tapY = REST_Y + 0.07
+  const tapY = REST_Y + 0.05
   hand.x = lerp(hand.x, tapX + 0.008 * strike, hold)
   hand.y = lerp(hand.y, tapY + hover - 0.012 * strike, hold)
   hand.depth = HAND_DEPTH + 0.02 * hold * (1 - strike)
   hand.pitch = REST_PITCH + (0.24 * (1 - strike) - 0.12 * strike) * hold
-  hand.yaw = 0.14 + 0.08 * hold
+  hand.yaw = REST_YAW_RIGHT + 0.04 * hold
   hand.roll = 0.05 - 0.06 * hold
   if (fingers) {
     // Index and middle out, the others tucked: a two-finger tap.
@@ -458,6 +476,10 @@ function poseCheck(e: number, input: HeroHandsInput, hand: HandPose) {
     hand.fist = Math.min(1, hold * (knuckle ? 0.88 + 0.12 * strike : 0.62 + 0.2 * strike))
   }
 }
+
+/** Holding the hole cards: the wrist sits this far outside the cards' edge and below their top edge (NDC). */
+export const PEEK_SIDE = 0.105
+export const PEEK_BELOW = 0.11
 
 /** Half the on-screen size of a tossed card plus its fan (NDC, widest case, at the carry depth). */
 const TOSS_CARD_HALF_W = 0.09
@@ -513,7 +535,7 @@ function poseFold(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   // Picked up by the top corner of the right-hand card, lifted just beside the tray
   // and flicked in toward the middle: the hand never crosses behind the card tray.
   const gatherX = anchors.cardsX + anchors.cardsHalfW * 0.75
-  const gatherY = anchors.cardsTopY - 0.08
+  const gatherY = anchors.cardsTopY - 0.08 * K
   const tossX = getFoldLaneX(anchors)
   const tossY = clearPotLabel(Math.min(MAX_REACH_Y - 0.06, anchors.cardsTopY + 0.08), tossX, anchors)
   const reach = smooth(t / 0.22)
@@ -541,7 +563,7 @@ function poseFold(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   hand.open = release * (1 - back) * 0.8
   // The wrist cocks back on the draw, then snaps forward through the release.
   hand.pitch = REST_PITCH + (0.18 * cock - 0.1 * sweep + 0.3 * release) * (1 - back)
-  hand.yaw = 0.14 + 0.32 * sweep * (1 - back)
+  hand.yaw = REST_YAW_RIGHT + 0.2 * sweep * (1 - back)
   hand.roll = 0.05 - 0.28 * sweep * (1 - back) * (style === 'toss' ? 1.3 : 1)
   // The left hand steadies the rail while the right one works.
   rest.y += 0.012 * away
@@ -555,10 +577,10 @@ function poseFold(e: number, input: HeroHandsInput, out: HeroHandsPose) {
     cards.visible = true
     const carryX = lerp(anchors.cardsX, hand.x, grab) + 0.0
     // Held under the fingertips (as deep as they reach, so the fingers draw over the cards).
-    const carryY = lerp(anchors.cardsY, hand.y + 0.15, grab)
+    const carryY = lerp(anchors.cardsY, hand.y + 0.15 * K, grab)
     // Off the fingertips, forward and in toward the muck in the middle, dropping as they go.
     const flightX = tossX - 0.24 * flightT * (style === 'snap' ? 1.3 : 1)
-    const flightY = tossY + 0.14 + 0.3 * flightT - 0.16 * flightT * flightT
+    const flightY = tossY + 0.14 * K + 0.3 * flightT - 0.16 * flightT * flightT
     cards.x = flightT > 0 ? flightX : carryX
     cards.y = flightT > 0 ? flightY : carryY
     cards.depth = HAND_DEPTH + 0.11 + 1.4 * flightT
@@ -600,7 +622,7 @@ export function getHeroPushStyle(style: PokerActionMotionProfile['wagerStyle']):
 }
 
 /** A pushing hand sits this far (NDC) right of the pile's middle: the fingers lean in and the thumb side leads. */
-const PUSH_SIDE = 0.11
+const PUSH_SIDE = 0.11 * K
 /** Beyond this share of the pile's way the hand lets go and the last stretch is the chips' own glide. */
 const PUSH_RELEASE_AT = 0.86
 
@@ -665,7 +687,7 @@ function poseWager(e: number, input: HeroHandsInput, out: HeroHandsPose) {
     // the spot, and flicks up as they let go.
     const flick = Math.sin(release * Math.PI) * (1 - back)
     hand.pitch = REST_PITCH + 0.08 * rch - 0.08 * grab * (1 - push) + 0.14 * push * (1 - back) + 0.16 * flick
-    hand.yaw = 0.14 + (0.1 * rch + 0.34 * push) * (1 - back)
+    hand.yaw = REST_YAW_RIGHT + (0.06 * rch + 0.22 * push) * (1 - back)
     hand.roll = 0.05 - 0.14 * push * (1 - back)
     hand.fist = grab * 0.55 * (1 - release)
     hand.open = release * (1 - back) * 0.65
@@ -728,8 +750,9 @@ function poseWin(w: number, out: HeroHandsPose) {
     // A quick punch up, a slower pull down.
     const punch = phase < 0.28 ? smooth(phase / 0.28) : 1 - smooth((phase - 0.28) / 0.72)
     const sway = Math.sin(w * (lead ? 3.1 : 2.6) + (lead ? 0 : 1.3))
-    hand.x = lerp(hand.x, 0.47 * sign + 0.035 * sway * sign, raise)
-    hand.y = lerp(hand.y, (lead ? -0.12 : -0.2) + 0.1 * punch, raise)
+    // (Life-size fists stay in the lower part of the view, off the board and the pot.)
+    hand.x = lerp(hand.x, 0.5 * sign + 0.035 * sway * sign, raise)
+    hand.y = lerp(hand.y, (lead ? -0.3 : -0.37) + 0.08 * punch, raise)
     hand.pitch = lerp(hand.pitch, 0.85 + 0.2 * punch, raise)
     hand.yaw = lerp(hand.yaw, 0.1 + 0.08 * sway, raise)
     // Turned thumb-up (the pinky side toward the felt) so the curled fingers and the thumb read as a fist.
@@ -748,7 +771,7 @@ function poseDeal(deal: HeroDealInput, out: HeroHandsPose, anchors: HeroHandsAnc
   right.x = lerp(right.x, anchors.dealRightX - 0.03 * deal.cock + 0.02 * deal.snap, w)
   right.y = lerp(right.y, anchors.dealRightY - 0.05 * deal.cock + 0.07 * deal.snap, w)
   right.pitch = REST_PITCH + w * (0.12 - 0.28 * deal.cock + 0.35 * deal.snap)
-  right.yaw = 0.14 + w * 0.1
+  right.yaw = REST_YAW_RIGHT + w * 0.06
   right.pinch = deal.pinch * w
   right.fist = 0.4 * deal.cock * w
   right.open = 0.9 * deal.snap * w
@@ -766,7 +789,7 @@ function poseFlick(f: number, hand: HandPose, anchors: HeroHandsAnchors) {
   const hold = reach * (1 - back)
   blendTo(hand, anchors.cardsX + 0.24, -0.5, hold)
   hand.pitch = REST_PITCH + 0.1 * hold
-  hand.yaw = 0.14 + 0.2 * hold
+  hand.yaw = REST_YAW_RIGHT + 0.1 * hold
   hand.pinch = hold * (1 - snap)
   hand.open = snap * (1 - back) * 0.9
   hand.fist = 0

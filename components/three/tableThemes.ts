@@ -361,7 +361,8 @@ const BASEMENT: TableThemeDef = {
   cone: { color: '#ffcf8a' },
   felt: {
     palette: {
-      pool: ['#2f8a5c', '#1f6a46', '#0e3a28'],
+      // A bright pool under the bare bulb falling off to a dark edge at the rail (an even green read as flat).
+      pool: ['#40ad74', '#1d6643', '#06241a'],
       line: '236, 224, 186',
       accent: '236, 224, 186',
       shade: '2, 24, 14',
