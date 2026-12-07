@@ -1551,11 +1551,11 @@ describe('PokerTable table-management controls', () => {
     expect(desktopThreeMarkup).toContain('data-desktop-three="true"')
     expect(desktopThreeMarkup).not.toContain('table-hand-result-summary')
     expect(desktopThreeMarkup).toContain('class="community-cards"')
-    expect(desktopThreeMarkup).toContain('Rabbit hunt — not played')
+    expect(desktopThreeMarkup).toContain('Rabbit hunt, not played')
     // 2D keeps the winner line (everyone folded) and labels the unplayed runout.
     expect(mobileMarkup).toContain('mobile-edge-winners')
     expect(mobileMarkup).toContain('Everyone folded')
-    expect(mobileMarkup).toContain('Rabbit hunt — not played')
+    expect(mobileMarkup).toContain('Rabbit hunt, not played')
     expect(mobileMarkup).toContain('class="community-cards"')
   })
 

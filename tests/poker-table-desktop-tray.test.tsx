@@ -262,7 +262,7 @@ describe('hero hand strength', () => {
       players: [folded, winner],
     }))
     expect(markup).not.toContain('own-hand-strength')
-    expect(markup).toContain('Rabbit hunt — not played')
+    expect(markup).toContain('Rabbit hunt, not played')
   })
 })
 

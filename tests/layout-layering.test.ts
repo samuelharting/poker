@@ -237,7 +237,8 @@ describe('room UI layering', () => {
     ], table2dCss)
     expect(table2dCss).toMatch(/\.mobile-board-header,\s*\.mobile-board-footer \{/)
     expect(pokerTableSource).toContain('className="table-hand-result-summary"')
-    expect(pokerTableSource).toContain("winnerDisplays.length > 1 ? 'Split pot' : 'Hand winner'")
+    expect(pokerTableSource).toContain('{getWinnerKicker(winnerDisplays)}')
+    expect(pokerTableSource).toContain("return tied ? 'Split pot' : 'Winners'")
     expect(pokerTableSource).not.toContain('className="table-center-winner-announcement"')
   })
 

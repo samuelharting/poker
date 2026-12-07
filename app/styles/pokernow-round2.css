@@ -2314,3 +2314,280 @@
     translate: 0 -50%;
   }
 }
+
+/* ============================================================
+   Round 5
+   ============================================================ */
+
+/* ---- Long names: the name gets the whole top line of the box; the action
+   tag (CALL, SB, AWAY) moves down beside the stack, where the clock sits
+   while that seat acts. "Dealer Dan" no longer reads "Dealer D..." ---- */
+.room-shell[data-skin='pn'] .mobile-edge-seat {
+  grid-template-areas:
+    'name name'
+    'stack status';
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat > .mobile-edge-seat-timer {
+  grid-area: status;
+}
+
+/* The clock replaces the tag while the seat acts (the bet pill stays). */
+.room-shell[data-skin='pn'] .mobile-edge-seat.is-acting > .mobile-seat-status:not(.is-win) > :not(.mobile-edge-bet-anchor) {
+  display: none;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat > .mobile-seat-status:not(.is-win) {
+  align-self: center;
+}
+
+/* ---- Landing on small phones: the four feature chips wrap to two rows
+   instead of pushing the whole page wider than the screen ---- */
+@media (max-width: 400px) {
+  .landing-features {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
+  }
+
+  .landing-copy,
+  .landing-panel-wrap {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+/* Long names (12+ letters) step down a size and may take two lines, so
+   "Maximilian Longname" reads in full instead of "Maximilian Lo...". */
+.room-shell[data-skin='pn'] .mobile-edge-seat-name[data-long='true'] {
+  font-size: 11px;
+  letter-spacing: -0.01em;
+  white-space: normal;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-name[data-long='true'] .mobile-edge-seat-name-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.1;
+}
+
+/* The box grows a little (around its centre) when the name takes two lines. */
+.room-shell[data-skin='pn'] .mobile-edge-seat:has(.mobile-edge-seat-name[data-long='true']) {
+  flex-shrink: 0;
+  height: auto;
+  min-height: var(--pn-seat-h);
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-position:has(.mobile-edge-seat-name[data-long='true']) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-edge-seat-name[data-long='true'] {
+  font-size: 13px;
+}
+
+/* ============================================================
+   Round 5: desktop 3D HUD (the DOM overlay around the 3D room)
+   Same charcoal boxes, cream text and gold accents as the 2D table,
+   and bigger figures so names, stacks and your hand read at a glance.
+   ============================================================ */
+
+/* Seat plates: solid charcoal, bigger name and stack. */
+.desktop-3d-stage .cinematic-seat .cinematic-seat-panel {
+  border-color: #3a3e44;
+  background: linear-gradient(180deg, rgba(39, 41, 45, 0.94) 0%, rgba(27, 29, 32, 0.94) 100%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.desktop-3d-stage .cinematic-seat .cinematic-seat-topline strong {
+  color: #e8eaed;
+  font-size: 15px;
+}
+
+.desktop-3d-stage .cinematic-seat .cinematic-seat-meta b {
+  color: #6fdc95;
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.desktop-3d-stage .cinematic-seat .cinematic-seat-meta small {
+  font-size: 11px;
+}
+
+/* Your hand's name: a solid pill with cream text, never dimmed. */
+.table-scene[data-desktop-three='true'] .own-hand-strength {
+  padding: 7px 18px;
+  border: 1px solid #3a3e44;
+  background: linear-gradient(180deg, #27292d 0%, #1b1d20 100%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.table-scene[data-desktop-three='true'] .own-hand-strength-value {
+  color: #f4ecd9;
+  font-family: var(--font-ui);
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.table-scene[data-desktop-three='true'][data-phase='between_hands'] .own-hand-area .own-hand-strength {
+  opacity: 1;
+}
+
+/* Show your cards after a hand: bigger words, the 2D gold for the pick. */
+.table-scene[data-desktop-three='true'] .show-cards-toggle {
+  min-width: 260px;
+  border-color: #3a3e44;
+  background: linear-gradient(180deg, #27292d 0%, #1b1d20 100%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.table-scene[data-desktop-three='true'] .show-cards-toggle-label {
+  color: #c3c8ce;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.table-scene[data-desktop-three='true'] .show-cards-toggle-button {
+  min-height: 38px;
+  background: #2f3237;
+  font-size: 14px;
+}
+
+.table-scene[data-desktop-three='true'] .show-cards-toggle-button.is-active {
+  border-color: #f2c94c;
+  background: #f2c94c;
+  color: #1d1f22;
+}
+
+/* Winner card: charcoal with a gold edge, big name and amount. */
+.table-scene[data-desktop-three='true'] .table-hand-result-summary {
+  border-color: rgba(242, 201, 76, 0.7);
+  background: linear-gradient(180deg, #27292d 0%, #1b1d20 100%);
+}
+
+.table-scene[data-desktop-three='true'] .table-hand-result-kicker {
+  color: #f2c94c;
+  font-size: 12px;
+}
+
+.table-scene[data-desktop-three='true'] .table-hand-result-player strong {
+  color: #f4ecd9;
+  font-size: 19px;
+}
+
+.table-scene[data-desktop-three='true'] .table-hand-result-player small {
+  color: #c3c8ce;
+  font-size: 14px;
+}
+
+/* ---- Table menu on phones: every section tab stays on screen (they wrap
+   into rows) instead of hiding off the right edge of a scroll strip ---- */
+@media (max-width: 560px) {
+  .sm-rail {
+    overflow-x: visible;
+  }
+
+  .sm-tablist {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .sm-tab {
+    min-height: 36px;
+    padding: 0 12px;
+  }
+}
+
+/* The one-time "Hold Space or click to look" hint: big enough to read. */
+.table-scene[data-desktop-three='true'] .own-hand-peek-hint {
+  padding: 5px 12px;
+  border: 1px solid #3a3e44;
+  background: linear-gradient(180deg, #27292d 0%, #1b1d20 100%);
+  color: #f4ecd9;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* ---- Round 5: your box's line ("Maximilian Longname to act") stays inside
+   the box and wraps to two lines instead of running past its edge. */
+.room-shell[data-skin='pn'] .mobile-hero-seat .mobile-hero-seat-status:not(.is-hand, .is-all-in) {
+  display: -webkit-box;
+  min-width: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Round 5: tall table result card. A long winner name wraps onto a
+   second line instead of being cut ("Maximilian Longn...", "Alexandria wi...").
+   Two or more winners: name and amount on one line (no "wins"), the hand under it. ---- */
+@container arena (max-aspect-ratio: 6/5) {
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line b {
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+    line-height: 1.15;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-edge-winners:has(> .mobile-edge-winner-line + .mobile-edge-winner-line) .mobile-edge-winner-line b {
+    flex: 1 1 0;
+    font-size: 13px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-edge-winners:has(> .mobile-edge-winner-line + .mobile-edge-winner-line) .mobile-edge-winner-line .pn-win-verb {
+    display: none;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-edge-winners:has(> .mobile-edge-winner-line + .mobile-edge-winner-line) .mobile-edge-winner-line strong {
+    flex: 0 0 auto;
+  }
+
+}
+
+/* ---- Round 5: a big stack and a status tag share the box's lower line on
+   phones. A folded box is already dimmed, so its FOLDED word steps aside
+   ("$2,040FOLDED" ran together); SITTING OUT takes two short lines. ---- */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat.is-folded > .mobile-seat-status:not(.is-win) > .mobile-seat-action {
+  display: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat > .mobile-seat-status.is-away > .mobile-seat-action {
+  display: block;
+  max-width: 46px;
+  font-size: 9px;
+  line-height: 1.05;
+  letter-spacing: 0;
+  white-space: normal;
+  text-align: right;
+}
+
+/* ---- Round 5: your box on a tall table. A big or leader pile stands at the
+   right end, so the status line keeps clear of it too ("Showdown", "Won $1,890"
+   ran under a leader's pile) and a 5-figure stack still fits beside it. ---- */
+@container arena (max-aspect-ratio: 6/5) {
+  .room-shell[data-skin='pn'] .mobile-hero-seat:is([data-stack-tier='big'], [data-stack-tier='leader']) .mobile-hero-seat-status:not(.is-all-in) {
+    padding-right: 40px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-hero-seat:not([data-stack-tier='none']) .mobile-hero-seat-stack {
+    font-size: 15px;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-hero-seat-stack > .pn-pile {
+    right: 4px;
+  }
+}

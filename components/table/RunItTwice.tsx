@@ -115,7 +115,7 @@ export function RunItTwicePrompt({
         ) : (
           <span className="run-it-twice-waiting">
             {myVote === 'yes'
-              ? 'Yes locked in — waiting for the other player'
+              ? 'Yes locked in. Waiting for the other player.'
               : myVote === 'no'
                 ? 'Running it once'
                 : 'Waiting for both players'}

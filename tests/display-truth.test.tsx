@@ -259,7 +259,7 @@ describe('2D table draws exactly the server cards', () => {
       // The board element was handed the three played cards only (rabbit cards would make it 5).
       expect(markup).toContain('class="community-cards" aria-label="Board cards" data-visible-count="3"')
       expect(markup).not.toMatch(/data-visible-count="[45]"/)
-      expect(markup).toContain('Rabbit hunt — not played')
+      expect(markup).toContain('Rabbit hunt, not played')
       expect(markup).toContain('data-rabbit-hunt="true"')
       expect(markup).not.toContain('is-unplayed')
     }

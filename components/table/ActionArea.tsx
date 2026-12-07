@@ -589,7 +589,7 @@ export function ActionArea({
               autoComplete="off"
               className="raise-input"
               value={raiseEnabled ? (raise.draft ?? raise.amount.toLocaleString('en-US')) : ''}
-              placeholder={raiseEnabled ? undefined : '—'}
+              placeholder={raiseEnabled ? undefined : '-'}
               disabled={!raiseEnabled}
               aria-label={`${raise.isBet ? 'Bet' : 'Raise to'} amount, minimum $${raise.min.toLocaleString('en-US')}`}
               aria-invalid={raise.hint ? true : undefined}

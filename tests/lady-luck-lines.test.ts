@@ -12,9 +12,9 @@ function companion(overrides: Partial<LadyLuckCompanionState> = {}): LadyLuckCom
 
 describe('Lady Luck toasts', () => {
   it('announces an arrival with the reason', () => {
-    expect(describeLadyLuckChange(null, companion(), nameOf)?.text).toBe('💃 Lady Luck is all over Ann — 2 wins in a row!')
+    expect(describeLadyLuckChange(null, companion(), nameOf)?.text).toBe('Lady Luck is all over Ann. 2 wins in a row!')
     expect(describeLadyLuckChange(null, companion({ streak: 3 }), nameOf, 'ann')?.text)
-      .toBe('💃 Lady Luck is all over you — 3 wins in a row!')
+      .toBe('Lady Luck is all over you. 3 wins in a row!')
   })
 
   it('announces a switch, a sulky exit, and ignores mood-only changes', () => {

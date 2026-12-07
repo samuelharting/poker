@@ -198,7 +198,7 @@ export function SettleUpSummary({
                   <span>{place}</span>
                 </td>
                 <th scope="row">
-                  <span className="ledger-name">{isYou ? `${row.name} (you)` : row.name}</span>
+                  <span className="ledger-name">{isYou ? `${row.name} (you)` : row.isBot ? row.name.replace(/^Bot\s+/i, '') : row.name}</span>
                   <span className="ledger-name-meta">
                     {row.isBot && <span className="ledger-tag">bot</span>}
                     {row.where === 'left' && <span className="ledger-tag">left</span>}

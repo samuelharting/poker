@@ -198,6 +198,21 @@ const SEAT_LAYOUTS: SeatLayout[] = [
 
 const SEAT_TONES = ['burgundy', 'midnight', 'emerald', 'ivory', 'gold', 'violet'] as const
 
+/**
+ * Winner card heading: "Split pot" only when the winners tied (same hand, same
+ * share); side pots that went to different players read "Winners".
+ */
+function getWinnerKicker(winners: ReadonlyArray<{ amount: number; handDescription?: string }>): string {
+  if (winners.length <= 1) return 'Hand winner'
+  const first = winners[0]!
+  const tied = winners.every(winner => (
+    // A split with one hand may name it only on the first winner.
+    (!winner.handDescription || winner.handDescription === first.handDescription) &&
+    Math.abs(winner.amount - first.amount) <= 1
+  ))
+  return tied ? 'Split pot' : 'Winners'
+}
+
 function getMobileSeatName(player: Pick<SeatPlayer, 'isBot' | 'nickname'>): string {
   return player.isBot ? player.nickname.replace(/^Bot\s+/i, '') : player.nickname
 }
@@ -775,7 +790,7 @@ function MobileEdgeSeat({
       )}
 
       <div className="mobile-edge-seat-main">
-        <div className="mobile-edge-seat-name">
+        <div className="mobile-edge-seat-name" data-long={mobileSeatName.length > 11 ? 'true' : undefined} title={player.nickname}>
           <span className="mobile-edge-seat-name-text">{mobileSeatName}</span>
         </div>
         <StickyNoteChip note={player.stickyNote} />
@@ -1260,7 +1275,7 @@ export function resolveRaiseDraftAmount({
 function RabbitHuntStrip({ cards, className }: { cards: Card[]; className: string }) {
   return (
     <div className={className} role="note" data-rabbit-hunt="true">
-      <span className="table-rabbit-tag-title">Rabbit hunt — not played</span>
+      <span className="table-rabbit-tag-title">Rabbit hunt, not played</span>
       <span className="table-rabbit-tag-cards">
         {cards.map(card => (
           <span
@@ -1680,6 +1695,13 @@ export function PokerTable({
     showdownView.participants.some(player => player.id === yourId)
   // A folded hand has no strength to report, including between hands.
   const ownHandHasFolded = visibleOwnPlayer?.status === 'folded'
+  // Your cards are open on this screen right now (not only what the server last heard).
+  const [ownCardsOpenHere, setOwnCardsOpenHere] = useState(false)
+  const handleOwnPeekChange = useCallback((peeking: boolean) => {
+    setOwnCardsOpenHere(peeking)
+    onPeekCards?.(peeking)
+  }, [onPeekCards])
+
   const ownHandDescription = useMemo(
     () => ownHandHasFolded || acceptedRunItTwice
       ? null
@@ -2309,7 +2331,7 @@ export function PokerTable({
     isConnected &&
     !isChillWide &&
     // Cards stay face-down: the name only shows while you look (the table sees you peek anyway).
-    (!isInHand || visibleOwnPlayer?.isPeeking === true) &&
+    (!isInHand || (ownCardsOpenHere && visibleOwnPlayer?.isPeeking === true)) &&
     !(betweenHands && showWinnerResults && myWinnerAmount > 0) &&
     !(betweenHands && runItTwiceWon > 0)
   )
@@ -2942,7 +2964,7 @@ export function PokerTable({
                   showCardsMode={ownShowCardsMode}
                   revealChoiceActive={canAdjustShownCards && !heroWentToShowdown}
                   concealed={isInHand && !isTabledRunout}
-                  onPeekChange={onPeekCards}
+                  onPeekChange={handleOwnPeekChange}
                   onSoundCue={onSoundCue}
                   socialMessage={heroSocial.message}
                   socialMessageExpiresAt={heroSocial.messageExpiresAt}
@@ -3073,13 +3095,13 @@ export function PokerTable({
                 {showWinnerResults && !hasVisibleRabbitRunout && (
                   <div className="table-hand-result-summary">
                     <span className="table-hand-result-kicker">
-                      {winnerDisplays.length > 1 ? 'Split pot' : 'Hand winner'}
+                      {getWinnerKicker(winnerDisplays)}
                     </span>
                     <div className="table-hand-result-list">
                       {winnerDisplays.map(winner => (
                         <div key={`${winner.playerId}-result`} className="table-hand-result-row">
                           <span className="table-hand-result-player">
-                            <strong>{formatWinnerPaymentLabel(winner.nickname, winner.venmoUsername)}</strong>
+                            <strong>{formatWinnerPaymentLabel(winner.displayName, winner.venmoUsername)}</strong>
                             {winner.handDescription && <small>{winner.handDescription}</small>}
                           </span>
                           <b className="table-hand-result-amount">+{formatAmount(winner.amount)}</b>
@@ -3139,7 +3161,7 @@ export function PokerTable({
                 revealChoiceActive={canAdjustShownCards}
                 concealed={isInHand && !isTabledRunout}
                 dealLandsAt={heroDealLandsAt}
-                onPeekChange={onPeekCards}
+                onPeekChange={handleOwnPeekChange}
                 onSoundCue={onSoundCue}
                 socialMessage={heroSocial.message}
                 socialMessageExpiresAt={heroSocial.messageExpiresAt}
@@ -4022,7 +4044,7 @@ function TargetedEmotePanel({
             {statSummary.map(stat => (
               <div key={stat.label} className="targeted-player-stat" title={STAT_HINTS[stat.label]}>
                 <span>{STAT_LABELS[stat.label] ?? stat.label}</span>
-                <strong>{stat.label === 'Fold' && !hasHands ? '—' : stat.value}</strong>
+                <strong>{stat.label === 'Fold' && !hasHands ? '-' : stat.value}</strong>
               </div>
             ))}
           </div>
@@ -4958,7 +4980,7 @@ export function SettingsModal({
                         {formatPlayerStatsSummary(me.stats).map(stat => (
                           <div key={stat.label} className="targeted-player-stat" title={STAT_HINTS[stat.label]}>
                             <span>{STAT_LABELS[stat.label] ?? stat.label}</span>
-                            <strong>{stat.label === 'Fold' && !(me.stats?.handsPlayed) ? '—' : stat.value}</strong>
+                            <strong>{stat.label === 'Fold' && !(me.stats?.handsPlayed) ? '-' : stat.value}</strong>
                           </div>
                         ))}
                       </div>

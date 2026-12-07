@@ -823,7 +823,7 @@ export function describeDrinkEvent(event: Pick<DrinkEvent, 'kind' | 'nickname' |
     case 'chaser':
       return {
         icon: '💧',
-        text: isSelf ? 'Nice chaser! 💧 That takes the edge off.' : `${event.nickname} chased the shot with water. Nice chaser! 💧`,
+        text: isSelf ? 'Nice chaser! That takes the edge off.' : `${event.nickname} chased the shot with water. Nice chaser!`,
       }
   }
 }
