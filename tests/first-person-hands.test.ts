@@ -22,6 +22,7 @@ import {
   HAND_DEPTH,
   MAX_REACH_Y,
   MIN_HAND_DEPTH,
+  REST_FIST_RIGHT,
   REST_Y,
   WAGER_DEPART_SECONDS,
   type HeroHandsInput,
@@ -92,15 +93,15 @@ describe('first-person hands: resting', () => {
   it('keeps resting under reduced motion whatever the cue', () => {
     for (const cue of CUES) {
       const rest = pose(cue, 0.4, { reducedMotion: true, winnerSeconds: 1 })
-      expect(rest.right.y).toBeCloseTo(REST_Y, 5)
+      expect(rest.right.y).toBeCloseTo(getRestY(1), 5)
       // (The left hand is parked a little lower than the right: the two do not mirror each other.)
       expect(rest.left.y).toBeCloseTo(getRestY(-1), 5)
-      expect(rest.right.fist).toBe(0)
+      expect(rest.right.fist).toBe(REST_FIST_RIGHT)
       expect(rest.cards.visible).toBe(false)
       expect(rest.cards.held).toBe(0)
       // Looking at the cards still means holding them up: a still hold, no gesture.
       const look = pose(cue, 0.4, { reducedMotion: true, peeking: true, winnerSeconds: 1 })
-      expect(look.right.y).toBeCloseTo(REST_Y, 5)
+      expect(look.right.y).toBeCloseTo(getRestY(1), 5)
       expect(look.left.hold).toBe(1)
       expect(look.cards.held).toBe(1)
       expect(look.cards.visible).toBe(false)
@@ -336,8 +337,10 @@ describe('first-person hands: fold', () => {
       // ... and the other hand only braces on the rail where it lies.
       expect(Math.hypot(hands.right.x - rest.right.x, hands.right.y - rest.right.y)).toBeLessThan(0.04)
     }
-    expect(flying.cards.depth).toBeGreaterThan(HAND_DEPTH)
-    expect(flying.cards.scale).toBeLessThan(1)
+    // Let go: from here the cards are the rig's (they slide over the felt into the muck), not the hand's.
+    expect(carried.cards.released).toBe(-1)
+    expect(flying.cards.released).toBeGreaterThanOrEqual(0)
+    expect(pose('ready', 99).cards.released).toBe(-1)
     expect(flying.left.fist).toBeLessThan(carried.left.fist)
     expect(end.cards.visible).toBe(false)
     // Home on the rail (give or take the idle weight drift).
@@ -367,8 +370,14 @@ describe('first-person hands: peek, win, flick, deal', () => {
     // Under the cards' spot: the fan stands where the cards are shown.
     expect(Math.abs(peek.left.x - anchors.cardsX)).toBeLessThan(0.2)
     expect(peek.left.y).toBeLessThan(anchors.cardsY)
-    // The right hand is not part of it.
-    expect(peek.right).toEqual(rest.right)
+    // The right hand comes up beside the fan and shields it: right of the left hand, behind the
+    // cards (never in front of the indexes), turned on its edge, and clear of the action tray.
+    expect(peek.right.x).toBeGreaterThan(peek.left.x)
+    expect(peek.right.depth).toBeGreaterThan(peek.left.depth)
+    expect(peek.right.roll).toBeLessThan(-0.8)
+    expect(peek.right.x).toBeLessThanOrEqual(anchors.trayLeftX)
+    // Cards shown to everyone (hand over) need no shield.
+    expect(pose('ready', 99, { cardsUp: true }).right).toEqual(rest.right)
     // Cards that are never hidden from the hero are held up all the time.
     expect(pose('ready', 99, { cardsUp: true }).cards.held).toBe(1)
     // No cards, or no left hand to hold them (it has the drink): nothing is held.

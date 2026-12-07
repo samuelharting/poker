@@ -799,3 +799,23 @@
 .own-card-row.is-concealed:not(.is-peeking) .own-card-slot:hover {
   transform: none !important;
 }
+
+/*
+ * Desktop 3D table: the hero's hole cards are real cards in the room (components/three/
+ * firstPersonHands.ts sets data-hero-cards3d while it draws them). The flat cards of this row are
+ * not painted then; the row itself stays where it is, as the click and key target of the peek.
+ */
+.table-scene[data-hero-cards3d='true'] .own-card-slot {
+  opacity: 0 !important;
+}
+
+.table-scene[data-hero-cards3d='true'] .own-card-row {
+  background: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  filter: none !important;
+}
+
+.table-scene[data-hero-cards3d='true'] .own-card-row::before {
+  display: none !important;
+}

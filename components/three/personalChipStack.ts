@@ -80,6 +80,22 @@ export interface PersonalStackLayoutOptions {
   maxLevels?: number
   /** The table's clear chip leader: the block becomes a plinth with a crowned tower on it. */
   leader?: boolean
+  /**
+   * The viewer's own stack, seen from right above it behind the rail: a short one is stood up
+   * as one taller column (a chip or two lying flat there is all but hidden by the rail).
+   */
+  standShort?: boolean
+}
+
+/** A stack takes the chip lead at this margin over the next one... */
+export const LEADER_TAKE_MARGIN = 1.15
+/** ...and keeps it until the margin falls under this: two close stacks do not swap the flag every pot. */
+export const LEADER_KEEP_MARGIN = 1.04
+
+/** Is a stack the table's clear chip leader? With hysteresis: `wasLeader` is last time's answer for the same stack. */
+export function isClearLeaderStack(stack: number, runnerUp: number, wasLeader: boolean): boolean {
+  if (!(stack > 0)) return false
+  return stack > runnerUp * (wasLeader ? LEADER_KEEP_MARGIN : LEADER_TAKE_MARGIN)
 }
 
 function column(
@@ -119,13 +135,13 @@ export function getPersonalStackLayout(
   // a winner's keeps spreading and climbing all the way to 10x the buy-in.
   if (ratio < 0.08) {
     tier = 'crumbs'
-    columns = [column('a:red', LEFT, FRONT, 1, solid(RED))]
+    columns = [column('a:red', LEFT, FRONT, options.standShort ? (ratio >= 0.04 ? 3 : 2) : 1, solid(RED))]
     if (ratio >= 0.04) columns.push(column('loose:a', LOOSE_A[0], LOOSE_A[1], 1, solid(RED)))
   } else if (ratio < 0.25) {
     tier = 'short'
     const t = (ratio - 0.08) / 0.17
     columns = [
-      column('a:red', LEFT, FRONT, grow(2, 4, t), solid(RED)),
+      column('a:red', LEFT, FRONT, options.standShort ? grow(4, 6, t) : grow(2, 4, t), options.standShort ? capped(RED, BLUE, 1) : solid(RED)),
       column('loose:a', LOOSE_A[0], LOOSE_A[1], 1, solid(RED)),
     ]
     if (ratio >= 0.17) columns.push(column('loose:b', LOOSE_B[0], LOOSE_B[1], 1, solid(BLUE)))
@@ -133,7 +149,7 @@ export function getPersonalStackLayout(
     tier = 'low'
     const t = (ratio - 0.25) / 0.35
     columns = [
-      column('a:red', LEFT, FRONT, grow(4, 6, t), solid(RED)),
+      column('a:red', LEFT, FRONT, options.standShort ? grow(6, 7, t) : grow(4, 6, t), solid(RED)),
       column('a:blue', RIGHT, FRONT, grow(2, 5, t), solid(BLUE)),
       column('loose:b', LOOSE_B[0], LOOSE_B[1], 1, solid(BLUE)),
     ]
@@ -264,6 +280,8 @@ export class PersonalChipStack {
   private layoutSignature = ''
   /** The table's chip leader gets a slow gold glint running up the stack. */
   private leader = false
+  /** Built as the leader's pyramid at the last sync (feeds the hysteresis of the next one). */
+  leaderShape = false
   private busyUntil = Number.NEGATIVE_INFINITY
   private readonly glintPhase: number
 
@@ -328,6 +346,11 @@ export class PersonalChipStack {
     return out
   }
 
+  /** The gold glint is running: this stack holds the chip lead. */
+  get isLeader() {
+    return this.leader
+  }
+
   setLeader(leader: boolean, time: number) {
     if (leader === this.leader) return
     this.leader = leader
@@ -364,8 +387,9 @@ export class PersonalChipStack {
    * surplus chips leave from the top down and new ones drop in bottom first
    * (after `delay` seconds, e.g. while payout chips are still in the air).
    */
-  sync(stack: number, startingStack: number, time: number, options: { delay?: number; maxLevels?: number; leader?: boolean; reducedMotion?: boolean } = {}) {
-    const layout = getPersonalStackLayout(stack, startingStack, { maxLevels: options.maxLevels, leader: options.leader })
+  sync(stack: number, startingStack: number, time: number, options: { delay?: number; maxLevels?: number; leader?: boolean; standShort?: boolean; reducedMotion?: boolean } = {}) {
+    this.leaderShape = Boolean(options.leader)
+    const layout = getPersonalStackLayout(stack, startingStack, { maxLevels: options.maxLevels, leader: options.leader, standShort: options.standShort })
     const signature = layout.columns.map(entry => `${entry.key}=${entry.denominations.join('')}`).join('|')
     if (signature === this.layoutSignature) return
     this.layoutSignature = signature

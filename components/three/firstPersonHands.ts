@@ -8,6 +8,7 @@ import {
   evaluateHeroHands,
   getHeroGestureSeconds,
   HOLD,
+  SHIELD,
   HOLD_DEPTH,
   REST_X,
   followHandPose,
@@ -44,6 +45,7 @@ import {
   createRealisticHandMaterial,
   createRealisticHandSource,
   HAND_HOLD_MORPH,
+  REAL_FIST,
   REAL_HOLD,
   realisticHandShapes,
   realisticHoldShape,
@@ -51,6 +53,7 @@ import {
   setActiveRealisticHand,
 } from './firstPersonHandRealistic'
 import { getPokerActionMotionProfile } from './pokerActionPose'
+import { FELT_TOP_Y } from './tableArt'
 import type { ThreeActionCue } from './tableViewModel'
 
 /**
@@ -73,7 +76,7 @@ const CARD_ASPECT = 88 / 63
  * cards about a point near their lower edge and `shift` slides the front card along the fan
  * (card widths), so both corner indices show.
  */
-export const CARD_IN_HAND = { x: 0.016, y: -0.03, z: -0.085, lean: 0.4, fan: 0.13, shift: 0.5, gap: 0.0016 }
+export const CARD_IN_HAND = { x: 0.004, y: -0.03, z: -0.112, lean: 1.05, fan: 0.24, shift: 0.64, gap: 0.0016 }
 /**
  * The cards lying on the rail in front of the hero: where (NDC y: the near part of the padded
  * rail, which the camera always frames at the same height; x is the DOM card row's), how far
@@ -81,6 +84,19 @@ export const CARD_IN_HAND = { x: 0.016, y: -0.03, z: -0.085, lean: 0.4, fan: 0.1
  * left wrist rests (px at an 850 px tall view) so its fingers lie on them.
  */
 export const CARDS_ON_RAIL = { y: -0.53, depth: 0.78, shift: 0.62, skew: 0.2, restLeftPx: 100 }
+/**
+ * A held card is never a flat plate: pinched at its lower corner it bows across its width (the
+ * long edges come toward the eye, `bow`, in card widths) and its top leans back (`curl`). The
+ * second card bows a little less, so the two do not read as one sheet.
+ */
+export const CARD_HELD_BEND = { bow: 0.075, curl: 0.1 }
+/**
+ * The muck: where the hero's folded cards land (screen NDC of the spot on the felt, left of the
+ * pot readout and in front of the pot), how big they are there (world units: the table's own
+ * cards), the times of the flight, the skid, the rest and the fade (s), and how far they skid
+ * and slip apart (world units).
+ */
+export const MUCK = { x: -0.24, y: -0.29, width: 0.44, fly: 0.46, skid: 0.42, rest: 1.7, fade: 0.55, slide: 0.42, apart: 0.16, arc: 0.07 }
 /** A dealing wrist keeps this far (NDC) left of the action tray: half a drawn hand, the cocked swing and a margin. */
 const HAND_CLEAR_OF_TRAY = 0.1 * (HAND_SCALE / 0.66)
 /** Half a drawn hand's width on screen (NDC). */
@@ -100,6 +116,8 @@ export interface FirstPersonHands {
   colors: HandColors
   colorKey: string
   cards: CardMesh[]
+  /** The hole cards' own geometry (not the table's shared one): it bows when the cards are held. */
+  bendable: BendableCard[]
   /**
    * The hero's own two hole cards, drawn by the rig (the same two meshes the fold tosses): which
    * cards they show, the DOM card row they stand in for (measured for the spot, read for its
@@ -113,10 +131,23 @@ export interface FirstPersonHands {
     row: HTMLElement | null
     rowAt: number
     host: HTMLElement | null
-    /** 0..1: face up on the rail (the cards are not concealed from the hero). */
+    /** 0..1: face up on the rail (the hand is over: the cards are no longer concealed from the hero). */
     up: number
-    /** Dev/test: draw the cards without a DOM row (face up when set to 'up'). */
-    force?: 'down' | 'up' | null
+    /** The two faces of this key (painted on the meshes only while the hero may see them: see `facesOn`). */
+    faces: CardFace[]
+    /**
+     * The meshes carry their printed faces. False (the back's art on both sides) whenever the hero is
+     * not peeking and the hand is not over: no camera angle, animation or hook can then show a rank.
+     */
+    facesOn: boolean
+    /** 0..1: how far the cards are bowed in the hand (their own geometry, re-bent as it changes). */
+    bend: number
+    /** The folded cards' flight to the muck, their skid and their fade (-1: none). */
+    muckAt: number
+    muckKey: string
+    muckSeed: number
+    muckFrom: Array<{ position: THREE.Vector3; quaternion: THREE.Quaternion }>
+    muckLand: THREE.Vector3
   }
   /** A soft contact shadow under each hand (right, left), lying in the table's plane: the hands sit on the rail instead of floating over it. */
   shadows: THREE.Mesh[]
@@ -159,14 +190,17 @@ export interface FirstPersonHands {
    */
   linkBeforeSwap?: (probe: THREE.Object3D, swap: () => void) => void
   disposed: boolean
-  /** Dev: the drawn hands follow their targets this much slower (to look at a transition frame by frame). */
-  debugSlow?: number
-  /** Dev: rebuilds the realistic hand after REAL_HOLD was changed. */
-  rebuildHold?: () => void
-  /** Dev: the live tuning tables (hold pose, card placement, hold shape). */
-  tune: { hold: typeof HOLD; cardInHand: typeof CARD_IN_HAND; rail: typeof CARDS_ON_RAIL; shape: typeof REAL_HOLD }
-  debugForce: { cue: ThreeActionCue; elapsedMs: number; peeking?: boolean; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean } | null
+  /**
+   * Development builds only (never read in production): a gesture forced on a fixed clock for
+   * capture scripts. It cannot look at the cards: a peek is only ever the real one.
+   */
+  debugForce: { cue: ThreeActionCue; elapsedMs: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean } | null
+  /** Development builds only (not created in production): live tuning tables and a rebuild of the hand shapes. */
+  dev?: Record<string, unknown>
 }
+
+/** Dev hooks are compiled out of production builds. */
+const DEV_HOOKS = process.env.NODE_ENV !== 'production'
 
 export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   const root = new THREE.Group()
@@ -207,12 +241,14 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   const right = makeHand(false)
   const left = makeHand(true)
   const cards = [createCardMesh(HOLE_CARD_WIDTH), createCardMesh(HOLE_CARD_WIDTH)]
+  const bendable: BendableCard[] = []
   for (const card of cards) {
     // Just the card: no contact shadow on the felt.
     card.shadowMesh.visible = false
     // Held up, a face is turned away from the lamp over the table: lift it to the top of the
     // cards' light band (the clamp in cardMeshes keeps it from blowing out), so it reads at a glance.
-    card.faceMaterial.emissive.setScalar(0.3)
+    card.faceMaterial.emissive.setScalar(0.4)
+    bendable.push(makeBendable(card))
     card.group.visible = false
     card.group.renderOrder = 10
     card.group.traverse(object => {
@@ -250,7 +286,13 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     colors,
     colorKey: '',
     cards,
-    hole: { key: '', foldedKey: '', foldSeenAt: -1, row: null, rowAt: -1, host: null, up: 0 },
+    bendable,
+    hole: {
+      key: '', foldedKey: '', foldSeenAt: -1, row: null, rowAt: -1, host: null, up: 0, faces: [], facesOn: false, bend: -1,
+      muckAt: -1, muckKey: '', muckSeed: 0,
+      muckFrom: [0, 1].map(() => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() })),
+      muckLand: new THREE.Vector3(),
+    },
     shown: createHeroHandsPose(),
     velocity: { right: createHandVelocity(), left: createHandVelocity() },
     target: createHeroHandsPose(),
@@ -280,9 +322,9 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     realisticFailed: false,
     realisticRequestedAt: 0,
     disposed: false,
-    tune: { hold: HOLD, cardInHand: CARD_IN_HAND, rail: CARDS_ON_RAIL, shape: REAL_HOLD },
     debugForce: null,
   }
+  if (DEV_HOOKS) hands.dev = { hold: HOLD, shield: SHIELD, cardInHand: CARD_IN_HAND, rail: CARDS_ON_RAIL, shape: REAL_HOLD, fist: REAL_FIST, muck: MUCK }
   hands.input.anchors = hands.anchors
   root.visible = false
   return hands
@@ -333,8 +375,8 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
         }
         setActiveRealisticHand({ person, source, relaxed: shapes[0]!, occlusion: geometry.userData.occlusion as Float32Array | undefined })
         hands.realisticReady = true
-        // Dev: re-pose the card-hold shape in place (tune REAL_HOLD from the console, then call this).
-        hands.rebuildHold = () => {
+        // Dev: re-pose the hand shapes in place (tune REAL_HOLD from the console, then call this).
+        if (DEV_HOOKS && hands.dev) hands.dev.rebuild = () => {
           const next = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes), realisticHoldShape(shapes)], realisticShapeReference(shapes), geometry.userData.occlusion as Float32Array | undefined)
           for (const mesh of [hands.right, hands.left, ...hands.hulls]) {
             mesh.geometry = next
@@ -358,6 +400,45 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
       if (hands.realisticGeneration === generation) hands.realisticFailed = true
       console.warn('Realistic first-person hands unavailable; keeping the drawn hands.', error)
     })
+}
+
+export interface BendableCard {
+  geometries: THREE.BufferGeometry[]
+  base: Float32Array[]
+}
+
+/** Gives a card its own copy of the card geometry (face, back, edge), so it can be bent without bending every card on the table. */
+function makeBendable(card: CardMesh): BendableCard {
+  const out: BendableCard = { geometries: [], base: [] }
+  card.group.traverse(object => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh || mesh === card.shadowMesh) return
+    const geometry = mesh.geometry.clone()
+    geometry.userData = {}
+    mesh.geometry = geometry
+    out.geometries.push(geometry)
+    out.base.push(Float32Array.from(geometry.getAttribute('position').array as ArrayLike<number>))
+  })
+  return out
+}
+
+/** Bows a hole card (0 = as it lies on the rail, 1 = as it is held): unit card space, face on +Y, top edge at -Z. */
+function bendCard(card: BendableCard, amount: number, share: number) {
+  const bow = CARD_HELD_BEND.bow * amount * share
+  const curl = CARD_HELD_BEND.curl * amount * share
+  card.geometries.forEach((geometry, which) => {
+    const position = geometry.getAttribute('position') as THREE.BufferAttribute
+    const base = card.base[which]!
+    const array = position.array as Float32Array
+    for (let at = 0; at < base.length; at += 3) {
+      const u = base[at]! * 2
+      // 0 at the bottom edge (in the fingers), 1 at the top.
+      const up = 0.5 - base[at + 2]! / CARD_ASPECT
+      array[at + 1] = base[at + 1]! + bow * u * u * (0.35 + 0.65 * up) - curl * up * up
+    }
+    position.needsUpdate = true
+    geometry.computeVertexNormals()
+  })
 }
 
 /** Contact shadow under a hand: darkest under the palm, gone by the edge of the quad. */
@@ -514,28 +595,71 @@ const smoothstep01 = (value: number) => {
  * the thumb draws over the faces and the fingers behind them), and riding the fold's toss.
  * `show` says which of the two are on the table at all (dealt, not folded away).
  */
-function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: number, aspect: number, show: readonly [boolean, boolean]) {
+function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: number, aspect: number, show: readonly [boolean, boolean], time: number) {
   const pose = hands.shown.cards
   const anchors = hands.anchors
   const left = hands.left
+  const hole = hands.hole
   const held = left.visible ? smoothstep01(hands.shown.left.hold) : 0
-  const toss = pose.visible ? clamp(pose.toss, 0, 1) : 0
+  const mucking = hole.muckAt >= 0
+  const toss = pose.visible && !mucking ? clamp(pose.toss, 0, 1) : 0
   // The rail's plane, as the camera sees it (the hands' parent is the camera).
   railQuat.copy(camera.quaternion).invert()
   railUp.set(0, 1, 0).applyQuaternion(railQuat)
   railForward.set(0, 0, -1).addScaledVector(railUp, railUp.z).normalize()
   railRight.crossVectors(railForward, railUp).normalize()
   if (held > 0.001) left.updateMatrix()
-  const up = hands.hole.up
+  // The cards bow as they are picked up (their own geometry: re-bent only while the hold changes).
+  const bend = Math.round(held * 24) / 24
+  if (bend !== hole.bend) {
+    hole.bend = bend
+    hands.bendable.forEach((card, index) => bendCard(card, bend, index === 0 ? 1 : 0.72))
+  }
+  const up = hole.up
   const tune = CARD_IN_HAND
   const width = HOLE_CARD_WIDTH
+  const muckT = mucking ? time - hole.muckAt : -1
+  let muckFade = 0
+  if (mucking) {
+    // Where the muck is, in the hands' own (camera) space, this frame.
+    muckLocal.copy(hole.muckLand)
+    camera.worldToLocal(muckLocal)
+    muckFade = smoothstep01((muckT - MUCK.fly - MUCK.skid - MUCK.rest) / MUCK.fade)
+  }
   for (let index = 0; index < 2; index += 1) {
     const card = hands.cards[index]
     if (!card) continue
     const dir = index === 0 ? -1 : 1
-    const visible = show[index]! || toss > 0
+    const visible = show[index]! || toss > 0 || (mucking && muckFade < 1)
     card.group.visible = visible
     if (!visible) continue
+    const group = card.group
+    if (mucking) {
+      // Thrown low and flat, spinning; they touch down, skid on toward the middle of the table
+      // while slipping apart, lie there a moment (face down, like every mucked hand) and fade.
+      const from = hole.muckFrom[index]!
+      const fly = clamp(muckT / MUCK.fly, 0, 1)
+      const k = clamp((muckT - MUCK.fly) / MUCK.skid, 0, 1)
+      const slide = 1 - (1 - k) * (1 - k) * (1 - k)
+      const turn = (hole.muckSeed < 0.5 ? -1 : 1) * (1.1 + 0.9 * ((hole.muckSeed * 5.17) % 1))
+      const spin = turn * (fly * 0.7 + slide * 0.3) + dir * 0.4 * slide + dir * 0.12
+      cardX.copy(railRight).multiplyScalar(Math.cos(spin)).addScaledVector(railForward, Math.sin(spin))
+      cardZ.crossVectors(cardX, railUp)
+      cardBasis.makeBasis(cardY.copy(cardX).negate(), heldScale.copy(railUp).negate(), cardZ)
+      tossQuat.setFromRotationMatrix(cardBasis)
+      tossPos.copy(muckLocal)
+        .addScaledVector(railForward, MUCK.slide * slide)
+        .addScaledVector(railRight, dir * 0.5 * MUCK.apart * (0.35 + 0.65 * slide) - 0.1 * slide)
+        .addScaledVector(railUp, index * 0.012)
+      // The flight covers the ground at a steady pace and drops in at the end.
+      group.position.lerpVectors(from.position, tossPos, fly)
+      group.position.addScaledVector(railUp, Math.sin(fly * Math.PI) * MUCK.arc * (1 + 0.6 * (1 - fly)))
+      group.quaternion.slerpQuaternions(from.quaternion, tossQuat, smoothstep01(fly * 1.6))
+      group.scale.setScalar(width + (MUCK.width - width) * fly)
+      setCardFade(card, muckFade)
+      continue
+    }
+    setCardFade(card, 0)
     // On the rail: side by side, overlapped, a little askew; the second card lies on the first.
     const depth = CARDS_ON_RAIL.depth
     downPos.set(anchors.cardsX * depth * tanHalf * aspect, CARDS_ON_RAIL.y * depth * tanHalf, -depth)
@@ -555,7 +679,6 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
       // A card turning over lifts off the rail on its way round.
       downPos.addScaledVector(railUp, Math.sin(up * Math.PI) * 0.5 * width)
     }
-    const group = card.group
     group.position.copy(downPos)
     group.quaternion.copy(downQuat)
     let scale = width
@@ -578,6 +701,7 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
       group.quaternion.slerp(heldQuat, held)
     }
     if (toss > 0.001) {
+      // Gathered under the fingers of the hand that throws them: face down, flat in the table's plane.
       const tossDepth = Math.max(MIN_FORWARD, pose.depth)
       const fan = pose.spread
       tossPos.set(
@@ -585,7 +709,6 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
         (pose.y + dir * 0.012 * fan) * tossDepth * tanHalf,
         -tossDepth
       )
-      // Face down and flat in the table's plane, spinning about its normal as they slide away.
       const spin = pose.roll + dir * 0.28 * fan
       cardX.copy(railRight).multiplyScalar(Math.cos(spin)).addScaledVector(railForward, Math.sin(spin))
       cardZ.crossVectors(cardX, railUp)
@@ -599,11 +722,58 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
   }
 }
 
-const HERO_CARD_STYLE_ID = 'first-person-hole-cards-style'
+const muckLocal = new THREE.Vector3()
+const muckRay = new THREE.Vector3()
+
+/** Fades a hole card out (0 = solid): its two printed sides go transparent, its thin edge just goes. */
+function setCardFade(card: CardMesh, fade: number) {
+  const fading = fade > 0.001
+  if (!fading && !card.group.userData.faded) return
+  card.group.userData.faded = fading
+  for (const material of [card.faceMaterial, card.backMaterial]) {
+    if (material.transparent !== fading) {
+      material.transparent = fading
+      material.depthWrite = !fading
+      material.needsUpdate = true
+    }
+    material.opacity = fading ? 1 - fade : 1
+  }
+  card.group.children.forEach(child => {
+    if (child !== card.faceMesh && child !== card.backMesh && child !== card.shadowMesh) child.visible = !fading
+  })
+}
+
+/**
+ * The folded cards have left the fingers: from here they fly to the muck on their own clock
+ * (`since` seconds ago), from wherever the hand had them. The spot is on the felt, found through
+ * the lens (left of the pot readout, in front of the pot), and kept in the world: the cards land
+ * on the table, not on the screen.
+ */
+function startMuck(hands: FirstPersonHands, camera: THREE.PerspectiveCamera, time: number, since: number, key: string) {
+  const hole = hands.hole
+  const anchors = hands.anchors
+  hole.muckAt = time - Math.max(0, since)
+  hole.muckKey = key
+  let seed = 0
+  for (let index = 0; index < key.length; index += 1) seed = (seed * 31 + key.charCodeAt(index)) % 9973
+  hole.muckSeed = (seed % 1000) / 1000
+  hands.cards.forEach((card, index) => {
+    hole.muckFrom[index]!.position.copy(card.group.position)
+    hole.muckFrom[index]!.quaternion.copy(card.group.quaternion)
+  })
+  // Left of the pot readout (the label is drawn over the canvas: cards under it would be lost).
+  const x = anchors.potHalfW > 0 ? Math.min(MUCK.x, anchors.potX - anchors.potHalfW - 0.1) : MUCK.x
+  const y = anchors.potHalfW > 0 ? Math.min(MUCK.y, anchors.potBottomY - 0.01) : MUCK.y
+  camera.updateMatrixWorld()
+  muckRay.set(x, y, 0.5).unproject(camera).sub(camera.position)
+  const reach = muckRay.y < -1e-4 ? (FELT_TOP_Y + 0.012 - camera.position.y) / muckRay.y : 3
+  hole.muckLand.copy(camera.position).addScaledVector(muckRay, clamp(reach, 0.5, 40))
+}
 
 /**
  * The hero's cards are drawn in the room: the flat cards of the DOM row are not painted while
  * they are (the row itself stays, for its size and for the click and key that look at the cards).
+ * The rule that hides them lives in app/styles/card-peek.css (`.table-scene[data-hero-cards3d]`).
  */
 function setDomCardsHidden(hands: FirstPersonHands, host: HTMLElement | null, hidden: boolean) {
   const hole = hands.hole
@@ -614,18 +784,7 @@ function setDomCardsHidden(hands: FirstPersonHands, host: HTMLElement | null, hi
     if (host.dataset.heroCards3d) delete host.dataset.heroCards3d
     return
   }
-  if (host.dataset.heroCards3d === 'true') return
-  host.dataset.heroCards3d = 'true'
-  const doc = host.ownerDocument
-  if (doc.getElementById(HERO_CARD_STYLE_ID)) return
-  const style = doc.createElement('style')
-  style.id = HERO_CARD_STYLE_ID
-  style.textContent = [
-    "[data-hero-cards3d='true'] .own-card-slot { opacity: 0 !important; }",
-    "[data-hero-cards3d='true'] .own-card-row { background: none !important; border-color: transparent !important; box-shadow: none !important; filter: none !important; }",
-    "[data-hero-cards3d='true'] .own-card-row::before { display: none !important; }",
-  ].join('\n')
-  doc.head.appendChild(style)
+  if (host.dataset.heroCards3d !== 'true') host.dataset.heroCards3d = 'true'
 }
 
 /** The seat fields the hands read (SeatRuntime satisfies this structurally). */
@@ -811,8 +970,10 @@ function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame, tanHalf: 
   // The left hand lies with its fingers on the hole cards (they are in the room, on the rail, not an overlay).
   hands.layoutTarget.restLeftX = clamp(toNdcX((cardsLeft + cardsRight) / 2 - CARDS_ON_RAIL.restLeftPx * handPx), -0.6, -0.08)
   // Held up, the fan fills the cards' spot: near enough for that, never too near the lens.
-  const fanNdc = (cardsHeightPx * 0.94 / height) * 2
+  const fanNdc = (cardsHeightPx * HOLD.size / height) * 2
   anchors.holdDepth = clamp((HOLE_CARD_WIDTH * CARD_ASPECT * 1.06) / Math.max(1e-3, fanNdc * tanHalf), MIN_HAND_DEPTH, 0.62)
+  anchors.trayLeftX = trayLeft < width ? toNdcX(trayLeft) : 2
+  anchors.aspect = width / Math.max(1, height)
   hands.layoutTarget.restRightX = clamp(toNdcX(clamp(trayLeft - 70 * handPx, cardsRight + 52 * handPx, cardsRight + clearance)), 0.12, 0.6)
 }
 
@@ -867,11 +1028,13 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   const heroSeat = frame.hero ? scene.seats.get(frame.hero.id) : undefined
   const dt = Math.min(0.1, Math.max(0, frame.time - hands.lastTime))
   hands.lastTime = frame.time
-  const active = Boolean(heroSeat && frame.hero && frame.firstPerson && !heroSeat.passedOut && !hands.forceHide)
+  const active = Boolean(heroSeat && frame.hero && frame.firstPerson && !heroSeat.passedOut && !(DEV_HOOKS && hands.forceHide))
   if (!active || !heroSeat || !frame.hero) {
     hands.root.visible = false
     hands.wasHidden = true
     hands.winnerSince = -1
+    hands.hole.muckAt = -1
+    setHoleFaces(hands, false)
     setDomCardsHidden(hands, hands.hole.host, false)
     return
   }
@@ -895,6 +1058,8 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   if (person && !hands.realisticReady && !hands.realisticFailed && frame.time - hands.realisticRequestedAt < 12) {
     hands.root.visible = false
     hands.wasHidden = true
+    hands.hole.muckAt = -1
+    setHoleFaces(hands, false)
     setDomCardsHidden(hands, hands.hole.host, false)
     return
   }
@@ -928,11 +1093,11 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
 
   const input = hands.input
   const nowMs = frame.time * 1000
-  const forced = hands.debugForce
+  const forced = DEV_HOOKS ? hands.debugForce : null
   if (forced) {
     input.cue = forced.cue
     input.elapsedMs = forced.elapsedMs
-    input.peeking = Boolean(forced.peeking)
+    input.peeking = false
     input.winnerSeconds = forced.winnerSeconds ?? -1
     input.flickSeconds = forced.flickSeconds ?? -1
   } else {
@@ -988,7 +1153,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   input.time = frame.time
   input.drunkLevel = heroSeat.drunkLevel
   input.reducedMotion = frame.reducedMotion
-  input.turn = Boolean(frame.turn) && !forced?.offTurn
+  input.turn = (Boolean(frame.turn) || Boolean(forced?.turn)) && !forced?.offTurn
 
   // The hole cards: which they are, and what the DOM row that stands for them says (it knows
   // whether they are concealed, being looked at, folded, and how many have landed from the deal).
@@ -1005,29 +1170,46 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     hole.key = holeKey
     hole.foldedKey = ''
     hole.foldSeenAt = -1
-    setCardFace(hands.cards[0]!, faces[0]!)
-    setCardFace(hands.cards[1]!, faces[1]!)
+    hole.muckAt = -1
+    hole.muckKey = ''
+    // New cards arrive face down: nothing is printed on them until the hero looks.
+    setHoleFaces(hands, false)
+    hole.faces = [faces[0]!, faces[1]!]
   }
   const gestureSeconds = getHeroGestureSeconds(input.cue, profile)
   const folding = input.cue === 'fold' && input.elapsedMs >= 0 && input.elapsedMs / 1000 < gestureSeconds
-  if (forced && !folding) hole.foldedKey = ''
+  if (forced && !folding) {
+    hole.foldedKey = ''
+    hole.muckAt = -1
+    hole.muckKey = ''
+  }
   const rowFolded = Boolean(row?.classList.contains('is-folded'))
+  // Folded with the hand still running: the row's own cards slide away (they come back when it is over).
+  const tucked = row?.parentElement?.dataset.tucked === 'true'
   if (!rowFolded) hole.foldSeenAt = -1
   else if (hole.foldSeenAt < 0) hole.foldSeenAt = frame.time
   // A fold shows first in the DOM: the cards stay a moment for the hand to take them.
   const foldedAway = hole.foldedKey === holeKey || (rowFolded && !folding && frame.time - hole.foldSeenAt > 0.3)
   const dealt = Boolean(holeKey) && (row !== null || !host)
-  // (Dev: forced cards stay whatever the hand's real state, until a forced fold throws them.)
-  const hasCards = hole.force ? hole.foldedKey !== holeKey || !holeKey : dealt && !foldedAway
-  const concealed = hole.force ? hole.force === 'down' : Boolean(row?.classList.contains('is-concealed'))
-  if (!forced && row?.classList.contains('is-peeking')) input.peeking = true
+  const hasCards = dealt && !foldedAway
+  // THE PEEK RULE. The hero sees a rank or a suit only while they are really looking (the row's
+  // own peek, the very state that tells the table "is looking"), or once the hand is over for
+  // them (the row is no longer concealable: showdown, between hands, a tabled all-in). Anything
+  // else (no row, a fold, a deal, a forced gesture) is face down, and the faces are not even
+  // painted on the meshes then. Without a DOM row only the server's own word counts.
+  const concealable = row ? row.classList.contains('is-concealed') : true
+  const peekingNow = row ? concealable && row.classList.contains('is-peeking') : heroSeat.peeking
+  const revealed = row !== null && !concealable && !rowFolded && !tucked
+  const looking = hasCards && peekingNow
+  input.peeking = looking
+  setHoleFaces(hands, hasCards && (looking || revealed))
   let landed = 2
   const gate = row?.parentElement?.dataset.dealGate
   if (gate === 'pending') landed = row!.querySelectorAll('.own-card-slot.is-landed').length
   holeShow[0] = hasCards && landed > 0
   holeShow[1] = hasCards && landed > 1
   input.hasCards = hasCards && landed > 1
-  input.cardsUp = !concealed
+  input.cardsUp = revealed
   input.leftAway = scene.firstPersonDrink.root.visible || scene.pranks.firstPerson.root.visible
   if (!frame.reducedMotion && (input.deal || (input.cue !== 'ready' && input.elapsedMs < 3000))) trackPotLabel(hands, frame)
   evaluateHeroHands(input, hands.target)
@@ -1052,16 +1234,17 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   const snap = frame.reducedMotion || hands.wasHidden
   hands.wasHidden = false
   const shown = hands.shown
-  const followDt = hands.debugSlow ? dt * hands.debugSlow : dt
-  followHandPose(shown.right, hands.target.right, followDt, snap, hands.velocity.right)
-  followHandPose(shown.left, hands.target.left, followDt, snap, hands.velocity.left)
+  followHandPose(shown.right, hands.target.right, dt, snap, hands.velocity.right)
+  followHandPose(shown.left, hands.target.left, dt, snap, hands.velocity.left)
   const cardsTarget = hands.target.cards
   Object.assign(shown.cards, cardsTarget)
-  // The fold has thrown them: these two cards are gone until the next deal.
-  if (cardsTarget.flight > 0.98 && holeKey) hole.foldedKey = holeKey
-  const upTarget = concealed ? 0 : 1
+  const upTarget = revealed ? 1 : 0
   hole.up = snap ? upTarget : hole.up + (upTarget - hole.up) * (1 - Math.exp(-dt * 9))
-  setDomCardsHidden(hands, host, holeShow[0] || holeShow[1] || cardsTarget.visible)
+  const mucked = hole.muckAt >= 0 && frame.time - hole.muckAt > MUCK.fly + MUCK.skid + MUCK.rest + MUCK.fade
+  if (mucked) hole.muckAt = -1
+  // The row's cards stay unpainted while the room draws them, and while they are tucked away
+  // after a fold (the row would slide them off face up).
+  setDomCardsHidden(hands, host, holeShow[0] || holeShow[1] || cardsTarget.visible || hole.muckAt >= 0 || tucked)
 
   const lens = camera
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(lens.fov / 2))
@@ -1073,7 +1256,25 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   applyHand(hands.left, shown.left, -1, tanHalf, aspect, true)
   applyHandShadow(hands.shadows[0]!, hands.right, shown.right, camera)
   applyHandShadow(hands.shadows[1]!, hands.left, shown.left, camera)
-  applyCards(hands, camera, tanHalf, aspect, holeShow)
+  applyCards(hands, camera, tanHalf, aspect, holeShow, frame.time)
+  // The fold has let go of them: from here they fly to the muck by themselves, and are gone
+  // from the hand until the next deal.
+  if (cardsTarget.released >= 0 && holeKey && hole.muckKey !== holeKey) {
+    startMuck(hands, camera, frame.time, forced ? cardsTarget.released : Math.min(cardsTarget.released, 0.05), holeKey)
+    hole.foldedKey = holeKey
+  } else if (forced && cardsTarget.released >= 0 && hole.muckAt >= 0) {
+    // (Dev: a forced fold sits on a fixed clock, and so does its toss.)
+    hole.muckAt = frame.time - cardsTarget.released
+  }
+}
+
+/** Paints the hole cards' faces on their meshes, or takes them off (the back's art on both sides). */
+function setHoleFaces(hands: FirstPersonHands, on: boolean) {
+  const hole = hands.hole
+  const show = on && hole.faces.length >= 2
+  if (hole.facesOn === show) return
+  hole.facesOn = show
+  hands.cards.forEach((card, index) => setCardFace(card, show ? hole.faces[index]! : null))
 }
 
 const NO_CARDS: ReadonlyArray<CardFace> = []
@@ -1117,6 +1318,7 @@ export function disposeFirstPersonHands(hands: FirstPersonHands | null) {
   setDomCardsHidden(hands, hands.hole.host, false)
   setActiveRealisticHand(null)
   hands.cards.forEach(card => disposeCardMesh(card))
+  hands.bendable.forEach(card => card.geometries.forEach(geometry => geometry.dispose()))
   hands.geometry.dispose()
   hands.material.dispose()
   hands.hull.material.dispose()

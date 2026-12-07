@@ -5,6 +5,7 @@ import {
   PersonalChipStack,
   getColumnTop,
   getPersonalStackLayout,
+  isClearLeaderStack,
 } from '@/components/three/personalChipStack'
 
 const START = 1000
@@ -174,5 +175,42 @@ describe('PersonalChipStack', () => {
     stack.update(1.01, 0.01, false, group, null)
     // Every chip that was standing is still standing (the new ones are queued).
     expect(before.every(chip => chip.visible)).toBe(true)
+  })
+})
+
+describe('round 3: the own short stack, leader hysteresis, height caps', () => {
+  const tallest = (layout: ReturnType<typeof getPersonalStackLayout>) => Math.max(...layout.columns.map(getColumnTop))
+
+  it('stands the own short stack up so it shows over the rail, and still grows with the chips', () => {
+    let last = 0
+    for (const ratio of [0.02, 0.05, 0.1, 0.2, 0.3, 0.5]) {
+      const plain = getPersonalStackLayout(START * ratio, START)
+      const own = getPersonalStackLayout(START * ratio, START, { standShort: true })
+      expect(tallest(own)).toBeGreaterThan(tallest(plain))
+      expect(own.tier).toBe(plain.tier)
+      expect(tallest(own)).toBeGreaterThanOrEqual(last)
+      last = tallest(own)
+    }
+    // A healthy stack is the same either way.
+    expect(getPersonalStackLayout(START, START, { standShort: true })).toEqual(getPersonalStackLayout(START, START))
+  })
+
+  it('takes the chip lead at a clear margin and keeps it through small swings', () => {
+    expect(isClearLeaderStack(1100, 1000, false)).toBe(false)
+    expect(isClearLeaderStack(1200, 1000, false)).toBe(true)
+    // Once held, the flag stays down to a 4% margin: no flicker pot to pot.
+    expect(isClearLeaderStack(1100, 1000, true)).toBe(true)
+    expect(isClearLeaderStack(1030, 1000, true)).toBe(false)
+    expect(isClearLeaderStack(0, 0, true)).toBe(false)
+  })
+
+  it('never builds over the height cap, leader or not, however rich', () => {
+    for (const ratio of [1.5, 3, 5, 10, 40]) {
+      for (const leader of [false, true]) {
+        for (const maxLevels of [9, 18]) {
+          expect(tallest(getPersonalStackLayout(START * ratio, START, { maxLevels, leader }))).toBeLessThanOrEqual(maxLevels)
+        }
+      }
+    }
   })
 })
