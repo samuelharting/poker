@@ -86,13 +86,9 @@ const FACE_UP_EVENT = 'poker-night:2d-cards-face-up-change'
 let memoryFaceUp: boolean | null = null
 
 export function readTwoDCardsFaceUp(): boolean {
-  if (memoryFaceUp !== null) return memoryFaceUp
-  if (typeof window === 'undefined') return true
-  try {
-    return window.localStorage.getItem(FACE_UP_KEY) !== '0'
-  } catch {
-    return true
-  }
+  // Owner rule: own cards are always face-down until you peek, so the table
+  // can see you look. The face-up option is off for good.
+  return false
 }
 
 function subscribeFaceUp(onChange: () => void): () => void {
@@ -123,7 +119,7 @@ export function writeTwoDCardsFaceUp(faceUp: boolean) {
 
 /** 2D table: show your own cards face-up (default) or keep them hidden until you peek. */
 export function useTwoDCardsFaceUp(): [boolean, (faceUp: boolean) => void] {
-  const faceUp = useSyncExternalStore(subscribeFaceUp, readTwoDCardsFaceUp, () => true)
+  const faceUp = useSyncExternalStore(subscribeFaceUp, readTwoDCardsFaceUp, () => false)
   const setFaceUp = useCallback((next: boolean) => writeTwoDCardsFaceUp(next), [])
   return [faceUp, setFaceUp]
 }

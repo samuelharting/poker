@@ -239,7 +239,7 @@ function useCardPeek(
       revealedHandRef.current = handKey
       // The face-up look counts from when the cards land, not from the deal.
       revealStartedAtRef.current = Date.now() + revealDelayRef.current
-      if (modeRef.current === 'idle') setMode('deal')
+      // Cards are dealt face-down: you must peek, and the table sees it.
     }
     // Re-run for the same hand (e.g. React re-mounting effects): keep the
     // reveal going for whatever is left of it.

@@ -777,3 +777,25 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+/*
+ * Hard rule: while your cards are concealed and you are not peeking, the face
+ * is not drawn at all. No hover, focus or animation state can leak a card
+ * without the table seeing the peek.
+ */
+.own-card-row.is-concealed:not(.is-peeking) .own-card-peek-face {
+  visibility: hidden;
+  transition: visibility 0s linear 260ms;
+}
+
+.own-card-row.is-concealed.is-peeking .own-card-peek-face {
+  visibility: visible;
+  transition: none;
+}
+
+.own-card-row.is-concealed:not(.is-peeking):hover .own-card-cover-curl,
+.own-card-row.is-concealed:not(.is-peeking):hover .own-card-cover,
+.own-card-row.is-concealed:not(.is-peeking):hover .own-card-peek-body,
+.own-card-row.is-concealed:not(.is-peeking) .own-card-slot:hover {
+  transform: none !important;
+}

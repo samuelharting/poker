@@ -428,6 +428,23 @@
   left: 4px;
   right: auto;
   bottom: auto;
+  display: block;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  line-height: 0;
+}
+
+/* The eye glyph sits dead centre of its disc, whatever the disc's box model. */
+.room-shell[data-skin='pn'] .mobile-peek-eye svg {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  transform: translate(-50%, -50%);
 }
 
 /* Dealer button: a white disc on the box's lower corner, toward the middle */

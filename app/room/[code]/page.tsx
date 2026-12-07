@@ -493,7 +493,9 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
             soundMuted={soundPreferences.muted}
           />
 
-          <DrinkControls variant="desktop" handNumber={tableState.handNumber} />
+          {tableState.funModeEnabled !== false && (
+            <DrinkControls variant="desktop" handNumber={tableState.handNumber} />
+          )}
           <DrinkToasts />
         </>
       )}
