@@ -34,9 +34,12 @@ export function getBountyToastCopy(
 export function BountyToast({
   bounty,
   players,
+  hidden = false,
 }: {
   bounty: BountyMetadata | undefined
   players: ReadonlyArray<Pick<SeatPlayer, 'id' | 'nickname'>>
+  /** The next hand is running: the toast steps aside (its spot is live again). */
+  hidden?: boolean
 }) {
   const copy = getBountyToastCopy(bounty, players)
   const key = copy ? `${copy.title}|${bounty?.contributors.join(',')}` : ''
@@ -57,7 +60,7 @@ export function BountyToast({
     }
   }, [key, shownKey])
 
-  if (!copy || !visible) return null
+  if (!copy || !visible || hidden) return null
 
   return (
     <div className={`bounty-toast ${leaving ? 'is-leaving' : ''}`} role="status" aria-live="assertive">

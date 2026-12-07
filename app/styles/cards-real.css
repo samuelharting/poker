@@ -1,0 +1,209 @@
+/*
+ * Real playing cards (2D). Loaded last.
+ *
+ * Two looks, picked by the card's own width (container query on .card-face):
+ *   full  (88px and up): corner index top-left and turned 180 degrees
+ *         bottom-right, the standard pip layout (lower pips upside down),
+ *         one big ace pip, framed two-way court figures (PlayingCard.tsx).
+ *   jumbo (phones, small cards): a big two-corner index and one centre pip,
+ *         like a jumbo-index casino deck. Pips that small cannot be read.
+ * Shown seat cards keep their rank-over-suit top (the box covers the bottom).
+ */
+
+.card .card-face {
+  container: pcard / inline-size;
+}
+
+/* Everything on a face is placed absolutely; no padding, so cqw is the card's width. */
+.card.card > .card-face.card-face {
+  padding: 0;
+}
+
+/* The pip field and the court frame only exist on full-size faces. */
+.card-pips,
+.card-court {
+  display: none;
+}
+
+/* ---- Stock: clean white card, crisp cut edge, soft shadow ---------------- */
+.card.card.card > .card-face.card-face {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.7) 0%, rgba(255, 255, 255, 0) 30%),
+    var(--deck-fibre),
+    linear-gradient(170deg, #ffffff 0%, #fbfaf6 55%, #f2efe7 100%);
+}
+
+/* ==========================================================================
+   Jumbo index: board and your own cards on phones (and any small card)
+   ========================================================================== */
+
+@container pcard (max-width: 79.98px) {
+  .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face > .card-corner {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+    width: 30cqw;
+  }
+
+  .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face > .card-corner-top {
+    inset: 3cqw auto auto 2.5cqw;
+    transform: none;
+  }
+
+  .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face > .card-corner-bottom {
+    display: flex;
+    inset: auto 2.5cqw 3cqw auto;
+    transform: rotate(180deg);
+  }
+
+  .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face > .card-corner > .card-rank-top {
+    font: 800 41cqw / 1 var(--font-ui);
+    letter-spacing: -0.05em;
+  }
+
+  .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face > .card-corner > .card-rank-top.is-wide {
+    font-size: 34cqw;
+    letter-spacing: -0.1em;
+  }
+
+  .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face > .card-corner > .card-suit-top {
+    display: inline-flex;
+    width: 19cqw;
+    height: 19cqw;
+    margin-top: 1cqw;
+  }
+
+  .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face > .card-center-suit {
+    inset: 50% auto auto 50%;
+    width: 30cqw;
+    height: 30cqw;
+    translate: -50% -50%;
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   Full faces: real index, real pips, real courts
+   ========================================================================== */
+
+@container pcard (min-width: 80px) {
+  .card.card > .card-face.card-face > .card-pips,
+  .card.card > .card-face.card-face > .card-court {
+    display: block;
+  }
+
+  .card.card > .card-face.card-face > .card-center-suit {
+    display: none;
+  }
+
+  .card.card > .card-face.card-face > .card-corner.card-corner {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+    width: 17cqw;
+  }
+
+  .card.card > .card-face.card-face > .card-corner-top.card-corner-top {
+    inset: 4cqw auto auto 2cqw;
+    transform: none;
+  }
+
+  .card.card > .card-face.card-face > .card-corner-bottom.card-corner-bottom {
+    inset: auto 2cqw 4cqw auto;
+    transform: rotate(180deg);
+  }
+
+  .card.card > .card-face.card-face > .card-corner.card-corner > .card-rank-top {
+    font: 800 17cqw / 1 var(--font-ui);
+    letter-spacing: -0.04em;
+  }
+
+  .card.card > .card-face.card-face > .card-corner.card-corner > .card-rank-top.is-wide {
+    font-size: 14.5cqw;
+    letter-spacing: -0.12em;
+  }
+
+  .card.card > .card-face.card-face > .card-corner.card-corner > .card-suit-top {
+    display: inline-flex;
+    width: 11cqw;
+    height: 11cqw;
+    margin-top: 0.8cqw;
+  }
+
+  /* The pip field: three columns and the rows of a standard deck. */
+  .card-pips {
+    position: absolute;
+    inset: 19% 28%;
+  }
+
+  .card-pip {
+    position: absolute;
+    left: calc(var(--pip-x) * 100%);
+    top: calc(var(--pip-y) * 100%);
+    width: 16cqw;
+    height: 16cqw;
+    translate: -50% -50%;
+  }
+
+  .card-pip.is-down {
+    rotate: 180deg;
+  }
+
+  .card-pips[data-count='ace'] .card-pip {
+    width: 38cqw;
+    height: 38cqw;
+  }
+
+  .card-pip .card-suit-icon {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+  }
+
+  /* Court panel: inside the indexes, the figure printed both ways up. */
+  .card-court {
+    position: absolute;
+    inset: 9% 21.5%;
+    width: 57%;
+    height: 82%;
+    overflow: visible;
+  }
+
+  .card-court-suit {
+    fill: currentColor;
+  }
+
+  /* The old gold panel behind the jumbo court pip is not needed here. */
+  .card .card-face[data-court='true'] .card-center-suit::before {
+    content: none;
+  }
+}
+
+/* ==========================================================================
+   Backs: a classic bordered back with a fine lattice (the same art as the
+   deck in cards.css), on your own face-down pair too.
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-card-cover-back {
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 32%, rgba(0, 0, 0, 0) 70%, rgba(0, 0, 0, 0.1) 100%),
+    var(--deck-back) center / 100% 100% no-repeat,
+    var(--deck-back-red);
+  box-shadow:
+    inset 0 0 0 1px rgba(90, 70, 40, 0.3),
+    0 1px 0 rgba(0, 0, 0, 0.25);
+}
+
+/* Opponents' small backs: the same white border with a printed keyline. */
+.room-shell[data-skin='pn'] .mobile-seat-puck .mobile-edge-card-back,
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .mobile-edge-card-back {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 246, 232, 0.55),
+    inset 0 0 0 2px rgba(120, 20, 30, 0.45),
+    0 1px 2px rgba(0, 0, 0, 0.55);
+}

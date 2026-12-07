@@ -1,0 +1,510 @@
+/*
+ * 2D table, round 8 (loaded last).
+ *
+ * 1. Leftovers: side bets clear of the pot pill, the 7-2 bounty never over a
+ *    seat, the "see their cards" eye off the seat disc, action tags off the
+ *    stack number.
+ * 2. Stack drama: a sad crumb for a short stack (red tint), tall mixed
+ *    towers for a big one, a crowned gold wall for the chip leader.
+ * 3. All in: a stamped ALL IN plate on the board, a felt that darkens and
+ *    beats once per street, odds as real bars.
+ * 4. Join screen and tap targets.
+ * Motion is transform/opacity only and off with reduced motion.
+ */
+
+/* ==========================================================================
+   1. Leftovers
+   ========================================================================== */
+
+/* Tall table: the upper side bets ride above their box's top edge, so the
+   bubble never sits on the pot pill (at 360 the two touched). */
+@container arena (max-aspect-ratio: 6/5) {
+  .room-shell[data-skin='pn'] .mobile-arena :is([data-vseat='3'], [data-vseat='5']) .mobile-edge-seat .mobile-edge-bet-anchor {
+    top: -8px;
+  }
+}
+
+/* Phones: the action tag ("CHECK", "CALL") hung beside the stack and ran
+   into a four-digit number ("$2,360CHECK"). It now hangs as a small pill
+   on the box's lower inner corner. ALL IN stays inline (its stack is $0). */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
+  position: absolute;
+  z-index: 5;
+  top: auto;
+  right: 7px;
+  bottom: -8px;
+  left: auto;
+  padding: 1px 6px 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: #16181b;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  font-size: 9px;
+  line-height: 13px;
+  white-space: nowrap;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena :is([data-vseat='5'], [data-vseat='6'], [data-vseat='7']) .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
+  right: auto;
+  left: 7px;
+}
+
+/* Top seat: its bet hangs under the middle of the box, so the tag tucks
+   up a little higher on the corner (its cards and the eye are on top). */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat='4'] .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
+  bottom: -4px;
+}
+
+/* "Ask / see their cards" eye: it sat on the seat disc. It now rides on the
+   seat's own card backs (the thing it asks to see), and the peeking eye
+   steps up above it so the table still sees a peek. */
+.room-shell[data-skin='pn'] .table-scene .mobile-arena [data-vseat] .mobile-edge-seat > .mobile-card-reveal-control {
+  top: -19px;
+  right: auto;
+  bottom: auto;
+  left: var(--pn-cards-x, 50%);
+  z-index: 6;
+  translate: -50% 0;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat] .mobile-edge-seat > .mobile-card-reveal-control {
+  top: -24px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-arena [data-vseat] .mobile-edge-seat > .mobile-card-reveal-control {
+  top: -30px;
+}
+
+.room-shell[data-skin='pn'] .mobile-card-reveal-control .card-reveal-seat-button {
+  position: relative;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.5);
+  color: #f4f5f6;
+}
+
+/* A 44px tap area around the small eye. */
+.room-shell[data-skin='pn'] .mobile-card-reveal-control .card-reveal-seat-button::before {
+  content: '';
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-arena [data-vseat] .mobile-edge-seat.has-reveal-control .mobile-seat-puck .mobile-peek-eye {
+  top: -40px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-arena [data-vseat] .mobile-edge-seat.has-reveal-control .mobile-seat-puck .mobile-peek-eye {
+  top: -50px;
+}
+
+/* 7-2 bounty, phones: on the top of the action band (between hands nothing
+   there is live), never over the seats. */
+.room-shell[data-skin='pn'] .table-scene > .pn-band-notices {
+  position: absolute;
+  z-index: calc(var(--room-layer-action-tray, 300) + 6);
+  left: 0;
+  right: 0;
+  bottom: calc(var(--action-band-h) + env(safe-area-inset-bottom) - 58px);
+  display: grid;
+  justify-items: center;
+  padding: 0 8px;
+  pointer-events: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene > .pn-band-notices:empty {
+  display: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene > .pn-band-notices .bounty-toast,
+.room-shell[data-skin='pn'] .mobile-board-notices .bounty-toast {
+  position: relative;
+  inset: auto;
+  max-width: 100%;
+  padding: 7px 14px 7px 9px;
+  gap: 10px;
+  border: 1px solid rgba(255, 140, 80, 0.85);
+  border-radius: 12px;
+  background:
+    radial-gradient(120% 160% at 0% 0%, rgba(255, 122, 61, 0.32), transparent 60%),
+    #1d1a19;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), 0 0 18px rgba(255, 110, 60, 0.25);
+  transform: none;
+  animation: pnR8BountyIn 360ms cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+
+.room-shell[data-skin='pn'] .table-scene > .pn-band-notices .bounty-toast-copy strong,
+.room-shell[data-skin='pn'] .mobile-board-notices .bounty-toast-copy strong {
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.room-shell[data-skin='pn'] .table-scene > .pn-band-notices .bounty-toast-copy small,
+.room-shell[data-skin='pn'] .mobile-board-notices .bounty-toast-copy small {
+  color: #d6d9dd;
+  font-size: 12px;
+}
+
+@keyframes pnR8BountyIn {
+  0% { opacity: 0; transform: translateY(10px) scale(0.92); }
+  100% { opacity: 1; transform: none; }
+}
+
+/* Wide table: under the board (over the board it covered the result card). */
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-zone > .mobile-board-notices:has(> .bounty-toast) {
+  top: calc(100% + 14px);
+  bottom: auto;
+}
+
+/* ==========================================================================
+   2. Stack drama
+   ========================================================================== */
+
+/* Short stack: one lone chip and a crumb, and the box runs hot. */
+.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile { --pile-cols: 1.4; --pile-tall: 1; }
+.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile > i:nth-child(1) { display: block; --n: 1; --c: #b8434b; }
+.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile > i:nth-child(2) { display: block; --n: 0.5; --col: 1; --c: #6f747a; }
+
+.room-shell[data-skin='pn'] :is(.mobile-edge-seat, .mobile-hero-seat)[data-stack-tier='short']:not(.is-folded):not(.is-busted) {
+  border-color: rgba(235, 87, 87, 0.8);
+  background:
+    linear-gradient(180deg, rgba(140, 26, 30, 0.42), rgba(70, 14, 16, 0.5)),
+    var(--pn-box, #1f2124);
+  box-shadow: inset 0 0 0 1px rgba(255, 110, 110, 0.14), 0 0 12px rgba(235, 87, 87, 0.3), 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.room-shell[data-skin='pn'] :is(.mobile-edge-seat, .mobile-hero-seat)[data-stack-tier='short'] :is(.mobile-edge-seat-stack, .mobile-hero-seat-stack) {
+  color: #ff9a92;
+}
+
+/* Big stack (2x the buy-in): taller, wider, four colours. */
+.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile { --pile-cols: 4; --pile-tall: 15; }
+.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(1) { --n: 12; --c: var(--pn-chip-purple); }
+.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(2) { --n: 15; --c: var(--pn-chip-blue); }
+.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(3) { --n: 13; --c: var(--pn-chip-black); }
+.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(4) { --n: 9; --c: var(--pn-chip-green); }
+.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(5) { --n: 14; --c: var(--pn-chip-red); }
+.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(6) { --n: 15; --c: var(--pn-chip-purple); }
+.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(7) { --n: 11; --c: var(--pn-chip-blue); }
+
+/* Chip leader: the tallest gold wall, a gold rim and a crown on top. */
+.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile {
+  --pile-cols: 4;
+  --pile-tall: 20;
+  filter: drop-shadow(0 0 7px rgba(255, 200, 60, 0.5));
+}
+.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(1) { --n: 16; }
+.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(2) { --n: 20; }
+.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(3) { --n: 18; }
+.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(4) { --n: 14; }
+.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(5) { --n: 18; }
+.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(6) { --n: 20; }
+.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(7) { --n: 19; }
+.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(8) { --n: 15; }
+
+/* Your own box keeps its small pile inside the box (it must not grow up
+   into your cards). */
+.room-shell[data-skin='pn'] .mobile-hero-seat[data-stack-tier='leader'] .pn-pile { --pile-tall: 12; }
+.room-shell[data-skin='pn'] .mobile-hero-seat[data-stack-tier='leader'] .pn-pile > i { --n: 11; }
+.room-shell[data-skin='pn'] .mobile-hero-seat[data-stack-tier='big'] .pn-pile { --pile-tall: 11; }
+.room-shell[data-skin='pn'] .mobile-hero-seat[data-stack-tier='big'] .pn-pile > i { --n: 10; }
+
+.room-shell[data-skin='pn'] .mobile-edge-seat[data-stack-tier='leader']:not(.is-folded):not(.is-acting):not(.is-winner) {
+  border-color: rgba(242, 201, 76, 0.85);
+  box-shadow: 0 0 0 1px rgba(242, 201, 76, 0.2), 0 0 14px rgba(242, 201, 76, 0.28), 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+/* The crown (drawn, not an emoji) */
+.pn-crown {
+  display: none;
+}
+
+.room-shell[data-skin='pn'] .pn-crown {
+  display: inline-block;
+  width: 24px;
+  height: 18px;
+  pointer-events: none;
+}
+
+.room-shell[data-skin='pn'] .pn-crown svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7));
+}
+
+.room-shell[data-skin='pn'] .pn-crown-body { fill: #f5cd4f; stroke: #6e500c; stroke-width: 1.1; stroke-linejoin: round; }
+.room-shell[data-skin='pn'] .pn-crown-band { fill: #d9a32a; stroke: #6e500c; stroke-width: 0.9; }
+.room-shell[data-skin='pn'] .pn-crown-jewel.is-red { fill: #e0393e; }
+.room-shell[data-skin='pn'] .pn-crown-jewel.is-blue { fill: #3d86e0; }
+.room-shell[data-skin='pn'] .pn-crown-tip { fill: #fff4c8; stroke: #6e500c; stroke-width: 0.7; }
+
+/* On an opponent's wall: it stands on top, tipped a little. */
+.room-shell[data-skin='pn'] .pn-pile > .pn-crown {
+  position: absolute;
+  right: -6px;
+  bottom: calc(100% - 3px);
+  rotate: 10deg;
+  animation: pnR8CrownIn 420ms cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .pn-pile > .pn-crown {
+  width: 30px;
+  height: 23px;
+}
+
+/* Wide table: the leader's wall a little shorter, so the crown stays on screen. */
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-edge-seat[data-stack-tier='leader'] > .pn-pile {
+  --chip-t: 3.1px;
+}
+
+/* Your crown: by your name. */
+.room-shell[data-skin='pn'] .mobile-hero-seat-name > .pn-crown {
+  width: 17px;
+  height: 13px;
+  margin: 0 2px 0 4px;
+  vertical-align: -1px;
+}
+
+@keyframes pnR8CrownIn {
+  0% { opacity: 0; transform: translateY(-8px) scale(0.5); }
+  100% { opacity: 1; transform: none; }
+}
+
+/* ==========================================================================
+   3. All in
+   ========================================================================== */
+
+/* The ALL IN plate: stamped over the pot line, just above the board, for
+   its two seconds. It never sits on the board cards (a street can be
+   dealing) and it says the pot itself ("$2,190 in the middle"). */
+.room-shell[data-skin='pn'] .mobile-board-zone > .mobile-board-notices:has(> .all-in-announcement) {
+  inset: auto 0 calc(100% + 2px);
+  z-index: 12;
+  align-content: end;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-board-notices .all-in-announcement {
+  position: relative;
+  inset: auto;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  width: max-content;
+  max-width: 92%;
+  min-height: 0;
+  padding: 6px 18px 7px;
+  border: 2px solid #ff6b4a;
+  border-radius: 10px;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(255, 110, 70, 0.35), transparent 70%),
+    linear-gradient(180deg, #3b0d0a, #1b0604);
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.45), 0 0 28px rgba(255, 80, 50, 0.55), 0 10px 26px rgba(0, 0, 0, 0.6);
+  translate: none;
+  transform: none;
+  text-align: center;
+  animation: pnR8AllInSlam 2000ms cubic-bezier(0.2, 1.2, 0.4, 1) both !important;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-board-notices .all-in-announcement .all-in-kicker {
+  color: #fff;
+  font: 900 26px / 1 var(--font-ui);
+  letter-spacing: 0.1em;
+  text-shadow: 0 0 12px rgba(255, 90, 60, 0.95), 0 2px 0 #7a1410;
+  white-space: nowrap;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-board-notices .all-in-announcement .all-in-player {
+  max-width: 100%;
+  overflow: hidden;
+  color: #ffe0d5;
+  font: 800 14px / 1.15 var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 1;
+  animation: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-board-notices .all-in-announcement .all-in-amount {
+  color: rgba(255, 255, 255, 0.78);
+  font: 700 11px / 1.15 var(--font-ui);
+  white-space: nowrap;
+  opacity: 1;
+  animation: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-notices .all-in-announcement {
+  padding: 12px 34px 13px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-notices .all-in-announcement .all-in-kicker {
+  font-size: 44px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-notices .all-in-announcement .all-in-player {
+  font-size: 18px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-notices .all-in-announcement .all-in-amount {
+  font-size: 14px;
+}
+
+@keyframes pnR8AllInSlam {
+  0% { opacity: 0; transform: scale(1.7); }
+  11% { opacity: 1; transform: scale(0.94); }
+  17% { transform: scale(1.03); }
+  23%, 84% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: scale(0.97); }
+}
+
+/* Runout: the felt's edge darkens to a red heat and beats once per street. */
+.room-shell[data-skin='pn'] .pn-felt > .pn-runout-heat {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(ellipse 60% 58% at 50% 50%, transparent 55%, rgba(110, 8, 4, 0.5) 100%);
+  pointer-events: none;
+  animation: pnR8Heat 1300ms ease-out both;
+}
+
+@keyframes pnR8Heat {
+  0% { opacity: 0.3; }
+  20% { opacity: 1; }
+  100% { opacity: 0.65; }
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-allin-runout='true'] .mobile-board-zone .pot-display {
+  box-shadow: 0 0 0 2px rgba(255, 107, 74, 0.75), 0 0 18px rgba(255, 90, 60, 0.4);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-allin-runout='true'] :is(.mobile-edge-seat, .mobile-hero-seat):is(.is-all-in, :has(.is-all-in)) {
+  border-color: #ff6b4a;
+  box-shadow: 0 0 0 1px rgba(255, 107, 74, 0.35), 0 0 14px rgba(255, 80, 50, 0.4), 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+/* Last street's "CALL" / "CHECK" tags are stale in a runout. */
+.room-shell[data-skin='pn'] .table-scene[data-allin-runout='true'] .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
+  visibility: hidden;
+}
+
+/* Odds as bars: the fill is the whole pill (gold for the leader), so the
+   race reads at a glance and moves with each street. */
+.room-shell[data-skin='pn'] .mobile-seat-odds.odds-pill {
+  overflow: hidden;
+}
+
+.room-shell[data-skin='pn'] .mobile-seat-odds .odds-pill-fill {
+  inset: 0 auto 0 0;
+  height: auto;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.room-shell[data-skin='pn'] .mobile-seat-odds.odds-pill.is-leader .odds-pill-fill {
+  background: linear-gradient(180deg, rgba(242, 201, 76, 0.55), rgba(200, 150, 30, 0.45));
+}
+
+.room-shell[data-skin='pn'] .mobile-seat-odds.odds-pill .odds-pill-value {
+  position: relative;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.7);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-allin-runout='true'] .mobile-seat-odds.odds-pill {
+  min-width: 52px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'][data-allin-runout='true'] .mobile-seat-odds.odds-pill {
+  min-width: 70px;
+}
+
+/* ==========================================================================
+   4. Join screen, tap targets
+   ========================================================================== */
+
+.landing-gate {
+  background:
+    radial-gradient(70% 45% at 50% 30%, rgba(27, 110, 70, 0.28), transparent 70%),
+    radial-gradient(90% 60% at 50% 40%, #2c2f33 0%, #212326 55%, #17181a 100%);
+}
+
+.landing-gate .gate-panel {
+  border-color: rgba(242, 201, 76, 0.28);
+}
+
+.landing-gate .gate-panel .landing-kicker {
+  color: #e3bb4d;
+}
+
+.landing-gate .gate-title {
+  background: linear-gradient(180deg, #fff3c4 0%, #f2c94c 60%, #d9a32a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  font-size: 30px;
+}
+
+.landing-gate .entry-hint {
+  color: #b3b8be;
+}
+
+/* Phones: the top bar's CHAT, LOG and sound buttons are 44px tall. */
+@media (max-width: 600px) {
+  .room-shell[data-skin='pn'] :is(.pn-sound, .pn-log-toggle, .social-dock-toggle) {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-shell[data-skin='pn'] .pn-pile > .pn-crown,
+  .room-shell[data-skin='pn'] .pn-felt > .pn-runout-heat,
+  .room-shell[data-skin='pn'] .table-scene > .pn-band-notices .bounty-toast,
+  .room-shell[data-skin='pn'] .mobile-board-notices .bounty-toast {
+    animation: none;
+  }
+
+  .room-shell[data-skin='pn'] .table-scene .mobile-board-notices .all-in-announcement {
+    animation: allInNotice 2000ms linear both !important;
+  }
+}
+
+/* Phones: the plate is one line over the pot pill ("ALL IN  Maximilian"),
+   so it stays below the upper side boxes and above the board. The pot it
+   names is in its label for screen readers. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-notices .all-in-announcement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+  gap: 9px;
+  max-width: min(100%, 300px);
+  min-height: 38px;
+  padding: 4px 14px;
+}
+
+/* Sit a little lower on phones so the plate clears the upper side stacks. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-zone > .mobile-board-notices:has(> .all-in-announcement) {
+  bottom: calc(100% - 14px);
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-notices .all-in-announcement .all-in-kicker {
+  flex: none;
+  font-size: 22px;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-notices .all-in-announcement .all-in-player {
+  min-width: 0;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-notices .all-in-announcement .all-in-amount {
+  display: none;
+}
+
+/* The amount line is plain text on the wide plate (no pill inside a pill). */
+.room-shell[data-skin='pn'] .table-scene .mobile-board-notices .all-in-announcement .all-in-amount {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}

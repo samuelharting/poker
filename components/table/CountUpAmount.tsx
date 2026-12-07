@@ -5,6 +5,19 @@ import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react'
 const useIsoLayoutEffect = typeof window === 'undefined' ? () => {} : useLayoutEffect
 
 /**
+ * The amount shown `elapsedMs` into a count-up: eased out (fast at first),
+ * never below 0 and exactly `value` at the end. A frame's timestamp can be a
+ * little before the start (it is when the frame began), which used to show
+ * "+$-54" for one frame, so elapsed time is clamped at 0.
+ */
+export function countUpValue(value: number, elapsedMs: number, durationMs: number): number {
+  if (durationMs <= 0) return value
+  const t = Math.min(1, Math.max(0, elapsedMs / durationMs))
+  if (t >= 1) return value
+  return Math.round(value * (1 - Math.pow(1 - t, 3)))
+}
+
+/**
  * A won amount that counts up from zero when it first shows (or changes), so
  * the payoff lands as a moment. The final amount is in the DOM from the first
  * render (`data-amount` and the accessible label), and the server render and
@@ -37,11 +50,8 @@ export function CountUpAmount({
     const start = performance.now()
     setShown(0)
     const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / durationMs)
-      // Ease out: fast at first, settling on the exact amount.
-      const eased = 1 - Math.pow(1 - t, 3)
-      setShown(t >= 1 ? value : Math.round(value * eased))
-      if (t < 1) frameRef.current = requestAnimationFrame(tick)
+      setShown(countUpValue(value, now - start, durationMs))
+      if (now - start < durationMs) frameRef.current = requestAnimationFrame(tick)
     }
     frameRef.current = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frameRef.current)

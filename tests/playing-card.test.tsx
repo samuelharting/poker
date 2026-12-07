@@ -14,9 +14,31 @@ describe('PlayingCard suit icons', () => {
     expect(markup.match(/<svg class="card-suit-icon /g)?.length).toBe(3)
     expect(markup).toContain('viewBox="0 0 64 64"')
     expect(markup.match(/card-suit-main/g)?.length).toBe(3)
-    expect(markup).not.toContain('<circle')
+    // The suit icons themselves are single paths (the court figure may use circles).
+    const icons = markup.match(/<svg class="card-suit-icon [\s\S]*?<\/svg>/g) ?? []
+    expect(icons).toHaveLength(3)
+    for (const icon of icons) expect(icon).not.toContain('<circle')
     expect(markup).not.toContain('card-suit-lobe')
     expect(markup).not.toContain('\u2663')
+  })
+
+  it('prints the standard pip count, with the lower pips upside down', () => {
+    const counts: Record<string, number> = { A: 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9, T: 10 }
+    for (const [rank, count] of Object.entries(counts)) {
+      const markup = renderToStaticMarkup(<PlayingCard card={{ rank, suit: 'hearts' } as never} />)
+      expect(markup.match(/class="card-pip(?: is-down)?"/g)?.length).toBe(count)
+    }
+    const nine = renderToStaticMarkup(<PlayingCard card={{ rank: '9', suit: 'spades' }} />)
+    expect(nine.match(/card-pip is-down/g)?.length).toBe(4)
+  })
+
+  it('draws a framed two-way figure for court cards and no pips', () => {
+    for (const rank of ['J', 'Q', 'K'] as const) {
+      const markup = renderToStaticMarkup(<PlayingCard card={{ rank, suit: 'diamonds' }} />)
+      expect(markup).toContain('class="card-court"')
+      expect(markup).toContain('rotate(180 30 48)')
+      expect(markup).not.toContain('card-pips')
+    }
   })
 
   it('keeps center suit pips smaller than the card corners and ranks', () => {

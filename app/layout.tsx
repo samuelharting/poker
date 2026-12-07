@@ -24,6 +24,8 @@ import './styles/action-area.css'
 import './styles/calm-ui.css'
 import './styles/settings-menu.css'
 import './styles/pokernow-round2.css'
+import './styles/pokernow-round8.css'
+import './styles/cards-real.css'
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],

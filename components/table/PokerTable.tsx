@@ -778,7 +778,7 @@ function MobileEdgeSeat({
       data-stack-tier={stackTier}
       style={seatStyle}
     >
-      {stackTier && stackTier !== 'none' && <ChipPile />}
+      {stackTier && stackTier !== 'none' && <ChipPile leader={stackTier === 'leader'} />}
       <SeatDisc player={player}>
         {player.isDealer && <span className="pn-seat-disc-dealer" aria-hidden="true">D</span>}
       </SeatDisc>
@@ -840,7 +840,7 @@ function MobileEdgeSeat({
         <StickyNoteChip note={player.stickyNote} />
         <div
           className="mobile-edge-seat-stack"
-          aria-label={`${mobileSeatName} stack ${formatAmount(displayStack)}`}
+          aria-label={`${mobileSeatName} stack ${formatAmount(displayStack)}${stackTier === 'leader' ? ', chip leader' : ''}`}
         >
           {formatSeatStack(displayStack)}
         </div>
@@ -904,7 +904,7 @@ function MobileEdgeSeat({
  * sets how many towers show and how tall they are (a lone chip or two for a
  * short stack, up to a two-row wall of eight towers for the chip leader).
  */
-function ChipPile() {
+function ChipPile({ leader = false }: { leader?: boolean }) {
   return (
     <span className="pn-pile" aria-hidden="true">
       <i />
@@ -915,6 +915,31 @@ function ChipPile() {
       <i />
       <i />
       <i />
+      {leader && <ChipLeaderCrown />}
+    </span>
+  )
+}
+
+/**
+ * 2D skin: the chip leader's crown, drawn (no emoji), standing on top of
+ * their pile. The seat's stack label says "chip leader" for screen readers.
+ */
+function ChipLeaderCrown() {
+  return (
+    <span className="pn-crown" aria-hidden="true">
+      <svg viewBox="0 0 26 20" focusable="false">
+        <path
+          className="pn-crown-body"
+          d="M3 16.5 1.6 5.2l6.1 4.9L13 1.8l5.3 8.3 6.1-4.9L23 16.5Z"
+        />
+        <rect className="pn-crown-band" x="3" y="15.2" width="20" height="3.4" rx="1.2" />
+        <circle className="pn-crown-jewel is-red" cx="13" cy="12.4" r="1.7" />
+        <circle className="pn-crown-jewel is-blue" cx="7.6" cy="13" r="1.2" />
+        <circle className="pn-crown-jewel is-blue" cx="18.4" cy="13" r="1.2" />
+        <circle className="pn-crown-tip" cx="1.6" cy="4.6" r="1.3" />
+        <circle className="pn-crown-tip" cx="13" cy="1.6" r="1.4" />
+        <circle className="pn-crown-tip" cx="24.4" cy="4.6" r="1.3" />
+      </svg>
     </span>
   )
 }
@@ -967,6 +992,8 @@ function MobileHeroSeat({
       <div className="mobile-hero-meta">
         <div className="mobile-hero-seat-name">
           You
+          {/* Your crown sits by your name: on your pile it would reach up into your cards. */}
+          {stackTier === 'leader' && <ChipLeaderCrown />}
           {player.isDealer && (
             <span className="mobile-seat-dealer" title="Dealer" aria-label="Dealer">D</span>
           )}
@@ -980,6 +1007,7 @@ function MobileHeroSeat({
         <StickyNoteChip note={player.stickyNote} />
         <div className="mobile-hero-seat-stack">
           {formatAmount(displayStack)}
+          {stackTier === 'leader' && <span className="sr-only">, chip leader</span>}
           {stackTier && stackTier !== 'none' && <ChipPile />}
         </div>
         <div className={`mobile-hero-seat-status ${statusIsHand ? 'is-hand' : ''} ${isAllInLive ? 'is-all-in' : ''}`}>{status}</div>
@@ -2750,6 +2778,7 @@ export function PokerTable({
       data-run-it-twice={state.runItTwice?.status ?? 'none'}
       data-showdown-stage={showdownPresentation.stage}
       data-big-win={isBigWin ? 'true' : undefined}
+      data-allin-runout={isTabledRunout ? 'true' : undefined}
       data-settings-open={settingsOpen ? 'true' : 'false'}
       data-layout={isMobileViewport ? '2d' : 'desktop'}
       data-chill-wide={isChillWide ? 'true' : undefined}
@@ -2850,6 +2879,11 @@ export function PokerTable({
               <span className="pn-felt-label">
                 NLH ~ {formatAmount(state.smallBlind)} / {formatAmount(state.bigBlind)}
               </span>
+              {isTabledRunout && (
+                // All-in runout: the felt's edge darkens and beats once per street
+                // (keyed on the board, so each new card replays it).
+                <span key={`heat-${state.communityCards.length}`} className="pn-runout-heat" />
+              )}
               {showFeltWaiting && (
                 // Before the first deal: what the table is waiting for, on the felt itself.
                 <span className="pn-felt-wait">
@@ -2958,7 +2992,11 @@ export function PokerTable({
               data-board-count={acceptedRunItTwice ? 'twice' : Math.min(state.communityCards.length, 5)}
             >
               <div className="mobile-board-notices">
-                <BountyToast bounty={presentedBounty} players={state.players} />
+                {/* Wide table: under the board. Phones carry it on the action band instead
+                    (over the felt it covered the side seats). */}
+                {isChillWide && (
+                  <BountyToast bounty={presentedBounty} players={state.players} hidden={isInHand} />
+                )}
                 {mobileAllInAnnouncement ? (
                   <AllInAnnouncement
                     key={mobileAllInAnnouncement.actionKey}
@@ -3384,6 +3422,14 @@ export function PokerTable({
           onSeatMe={onSeatMe}
           onFeedback={onFeedback}
         />
+      )}
+
+      {isMobileViewport && !isChillWide && (
+        // Phones: the 7-2 bounty rides the top of the action band (between hands
+        // nothing there is live), so it never covers a seat, a name or a card.
+        <div className="pn-band-notices">
+          <BountyToast bounty={presentedBounty} players={state.players} hidden={isInHand} />
+        </div>
       )}
 
       {hasActionTray && me && (
