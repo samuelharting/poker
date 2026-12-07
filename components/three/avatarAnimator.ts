@@ -270,6 +270,8 @@ export interface AvatarAnimatorState {
   reactions: ReactionState
   /** Output: the seat is taking part in its table-talk conversation right now (the face talks, smiles or laughs with it). */
   chatOn: boolean
+  /** 0..1: the player is really looking at their cards (the live peek envelope, minimum hold included). */
+  peekTell: number
   /** Output: 0..1 how wide the yawn in the middle of the stretch big idle is (the face yawns with it). */
   yawn: number
   /** Spring stiffness, eased toward its per-situation goal so a gesture never starts with a jolt. */
@@ -300,6 +302,11 @@ const POINT_START_SECONDS = 2.15
 /** Seconds into the point beat where the smug lounge takes over again. */
 const POINT_LOUNGE_SECONDS = 2.8
 const PEEK_DURATION = 2.1
+/** Off: avatars only play the card peek when the player (or bot) is really looking. */
+const IDLE_FAKE_PEEKS: boolean = false
+/** How far the opponent's hole cards tip up on a peek (radians, hinged on the far edge), and how far the hands rise with them. */
+export const PEEK_CARD_TILT = 0.8
+const PEEK_HAND_RISE = 0.12
 /** A server-driven peek reads on screen for at least this long, however short the tap. */
 export const LIVE_PEEK_MIN_HOLD_SECONDS = 1.8
 /** Big idles (see 7c): how many kinds, and how long each lasts. */
@@ -367,6 +374,7 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
     microKind: 0,
     reactions: createReactionState(),
     chatOn: false,
+    peekTell: 0,
     yawn: 0,
     omega: 9,
     smoothed: new Array(CHANNEL_COUNT).fill(0),
@@ -655,7 +663,8 @@ function getLivePeekWeights(state: AvatarAnimatorState, input: AvatarAnimatorInp
   // A quick tap on the owner's phone is over in under a second, which an
   // observer barely registers: keep the look on show for a minimum hold.
   const holdingMinimum = Number.isFinite(state.livePeekSince) && time - state.livePeekSince < LIVE_PEEK_MIN_HOLD_SECONDS
-  const able = (Boolean(input.peeking) || holdingMinimum) && input.hasCards && !input.folded && !input.passedOut && !input.winner && !input.loser
+  // An action takes the hands: the cards go down for the bet, check or fold (and come back up after if the look goes on).
+  const able = (Boolean(input.peeking) || holdingMinimum) && input.hasCards && !input.folded && !input.passedOut && !input.winner && !input.loser && !input.cueActive
   if (able && !Number.isFinite(state.livePeekSince)) {
     state.livePeekSince = time
     state.livePeekEndedAt = Number.NEGATIVE_INFINITY
@@ -960,7 +969,9 @@ export function computeAvatarTargetPose(
   const chatOn = chat !== null && motion > 0 && !quiet && isFreeToChat(state, input)
   state.chatOn = chatOn
   const canIdle = !quiet && !chatOn && !input.acting && !input.cueActive && !input.folded && !input.winner && !input.loser && !input.passedOut
-  if (canIdle && input.hasCards && time >= state.nextPeekAt && !Number.isFinite(state.peekStartedAt)) {
+  // (Round 5: the random idle peek is off. A peek pose now always means a real look at the
+  // cards, human or bot, so the tell can be trusted. The server gives bots real peeks.)
+  if (IDLE_FAKE_PEEKS && canIdle && input.hasCards && time >= state.nextPeekAt && !Number.isFinite(state.peekStartedAt)) {
     state.peekStartedAt = time
   }
   if (Number.isFinite(state.peekStartedAt)) {
@@ -1201,7 +1212,7 @@ export function computeAvatarTargetPose(
   }
 
   // 6a. Facing a big bet: check the hole cards again before deciding (once, about a second in).
-  if (input.acting && !input.cueActive && input.hasCards && !input.folded && input.tableHeat > 0.5) {
+  if (IDLE_FAKE_PEEKS && input.acting && !input.cueActive && input.hasCards && !input.folded && input.tableHeat > 0.5) {
     const since = time - state.actingSince
     const recheck = envelope(since - 0.9, 1.6, 0.4, 0.45) * motion
     if (recheck > 0.001) {
@@ -1222,6 +1233,7 @@ export function computeAvatarTargetPose(
   // lean in, cup both hands round the near edge of the two cards, lift it,
   // and duck the head to look — then set the cards down and sit back.
   const livePeek = getLivePeekWeights(state, input)
+  state.peekTell = livePeek.reach
   if (livePeek.reach > 0.001) {
     const reach = livePeek.reach * Math.max(motion, 0.6)
     const lift = livePeek.lift * Math.max(motion, 0.6)
@@ -1239,14 +1251,15 @@ export function computeAvatarTargetPose(
     // Face the cards: yaw back to centre, pitch down to look.
     bones.Neck[1] -= bones.Neck[1] * reach
     bones.Head[1] -= bones.Head[1] * reach
-    bones.Neck[0] += (0.1 - bones.Neck[0]) * reach
-    bones.Head[0] += (0.26 + 0.05 * lift - bones.Head[0]) * reach
+    // Realistic heads (no hat brim) really duck to look: the top of the head shows from across the table.
+    bones.Neck[0] += ((input.realistic ? 0.2 : 0.1) - bones.Neck[0]) * reach
+    bones.Head[0] += ((input.realistic ? 0.34 : 0.26) + 0.05 * lift - bones.Head[0]) * reach
     // A clear sideways head cock (a fixed side per seat, blended in absolutely so
     // the idle sway can't cancel it) over a slow drift.
     const cock = (seed < 0.5 ? 1 : -1) * 0.18 + 0.04 * Math.sin(time * 0.9 + seed)
     bones.Head[2] += (cock - bones.Head[2]) * lift
-    blendTo(pose.handR, offset(anchors.cards, 0.15, 0.08 + 0.15 * lift + wiggle, 0.12 - 0.075 * lift), reach)
-    blendTo(pose.handL, offset(anchors.cards, -0.15, 0.08 + 0.15 * lift - wiggle, 0.12 - 0.075 * lift), reach)
+    blendTo(pose.handR, offset(anchors.cards, 0.15, 0.08 + PEEK_HAND_RISE * lift + wiggle, 0.12 - 0.06 * lift), reach)
+    blendTo(pose.handL, offset(anchors.cards, -0.15, 0.08 + PEEK_HAND_RISE * lift - wiggle, 0.12 - 0.06 * lift), reach)
     add(bones.WristR, -0.45 * lift, 0, 0.2, reach)
     add(bones.WristL, -0.45 * lift, 0, -0.2, reach)
     pose.fingerCurlR = pose.fingerCurlR + (0.62 - pose.fingerCurlR) * reach
@@ -1888,23 +1901,23 @@ export function computeAvatarTargetPose(
     if (rakeW > 0) {
       const pull = smoothStep((sinceWin - 0.3) / 0.7)
       const far: Vec3 = [
-        anchors.cards[0] + (anchors.board[0] - anchors.cards[0]) * 0.1,
-        anchors.cards[1] + 0.05,
-        anchors.cards[2] + (anchors.board[2] - anchors.cards[2]) * 0.1,
+        anchors.cards[0] + (anchors.board[0] - anchors.cards[0]) * 0.2,
+        anchors.cards[1] + 0.06,
+        anchors.cards[2] + (anchors.board[2] - anchors.cards[2]) * 0.2,
       ]
       const near = offset(anchors.cards, 0, 0.05, 0.22)
       const sweep: Vec3 = [far[0] + (near[0] - far[0]) * pull, far[1], far[2] + (near[2] - far[2]) * pull]
-      blendTo(pose.handR, offset(sweep, 0.17, 0, 0), rakeW)
-      blendTo(pose.handL, offset(sweep, -0.17, 0, 0), rakeW)
+      blendTo(pose.handR, offset(sweep, 0.24 - 0.07 * pull, 0, 0), rakeW)
+      blendTo(pose.handL, offset(sweep, -0.24 + 0.07 * pull, 0, 0), rakeW)
       pose.fingerCurlR = pose.fingerCurlR * (1 - rakeW) + 0.45 * rakeW
       pose.fingerCurlL = pose.fingerCurlL * (1 - rakeW) + 0.45 * rakeW
       handShape(pose, 'R', 'chipRest', rakeW)
       handShape(pose, 'L', 'chipRest', rakeW)
       handFrame(pose, 'R', rakeW, -0.1, -0.1 - 0.15 * pull, 0)
       handFrame(pose, 'L', rakeW, -0.1, -0.1 - 0.15 * pull, 0)
-      add(bones.Chest, 0.05 * (1 - pull * 0.5), 0, 0, rakeW)
-      add(bones.Head, -0.02, 0, 0, rakeW)
-      pose.bodyPosition[2] -= 0.02 * (1 - pull) * rakeW
+      add(bones.Chest, 0.16 * (1 - pull * 0.6), 0, 0, rakeW)
+      add(bones.Head, 0.06 * (1 - pull), 0, 0, rakeW)
+      pose.bodyPosition[2] -= 0.07 * (1 - pull) * rakeW
     }
     const e = sinceWin - WINNER_RAKE_SECONDS
     // A satisfied lean back with an exhale under every reaction (kept until the hand ends).
@@ -1917,22 +1930,29 @@ export function computeAvatarTargetPose(
     // fist clench by the chest, a two-finger tap on the felt, or (only for a huge pot) one
     // low, weighted fist pump.
     const huge = input.tableHeat > 0.7
-    const kind = input.celebration === 'wave' ? 0 : input.celebration === 'slow_clap' ? 2 : huge ? 3 : 1
-    const g = envelope(e, 2.8, 0.45, 0.8) * motion
+    // (Round 5: the quiet nod alone was invisible from across the table; those players clench a fist too.)
+    const kind: number = input.celebration === 'slow_clap' ? 2 : huge ? 3 : 1
+    const g = envelope(e, 2.4, 0.3, 0.7) * motion
     if (g > 0.001) {
+      // Every winner sits up tall for the beat (a visible pop from across the table).
+      const pop = pulse(e, 0.3, 0.2, 0.6) * motion
+      add(bones.Chest, -0.07 * pop, 0, 0)
+      add(bones.Head, -0.08 * pop, 0, 0)
+      pose.bodyPosition[1] += 0.035 * pop
       if (kind === 0) {
         const nod = (pulse(e, 0.45, 0.16, 0.35) + 0.7 * pulse(e, 1.05, 0.16, 0.4)) * motion
         add(bones.Head, 0.09 * nod * g, 0.07 * Math.sin(e * 1.2) * g, 0)
         add(bones.Neck, 0.03 * nod * g, 0, 0)
       } else if (kind === 1) {
-        const pullDown = pulse(e, 0.85, 0.12, 0.45) * motion
-        blendTo(pose.handR, offset(anchors.chest, 0.1, -0.16 - 0.04 * pullDown, -0.3), g)
+        // A fist at shoulder height, out in front where the table can see it, pulled down twice.
+        const pullDown = (pulse(e, 0.55, 0.1, 0.3) + 0.8 * pulse(e, 1.05, 0.1, 0.35)) * motion
+        blendTo(pose.handR, offset(anchors.shoulderR, 0.05, 0.02 - 0.12 * pullDown, -0.3), g)
         pose.fingerCurlR = pose.fingerCurlR * (1 - g) + 0.95 * g
         handShape(pose, 'R', 'fist', g)
-        handFrame(pose, 'R', g, -0.2, 0.35, 0.8)
-        add(bones.Chest, 0.04 * pullDown, 0.03, 0, g)
-        add(bones.Head, 0.05 * pullDown, 0, 0, g)
-        add(bones.ShoulderR, 0, 0, -0.04 * pullDown, g)
+        handFrame(pose, 'R', g, -0.1, 0.5, 0.9)
+        add(bones.Chest, 0.06 * pullDown, 0.04, 0, g)
+        add(bones.Head, 0.07 * pullDown, 0, 0, g)
+        add(bones.ShoulderR, 0, 0, 0.03 - 0.06 * pullDown, g)
       } else if (kind === 2) {
         const taps = (pulse(e, 0.75, 0.08, 0.18) + pulse(e, 1.05, 0.08, 0.18)) * motion
         blendTo(pose.handR, offset(anchors.cards, 0.14, 0.05 - 0.03 * taps, 0.05), g)
@@ -1942,12 +1962,17 @@ export function computeAvatarTargetPose(
         add(bones.Chest, 0.05, 0, 0, g)
         add(bones.Head, 0.05, 0, 0, g)
       } else {
-        const up = smoothStep(e / 0.4)
+        // Huge pot: both fists up by the head, one hard pump.
+        const up = smoothStep(e / 0.35)
         const pump = pulse(e, 0.6, 0.1, 0.4) * motion
-        blendTo(pose.handR, offset(anchors.shoulderR, 0.04, -0.1 + 0.08 * up - 0.14 * pump, -0.3), g)
+        blendTo(pose.handR, offset(anchors.shoulderR, 0.08, 0.1 + 0.1 * up - 0.16 * pump, -0.26), g)
+        blendTo(pose.handL, offset(anchors.shoulderL, -0.08, 0.1 + 0.1 * up - 0.16 * pump, -0.26), g)
         pose.fingerCurlR = pose.fingerCurlR * (1 - g) + g
+        pose.fingerCurlL = pose.fingerCurlL * (1 - g) + g
         handShape(pose, 'R', 'fist', g)
+        handShape(pose, 'L', 'fist', g)
         handFrame(pose, 'R', g, -0.1, 0.5, 0.9)
+        handFrame(pose, 'L', g, 0.1, 0.5, -0.9)
         add(bones.Chest, 0.08 * pump, 0.04 * up, 0, g)
         add(bones.Head, -0.04 * up + 0.06 * pump, 0, 0, g)
         add(bones.ShoulderR, 0, 0, 0.04 * up - 0.06 * pump, g)
@@ -2888,7 +2913,7 @@ export function computeAvatarTargetPose(
     // and head stack (peeks, drunk lolling, leaning in). Past ~0.42 rad a hat
     // brim hides the face, so the head lifts to cancel the excess.
     const spinePitch = bones.Torso[0] + bones.Chest[0] + bones.Neck[0] + bones.Head[0]
-    const excess = spinePitch - MAX_FACE_PITCH
+    const excess = spinePitch - (MAX_FACE_PITCH + (input.realistic ? 0.3 * livePeek.reach : 0))
     if (excess > 0) {
       const fromHead = Math.min(excess, bones.Head[0] + 0.3)
       bones.Head[0] -= Math.max(0, fromHead)

@@ -509,6 +509,21 @@ export const AO_SAMPLES = 16
 export const AO_BLEND = 0.7
 /** AO buffers never exceed one sample per CSS pixel (HiDPI screens get a cheaper AO, upsampled). */
 export const AO_MAX_PIXEL_RATIO = 1
+/**
+ * ...and never more than about a 1400x900 window's worth of pixels: on a 1920x1080 or larger
+ * canvas the soft contact shading is worked out at a lower resolution and upsampled (it is
+ * blurred anyway), which takes the per-pixel cost of the AO off big windows.
+ */
+export const AO_MAX_PIXELS = 1_300_000
+
+/** The AO buffers' scale against the drawing buffer for a canvas of this CSS size and pixel ratio. */
+export function getAmbientOcclusionScale(width: number, height: number, pixelRatio: number) {
+  const ratio = Math.max(pixelRatio, 1e-3)
+  const pixels = Math.max(1, width * height * ratio * ratio)
+  return Math.min(1, AO_MAX_PIXEL_RATIO / ratio, Math.sqrt(AO_MAX_PIXELS / pixels))
+}
+
+const SKIP_SKELETON_UPDATE = () => {}
 
 function materialSkipsAmbientOcclusion(material: THREE.Material | undefined) {
   return !material
@@ -539,7 +554,14 @@ function skipsAmbientOcclusion(object: THREE.Object3D) {
  */
 class ContactShadowPass extends GTAOPass {
   resolutionScale = 1
+  /**
+   * three re-poses every skeleton (bone matrices and the bone texture upload) once per
+   * renderer.render call, so this pass's normal render did all of that a second time each
+   * frame for bones the scene pass had just posed. True: the skeletons are left as they are.
+   */
+  reuseSkeletons = true
   private readonly skipped: THREE.Object3D[] = []
+  private readonly held: THREE.Skeleton[] = []
 
   override setSize(width: number, height: number) {
     super.setSize(
@@ -556,8 +578,17 @@ class ContactShadowPass extends GTAOPass {
     maskActive: boolean
   ) {
     const skipped = this.skipped
+    const held = this.held
+    const reuse = this.reuseSkeletons
     this.scene.traverseVisible(object => {
       if (skipsAmbientOcclusion(object)) skipped.push(object)
+      else if (reuse && (object as THREE.SkinnedMesh).isSkinnedMesh) {
+        const skeleton = (object as THREE.SkinnedMesh).skeleton
+        if (skeleton && !Object.prototype.hasOwnProperty.call(skeleton, 'update')) {
+          skeleton.update = SKIP_SKELETON_UPDATE
+          held.push(skeleton)
+        }
+      }
     })
     for (const object of skipped) object.visible = false
     // The scene pass just before this one already brought every world matrix
@@ -571,6 +602,9 @@ class ContactShadowPass extends GTAOPass {
       this.scene.overrideMaterial = null
       for (const object of skipped) object.visible = true
       skipped.length = 0
+      // Back to the prototype's update for the next frame's scene pass.
+      for (const skeleton of held) delete (skeleton as { update?: unknown }).update
+      held.length = 0
       // GTAOPass's own Points/Lines cache, in case its render threw halfway.
       const cache = (this as unknown as { _visibilityCache?: THREE.Object3D[] })._visibilityCache
       if (cache?.length) {
@@ -1175,7 +1209,7 @@ export function createPostFx(
       size.height = height
       size.pixelRatio = pixelRatio
       // composer.setSize resizes every pass (the AO pass applies this scale).
-      if (ambientOcclusion) ambientOcclusion.resolutionScale = Math.min(1, AO_MAX_PIXEL_RATIO / Math.max(pixelRatio, 1e-3))
+      if (ambientOcclusion) ambientOcclusion.resolutionScale = getAmbientOcclusionScale(width, height, pixelRatio)
       composer.setPixelRatio(pixelRatio)
       composer.setSize(width, height)
       applyBloomSize()

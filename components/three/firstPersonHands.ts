@@ -167,6 +167,9 @@ export interface FirstPersonHands {
   /** The hands were hidden last frame (they ease back in). */
   wasHidden: boolean
   winnerSince: number
+  /** Last frame's peek state and when it last flipped: the pick-up and put-down are eased for a moment after. */
+  peekWas: boolean
+  peekChangedAt: number
   lastTime: number
   measureAt: number
   /** The glass is in the left hand: when no hand can pitch the cards they leave a deck spot set on the right instead. */
@@ -314,6 +317,8 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     layoutTarget: { dealRightX: DEAL_RIGHT_X, dealLeftX: DEAL_LEFT_X, restRightX: REST_X, restLeftX: -REST_X },
     wasHidden: true,
     winnerSince: -1,
+    peekWas: false,
+    peekChangedAt: Number.NEGATIVE_INFINITY,
     lastTime: 0,
     measureAt: 0,
     realisticPerson: null,
@@ -421,6 +426,10 @@ function makeBendable(card: CardMesh): BendableCard {
   })
   return out
 }
+
+/** The peek pick-up and put-down: the hands follow at this share of their usual speed, easing back to full over this long. */
+const PEEK_EASE_RATE = 0.4
+const PEEK_EASE_SECONDS = 0.5
 
 /** Bows a hole card (0 = as it lies on the rail, 1 = as it is held): unit card space, face on +Y, top edge at -Z. */
 function bendCard(card: BendableCard, amount: number, share: number) {
@@ -1235,8 +1244,16 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   const snap = frame.reducedMotion || hands.wasHidden
   hands.wasHidden = false
   const shown = hands.shown
-  followHandPose(shown.right, hands.target.right, dt, snap, hands.velocity.right)
-  followHandPose(shown.left, hands.target.left, dt, snap, hands.velocity.left)
+  // Picking the cards up and setting them down is unhurried: for a moment after the peek starts or
+  // ends both hands follow at about half speed (the face itself still goes on and off at once, above).
+  if (looking !== hands.peekWas) {
+    hands.peekWas = looking
+    hands.peekChangedAt = frame.time
+  }
+  const sincePeek = frame.time - hands.peekChangedAt
+  const peekEase = !(input.cue !== 'ready' && input.elapsedMs < 1200) && sincePeek < PEEK_EASE_SECONDS ? PEEK_EASE_RATE + (1 - PEEK_EASE_RATE) * smoothstep01(sincePeek / PEEK_EASE_SECONDS) : 1
+  followHandPose(shown.right, hands.target.right, dt * peekEase, snap, hands.velocity.right)
+  followHandPose(shown.left, hands.target.left, dt * peekEase, snap, hands.velocity.left)
   const cardsTarget = hands.target.cards
   Object.assign(shown.cards, cardsTarget)
   const upTarget = revealed ? 1 : 0

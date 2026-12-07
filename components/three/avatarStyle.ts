@@ -411,6 +411,12 @@ const AVATAR_SURFACE = /* glsl */ `
   }
 `
 
+/**
+ * Round 5 face light (see AVATAR_LIGHT): felt bounce, lamp rim, eyeball lift and catchlight strengths.
+ * Kept in the shader as constants: an extra scene light would relink every lit program.
+ */
+export const FACE_LIGHT = { bounce: 0.3, rim: 0.5, eye: 0.13, glint: 1.4 }
+
 /** After the lights: fuzzy-cloth sheen, retro-reflective tape, a faint skin fuzz at grazing angles. */
 const AVATAR_LIGHT = /* glsl */ `
   {
@@ -422,6 +428,19 @@ const AVATAR_LIGHT = /* glsl */ `
       if (uFabricD.y > 0.0) outgoingLight += diffuseColor.rgb * pow(avFacing, 3.0) * uFabricD.y * (0.2 + 0.8 * min(1.0, dot(avIrr, vec3(0.333))));
     }
     if (uAvatarSurface.x > 0.5 && uAvatarSurface.x < 1.5) outgoingLight += diffuseColor.rgb * avIrr * pow(1.0 - avFacing, 3.0) * 0.16 * (1.0 - vAvatarScalp);
+    // Face light that does not depend on the room's lamps (view space, so it reads from every seat):
+    // a warm bounce off the lit felt from below and in front, a lamp-coloured rim on the edges that
+    // face up, a lift on the eyeballs and a small catchlight so the eyes look wet and alive.
+    float avSkinAll = max(step(0.5, uAvatarSurface.x) * step(uAvatarSurface.x, 1.5), avatarSkinMask) * (1.0 - vAvatarScalp);
+    if (avSkinAll > 0.0) {
+      float avBounce = saturate(dot(normal, vec3(0.0, -0.5, 0.866)) * 0.7 + 0.3);
+      outgoingLight += diffuseColor.rgb * vec3(1.0, 0.86, 0.7) * (avBounce * avBounce * ${FACE_LIGHT.bounce.toFixed(3)}) * avSkinAll * (1.0 - vAvatarEye);
+      float avRim = pow(1.0 - avFacing, 2.5) * saturate(normal.y * 0.7 + 0.5);
+      outgoingLight += diffuseColor.rgb * vec3(1.0, 0.78, 0.52) * (avRim * ${FACE_LIGHT.rim.toFixed(3)}) * avSkinAll * (1.0 - vAvatarEye);
+      outgoingLight += diffuseColor.rgb * ${FACE_LIGHT.eye.toFixed(3)} * vAvatarEye;
+      float avGlint = pow(saturate(dot(normal, vec3(-0.3, 0.52, 0.8))), 70.0);
+      outgoingLight += vec3(1.0, 0.95, 0.86) * avGlint * ${FACE_LIGHT.glint.toFixed(3)} * vAvatarEye;
+    }
   }
 `
 
@@ -468,7 +487,7 @@ function getPatchedPhysicalLights() {
   return patchedPhysicalLights
 }
 
-const AVATAR_PROGRAM_KEY = 'avatar-surface-pbr-v5'
+const AVATAR_PROGRAM_KEY = 'avatar-surface-pbr-v6'
 
 /**
  * The one shared avatar program: fabric pass, skin/hair pass, wrapped diffuse,

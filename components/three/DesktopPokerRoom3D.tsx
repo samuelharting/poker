@@ -33,6 +33,7 @@ import {
   createAvatarAnimatorState,
   FLIP_OFF_SECONDS,
   getFlipOffHand,
+  PEEK_CARD_TILT,
   setAvatarCalmMode,
   updateAvatarAnimator,
   type AvatarAnchors,
@@ -362,6 +363,8 @@ interface SeatRuntime {
   dealerButton: THREE.Mesh
   ring: THREE.Mesh<THREE.TorusGeometry, THREE.MeshStandardMaterial>
   winnerHalo: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>
+  /** The eye badge shown over the hole cards while this player really looks at them. */
+  peekMarker: THREE.Sprite
   winnerSparkles: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>
   materials: THREE.MeshStandardMaterial[]
   foldMaterials: THREE.MeshStandardMaterial[]
@@ -486,6 +489,8 @@ interface PotRuntime {
   /** Per payout target: where its straight line crosses the board (in, out); in > out when it does not. */
   payoutHops: number[]
   payoutSeed: number
+  /** 0 none, 1 the first chips have landed, 2 all landed: which landing glints have fired. */
+  payoutSparked: number
 }
 
 interface SceneRuntime {
@@ -1048,6 +1053,51 @@ function measureRigAnchors(seat: SeatRuntime) {
   seat.anchorsFromRig = true
 }
 
+/** World size of the "looking at their cards" eye badge, and how far above the hole cards it floats. */
+const PEEK_MARKER_SIZE = 0.3
+const PEEK_MARKER_LIFT = 0.74
+let peekMarkerTexture: THREE.CanvasTexture | null = null
+
+/** A dark round badge with a gold ring and a cream eye: the same language as the bet pills. */
+function getPeekMarkerTexture() {
+  if (peekMarkerTexture) return peekMarkerTexture
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const c = size / 2
+    ctx.beginPath()
+    ctx.arc(c, c, 58, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(14, 12, 10, 0.94)'
+    ctx.fill()
+    ctx.lineWidth = 6
+    ctx.strokeStyle = '#d9b45a'
+    ctx.stroke()
+    // The eye: an almond outline, iris and pupil highlight.
+    ctx.beginPath()
+    ctx.moveTo(22, c)
+    ctx.quadraticCurveTo(c, c - 44, size - 22, c)
+    ctx.quadraticCurveTo(c, c + 44, 22, c)
+    ctx.closePath()
+    ctx.fillStyle = '#f4ead2'
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(c, c, 15, 0, Math.PI * 2)
+    ctx.fillStyle = '#17130e'
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(c + 5, c - 5, 4.5, 0, Math.PI * 2)
+    ctx.fillStyle = '#f4ead2'
+    ctx.fill()
+  }
+  peekMarkerTexture = new THREE.CanvasTexture(canvas)
+  peekMarkerTexture.colorSpace = THREE.SRGBColorSpace
+  peekMarkerTexture.userData.shared = true
+  return peekMarkerTexture
+}
+
 let winnerSparkleTexture: THREE.DataTexture | null = null
 /** Soft four-point glint for the winner sparkles (untextured points drew as hard white squares). */
 function getWinnerSparkleTexture() {
@@ -1250,6 +1300,23 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
   winnerSparkles.visible = false
   root.add(winnerSparkles)
 
+  // "Looking at their cards" badge: a small eye that pops up over the hole cards for as long
+  // as the peek pose plays. Left visible (at zero opacity) until its program has drawn once,
+  // so the link happens with the seat's warm-up, not on the first peek.
+  const peekMarker = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: getPeekMarkerTexture(),
+    transparent: true,
+    opacity: 0,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  }))
+  peekMarker.name = `peek-marker-${player.id}`
+  peekMarker.renderOrder = 40
+  peekMarker.scale.setScalar(PEEK_MARKER_SIZE)
+  peekMarker.onAfterRender = () => { peekMarker.userData.drawn = true }
+  root.add(peekMarker)
+
   const seatRuntime: SeatRuntime = {
     playerId: player.id,
     root,
@@ -1295,6 +1362,7 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
     dealerButton,
     ring,
     winnerHalo,
+    peekMarker,
     winnerSparkles,
     materials,
     foldMaterials,
@@ -2459,7 +2527,9 @@ function getWagerStyle(wager: WagerRuntime) {
   // The hero's own chips are pushed by the hands on screen (see poseWager): a flick becomes a slide.
   if (wager.handPushed) return getHeroPushStyle(wager.motionProfile.wagerStyle)
   // An all-in is always shoved in as a stack (and slumps), whatever the player's usual way of betting.
-  return wager.slump ? 'shove' : wager.motionProfile.wagerStyle
+  // (Round 5: opponents push their chips too. A flicked bet flew through the air on its own while
+  // the hand was still on the stack; now the pile rides the felt with the pushing hand.)
+  return wager.slump ? 'shove' : getHeroPushStyle(wager.motionProfile.wagerStyle)
 }
 
 /** Remembers where the first `count` chips are right now: they are nudged from there to their new resting places. */
@@ -2796,12 +2866,13 @@ function createPotRuntime(scene: THREE.Scene): PotRuntime {
     growFrom: 0,
     payoutHops: [],
     payoutSeed: 0,
+    payoutSparked: 0,
   }
 }
 
 /** Launch window for the pot's chips; each chip then flies CHIP_FLIGHT_SECONDS. */
-const POT_PAYOUT_STAGGER_SECONDS = 0.32
-const CHIP_FLIGHT_SECONDS = 0.5
+const POT_PAYOUT_STAGGER_SECONDS = 0.42
+const CHIP_FLIGHT_SECONDS = 0.6
 const POT_PAYOUT_SECONDS = POT_PAYOUT_STAGGER_SECONDS + CHIP_FLIGHT_SECONDS + 0.05
 /** Payout chips slide along the felt; where their line crosses the board they hop this high to clear the cards. */
 const PAYOUT_ARC_PEAK = 1.05
@@ -2827,6 +2898,7 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
     // trailing out behind and stopping at the foot of the winner's own stack
     // (which takes them in), while the pot readout counts down.
     pot.payoutKey = winnerKey
+    pot.payoutSparked = 0
     pot.payoutStartedAt = now
     pot.payoutCount = Math.min(pot.chipMeshes.length, Math.max(pot.visibleChipCount, count, 6))
     pot.payoutAmount = Math.max(view.pot, pot.lastPotAmount)
@@ -2977,6 +3049,16 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
       // Lies down flat and turns a little as it skids.
       chip.rotation.set(restRx * (1 - eased), restRy + eased * (motionUnit(seed, 3) - 0.5) * 6, restRz * (1 - eased))
     })
+    // A glint on each winner's stack as the first chips reach it, and again as the last ones land.
+    const sparkStage = landed >= count ? 2 : landed > 0 ? 1 : 0
+    if (!reducedMotion && sparkStage > pot.payoutSparked) {
+      pot.payoutSparked = sparkStage
+      for (const target of pot.payoutTargets) {
+        payoutPoint.copy(target)
+        payoutPoint.y += 0.12
+        runtime.stackSparkles.spawn(payoutPoint, time, sparkStage === 2 ? 1 : 0.7)
+      }
+    }
     const remaining = elapsed >= POT_PAYOUT_SECONDS ? 0 : pot.payoutAmount * (1 - landed / Math.max(1, count))
     // Fades out on the last chip's landing (never parks on "$0").
     updatePayoutReadout(host, pot.payoutAmount > 0 && remaining > 0 && elapsed < POT_PAYOUT_SECONDS + 0.35 ? remaining : null)
@@ -3234,6 +3316,15 @@ const DRUNK_FLUSH = new THREE.Color('#ff6b6b')
 const tableSocialFrame = createTableSocialFrame()
 
 
+interface SeatForce {
+  peeking?: boolean
+  cue?: ThreeActionCue
+  elapsedMs?: number
+  startedAt?: number
+  winner?: boolean
+  loser?: boolean
+}
+
 function animateSeat(
   seat: SeatRuntime,
   time: number,
@@ -3252,10 +3343,23 @@ function animateSeat(
   // and reacts to action playback.
   seat.root.position.y = seat.baseY
 
-  const playback = getActionPlaybackSnapshot(
+  let playback = getActionPlaybackSnapshot(
     seat.playback,
     reducedMotion ? Number.POSITIVE_INFINITY : time * 1000
   )
+  // Development-only review switch: window.__seatForce = { [visualSeat]: { peeking, cue, elapsedMs, winner, loser } }.
+  // A cue without elapsedMs plays from the moment it is first seen.
+  let forced: SeatForce | null = null
+  if (process.env.NODE_ENV !== 'production') {
+    forced = (globalThis as { __seatForce?: Record<number, SeatForce> }).__seatForce?.[seat.visualSeat] ?? null
+    if (forced?.cue) {
+      if (forced.elapsedMs === undefined && forced.startedAt === undefined) forced.startedAt = time
+      const elapsedMs = forced.elapsedMs ?? (time - (forced.startedAt ?? time)) * 1000
+      playback = { cue: forced.cue, elapsedMs, isActive: elapsedMs < ACTION_ANIMATION_DURATION_MS }
+    }
+  }
+  const forcedWinner = forced?.winner ?? seat.winner
+  const forcedLoser = forced?.loser ?? seat.loser
   const actionPoseOptions = {
     actionKey: seat.actionKey,
     playerId: seat.playerId,
@@ -3287,10 +3391,10 @@ function animateSeat(
     reducedMotion,
     acting: seat.acting,
     folded: seat.folded,
-    winner: seat.winner,
-    loser: seat.loser,
+    winner: forcedWinner,
+    loser: forcedLoser,
     hasCards: seat.hadCards && seat.cards.visible,
-    peeking: seat.peeking,
+    peeking: forced?.peeking ?? seat.peeking,
     cue: playback.cue,
     cueElapsedMs: playback.elapsedMs,
     cueActive: playback.isActive,
@@ -3455,6 +3559,17 @@ function animateSeat(
     seat.winnerSparkles.material.opacity = 0
   }
 
+  // The peek badge follows the live peek envelope (never the hero's own seat: their view is first person).
+  const peekTell = seat.isHero || reducedMotion && !seat.peeking ? 0 : Math.max(seat.animator.peekTell, reducedMotion && seat.peeking ? 1 : 0)
+  const markerMaterial = seat.peekMarker.material
+  markerMaterial.opacity = THREE.MathUtils.clamp(peekTell * 1.6, 0, 1)
+  seat.peekMarker.visible = markerMaterial.opacity > 0.01 || !seat.peekMarker.userData.drawn
+  if (seat.peekMarker.visible) {
+    const pop = 0.7 + 0.3 * THREE.MathUtils.smoothstep(peekTell, 0, 0.7)
+    seat.peekMarker.scale.setScalar(PEEK_MARKER_SIZE * pop / seat.root.scale.x)
+    seat.peekMarker.position.set(0, Number(seat.cards.userData.restY ?? 0) + PEEK_MARKER_LIFT, seat.cardLocalZ - 0.1)
+  }
+
   if (seat.hadCards) {
     const actionCardsVisible = playback.cue === 'fold'
       ? (seat.avatar && !reducedMotion ? playback.isActive : tablePose.cards.visible)
@@ -3466,7 +3581,7 @@ function animateSeat(
     const peekLift = pose.cardLift
     // Cards fly in from the dealer (table centre) and slide into place. A peek
     // tilts the near edge up (hinged on the far edge) so only the owner sees the faces.
-    const peekTilt = peekLift * 1.0
+    const peekTilt = peekLift * PEEK_CARD_TILT
     const foldToss = seat.avatar && playback.cue === 'fold' && playback.isActive && !seat.keepFoldedCardsVisible && !reducedMotion
       ? getFoldTossPose(seat, playback.elapsedMs / ACTION_ANIMATION_DURATION_MS, restY)
       : null

@@ -168,7 +168,9 @@ export const DEAL_LEFT_X = -0.34
 export const DEAL_LEFT_Y = -0.54
 /** Wager chips leave the stack this long after the action starts (see syncWagers). */
 export const WAGER_DEPART_SECONDS = 0.25
-const WIN_HOLD_SECONDS = 3.2
+/** A win: the hands gather the pot as it slides in (WIN_GATHER_SECONDS), then pump until WIN_HOLD_SECONDS. */
+export const WIN_GATHER_SECONDS = 1.25
+const WIN_HOLD_SECONDS = 2.7
 
 export interface HeroHandsAnchors {
   /** Resting x of each hand (NDC); the room nudges these to clear the action tray. */
@@ -403,7 +405,7 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
   } else if (acting && (input.cue === 'call' || input.cue === 'bet' || input.cue === 'raise' || input.cue === 'all_in')) {
     poseWager(e, input, out)
   } else if (input.winnerSeconds >= 0 && input.winnerSeconds < WIN_HOLD_SECONDS + 0.6) {
-    poseWin(input.winnerSeconds, out)
+    poseWin(input.winnerSeconds, out, anchors)
   } else {
     poseIdle(input, out)
     // Really looking (not just holding a shown hand): the free hand comes round to shield the cards.
@@ -871,12 +873,43 @@ function mixHand(hand: HandPose, rest: HandPose, weight: number) {
   hand.tilt = lerp(rest.tilt, hand.tilt, weight)
 }
 
-function poseWin(w: number, out: HeroHandsPose) {
+function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors) {
+  // First the pot: both hands go out to meet the chips as they slide in beside the stack, cup
+  // round them and draw them home (the payout lands about 0.7 to 1.1 s in).
+  const gather = smooth(w / 0.32) * (1 - smooth((w - WIN_GATHER_SECONDS + 0.2) / 0.3))
+  if (gather > 0) {
+    const pull = smooth((w - 0.62) / 0.5)
+    // Never under the action tray: the right wrist stays left of it and the fingers swing out onto the chips.
+    const trayLimit = Math.max(getRestX(1, anchors), anchors.trayLeftX - HAND_SCREEN_HALF_W * 0.9)
+    const rightX = Math.min(anchors.stackX + PUSH_SIDE, trayLimit)
+    const meetY = Math.min(MAX_REACH_Y, anchors.stackY + 0.11 - STACK_WRIST_BELOW)
+    const homeY = Math.min(MAX_REACH_Y, anchors.stackY - 0.015 - STACK_WRIST_BELOW)
+    const y = lerp(meetY, homeY, pull)
+    const right = out.right
+    right.x = lerp(right.x, rightX, gather)
+    right.y = lerp(right.y, y, gather)
+    right.pitch = lerp(right.pitch, REST_PITCH + 0.12 - 0.1 * pull, gather)
+    right.yaw = lerp(right.yaw, -getStackReachYaw(rightX, anchors) * (1 - 0.35 * pull), gather)
+    right.roll = lerp(right.roll, REST_ROLL_RIGHT - 0.12, gather)
+    right.fist = lerp(right.fist, 0.12 + 0.3 * pull, gather)
+    right.open = lerp(right.open, 0.55 * (1 - pull), gather)
+    // The left comes across from the cards and rakes in from the other side, a beat behind.
+    const pullL = smooth((w - 0.7) / 0.5)
+    const left = out.left
+    left.x = lerp(left.x, rightX - 0.4 + 0.07 * pullL, gather)
+    left.y = lerp(left.y, lerp(meetY - 0.01, homeY - 0.01, pullL), gather)
+    left.pitch = lerp(left.pitch, REST_PITCH_LEFT + 0.12 - 0.1 * pullL, gather)
+    left.yaw = lerp(left.yaw, REST_YAW_LEFT + 0.28 + 0.12 * pullL, gather)
+    left.fist = lerp(left.fist, 0.12 + 0.28 * pullL, gather)
+    left.open = lerp(left.open, 0.5 * (1 - pullL), gather)
+  }
+  w -= WIN_GATHER_SECONDS - 0.15
+  if (w <= 0) return
   // Both fists up and pumping, then they come back down. The hands are not mirror
   // images: the right is the lead (higher, tighter, quicker), the left follows a
   // beat behind and a little looser, each punching up and easing back down with
   // its own sway and wrist roll instead of bobbing in lockstep.
-  const raise = smooth(w / 0.4) * (1 - smooth((w - WIN_HOLD_SECONDS) / 0.55))
+  const raise = smooth(w / 0.4) * (1 - smooth((w - (WIN_HOLD_SECONDS - WIN_GATHER_SECONDS + 0.15)) / 0.55))
   for (let index = 0; index < 2; index += 1) {
     const sign: 1 | -1 = index === 0 ? 1 : -1
     const hand = sign === 1 ? out.right : out.left
@@ -893,8 +926,8 @@ function poseWin(w: number, out: HeroHandsPose) {
     hand.yaw = lerp(hand.yaw, 0.1 + 0.08 * sway, raise)
     // Turned thumb-up (the pinky side toward the felt) so the curled fingers and the thumb read as a fist.
     hand.roll = lerp(hand.roll, -(lead ? 0.95 : 0.85) + 0.14 * sway - 0.1 * punch, raise)
-    hand.fist = raise * (lead ? 0.95 : 0.8) * (0.9 + 0.1 * punch)
-    hand.open = raise * (lead ? 0 : 0.12) * (1 - punch)
+    hand.fist = lerp(hand.fist, (lead ? 0.95 : 0.8) * (0.9 + 0.1 * punch), raise)
+    hand.open = lerp(hand.open, (lead ? 0 : 0.12) * (1 - punch), raise)
     hand.depth = HAND_DEPTH + (0.06 - 0.05 * punch) * raise
   }
 }
