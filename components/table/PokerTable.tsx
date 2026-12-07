@@ -11,6 +11,7 @@ import {
   type TableChatEntry,
 } from '@/shared/protocol'
 import { PlayerSeat, formatWinnerPaymentLabel, getVisibleSeatCards } from './PlayerSeat'
+import { getChipLeaderId, getStackTier, type StackTier } from './stackTier'
 import { CommunityCards } from './CommunityCards'
 import { RunItTwiceBoards, RunItTwicePrompt } from './RunItTwice'
 import { OwnHand, isOwnHandTucked } from './OwnHand'
@@ -634,6 +635,7 @@ function MobileEdgeSeat({
   odds,
   isHandLive = false,
   isSelf = false,
+  stackTier,
 }: {
   player: OpponentSeat
   visualSeat: number
@@ -652,6 +654,8 @@ function MobileEdgeSeat({
   isHandLive?: boolean
   /** The viewer's own chair in the all-seats (rail) layout: not a reaction target. */
   isSelf?: boolean
+  /** 2D skin: how big the chip pile by the stack looks (see stackTier.ts). */
+  stackTier?: StackTier
 }) {
   const isFolded = player.status === 'folded'
   const isDisconnected = player.status === 'disconnected' || !player.isConnected
@@ -711,8 +715,10 @@ function MobileEdgeSeat({
       data-mobile-seat={visualSeat}
       data-player-status={player.status}
       data-tone={getSeatTone(player)}
+      data-stack-tier={stackTier}
       style={seatStyle}
     >
+      {stackTier && stackTier !== 'none' && <ChipPile />}
       {onNameClick && !isSelf && (
         <button
           type="button"
@@ -828,6 +834,21 @@ function MobileEdgeSeat({
   )
 }
 
+/**
+ * 2D skin: a small pile of chips by a stack. Pure CSS: the seat's
+ * data-stack-tier sets how many columns show and how tall they are.
+ */
+function ChipPile() {
+  return (
+    <span className="pn-pile" aria-hidden="true">
+      <i />
+      <i />
+      <i />
+      <i />
+    </span>
+  )
+}
+
 function MobileHeroSeat({
   player,
   displayStack,
@@ -836,6 +857,7 @@ function MobileHeroSeat({
   status,
   odds,
   statusIsHand = false,
+  stackTier,
 }: {
   player: SeatPlayer
   displayStack: number
@@ -845,6 +867,7 @@ function MobileHeroSeat({
   odds?: SeatOddsView
   /** The status line is your hand's name ("Two Pair, Aces and Tens"), not a game status. */
   statusIsHand?: boolean
+  stackTier?: StackTier
 }) {
   const blindRole = player.isBB ? 'big' : player.isSB ? 'small' : null
 
@@ -852,6 +875,7 @@ function MobileHeroSeat({
     <div
       className={`mobile-hero-seat ${isActing ? 'is-acting' : ''} ${isWinner ? 'is-winner' : ''}`}
       data-tone={getSeatTone(player)}
+      data-stack-tier={stackTier}
     >
       {odds && <OddsPill odds={odds} playerName="You" className="mobile-seat-odds mobile-hero-odds" />}
       <div className="mobile-hero-avatar" aria-hidden="true">
@@ -871,7 +895,10 @@ function MobileHeroSeat({
           )}
         </div>
         <StickyNoteChip note={player.stickyNote} />
-        <div className="mobile-hero-seat-stack">{formatAmount(displayStack)}</div>
+        <div className="mobile-hero-seat-stack">
+          {formatAmount(displayStack)}
+          {stackTier && stackTier !== 'none' && <ChipPile />}
+        </div>
         <div className={`mobile-hero-seat-status ${statusIsHand ? 'is-hand' : ''}`}>{status}</div>
       </div>
       {player.bet > 0 && (
@@ -2191,6 +2218,8 @@ export function PokerTable({
   const getDisplayStack = (player: Pick<SeatPlayer, 'id' | 'stack'>) => (
     isPayoutPending ? Math.max(0, player.stack - (winnerTotals.get(player.id) ?? 0)) : player.stack
   )
+  // 2D chip piles: the one clear chip leader gets the biggest pile and a gold number.
+  const chipLeaderId = getChipLeaderId(state.players.map(player => ({ id: player.id, stack: getDisplayStack(player) })))
   const everyoneFolded = hasHandResult && !isTrueShowdown(state) && !acceptedRunItTwice
   // Busted: no chips left once the hand is over (still seated, or already on the rail).
   const isBustedViewer = !isSpectator && hasHandResult && Boolean(me) && me!.stack <= 0 &&
@@ -2776,6 +2805,7 @@ export function PokerTable({
                       isSelf={player.id === yourId}
                       odds={handOddsView?.byPlayer.get(player.id)}
                       isHandLive={isInHand}
+                      stackTier={getStackTier(getDisplayStack(player), state.startingStack, player.id === chipLeaderId)}
                     />
                     <CompanionBadge companion={presentedCompanion} playerId={player.id} />
                     {(seatSocial.message || seatSocial.emote) && (
@@ -2868,6 +2898,7 @@ export function PokerTable({
                   status={heroSeatShowsHand && ownHandDescription ? ownHandDescription : mobileHeroStatus}
                   statusIsHand={heroSeatShowsHand}
                   odds={handOddsView?.byPlayer.get(visibleOwnPlayer.id)}
+                  stackTier={getStackTier(getDisplayStack(visibleOwnPlayer), state.startingStack, visibleOwnPlayer.id === chipLeaderId)}
                 />
                 <CompanionBadge companion={presentedCompanion} playerId={visibleOwnPlayer.id} placement="hero" canMute />
 

@@ -24,8 +24,9 @@ interface OwnHandProps {
   showCardsMode?: ShowCardsMode
   revealChoiceActive?: boolean
   /**
-   * Live hand: your cards are shown face-up for a few seconds when dealt, then
-   * lie face-down; a quick click/tap/Space peeks briefly, holding keeps them up.
+   * Live hand: your cards are dealt face-down and stay that way; a quick
+   * click/tap/Space peeks briefly, holding keeps them up. Every peek is shown
+   * to the table (the eye), and there is no other way to see them.
    */
   concealed?: boolean
   /** Fired when your peek starts/stops so the table can see you looking. */
@@ -169,7 +170,7 @@ interface PeekPress {
 }
 
 /**
- * Dealt: the cards flip face-up for DEAL_REVEAL_MS, then down on their own.
+ * Dealt: the cards lie face-down until you look.
  * Quick click / tap / Space tap: the cards squeeze up briefly, then settle by
  * themselves. Press and hold (mouse, touch or Space): they lift all the way and
  * stay up for as long as you hold, settling when you let go.

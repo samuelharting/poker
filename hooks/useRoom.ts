@@ -219,6 +219,9 @@ export function useRoom(
   /** The player id this tab last auto-seated (a new id after a server restart seats again). */
   const autoSeatedIdRef = useRef<string | null>(null)
   const [tableState, setTableState] = useState<TableState | null>(null)
+  /** Dev hook only: the latest table, so `__pokerDev.setStacks` can find player ids. */
+  const devTableRef = useRef<TableState | null>(null)
+  devTableRef.current = tableState
   const [socialState, setSocialState] = useState<SocialSnapshot>({ active: [], chatLog: [] })
   const [yourId, setYourId] = useState('')
   const [isHost, setIsHost] = useState(false)
@@ -292,6 +295,18 @@ export function useRoom(
       /** Capture-script cleanup: remove a player (host only), then leave so no test player stays seated. */
       removePlayer: (targetId: string) => sendMessage({ type: 'remove_player', targetId }),
       leave: () => sendMessage({ type: 'leave_room' }),
+      /**
+       * Capture scripts: set seated players' stacks (host only), in seat order.
+       * Same as the host's chip adjust in the table menu.
+       */
+      setStacks: (stacks: number[]) => {
+        const players = [...(devTableRef.current?.players ?? [])].sort((a, b) => a.seatIndex - b.seatIndex)
+        players.forEach((player, index) => {
+          const target = stacks[index]
+          if (typeof target !== 'number' || target === player.stack) return
+          sendMessage({ type: 'adjust_player_stack', targetId: player.id, amount: target - player.stack })
+        })
+      },
       /** Client-side render override for Lady Luck: stand her by this player (null = back to the server's state). */
       companion: (playerId: string | null) => {
         ;(window as unknown as { __ladyLuckDevOwner?: string | null }).__ladyLuckDevOwner = playerId
