@@ -86,8 +86,7 @@ export function NicknameField({
         suppressHydrationWarning
       />
       <p id={hintId} className="entry-hint">
-        <span aria-hidden="true">🏆</span>
-        Use the same name every time — your wins, win % and stats follow your name.
+        Use the same name every time. Your wins, win % and stats follow your name.
       </p>
     </div>
   )

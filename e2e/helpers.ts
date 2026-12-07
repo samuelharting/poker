@@ -201,12 +201,16 @@ async function submitNickname(page: Page, name: string, button: string, urlPatte
 
 export async function createTable(player: Player): Promise<{ roomCode: string; roomUrl: string }> {
   const { page, name } = player
-  await page.goto(appUrl, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByRole('heading', { name: 'Poker Night' })).toBeVisible({ timeout: 60_000 })
+  // There is one real table now (the landing page always seats you at room 1),
+  // so each test gets its own dev-only scratch table (/room/dev-<name>, dev
+  // builds only) and the first player in is its host.
+  const scratch = `dev-e2e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+  await page.goto(`${appUrl.replace(/\/$/, '')}/room/${scratch}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByRole('heading', { name: 'Take your seat' })).toBeVisible({ timeout: 60_000 })
   // Nickname-only sign-in: the Email / Venmo fields were removed.
   await expect(page.getByLabel('Email')).toHaveCount(0)
   await expect(page.getByLabel('Venmo username')).toHaveCount(0)
-  await submitNickname(page, name, 'Create Table', ROOM_URL_RE)
+  await submitNickname(page, name, 'Enter Room', null)
   const roomUrl = page.url()
   const roomCode = roomUrl.split('/').pop() ?? ''
   await expect(tableScene(page)).toBeVisible({ timeout: 60_000 })
@@ -251,7 +255,8 @@ export async function openSettings(page: Page): Promise<Locator> {
   if (await dialog.isVisible()) {
     return dialog
   }
-  await visible(page.getByRole('button', { name: 'Open settings' })).first().click()
+  // 3D room: "Open settings"; the 2D table's top bar: OPTIONS ("Open options").
+  await visible(page.getByRole('button', { name: /^Open (settings|options)$/ })).first().click()
   await expect(dialog).toBeVisible()
   return dialog
 }

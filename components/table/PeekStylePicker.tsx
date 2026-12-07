@@ -4,7 +4,7 @@ import clsx from 'clsx'
 import React, { useEffect, useState } from 'react'
 import { PlayingCard } from '@/components/ui/PlayingCard'
 import type { Card } from '@/lib/poker/types'
-import { PEEK_STYLES, PEEK_STYLE_LABELS, usePeekStyle, useTwoDCardsFaceUp, type PeekStyle } from '@/lib/peekStyle'
+import { PEEK_STYLES, PEEK_STYLE_LABELS, usePeekStyle, type PeekStyle } from '@/lib/peekStyle'
 import { SettingSegmented } from './SettingsParts'
 
 const PREVIEW_CARDS: Card[] = [
@@ -35,33 +35,6 @@ export function PeekStylePicker() {
             dataAttr: { 'data-peek-style-option': option },
           }))}
           onChange={setStyle}
-        />
-      </div>
-    </div>
-  )
-}
-
-/** Settings row (2D table): your own cards face-up, or hidden until you peek. */
-export function TwoDCardsFaceUpSetting() {
-  const [faceUp, setFaceUp] = useTwoDCardsFaceUp()
-
-  return (
-    <div className="sm-row sm-row-stack">
-      <div className="sm-row-text">
-        <div className="sm-row-label">Your cards on the 2D table</div>
-        <div className="sm-row-help">
-          {faceUp ? 'Always face up, like PokerNow.' : 'Face down. Tap or hold them to peek.'}
-        </div>
-      </div>
-      <div className="sm-row-control">
-        <SettingSegmented
-          label="Your cards on the 2D table"
-          value={faceUp ? 'up' : 'hidden'}
-          options={[
-            { value: 'up', label: 'Face up' },
-            { value: 'hidden', label: 'Hidden (peek)' },
-          ]}
-          onChange={value => setFaceUp(value === 'up')}
         />
       </div>
     </div>

@@ -1,0 +1,818 @@
+/*
+ * 2D table, second polish pass (loaded last, after the action area, calm UI
+ * and table menu layers, so these win without !important).
+ *
+ * 1. One charcoal look for everything around the 2D table: the join screen,
+ *    the waiting bar, the table menu, the leaderboard, LOG and CHAT. Done
+ *    mostly by re-pointing the shared design tokens inside the 2D skin, so
+ *    the 3D room keeps its own look.
+ * 2. Wide table: your box sits beside your cards instead of on them; the
+ *    action bar is calmer when it is not your turn.
+ * 3. Tall table: the board and pot sit in the middle of the felt between
+ *    the side rows; slimmer, finer card backs.
+ * 4. Motion: a quick flip when hands are shown; chip flights (TwoDChipFlights)
+ *    use the .pn-flight-chip style below. Everything is under 250ms and off
+ *    with prefers-reduced-motion.
+ */
+
+/* ============================================================
+   1. Tokens: charcoal surfaces, the UI font for headings
+   ============================================================ */
+
+.room-shell[data-skin='pn'],
+.landing-gate {
+  --c-ink-950: #141517;
+  --c-ink-900: #1b1d20;
+  --c-ink-800: #222428;
+  --c-ink-700: #2b2e32;
+  --c-ink-600: #35393e;
+  --c-ink-500: #464b51;
+  --c-text-1: #f4f5f6;
+  --c-text-2: #b9bec4;
+  --c-text-3: #8a9097;
+  --line-soft: rgba(255, 255, 255, 0.07);
+  --line: rgba(255, 255, 255, 0.12);
+  --line-brass: rgba(242, 201, 76, 0.45);
+  --surface-glass: rgba(27, 29, 32, 0.94);
+  --surface-glass-strong: rgba(27, 29, 32, 0.98);
+  --surface-raised: linear-gradient(180deg, #2b2e32, #222428);
+  --shadow-3: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 24px 60px rgba(0, 0, 0, 0.55);
+  --font-display: var(--font-ui);
+  --r-xl: 14px;
+  --r-lg: 12px;
+  --r-md: 8px;
+}
+
+/* ============================================================
+   Join screen: a plain charcoal card, the same type as the table
+   ============================================================ */
+
+.landing-gate {
+  background:
+    radial-gradient(90% 60% at 50% 40%, #2c2f33 0%, #212326 55%, #17181a 100%);
+}
+
+.landing-gate::before {
+  display: none;
+}
+
+.landing-gate .gate-panel {
+  width: min(400px, 100%);
+  gap: 14px;
+  padding: 20px 20px 18px;
+  border: 1px solid #383c41;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #26292c 0%, #1e2023 100%);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 20px 50px rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.landing-gate .gate-panel::before {
+  display: none;
+}
+
+.landing-gate .gate-panel .landing-kicker {
+  color: #9aa0a6;
+  font: 700 11px / 1 var(--font-ui);
+  letter-spacing: 0.16em;
+}
+
+.landing-gate .gate-panel .landing-kicker::before,
+.landing-gate .gate-panel .landing-kicker::after {
+  display: none;
+}
+
+.landing-gate .gate-title {
+  font: 800 26px / 1.1 var(--font-ui);
+  letter-spacing: -0.01em;
+}
+
+.landing-gate .entry-field > label {
+  color: #c3c8ce;
+  font: 700 12px / 1 var(--font-ui);
+  letter-spacing: 0.02em;
+}
+
+.landing-gate .input-dark {
+  min-height: 48px;
+  border: 1px solid #4a4e53;
+  border-radius: 8px;
+  background: #16181a;
+  box-shadow: none;
+  font: 600 16px / 1 var(--font-ui);
+}
+
+.landing-gate .input-dark:hover {
+  border-color: #5d636a;
+}
+
+.landing-gate .input-dark:focus,
+.landing-gate .input-dark:focus-visible {
+  border-color: #f2c94c;
+  background: #16181a;
+  box-shadow: 0 0 0 3px rgba(242, 201, 76, 0.22);
+}
+
+.landing-gate .entry-hint {
+  color: #9aa0a6;
+  font: 500 12px / 1.45 var(--font-ui);
+}
+
+.landing-gate .btn-gold {
+  min-height: 48px;
+  border: 1px solid #b58a1c;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #ffe27a 0%, #f2c43c 100%);
+  box-shadow: inset 0 -2px 0 rgba(150, 105, 10, 0.35), 0 2px 6px rgba(0, 0, 0, 0.35);
+  color: #231b05;
+  font: 800 15px / 1 var(--font-ui);
+  letter-spacing: 0.06em;
+}
+
+.landing-gate .btn-gold::after {
+  display: none;
+}
+
+.landing-gate .btn-gold:hover:not(:disabled) {
+  transform: none;
+  filter: brightness(1.05);
+  box-shadow: inset 0 -2px 0 rgba(150, 105, 10, 0.35), 0 2px 10px rgba(242, 201, 76, 0.25);
+}
+
+.landing-gate .btn-gold:focus-visible {
+  outline: 2px solid #f4f5f6;
+  outline-offset: 2px;
+}
+
+.landing-gate .landing-footnote {
+  color: #8a9097;
+  font: 600 12px / 1.2 var(--font-ui);
+}
+
+.landing-gate .landing-footnote span + span::before {
+  background: #5d636a;
+}
+
+.landing-gate .entry-error {
+  border-radius: 8px;
+}
+
+/* ============================================================
+   Waiting bar (no hand running): one flat bar like the action bar
+   ============================================================ */
+
+.room-shell[data-skin='pn'] .mobile-between-hands-dock {
+  padding:
+    10px
+    max(10px, env(safe-area-inset-right))
+    calc(10px + env(safe-area-inset-bottom))
+    max(10px, env(safe-area-inset-left));
+}
+
+.room-shell[data-skin='pn'] .mobile-between-hands-card {
+  gap: 10px;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-between-hands-card {
+  max-width: 760px;
+}
+
+.room-shell[data-skin='pn'] .mobile-between-hands-title {
+  color: #f4f5f6;
+  font: 700 15px / 1.2 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .mobile-between-hands-meta {
+  color: #9aa0a6;
+  font: 500 12.5px / 1.35 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .mobile-between-hands-actions {
+  gap: 6px;
+}
+
+.room-shell[data-skin='pn'] .mobile-between-hands-btn {
+  min-height: 46px;
+  padding: 0 10px;
+  border: 1px solid #4a4e53;
+  border-radius: 8px;
+  background: #2c2f33;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+  color: #f4f5f6;
+  font: 700 14px / 1.1 var(--font-ui);
+  letter-spacing: 0.01em;
+  transition: background-color 110ms ease, border-color 110ms ease, transform 90ms ease, filter 110ms ease;
+}
+
+.room-shell[data-skin='pn'] .mobile-between-hands-btn:hover:not(:disabled) {
+  border-color: #5d636a;
+  background: #35393e;
+}
+
+.room-shell[data-skin='pn'] .mobile-between-hands-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.room-shell[data-skin='pn'] .mobile-between-hands-btn:focus-visible {
+  outline: 2px solid #f2c94c;
+  outline-offset: 2px;
+}
+
+.room-shell[data-skin='pn'] .mobile-between-hands-btn-primary {
+  border-color: #3fae63;
+  background: linear-gradient(180deg, #47b96b 0%, #369b56 100%);
+  color: #fff;
+}
+
+.room-shell[data-skin='pn'] .mobile-between-hands-btn-primary:hover:not(:disabled) {
+  border-color: #47bb6c;
+  background: linear-gradient(180deg, #4fc474 0%, #3aa35b 100%);
+}
+
+.room-shell[data-skin='pn'] .mobile-between-hands-btn:disabled {
+  border-color: #3a3e43;
+  background: #26282b;
+  box-shadow: none;
+  color: #6b7177;
+  cursor: default;
+  filter: none;
+}
+
+/* ============================================================
+   Table menu (and leaderboard) in the 2D skin: flat charcoal,
+   square-ish corners, plain UI type, gold only for the choice made
+   ============================================================ */
+
+.room-shell[data-skin='pn'] .settings-modal.sm-dialog {
+  border-color: #383c41;
+  border-radius: 12px;
+  background: #1f2124;
+}
+
+.room-shell[data-skin='pn'] .sm-header {
+  padding: 14px 18px;
+}
+
+.room-shell[data-skin='pn'] .sm-title {
+  font: 800 18px / 1.15 var(--font-ui);
+  letter-spacing: 0;
+}
+
+.room-shell[data-skin='pn'] .sm-subtitle {
+  font-size: 13px;
+}
+
+.room-shell[data-skin='pn'] .sm-dialog .sm-header-actions .btn-subtle {
+  min-height: 36px;
+  padding-inline: 14px;
+  border-radius: 8px;
+  font: 700 13px / 1 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .sm-rail {
+  background: #1a1c1f;
+}
+
+.room-shell[data-skin='pn'] .sm-tab {
+  min-height: 40px;
+  border-radius: 8px;
+  font: 600 14px / 1.2 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .sm-tab.is-active {
+  background: #2c2f33;
+  box-shadow: inset 3px 0 0 #f2c94c;
+  color: #fff;
+}
+
+.room-shell[data-skin='pn'] .sm-panel-title {
+  font: 800 20px / 1.2 var(--font-ui);
+  letter-spacing: 0;
+}
+
+.room-shell[data-skin='pn'] .sm-panel-intro {
+  font-size: 13.5px;
+}
+
+.room-shell[data-skin='pn'] .sm-group-title {
+  color: #8a9097;
+  font: 700 11px / 1 var(--font-ui);
+  letter-spacing: 0.1em;
+}
+
+.room-shell[data-skin='pn'] .sm-card {
+  border-color: #33373c;
+  border-radius: 10px;
+  background: #25282b;
+}
+
+.room-shell[data-skin='pn'] .sm-row-label {
+  font: 700 14.5px / 1.25 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .sm-row-help {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.room-shell[data-skin='pn'] .sm-seg {
+  border-color: #3a3e43;
+  border-radius: 8px;
+  background: #1a1c1f;
+}
+
+.room-shell[data-skin='pn'] .sm-seg-option {
+  border-radius: 6px;
+  font: 600 13.5px / 1.2 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .sm-seg-option.is-active {
+  background: linear-gradient(180deg, #ffe27a 0%, #f2c43c 100%);
+  box-shadow: inset 0 -2px 0 rgba(150, 105, 10, 0.3);
+  color: #231b05;
+}
+
+.room-shell[data-skin='pn'] .sm-view-option {
+  border-radius: 10px;
+}
+
+.room-shell[data-skin='pn'] .sm-view-title {
+  font: 800 22px / 1 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .sm-field input {
+  border-color: #4a4e53;
+  border-radius: 8px;
+  background: #16181a;
+}
+
+.room-shell[data-skin='pn'] .sm-field input:focus {
+  border-color: #f2c94c;
+  box-shadow: 0 0 0 3px rgba(242, 201, 76, 0.2);
+}
+
+.room-shell[data-skin='pn'] .sm-dialog :is(.sm-tab, .sm-seg-option, .sm-switch, .sm-view-option, .btn-subtle, input):focus-visible {
+  outline: 2px solid #f2c94c;
+  outline-offset: 2px;
+}
+
+/* Phones: the section strip reads as tabs, not big pills */
+@media (max-width: 760px) {
+  .room-shell[data-skin='pn'] .sm-tab {
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid #383c41;
+    border-radius: 8px;
+    font-size: 13.5px;
+  }
+
+  .room-shell[data-skin='pn'] .sm-tab.is-active {
+    border-color: #f2c94c;
+    box-shadow: none;
+  }
+
+  .room-shell[data-skin='pn'] .sm-title {
+    font-size: 17px;
+  }
+
+  .room-shell[data-skin='pn'] .sm-dialog .sm-header-actions .btn-subtle {
+    min-height: 34px;
+    padding-inline: 12px;
+  }
+}
+
+/* Two-choice segments (bounty size, card colours) split the width evenly
+   instead of wrapping one long label under the other */
+.room-shell[data-skin='pn'] .sm-subrow .sm-seg {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+
+.room-shell[data-skin='pn'] .sm-subrow .sm-seg-option {
+  min-height: 40px;
+  white-space: normal;
+  text-align: center;
+}
+
+/* ============================================================
+   LOG and CHAT: one panel style, one header style
+   ============================================================ */
+
+.room-shell[data-skin='pn'] .pn-log-panel,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-panel {
+  border: 1px solid #383c41;
+  border-radius: 10px;
+  background: #1f2124;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.room-shell[data-skin='pn'] .pn-log-header,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-header {
+  min-height: 48px;
+  padding: 6px 6px 6px 14px;
+  border-bottom: 1px solid #33373c;
+}
+
+.room-shell[data-skin='pn'] .pn-log-header strong,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-header strong {
+  color: #f4f5f6;
+  font: 800 13px / 1 var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-kicker {
+  display: none;
+}
+
+.room-shell[data-skin='pn'] .pn-log-close,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-close {
+  width: 36px;
+  height: 36px;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: #b9bec4;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.room-shell[data-skin='pn'] .pn-log-close:hover,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.room-shell[data-skin='pn'] .pn-log-close:focus-visible,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-close:focus-visible,
+.room-shell[data-skin='pn'] .pn-corner-button:focus-visible,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-toggle:focus-visible {
+  outline: 2px solid #f2c94c;
+  outline-offset: 2px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-close svg,
+.room-shell[data-skin='pn'] .pn-log-close .panel-close-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.room-shell[data-skin='pn'] .pn-log-body {
+  padding: 4px 14px 14px;
+}
+
+.room-shell[data-skin='pn'] .pn-log-section h3 {
+  margin: 12px 0 6px;
+  color: #8a9097;
+  font: 700 10.5px / 1 var(--font-ui);
+  letter-spacing: 0.1em;
+}
+
+.room-shell[data-skin='pn'] .pn-log-actions {
+  gap: 0;
+  font: 500 13px / 1.35 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.room-shell[data-skin='pn'] .pn-log-actions li {
+  padding: 5px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.room-shell[data-skin='pn'] .pn-log-actions li:last-child {
+  border-bottom: 0;
+}
+
+.room-shell[data-skin='pn'] .pn-log-actions li:first-child {
+  font-weight: 700;
+}
+
+/* LOG and CHAT open in the same spot: while the chat is up, the log panel
+   steps aside (it comes back when the chat closes), so the two never stack
+   and the log's close button never sits over the chat's. */
+.room-shell[data-skin='pn']:has(.social-dock.is-open) .pn-log-panel {
+  display: none;
+}
+
+/* Chat */
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-messages {
+  padding: 8px 14px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-empty {
+  color: #8a9097;
+  font: 500 13px / 1.4 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-message span {
+  color: #f2c94c;
+  font: 700 12px / 1.2 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-message p {
+  color: #e9ecef;
+  font: 500 13.5px / 1.35 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-reactions {
+  gap: 6px;
+  padding: 8px 14px;
+  border-top: 1px solid #33373c;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-reactions button {
+  min-height: 40px;
+  border: 1px solid #383c41;
+  border-radius: 8px;
+  background: #26292c;
+  box-shadow: none;
+  transition: background-color 110ms ease, border-color 110ms ease, transform 90ms ease;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-reactions button:hover:not(:disabled) {
+  border-color: #5d636a;
+  background: #303337;
+  transform: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-reactions button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-reactions button:focus-visible,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-compose button:focus-visible {
+  outline: 2px solid #f2c94c;
+  outline-offset: 2px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-reactions .social-dock-gif-toggle {
+  color: #e9ecef;
+  font: 800 12px / 1 var(--font-ui);
+  letter-spacing: 0.08em;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-compose {
+  gap: 6px;
+  padding: 8px 14px 12px;
+  border-top: 1px solid #33373c;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-compose input {
+  min-height: 42px;
+  border: 1px solid #4a4e53;
+  border-radius: 8px;
+  background: #16181a;
+  box-shadow: none;
+  color: #f4f5f6;
+  font: 500 14px / 1 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-compose input:focus {
+  border-color: #f2c94c;
+  box-shadow: 0 0 0 3px rgba(242, 201, 76, 0.2);
+  outline: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-compose button {
+  min-height: 42px;
+  padding: 0 16px;
+  border: 1px solid #3fae63;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #47b96b 0%, #369b56 100%);
+  box-shadow: none;
+  color: #fff;
+  font: 800 13px / 1 var(--font-ui);
+  letter-spacing: 0.06em;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-compose button:disabled {
+  border-color: #3a3e43;
+  background: #26282b;
+  color: #6b7177;
+}
+
+/* ============================================================
+   2. Wide table: your box sits beside your cards, never on them
+   ============================================================ */
+
+@container arena (min-aspect-ratio: 6/5) {
+  .room-shell[data-skin='pn'] .mobile-hero-lane .own-card-row {
+    margin-right: 10px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-hero-seat {
+    min-width: 140px;
+    padding-left: 12px;
+  }
+}
+
+/* The action bar when it is not your turn (between hands, waiting to act):
+   same footprint (nothing jumps when your turn comes), but quiet grey
+   outlines instead of coloured dead buttons. */
+.room-shell[data-skin='pn'] .mobile-betting-panel[data-mode='idle'] .mobile-raise-sizing {
+  opacity: 0.32;
+}
+
+.room-shell[data-skin='pn'] .mobile-betting-panel[data-mode='idle'] .mobile-main-action:disabled,
+.room-shell[data-skin='pn'] .mobile-betting-panel[data-mode='pre'] .mobile-main-action:disabled {
+  border: 1px solid #383c41;
+  background: transparent;
+  box-shadow: none;
+  color: #5f656b;
+  opacity: 1;
+  filter: none;
+}
+
+.room-shell[data-skin='pn'] .mobile-betting-panel[data-mode='idle'] .mobile-main-action:disabled small,
+.room-shell[data-skin='pn'] .mobile-betting-panel[data-mode='pre'] .mobile-main-action:disabled small {
+  color: #5f656b;
+}
+
+.room-shell[data-skin='pn'] .mobile-betting-panel[data-mode='idle'] .turn-prompt-kicker {
+  color: #8a9097;
+}
+
+.room-shell[data-skin='pn'] .mobile-betting-panel[data-mode='idle'] .mobile-tray-timer[data-empty='true'] {
+  visibility: hidden;
+}
+
+/* Wide table: a slimmer bar */
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-main-action {
+  min-height: 54px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-betting-panel {
+  padding-top: 8px;
+  row-gap: 6px;
+}
+
+/* ============================================================
+   3. Tall table: side rows a little closer, the board and pot
+   centred between them, faint spots for the board before the flop
+   ============================================================ */
+
+@container arena (max-aspect-ratio: 6/5) {
+  .room-shell[data-skin='pn'] .mobile-arena [data-vseat='3'],
+  .room-shell[data-skin='pn'] .mobile-arena [data-vseat='5'] {
+    --y: calc(var(--pn-top) + var(--pn-band) * 0.27 + 10px);
+  }
+
+  .room-shell[data-skin='pn'] .mobile-arena [data-vseat='2'],
+  .room-shell[data-skin='pn'] .mobile-arena [data-vseat='6'] {
+    --y: calc(var(--pn-top) + var(--pn-band) * 0.83 + 4px);
+  }
+
+  .room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .mobile-arena > .mobile-board-zone {
+    top: calc(var(--pn-top) + var(--pn-band) * 0.55 + 7px);
+  }
+
+  /* Before the flop: five faint spots, so the middle is not a blank field */
+  .room-shell[data-skin='pn'] [data-layout='2d'] .mobile-board-zone .community-cards[data-visible-count='0'] .community-card-slot {
+    visibility: visible;
+  }
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .community-card-slot:not(.is-live) {
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(0, 0, 0, 0.07);
+  box-shadow: none;
+}
+
+/* Your box never covers the bottom of your cards (suits, peek hint) */
+.room-shell[data-skin='pn'] .mobile-hero-seat {
+  margin-top: 2px;
+}
+
+/* ---- Opponent card backs: a crisp white border, a fine red weave ---- */
+.room-shell[data-skin='pn'] .mobile-seat-puck .mobile-edge-card-back,
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .mobile-edge-card-back {
+  box-sizing: border-box;
+  border: 2px solid #f3efe6;
+  border-radius: 3px;
+  background:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.13) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.13) 0 1px, transparent 1px 4px),
+    linear-gradient(160deg, #b8303d 0%, #8f1f2b 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.22),
+    0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.room-shell[data-skin='pn'] .mobile-seat-puck .mobile-edge-card-back {
+  width: 24px;
+  height: 34px;
+  transform: rotate(-4deg);
+}
+
+.room-shell[data-skin='pn'] .mobile-seat-puck .mobile-edge-card-back + .mobile-edge-card-back {
+  margin-left: -9px;
+  transform: rotate(4deg);
+}
+
+.room-shell[data-skin='pn'] .mobile-seat-puck .mobile-edge-seat-cards[data-peeking='true'] .mobile-edge-card-back {
+  translate: 0 -6px;
+  transform: rotate(-10deg);
+}
+
+.room-shell[data-skin='pn'] .mobile-seat-puck .mobile-edge-seat-cards[data-peeking='true'] .mobile-edge-card-back + .mobile-edge-card-back {
+  transform: rotate(10deg);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-seat-puck .mobile-edge-card-back {
+  width: 30px;
+  height: 42px;
+}
+
+/* The "looking at their cards" eye: always above the backs and the box
+   edge, a step larger on the wide table so it reads from across the room */
+.room-shell[data-skin='pn'] .mobile-seat-puck .mobile-peek-eye {
+  z-index: 5;
+  /* On the box's top-left corner, off the name line */
+  top: -16px;
+  left: -9px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-peek-eye {
+  top: -18px;
+  left: -11px;
+  width: 26px;
+  height: 26px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-peek-eye svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ============================================================
+   4. Motion
+   ============================================================ */
+
+/* Shown hands flip over where the backs were */
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card {
+  animation: pnR2Flip 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed > :nth-child(2) .card,
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed > .card-container:nth-child(2) .card {
+  animation-delay: 30ms;
+}
+
+@keyframes pnR2Flip {
+  from { opacity: 0.4; transform: perspective(300px) rotateY(80deg); }
+  to { opacity: 1; transform: none; }
+}
+
+/* A chip on its way to the pot, or from the pot to a winner (TwoDChipFlights) */
+.pn-flight-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.pn-flight-chip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, #f7d867 0 34%, #fff7d6 35% 40%, transparent 41%),
+    repeating-conic-gradient(from 8deg, #fffaf0 0 16deg, #d8a21f 16deg 45deg);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.28),
+    0 2px 3px rgba(0, 0, 0, 0.45);
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card {
+    animation: none;
+  }
+
+  .pn-flight-layer {
+    display: none;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-between-hands-btn,
+  .room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-reactions button {
+    transition: none;
+  }
+}

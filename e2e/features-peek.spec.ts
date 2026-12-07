@@ -14,6 +14,10 @@ import {
   type ViewportName,
 } from './helpers'
 
+// Where the hand's name shows while you look: over the cards on the desktop
+// table, in your seat box on the tall 2D (phone) table.
+const HAND_NAME = '.own-hand-strength, .mobile-hero-seat-status.is-hand'
+
 for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
   test(`own cards are shown on deal, flip down, and peeking shows at the table (${viewport})`, async ({ browser }) => {
     const tag = viewport === 'desktop' ? 'D' : 'M'
@@ -28,25 +32,35 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
       await closeSettings(host.page)
       // Record every peek mode the hero's cards go through (the deal-time
       // reveal is time-boxed, so asserting it at one instant would be racy).
-      await host.page.evaluate(() => {
+      await host.page.evaluate(handName => {
         const w = window as unknown as { __peekModes: string[] }
         w.__peekModes = []
-        const record = (row: Element) => {
+        // Sample "<peek mode>:<is the hand named>" whenever either can change.
+        // On phones the name sits in your seat box and follows the server's
+        // echo of your look, a beat after the cards turn, so the name is
+        // checked on every change, not only when the peek mode flips.
+        let queued = false
+        const sample = () => {
+          if (queued) return
+          queued = true
           requestAnimationFrame(() => {
-            const strength = [...document.querySelectorAll('.own-hand-strength')].some(el => (el as HTMLElement).offsetParent)
-            w.__peekModes.push(`${row.getAttribute('data-peek')}:${strength ? 'strength' : 'none'}`)
+            queued = false
+            const row = [...document.querySelectorAll('.own-card-row[data-peek]')]
+              .find(el => (el as HTMLElement).offsetParent)
+            if (!row) return
+            const strength = [...document.querySelectorAll(handName)].some(el => (el as HTMLElement).offsetParent)
+            const entry = `${row.getAttribute('data-peek')}:${strength ? 'strength' : 'none'}`
+            if (w.__peekModes[w.__peekModes.length - 1] !== entry) w.__peekModes.push(entry)
           })
         }
-        new MutationObserver(records => {
-          for (const record_ of records) {
-            const target = record_.target as Element
-            if (record_.type === 'attributes' && target.matches('.own-card-row')) record(target)
-            record_.addedNodes.forEach(node => {
-              if (node instanceof Element) node.querySelectorAll('.own-card-row[data-peek]').forEach(record)
-            })
-          }
-        }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-peek'] })
-      })
+        new MutationObserver(sample).observe(document.body, {
+          subtree: true,
+          childList: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['data-peek', 'class'],
+        })
+      }, HAND_NAME)
       await clickStartGame(host.page)
       await Promise.all(players.map(player => waitForPhase(player.page, 'in_hand')))
       await waitForSnapshot(host, (_, tap) => tap.me()?.holeCards?.length === 2, 'host dealt in')
@@ -59,7 +73,7 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
       await expect.poll(() => guest.tap.everPeeking.has(host.tap.yourId), { timeout: 15_000 }).toBe(true)
       // ...then they flip face-down on their own.
       await expect(row).toHaveAttribute('data-peek', 'idle', { timeout: 8000 })
-      await expect(visible(host.page.locator('.own-hand-strength'))).toHaveCount(0)
+      await expect(visible(host.page.locator(HAND_NAME))).toHaveCount(0)
       await waitForSnapshot(guest, (_, tap) => !tap.player(host.tap.yourId)?.isPeeking, 'deal-time look cleared')
 
       // Press and hold: the cards lift and stay up while held; the table sees the peek.

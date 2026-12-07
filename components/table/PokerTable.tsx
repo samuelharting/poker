@@ -28,6 +28,7 @@ import { getShotBlockReasonFromState, isLiveInHand, type DrinkEvent } from '@/li
 import { CHIP_FLICK_COOLDOWN_MS, type PrankEvent } from '@/lib/pranks'
 import { CompanionBadge } from './CompanionBadge'
 import { BountyToast } from './BountyToast'
+import { TwoDChipFlights } from './TwoDChipFlights'
 import { ChipStack } from '@/components/ui/ChipStack'
 import { PlayingCard } from '@/components/ui/PlayingCard'
 import { SearchableEmojiPicker } from '@/components/ui/SearchableEmojiPicker'
@@ -66,8 +67,7 @@ import {
   type ActionAreaPreset,
   type ActionSlot,
 } from './ActionArea'
-import { PeekStylePicker, TwoDCardsFaceUpSetting } from './PeekStylePicker'
-import { useTwoDCardsFaceUp } from '@/lib/peekStyle'
+import { PeekStylePicker } from './PeekStylePicker'
 import { SettingRow, SettingSegmented, SettingSwitch, TableRulesSummary, TableViewSetting } from './SettingsParts'
 import { LedgerPanel, formatRebuyCash, formatStackChips, getRebuyStatus, requestRebuy, type LedgerC2SMessage } from './LedgerPanel'
 import {
@@ -616,6 +616,8 @@ export function formatSeatStack(amount: number): string {
  * 2D seat chip: a small avatar, name, stack and one status line with the
  * player's current bet. The whole chip is the tap target for reactions.
  */
+const NO_WINNER_IDS: readonly string[] = []
+
 function MobileEdgeSeat({
   player,
   visualSeat,
@@ -1342,7 +1344,6 @@ export function PokerTable({
   const isTouchOrNarrow = useMediaQuery(TWO_D_LAYOUT_QUERY)
   const isMobileViewport = isTouchOrNarrow || sceneMode === 'chill' || threeFallback !== null
   // 2D table: your own cards lie face-up by default (Settings > My view can hide them again).
-  const [twoDCardsFaceUp] = useTwoDCardsFaceUp()
   // Chill on a wide mouse screen: bigger table, bet sizes always showing.
   const isChillWide = sceneMode === 'chill' && !isTouchOrNarrow
   const drinkContext = useDrinks()
@@ -2257,8 +2258,8 @@ export function PokerTable({
     !hasVisibleRabbitRunout &&
     isConnected &&
     !isChillWide &&
-    // Hidden cards: the name only shows while you look (the table sees you peek anyway).
-    (twoDCardsFaceUp || !isInHand || visibleOwnPlayer?.isPeeking === true) &&
+    // Cards stay face-down: the name only shows while you look (the table sees you peek anyway).
+    (!isInHand || visibleOwnPlayer?.isPeeking === true) &&
     !(betweenHands && showWinnerResults && myWinnerAmount > 0) &&
     !(betweenHands && runItTwiceWon > 0)
   )
@@ -2880,7 +2881,7 @@ export function PokerTable({
                   handDescription={hasVisibleRabbitRunout ? null : ownHandDescription}
                   showCardsMode={ownShowCardsMode}
                   revealChoiceActive={canAdjustShownCards && !heroWentToShowdown}
-                  concealed={isInHand && !isTabledRunout && !twoDCardsFaceUp}
+                  concealed={isInHand && !isTabledRunout}
                   onPeekChange={onPeekCards}
                   onSoundCue={onSoundCue}
                   socialMessage={heroSocial.message}
@@ -2903,6 +2904,10 @@ export function PokerTable({
                 />
               </div>
             )}
+            <TwoDChipFlights
+              players={state.players}
+              winnerIds={betweenHands && showWinnerHighlights ? [...winnerAmounts.keys()] : NO_WINNER_IDS}
+            />
             </div>
           </div>
         ) : (
@@ -4713,7 +4718,6 @@ export function SettingsModal({
                         />
                       </SettingRow>
                       <PeekStylePicker />
-                      <TwoDCardsFaceUpSetting />
                     </div>
                   </section>
                   <section className="sm-group">
