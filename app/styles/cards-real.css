@@ -2,7 +2,7 @@
  * Real playing cards (2D). Loaded last.
  *
  * Two looks, picked by the card's own width (container query on .card-face):
- *   full  (88px and up): corner index top-left and turned 180 degrees
+ *   full  (72px and up, round 9; was 80): corner index top-left and turned 180 degrees
  *         bottom-right, the standard pip layout (lower pips upside down),
  *         one big ace pip, framed two-way court figures (PlayingCard.tsx).
  *   jumbo (phones, small cards): a big two-corner index and one centre pip,
@@ -21,7 +21,8 @@
 
 /* The pip field and the court frame only exist on full-size faces. */
 .card-pips,
-.card-court {
+.card-court,
+.card-court-badge {
   display: none;
 }
 
@@ -37,7 +38,7 @@
    Jumbo index: board and your own cards on phones (and any small card)
    ========================================================================== */
 
-@container pcard (max-width: 79.98px) {
+@container pcard (max-width: 71.98px) {
   .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face > .card-corner {
     position: absolute;
     display: flex;
@@ -59,13 +60,13 @@
   }
 
   .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face > .card-corner > .card-rank-top {
-    font: 800 41cqw / 1 var(--font-ui);
-    letter-spacing: -0.05em;
+    font-size: 43cqw;
+    letter-spacing: -0.03em;
   }
 
   .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face > .card-corner > .card-rank-top.is-wide {
-    font-size: 34cqw;
-    letter-spacing: -0.1em;
+    font-size: 37cqw;
+    letter-spacing: -0.07em;
   }
 
   .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face > .card-corner > .card-suit-top {
@@ -88,7 +89,7 @@
    Full faces: real index, real pips, real courts
    ========================================================================== */
 
-@container pcard (min-width: 80px) {
+@container pcard (min-width: 72px) {
   .card.card > .card-face.card-face > .card-pips,
   .card.card > .card-face.card-face > .card-court {
     display: block;
@@ -118,34 +119,35 @@
   }
 
   .card.card > .card-face.card-face > .card-corner.card-corner > .card-rank-top {
-    font: 800 17cqw / 1 var(--font-ui);
-    letter-spacing: -0.04em;
+    font-size: 19.5cqw;
+    line-height: 1;
+    letter-spacing: -0.02em;
   }
 
   .card.card > .card-face.card-face > .card-corner.card-corner > .card-rank-top.is-wide {
-    font-size: 14.5cqw;
-    letter-spacing: -0.12em;
+    font-size: 17cqw;
+    letter-spacing: -0.07em;
   }
 
   .card.card > .card-face.card-face > .card-corner.card-corner > .card-suit-top {
     display: inline-flex;
-    width: 11cqw;
-    height: 11cqw;
-    margin-top: 0.8cqw;
+    width: 12cqw;
+    height: 12cqw;
+    margin-top: 0.6cqw;
   }
 
   /* The pip field: three columns and the rows of a standard deck. */
   .card-pips {
     position: absolute;
-    inset: 19% 28%;
+    inset: 19.5% 29.5%;
   }
 
   .card-pip {
     position: absolute;
     left: calc(var(--pip-x) * 100%);
     top: calc(var(--pip-y) * 100%);
-    width: 16cqw;
-    height: 16cqw;
+    width: 20.5cqw;
+    height: 20.5cqw;
     translate: -50% -50%;
   }
 
@@ -154,8 +156,22 @@
   }
 
   .card-pips[data-count='ace'] .card-pip {
-    width: 38cqw;
-    height: 38cqw;
+    width: 40cqw;
+    height: 40cqw;
+  }
+
+  /* The ace of spades: the big ornate spade in its scrolled ring. */
+  .card-pips[data-ornate='true'] .card-pip {
+    width: 70cqw;
+    height: 70cqw;
+  }
+
+  .card-ace-art {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+    overflow: visible;
   }
 
   .card-pip .card-suit-icon {
@@ -168,9 +184,9 @@
   /* Court panel: inside the indexes, the figure printed both ways up. */
   .card-court {
     position: absolute;
-    inset: 9% 21.5%;
-    width: 57%;
-    height: 82%;
+    inset: 8% 17.5%;
+    width: 65%;
+    height: 84%;
     overflow: visible;
   }
 
@@ -206,4 +222,65 @@
     inset 0 0 0 1px rgba(255, 246, 232, 0.55),
     inset 0 0 0 2px rgba(120, 20, 30, 0.45),
     0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+/* ==========================================================================
+   Round 9: a printed deck
+   - Index: a heavy slab serif (Bitter 800, --font-card in app/layout.tsx),
+     drawn a little condensed like a real card's index.
+   - Stock: paper fibres plus a faint diagonal sheen (background layers only:
+     ::after on .card-face is the showdown loser veil).
+   - Back: finer lattice, beaded inner border, corner scrolls and a centre
+     medallion. Same red, white border and keylines as the 3D back.
+   - Jumbo courts: a small framed crown or cap over the pip (CourtBadge).
+   ========================================================================== */
+
+:root {
+  --deck-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 63 88' preserveAspectRatio='none'%3E%3Cdefs%3E %3ClinearGradient id='b' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23c42c3c'/%3E%3Cstop offset='.5' stop-color='%23b32233'/%3E%3Cstop offset='1' stop-color='%23c42c3c'/%3E%3C/linearGradient%3E %3Cpattern id='l' x='4' y='0' width='2.6' height='2.6' patternUnits='userSpaceOnUse'%3E%3Cpath d='M0 0L2.6 2.6M2.6 0L0 2.6' stroke='%23fff6e8' stroke-opacity='.62' stroke-width='.2'/%3E%3Cpath d='M1.3 0L2.6 1.3M0 1.3L1.3 2.6M1.3 0L0 1.3M2.6 1.3L1.3 2.6' stroke='%23fff6e8' stroke-opacity='.26' stroke-width='.11'/%3E%3Ccircle cx='1.3' cy='1.3' r='.17' fill='%23fff6e8' fill-opacity='.55'/%3E%3C/pattern%3E %3CradialGradient id='m' cx='.5' cy='.5' r='.5'%3E%3Cstop offset='0' stop-color='%23b32233'/%3E%3Cstop offset='1' stop-color='%238e1826'/%3E%3C/radialGradient%3E%3C/defs%3E %3Crect width='63' height='88' fill='%23f4efe2'/%3E %3Crect x='4' y='4' width='55' height='80' rx='2.8' fill='url(%23b)'/%3E %3Crect x='4' y='4' width='55' height='80' rx='2.8' fill='url(%23l)'/%3E %3Crect x='5.7' y='5.7' width='51.6' height='76.6' rx='2' fill='none' stroke='%23f4efe2' stroke-width='.7'/%3E %3Crect x='7.3' y='7.3' width='48.4' height='73.4' rx='1.4' fill='%23b32233' fill-opacity='.0'/%3E %3Crect x='7.4' y='7.4' width='48.2' height='73.2' rx='1.4' fill='none' stroke='%23f4efe2' stroke-width='.9' stroke-dasharray='.5 .9'/%3E %3Crect x='8.8' y='8.8' width='45.4' height='70.4' rx='1' fill='none' stroke='%23f4efe2' stroke-width='.28'/%3E %3Cpath transform='translate(10.2 10.2) scale(1 1)' d='M0 5.2C0 2.3 2.3 0 5.2 0M1.6 5.2C1.6 3.2 3.2 1.6 5.2 1.6' fill='none' stroke='%23f4efe2' stroke-width='.42'/%3E%3Ccircle transform='translate(10.2 10.2) scale(1 1)' cx='3.4' cy='3.4' r='.75' fill='%23f4efe2'/%3E%3Cpath transform='translate(52.8 10.2) scale(-1 1)' d='M0 5.2C0 2.3 2.3 0 5.2 0M1.6 5.2C1.6 3.2 3.2 1.6 5.2 1.6' fill='none' stroke='%23f4efe2' stroke-width='.42'/%3E%3Ccircle transform='translate(52.8 10.2) scale(-1 1)' cx='3.4' cy='3.4' r='.75' fill='%23f4efe2'/%3E%3Cpath transform='translate(10.2 77.8) scale(1 -1)' d='M0 5.2C0 2.3 2.3 0 5.2 0M1.6 5.2C1.6 3.2 3.2 1.6 5.2 1.6' fill='none' stroke='%23f4efe2' stroke-width='.42'/%3E%3Ccircle transform='translate(10.2 77.8) scale(1 -1)' cx='3.4' cy='3.4' r='.75' fill='%23f4efe2'/%3E%3Cpath transform='translate(52.8 77.8) scale(-1 -1)' d='M0 5.2C0 2.3 2.3 0 5.2 0M1.6 5.2C1.6 3.2 3.2 1.6 5.2 1.6' fill='none' stroke='%23f4efe2' stroke-width='.42'/%3E%3Ccircle transform='translate(52.8 77.8) scale(-1 -1)' cx='3.4' cy='3.4' r='.75' fill='%23f4efe2'/%3E %3Cpath d='M31.5 26.5L44.5 44L31.5 61.5L18.5 44Z' fill='%23b32233' stroke='%23f4efe2' stroke-width='.5'/%3E %3Ccircle cx='31.5' cy='44' r='11.2' fill='%23f4efe2'/%3E %3Ccircle cx='31.5' cy='44' r='10' fill='url(%23m)'/%3E %3Ccircle cx='31.5' cy='44' r='8.9' fill='none' stroke='%23f4efe2' stroke-width='.3' stroke-dasharray='.45 .6'/%3E %3Cellipse cx='31.5' cy='38.6' rx='1.5' ry='3.6' transform='rotate(0 31.5 44)' fill='%23f4efe2'/%3E%3Cellipse cx='31.5' cy='38.6' rx='1.5' ry='3.6' transform='rotate(45 31.5 44)' fill='%23f4efe2'/%3E%3Cellipse cx='31.5' cy='38.6' rx='1.5' ry='3.6' transform='rotate(90 31.5 44)' fill='%23f4efe2'/%3E%3Cellipse cx='31.5' cy='38.6' rx='1.5' ry='3.6' transform='rotate(135 31.5 44)' fill='%23f4efe2'/%3E%3Cellipse cx='31.5' cy='38.6' rx='1.5' ry='3.6' transform='rotate(180 31.5 44)' fill='%23f4efe2'/%3E%3Cellipse cx='31.5' cy='38.6' rx='1.5' ry='3.6' transform='rotate(225 31.5 44)' fill='%23f4efe2'/%3E%3Cellipse cx='31.5' cy='38.6' rx='1.5' ry='3.6' transform='rotate(270 31.5 44)' fill='%23f4efe2'/%3E%3Cellipse cx='31.5' cy='38.6' rx='1.5' ry='3.6' transform='rotate(315 31.5 44)' fill='%23f4efe2'/%3E%3Cellipse cx='31.5' cy='40.2' rx='0.8' ry='2.1' transform='rotate(22.5 31.5 44)' fill='%23f4efe2' fill-opacity='.7'/%3E%3Cellipse cx='31.5' cy='40.2' rx='0.8' ry='2.1' transform='rotate(67.5 31.5 44)' fill='%23f4efe2' fill-opacity='.7'/%3E%3Cellipse cx='31.5' cy='40.2' rx='0.8' ry='2.1' transform='rotate(112.5 31.5 44)' fill='%23f4efe2' fill-opacity='.7'/%3E%3Cellipse cx='31.5' cy='40.2' rx='0.8' ry='2.1' transform='rotate(157.5 31.5 44)' fill='%23f4efe2' fill-opacity='.7'/%3E%3Cellipse cx='31.5' cy='40.2' rx='0.8' ry='2.1' transform='rotate(202.5 31.5 44)' fill='%23f4efe2' fill-opacity='.7'/%3E%3Cellipse cx='31.5' cy='40.2' rx='0.8' ry='2.1' transform='rotate(247.5 31.5 44)' fill='%23f4efe2' fill-opacity='.7'/%3E%3Cellipse cx='31.5' cy='40.2' rx='0.8' ry='2.1' transform='rotate(292.5 31.5 44)' fill='%23f4efe2' fill-opacity='.7'/%3E%3Cellipse cx='31.5' cy='40.2' rx='0.8' ry='2.1' transform='rotate(337.5 31.5 44)' fill='%23f4efe2' fill-opacity='.7'/%3E %3Ccircle cx='31.5' cy='44' r='2.1' fill='%23b32233' stroke='%23f4efe2' stroke-width='.5'/%3E %3Ccircle cx='31.5' cy='44' r='.8' fill='%23f4efe2'/%3E %3Cpath d='M31.5 22L33 25L31.5 28L30 25Z M31.5 60L33 63L31.5 66L30 63Z M14 44L16.2 42.6L18.4 44L16.2 45.4Z M49 44L46.8 42.6L44.6 44L46.8 45.4Z' fill='%23f4efe2'/%3E %3C/svg%3E");
+}
+
+/* Font family only: every rule that sizes an index keeps its size. */
+.card .card-face .card-rank-top {
+  font-family: var(--font-card), var(--font-ui), Georgia, serif !important;
+  font-weight: 800 !important;
+}
+
+.card .card-face .card-rank-top {
+  display: inline-block;
+  transform: scaleX(0.88);
+  transform-origin: 50% 50%;
+}
+
+.card.card.card > .card-face.card-face {
+  background:
+    linear-gradient(118deg, rgba(255, 255, 255, 0) 30%, rgba(255, 255, 255, 0.42) 44%, rgba(255, 255, 255, 0) 58%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.7) 0%, rgba(255, 255, 255, 0) 30%),
+    var(--deck-fibre),
+    linear-gradient(170deg, #ffffff 0%, #fbfaf6 55%, #f1ede3 100%);
+}
+
+/* Solid printed inks for pips and courts. */
+.card .card-face .card-pip,
+.card .card-face .card-court {
+  color: var(--card-black);
+}
+
+.card .card-face.red .card-pip,
+.card .card-face.red .card-court {
+  color: var(--card-red);
+}
+
+@container pcard (max-width: 71.98px) {
+  .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face[data-court='true'] > .card-center-suit {
+    display: none;
+  }
+
+  .room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card.card > .card-face.card-face[data-court='true'] > .card-court-badge {
+    display: block;
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: 36cqw;
+    height: 46.8cqw;
+    translate: -50% -50%;
+  }
 }

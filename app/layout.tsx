@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next'
-import { Plus_Jakarta_Sans, Unbounded } from 'next/font/google'
+import { Bitter, Plus_Jakarta_Sans, Unbounded } from 'next/font/google'
 import './styles/tokens.css'
 import './globals.css'
 import './styles/base.css'
@@ -41,6 +41,14 @@ const unbounded = Unbounded({
   display: 'swap',
 })
 
+// Card indices: a heavy slab serif, drawn slightly condensed (cards-real.css), like a printed deck.
+const cardIndex = Bitter({
+  subsets: ['latin'],
+  weight: ['800'],
+  variable: '--font-card',
+  display: 'swap',
+})
+
 export const metadata: Metadata = {
   title: 'Poker Night',
   description: 'Multiplayer Texas Hold\'em poker',
@@ -62,7 +70,7 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${unbounded.variable}`}>
+    <html lang="en" className={`${jakarta.variable} ${unbounded.variable} ${cardIndex.variable}`}>
       <body>{children}</body>
     </html>
   )
