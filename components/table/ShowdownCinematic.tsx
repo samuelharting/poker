@@ -15,6 +15,8 @@ export interface ShowdownPresentationView {
 }
 
 interface ShowdownCinematicProps {
+  /** 2D table: the hand name stays in the caption through the payout (the seats only show the amount). */
+  keepHandOnPayout?: boolean
   state: TableState
   presentation: ShowdownPresentation
   onSoundCue?: (cue: PokerSoundCueKind) => void
@@ -108,6 +110,7 @@ export function ShowdownCinematic({
   state,
   presentation,
   onSoundCue = () => {},
+  keepHandOnPayout = false,
 }: ShowdownCinematicProps) {
   const winners = state.winners ?? []
   const soundProgressRef = useRef({
@@ -195,8 +198,8 @@ export function ShowdownCinematic({
       <div className="showdown-table-sequence-copy" role="status" aria-live="polite" aria-atomic="true">
         <span>Showdown</span>
         <strong>{getStageCopy(presentation)}</strong>
-        {/* Name the hand as soon as its five cards light up (who won comes with the result). */}
-        {presentation.stage === 'highlight' && winningHandLabel && (
+        {/* Name the hand as soon as its five cards light up, and on the 2D table keep it up while the pot is paid (who won comes with the result). */}
+        {(presentation.stage === 'highlight' || (keepHandOnPayout && presentation.stage === 'payout')) && winningHandLabel && (
           <em className="showdown-table-hand">{winningHandLabel}</em>
         )}
       </div>

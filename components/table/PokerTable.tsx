@@ -66,7 +66,8 @@ import {
   type ActionAreaPreset,
   type ActionSlot,
 } from './ActionArea'
-import { PeekStylePicker } from './PeekStylePicker'
+import { PeekStylePicker, TwoDCardsFaceUpSetting } from './PeekStylePicker'
+import { useTwoDCardsFaceUp } from '@/lib/peekStyle'
 import { SettingRow, SettingSegmented, SettingSwitch, TableRulesSummary, TableViewSetting } from './SettingsParts'
 import { LedgerPanel, formatRebuyCash, formatStackChips, getRebuyStatus, requestRebuy, type LedgerC2SMessage } from './LedgerPanel'
 import {
@@ -832,6 +833,7 @@ function MobileHeroSeat({
   isWinner,
   status,
   odds,
+  statusIsHand = false,
 }: {
   player: SeatPlayer
   displayStack: number
@@ -839,6 +841,8 @@ function MobileHeroSeat({
   isWinner: boolean
   status: string
   odds?: SeatOddsView
+  /** The status line is your hand's name ("Two Pair, Aces and Tens"), not a game status. */
+  statusIsHand?: boolean
 }) {
   const blindRole = player.isBB ? 'big' : player.isSB ? 'small' : null
 
@@ -866,7 +870,7 @@ function MobileHeroSeat({
         </div>
         <StickyNoteChip note={player.stickyNote} />
         <div className="mobile-hero-seat-stack">{formatAmount(displayStack)}</div>
-        <div className="mobile-hero-seat-status">{status}</div>
+        <div className={`mobile-hero-seat-status ${statusIsHand ? 'is-hand' : ''}`}>{status}</div>
       </div>
       {player.bet > 0 && (
         <MobileBetIndicator
@@ -1337,6 +1341,8 @@ export function PokerTable({
   const threeFallback = useThreeFallback()
   const isTouchOrNarrow = useMediaQuery(TWO_D_LAYOUT_QUERY)
   const isMobileViewport = isTouchOrNarrow || sceneMode === 'chill' || threeFallback !== null
+  // 2D table: your own cards lie face-up by default (Settings > My view can hide them again).
+  const [twoDCardsFaceUp] = useTwoDCardsFaceUp()
   // Chill on a wide mouse screen: bigger table, bet sizes always showing.
   const isChillWide = sceneMode === 'chill' && !isTouchOrNarrow
   const drinkContext = useDrinks()
@@ -2244,6 +2250,18 @@ export function PokerTable({
               ? `${getMobileSeatName(actingPlayer)}'s turn`
               : 'In hand'
 
+  // 2D phones: your box names your hand (PokerNow style) instead of a status the
+  // action bar already shows. Reconnecting, folded and won keep their status.
+  const heroSeatShowsHand = Boolean(
+    ownHandDescription &&
+    !hasVisibleRabbitRunout &&
+    isConnected &&
+    !isChillWide &&
+    // Hidden cards: the name only shows while you look (the table sees you peek anyway).
+    (twoDCardsFaceUp || !isInHand || visibleOwnPlayer?.isPeeking === true) &&
+    !(betweenHands && showWinnerResults && myWinnerAmount > 0) &&
+    !(betweenHands && runItTwiceWon > 0)
+  )
   const othersCanRespond = canAnyOpponentRespond(state.players, yourId)
   const actionButtonDescriptors = useMemo(
     () => buildActionButtonDescriptors({
@@ -2553,6 +2571,7 @@ export function PokerTable({
       state={state}
       presentation={showdownPresentation}
       onSoundCue={onSoundCue}
+      keepHandOnPayout={isMobileViewport}
     />
   )
   const showMobileWinnerSummary = betweenHands &&
@@ -2790,8 +2809,13 @@ export function PokerTable({
               <div className="mobile-board-header">
                 {showMobileWinnerSummary ? (
                   <div className="mobile-edge-winners" role="status" aria-live="assertive" aria-atomic="true">
-                    {winnerDisplays.map(winner => {
-                      const detail = winner.handDescription ?? (everyoneFolded ? 'Everyone folded' : null)
+                    {winnerDisplays.map((winner, index) => {
+                      const rawDetail = winner.handDescription ?? (everyoneFolded ? 'Everyone folded' : null)
+                      // A split pot won with the same hand names it once, on the first line.
+                      const previous = index > 0 ? winnerDisplays[index - 1] : null
+                      const detail = previous && (previous.handDescription ?? null) === (winner.handDescription ?? null) && winner.handDescription
+                        ? null
+                        : rawDetail
                       return (
                         <div key={winner.playerId} className="mobile-edge-winner-line">
                           <span>
@@ -2840,7 +2864,8 @@ export function PokerTable({
                   displayStack={getDisplayStack(visibleOwnPlayer)}
                   isActing={isMyTurn}
                   isWinner={betweenHands && showWinnerHighlights && myWinnerAmount > 0}
-                  status={mobileHeroStatus}
+                  status={heroSeatShowsHand && ownHandDescription ? ownHandDescription : mobileHeroStatus}
+                  statusIsHand={heroSeatShowsHand}
                   odds={handOddsView?.byPlayer.get(visibleOwnPlayer.id)}
                 />
                 <CompanionBadge companion={presentedCompanion} playerId={visibleOwnPlayer.id} placement="hero" canMute />
@@ -2855,7 +2880,7 @@ export function PokerTable({
                   handDescription={hasVisibleRabbitRunout ? null : ownHandDescription}
                   showCardsMode={ownShowCardsMode}
                   revealChoiceActive={canAdjustShownCards && !heroWentToShowdown}
-                  concealed={isInHand && !isTabledRunout}
+                  concealed={isInHand && !isTabledRunout && !twoDCardsFaceUp}
                   onPeekChange={onPeekCards}
                   onSoundCue={onSoundCue}
                   socialMessage={heroSocial.message}
@@ -4688,6 +4713,7 @@ export function SettingsModal({
                         />
                       </SettingRow>
                       <PeekStylePicker />
+                      <TwoDCardsFaceUpSetting />
                     </div>
                   </section>
                   <section className="sm-group">

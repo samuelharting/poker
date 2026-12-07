@@ -1889,3 +1889,748 @@
   white-space: normal;
   line-height: 1.25;
 }
+
+/* ============================================================
+   Polish pass: a richer felt (fine texture, rail, vignette), one
+   seat-box style, chip tokens for bets and the pot, readable shown
+   cards, a gold acting/winner state and clear button feedback.
+   Layout and sizes stay as above; motion stays under 250ms.
+   ============================================================ */
+
+.room-shell[data-skin='pn'] {
+  --pn-felt: #348f50;
+  --pn-felt-hi: #45a862;
+  --pn-felt-lo: #2a7843;
+  --pn-gold: #f2c94c;
+  --pn-gold-deep: #d9a92a;
+  --pn-radius: 8px;
+  --pn-felt-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .16 0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+  /* One chip token: gold centre, white edge spots */
+  --pn-chip:
+    radial-gradient(circle at 50% 50%, #f7d867 0 34%, #fff7d6 35% 40%, transparent 41%),
+    repeating-conic-gradient(from 8deg, #fffaf0 0 16deg, #d8a21f 16deg 45deg);
+  background:
+    radial-gradient(120% 75% at 50% 42%, #2c2f33 0%, #232528 55%, #1a1b1e 100%);
+}
+
+/* ---- Felt: fine nap, soft light in the middle, a dark padded rail ---- */
+.room-shell[data-skin='pn'] .mobile-arena > .pn-felt {
+  border-color: transparent;
+  background:
+    var(--pn-felt-noise) center / 140px 140px padding-box,
+    radial-gradient(70% 55% at 50% 46%, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0) 70%) padding-box,
+    radial-gradient(130% 100% at 50% 50%, var(--pn-felt-hi) 0%, var(--pn-felt) 55%, var(--pn-felt-lo) 100%) padding-box,
+    linear-gradient(180deg, #41464c 0%, #23262a 38%, #16181b 100%) border-box;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.55),
+    0 16px 40px rgba(0, 0, 0, 0.42),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.35),
+    inset 0 0 0 2px rgba(255, 255, 255, 0.05),
+    inset 0 0 56px rgba(0, 0, 0, 0.3);
+}
+
+/* A faint betting line just inside the rail */
+.room-shell[data-skin='pn'] .mobile-arena > .pn-felt::before {
+  content: '';
+  position: absolute;
+  inset: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.room-shell[data-skin='pn'] .pn-felt-label {
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+/* ---- Seat boxes: one style for everyone ---- */
+.room-shell[data-skin='pn'] .mobile-edge-seat,
+.room-shell[data-skin='pn'] .mobile-hero-seat {
+  border-color: #3a3f45;
+  border-radius: var(--pn-radius);
+  background: linear-gradient(180deg, #27292d 0%, #1b1d20 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 4px 12px rgba(0, 0, 0, 0.42);
+  transition: border-color 160ms ease, box-shadow 160ms ease, opacity 160ms linear;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-name,
+.room-shell[data-skin='pn'] .mobile-hero-seat-name {
+  color: #c3c8ce;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat.is-self {
+  border-color: #50565d;
+}
+
+.room-shell[data-skin='pn'] .mobile-arena .pn-empty-seat {
+  border-radius: var(--pn-radius);
+  background: rgba(20, 22, 24, 0.55);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.room-shell[data-skin='pn'] .mobile-arena button.pn-empty-seat:hover {
+  border-color: var(--pn-gold);
+  background: rgba(242, 201, 76, 0.08);
+}
+
+.room-shell[data-skin='pn'] .mobile-arena button.pn-empty-seat:active {
+  background: rgba(242, 201, 76, 0.14);
+}
+
+/* Dealer button: a small white puck */
+.room-shell[data-skin='pn'] .mobile-edge-seat .mobile-seat-dealer,
+.room-shell[data-skin='pn'] .mobile-hero-seat .mobile-seat-dealer {
+  border: 1px solid #a7acb1;
+  background: radial-gradient(circle at 38% 30%, #ffffff 0%, #f3f3f0 55%, #d9d9d3 100%);
+  box-shadow:
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12),
+    0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+/* ---- Acting: a gold ring, a soft glow and a thicker draining bar ---- */
+.room-shell[data-skin='pn'] .mobile-edge-seat.is-acting,
+.room-shell[data-skin='pn'] .mobile-hero-seat.is-acting {
+  border-color: var(--pn-gold);
+  box-shadow:
+    0 0 0 1px var(--pn-gold),
+    0 0 18px rgba(242, 201, 76, 0.32),
+    0 4px 12px rgba(0, 0, 0, 0.42);
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat.is-acting::after {
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  border-radius: 0 2px 2px 7px;
+  background: linear-gradient(90deg, #3fbf6a, #6fe093);
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat.is-acting.is-low-time::after {
+  background: linear-gradient(90deg, #d93a3f, #ff6b66);
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat.is-acting.is-low-time {
+  border-color: #ff6b66;
+  box-shadow:
+    0 0 0 1px #ff6b66,
+    0 0 18px rgba(255, 107, 102, 0.35),
+    0 4px 12px rgba(0, 0, 0, 0.42);
+}
+
+/* Seconds left: plain figures, so the name keeps its room */
+.room-shell[data-skin='pn'] .mobile-edge-seat-timer {
+  color: var(--pn-gold);
+  font-weight: 800;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-timer.is-low {
+  color: #ff7d78;
+}
+
+.room-shell[data-skin='pn'] .mobile-hero-seat.is-acting .mobile-hero-seat-status {
+  color: var(--pn-gold);
+}
+
+/* ---- Bets: a gold chip-edged pill on phones (same footprint as before, so
+   two side bets in one row never meet); a chip token beside the number
+   where the wide Chill table has room ---- */
+.room-shell[data-skin='pn'] .mobile-bet-indicator {
+  border: 1px solid #b58a1c;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0) 45%),
+    linear-gradient(180deg, #ffe27a 0%, #f2c43c 100%);
+  color: #231b05;
+  font: 800 12px / 1 var(--font-ui);
+  box-shadow:
+    inset 0 -2px 0 rgba(150, 105, 10, 0.35),
+    0 2px 5px rgba(0, 0, 0, 0.35);
+  animation: pnChipIn 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-bet-indicator {
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px 0 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(14, 16, 18, 0.8);
+  color: #fff;
+  font-size: 14px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-bet-token {
+  display: block;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--pn-chip);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.28),
+    0 1px 1px rgba(0, 0, 0, 0.45);
+}
+
+@keyframes pnChipIn {
+  from { opacity: 0; translate: 0 -4px; scale: 0.9; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .pot-display {
+  gap: 8px;
+  padding: 5px 16px 5px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(10, 12, 14, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .pot-display::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--pn-chip);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.28),
+    0 2px 0 #b3851a,
+    0 3px 2px rgba(0, 0, 0, 0.4);
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .pot-display-card {
+  align-items: center;
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .pot-display-label {
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .pot-display-value {
+  color: #fff;
+  font: 800 19px / 1 var(--font-ui);
+  letter-spacing: -0.01em;
+}
+
+.room-shell[data-skin='pn'] .mobile-pot-wrap {
+  animation: pnPotIn 200ms ease-out both;
+}
+
+@keyframes pnPotIn {
+  from { opacity: 0.4; scale: 0.94; }
+  to { opacity: 1; scale: 1; }
+}
+
+/* ---- Board: faint spots for the streets to come, a quick deal ---- */
+.room-shell[data-skin='pn'] .mobile-board-zone .community-card-slot:not(.is-live) {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.1);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.room-shell[data-skin='pn'] .community-card-slot.is-revealing > .card-container {
+  animation: pnBoardDeal 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes pnBoardDeal {
+  from { opacity: 0; transform: translateY(-10px) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Card stock: a crisp edge and a real drop shadow on the felt */
+.room-shell[data-skin='pn'] .mobile-board-zone .card-face,
+.room-shell[data-skin='pn'] .mobile-hero-lane .card-face {
+  border: 1px solid rgba(60, 45, 20, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 1px 1px rgba(0, 0, 0, 0.25),
+    0 4px 10px rgba(0, 0, 0, 0.28);
+}
+
+/* Showdown: the winning five lift and ring in gold, the rest dim (no green wash) */
+.room-shell[data-skin='pn'] .mobile-board-zone .card {
+  transition: transform 200ms ease-out, filter 200ms ease-out;
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .community-cards:has(.card-highlighted) .card:not(.card-highlighted) {
+  opacity: 1;
+  filter: brightness(0.55) saturate(0.6);
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .card.card-highlighted {
+  transform: translateY(-3px);
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .card.card-highlighted .card-face {
+  box-shadow:
+    0 0 0 2px var(--pn-gold),
+    0 6px 14px rgba(0, 0, 0, 0.35);
+}
+
+/* ---- Shown hands at a seat: rank over suit in the visible top of the card ---- */
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed {
+  --pn-card-w: 30px;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat > .mobile-edge-seat-cards.is-revealed {
+  bottom: calc(100% - var(--pn-card-w) * 0.26);
+  gap: 3px;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card.card-xs,
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .mobile-edge-card-back {
+  width: var(--pn-card-w);
+  height: calc(var(--pn-card-w) * 1.4);
+  border-radius: 4px;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card-face {
+  border: 1px solid rgba(60, 45, 20, 0.2);
+  border-radius: 4px;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card-corner-top {
+  top: 2px;
+  left: 0;
+  right: 0;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card-corner-top .card-rank-top {
+  font-size: calc(var(--pn-card-w) * 0.5);
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card-center-suit {
+  inset: calc(var(--pn-card-w) * 0.6) auto auto 50%;
+  width: calc(var(--pn-card-w) * 0.44);
+  translate: -50% 0;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card.card-highlighted .card-face {
+  box-shadow: 0 0 0 2px var(--pn-gold), 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card.card-highlighted {
+  box-shadow: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-edge-seat-cards.is-revealed {
+  --pn-card-w: 40px;
+}
+
+/* ---- Winner: the box keeps its dark face, rings in gold, and the tag reads clearly ---- */
+.room-shell[data-skin='pn'] .mobile-edge-seat.is-winner,
+.room-shell[data-skin='pn'] .mobile-hero-seat.is-winner {
+  border-color: var(--pn-gold);
+  background: linear-gradient(180deg, #37321d 0%, #24211a 100%);
+  box-shadow:
+    0 0 0 1px var(--pn-gold),
+    0 0 22px rgba(242, 201, 76, 0.4),
+    0 4px 12px rgba(0, 0, 0, 0.42);
+  animation: pnWinIn 240ms ease-out both;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat.is-winner .mobile-edge-seat-name,
+.room-shell[data-skin='pn'] .mobile-hero-seat.is-winner .mobile-hero-seat-name,
+.room-shell[data-skin='pn'] .mobile-hero-seat.is-winner .mobile-hero-seat-status {
+  color: #f6e3a1;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat.is-winner .mobile-edge-seat-stack,
+.room-shell[data-skin='pn'] .mobile-hero-seat.is-winner .mobile-hero-seat-stack {
+  color: #fff;
+}
+
+@keyframes pnWinIn {
+  from { scale: 0.96; }
+  to { scale: 1; }
+}
+
+.room-shell[data-skin='pn'] .mobile-seat-status.is-win {
+  gap: 2px;
+}
+
+.room-shell[data-skin='pn'] .mobile-seat-status.is-win .mobile-seat-action {
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #f7d867 0%, var(--pn-gold-deep) 100%);
+  color: #261d04;
+  font: 800 11.5px / 1 var(--font-ui);
+  letter-spacing: 0;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.room-shell[data-skin='pn'] .mobile-seat-status.is-win .mobile-seat-hand {
+  padding: 2px 6px;
+  border: 1px solid rgba(242, 201, 76, 0.3);
+  border-radius: 4px;
+  background: rgba(12, 13, 15, 0.88);
+  color: #f4f5f6;
+  font: 600 10.5px / 1.25 var(--font-ui);
+}
+
+/* ---- Buttons: hover lifts, press sinks, disabled clearly off ---- */
+.room-shell[data-skin='pn'] .mobile-main-action {
+  border-radius: var(--pn-radius);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    filter 120ms ease,
+    transform 90ms ease,
+    box-shadow 90ms ease;
+}
+
+.room-shell[data-skin='pn'] .mobile-main-action:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.room-shell[data-skin='pn'] .mobile-main-action:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+  box-shadow: none;
+  filter: brightness(0.95);
+}
+
+.room-shell[data-skin='pn'] .mobile-main-action:focus-visible,
+.room-shell[data-skin='pn'] .mobile-bet-quick:focus-visible,
+.room-shell[data-skin='pn'] .mobile-raise-step:focus-visible {
+  outline: 2px solid var(--pn-gold);
+  outline-offset: 2px;
+}
+
+.room-shell[data-skin='pn'] .mobile-main-action:disabled {
+  box-shadow: none;
+  cursor: default;
+}
+
+.room-shell[data-skin='pn'] .mobile-action-raise:not(.is-opener) {
+  background: linear-gradient(180deg, #47b96b 0%, #369b56 100%);
+}
+
+.room-shell[data-skin='pn'] .mobile-action-raise.is-all-in {
+  background: linear-gradient(180deg, #d4524d 0%, #b8393a 100%);
+}
+
+.room-shell[data-skin='pn'] .mobile-bet-quick,
+.room-shell[data-skin='pn'] .mobile-raise-step {
+  transition: background-color 110ms ease, border-color 110ms ease, transform 90ms ease;
+}
+
+.room-shell[data-skin='pn'] .mobile-bet-quick:hover:not(:disabled),
+.room-shell[data-skin='pn'] .mobile-raise-step:hover:not(:disabled) {
+  border-color: #5d636a;
+  background: var(--pn-btn-hover);
+}
+
+.room-shell[data-skin='pn'] .mobile-bet-quick:active:not(:disabled),
+.room-shell[data-skin='pn'] .mobile-raise-step:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.room-shell[data-skin='pn'] .pn-tool,
+.room-shell[data-skin='pn'] .pn-sound,
+.room-shell[data-skin='pn'] .pn-corner-button,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-toggle {
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.room-shell[data-skin='pn'] .pn-sound:hover,
+.room-shell[data-skin='pn']:not([data-chill-wide='true']) .table-scene[data-layout='2d'] .social-dock-toggle:hover,
+.room-shell[data-skin='pn']:not([data-chill-wide='true']) .pn-log-toggle:hover {
+  border-color: #5d636a;
+  background: #383b3f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-shell[data-skin='pn'] .mobile-bet-indicator,
+  .room-shell[data-skin='pn'] .mobile-pot-wrap,
+  .room-shell[data-skin='pn'] .community-card-slot.is-revealing > .card-container,
+  .room-shell[data-skin='pn'] .mobile-edge-seat.is-winner,
+  .room-shell[data-skin='pn'] .mobile-hero-seat.is-winner {
+    animation: none;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-board-zone .card,
+  .room-shell[data-skin='pn'] .mobile-edge-seat,
+  .room-shell[data-skin='pn'] .mobile-hero-seat,
+  .room-shell[data-skin='pn'] .mobile-main-action {
+    transition: none;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-board-zone .card.card-highlighted,
+  .room-shell[data-skin='pn'] .mobile-main-action:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* ---- Winner tag: one short line under the box ("+$2,560"). The hand name
+   is told once in the middle (showdown caption, then the result card), so
+   it can never run over a neighbour, the board or the action bar. ---- */
+.room-shell[data-skin='pn'] .mobile-edge-seat > .mobile-seat-status.is-win {
+  top: calc(100% + 2px);
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat .mobile-seat-status.is-win .mobile-seat-hand {
+  display: none;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat .mobile-seat-status.is-win .mobile-seat-action {
+  padding: 3px 7px;
+  font-size: 11px;
+  line-height: 1;
+}
+
+/* Result card in the middle: names and hands wrap instead of being cut */
+.room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winners {
+  padding: 6px 10px;
+  border: 1px solid rgba(242, 201, 76, 0.35);
+  border-radius: var(--pn-radius);
+  background: rgba(12, 13, 15, 0.82);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  animation: pnPotIn 200ms ease-out both;
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line {
+  gap: 10px;
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line b,
+.room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line small {
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+  line-height: 1.25;
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line b {
+  color: #fff;
+  font: 800 13px / 1.2 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line small {
+  color: #f6e3a1;
+  font: 600 12px / 1.25 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line strong {
+  color: var(--pn-gold);
+  font: 800 15px / 1 var(--font-ui);
+}
+
+/* ---- Your hand: the name wraps between the side seats; your bet sits above it ---- */
+.room-shell[data-skin='pn'] .mobile-hero-lane .own-hand-strength {
+  max-width: min(220px, calc(100cqw - 2 * var(--pn-seat-w, 110px) - 20px));
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.room-shell[data-skin='pn'] .mobile-hero-lane .own-hand-strength * {
+  white-space: normal;
+}
+
+.room-shell[data-skin='pn'] .mobile-hero-seat .mobile-hero-bet-anchor {
+  bottom: calc(100% + var(--hero-card-h) + 30px);
+}
+
+@container arena (min-aspect-ratio: 6/5) {
+  .room-shell[data-skin='pn'] .mobile-hero-seat .mobile-hero-bet-anchor {
+    bottom: calc(100% + 10px);
+  }
+
+  .room-shell[data-skin='pn'] .mobile-hero-lane .own-hand-strength {
+    max-width: 320px;
+  }
+}
+
+/* Your cards: a quick deal, and your box no longer covers their suits */
+.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .card-deal-anim {
+  animation: pnHeroDeal 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-card-slot-right .card-deal-anim {
+  animation-delay: 60ms;
+}
+
+@keyframes pnHeroDeal {
+  from { opacity: 0; transform: translateY(-12px) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+
+.room-shell[data-skin='pn'] .mobile-hero-seat {
+  margin-top: -6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .card-deal-anim,
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winners {
+    animation: none;
+  }
+}
+
+/* Phones: your hand's name sits in your box (the line under your stack), so
+   nothing floats over the felt between the side seats' bets */
+.room-shell[data-skin='pn'] .mobile-hero-seat-status.is-hand {
+  max-width: 100%;
+  color: #e9ecef;
+  font: 700 11px / 1.2 var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.room-shell[data-skin='pn'] .mobile-hero-seat.is-acting .mobile-hero-seat-status.is-hand {
+  color: #f6e3a1;
+}
+
+.room-shell[data-skin='pn'] .mobile-hero-lane:has(.mobile-hero-seat-status.is-hand) .own-hand-strength {
+  display: none;
+}
+
+/* The stakes line is for the empty table; in and after a hand the bets,
+   the showdown and your hand's name own that row */
+.room-shell[data-skin='pn'] .table-scene:not([data-phase='waiting']) .pn-felt-label {
+  visibility: hidden;
+}
+
+/* Result card on a tall table: it only has the gap between the side seats, so
+   it is a centred column: name (one line, as on the seats), amount, then the
+   hand in full (a split pot with one hand names it once, on the first line) */
+@container arena (max-aspect-ratio: 6/5) {
+  .room-shell[data-skin='pn'] .mobile-arena > .mobile-board-zone .mobile-edge-winners {
+    width: min(100%, calc(100cqw - 2 * var(--pn-seat-w) - 16px));
+    gap: 6px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    text-align: center;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line span {
+    display: contents;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line b {
+    order: 1;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line strong {
+    order: 2;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line small {
+    order: 3;
+    max-width: 100%;
+  }
+}
+
+/* Top seat: its "+amount" tag sits beside the box, clear of the result card below */
+.room-shell[data-skin='pn'] [data-vseat='4'] .mobile-edge-seat > .mobile-seat-status.is-win {
+  top: 50%;
+  left: calc(100% + 6px);
+  right: auto;
+  translate: 0 -50%;
+}
+
+/* Tall table: your box never grows past the gap between the bottom corner seats
+   (a long hand name wraps onto a second line instead) */
+@container arena (max-aspect-ratio: 6/5) {
+  .room-shell[data-skin='pn'] .mobile-hero-seat {
+    max-width: calc(100cqw - 2 * var(--pn-seat-w) - 16px);
+  }
+}
+
+/* Left-side seats: the tag hangs from the outer (left) end, clear of the
+   dealer button on the inner corner */
+.room-shell[data-skin='pn'] :is([data-vseat='1'], [data-vseat='2'], [data-vseat='3']) .mobile-edge-seat > .mobile-seat-status.is-win {
+  justify-content: start;
+}
+
+.room-shell[data-skin='pn'] :is([data-vseat='5'], [data-vseat='6'], [data-vseat='7']) .mobile-edge-seat > .mobile-seat-status.is-win {
+  justify-content: end;
+}
+
+/* Wide Chill table: tags and the result card a step larger */
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-edge-seat .mobile-seat-status.is-win .mobile-seat-action {
+  padding: 4px 9px;
+  font-size: 13px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-zone .mobile-edge-winners {
+  padding: 8px 14px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-zone .mobile-edge-winner-line b {
+  font-size: 15px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-zone .mobile-edge-winner-line small {
+  font-size: 13px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-zone .mobile-edge-winner-line strong {
+  font-size: 18px;
+}
+
+/* Tall table: your hand is named in your box (or the result card when you
+   win), so the label over your cards never sits on the side seats' bets */
+@container arena (max-aspect-ratio: 6/5) {
+  .room-shell[data-skin='pn'] .mobile-hero-lane .own-hand-strength {
+    display: none;
+  }
+}
+
+/* Hidden-cards mode: the "hold or tap to look" hint sits on the card backs,
+   not under your box */
+.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-hand-peek-hint {
+  /* (its bob animation owns transform, so centre it with top) */
+  top: calc(50% - 10px);
+  bottom: auto;
+}
+
+/* Tall table, split pot: each winner is "name ... +amount" on one line with
+   the hand under it, a step smaller, so two winners still fit above the board */
+@container arena (max-aspect-ratio: 6/5) {
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winners:has(> .mobile-edge-winner-line + .mobile-edge-winner-line) {
+    gap: 4px;
+    padding: 5px 8px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-edge-winners:has(> .mobile-edge-winner-line + .mobile-edge-winner-line) .mobile-edge-winner-line {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    column-gap: 6px;
+    row-gap: 0;
+    text-align: left;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-edge-winners:has(> .mobile-edge-winner-line + .mobile-edge-winner-line) .mobile-edge-winner-line b {
+    flex: 1 1 0;
+    font-size: 12px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-edge-winners:has(> .mobile-edge-winner-line + .mobile-edge-winner-line) .mobile-edge-winner-line strong {
+    font-size: 13px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-edge-winners:has(> .mobile-edge-winner-line + .mobile-edge-winner-line) .mobile-edge-winner-line small {
+    flex: 1 0 100%;
+    font-size: 11px;
+  }
+}

@@ -75,3 +75,55 @@ export function usePeekStyle(): [PeekStyle, (style: PeekStyle) => void] {
   const setStyle = useCallback((next: PeekStyle) => writePeekStyle(next), [])
   return [style, setStyle]
 }
+
+/*
+ * 2D table only: your own cards lie face-up (PokerNow style) unless you pick
+ * "Hidden", which brings back the face-down cards you tap or hold to peek.
+ * Per device, like the peek style. The 3D room always uses the peek.
+ */
+const FACE_UP_KEY = 'poker-night:2d-cards-face-up'
+const FACE_UP_EVENT = 'poker-night:2d-cards-face-up-change'
+let memoryFaceUp: boolean | null = null
+
+export function readTwoDCardsFaceUp(): boolean {
+  if (memoryFaceUp !== null) return memoryFaceUp
+  if (typeof window === 'undefined') return true
+  try {
+    return window.localStorage.getItem(FACE_UP_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
+function subscribeFaceUp(onChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === FACE_UP_KEY) {
+      memoryFaceUp = null
+      onChange()
+    }
+  }
+  window.addEventListener('storage', onStorage)
+  window.addEventListener(FACE_UP_EVENT, onChange)
+  return () => {
+    window.removeEventListener('storage', onStorage)
+    window.removeEventListener(FACE_UP_EVENT, onChange)
+  }
+}
+
+export function writeTwoDCardsFaceUp(faceUp: boolean) {
+  memoryFaceUp = faceUp
+  try {
+    window.localStorage.setItem(FACE_UP_KEY, faceUp ? '1' : '0')
+  } catch {
+    // Blocked storage: the choice still applies for this page.
+  }
+  window.dispatchEvent(new Event(FACE_UP_EVENT))
+}
+
+/** 2D table: show your own cards face-up (default) or keep them hidden until you peek. */
+export function useTwoDCardsFaceUp(): [boolean, (faceUp: boolean) => void] {
+  const faceUp = useSyncExternalStore(subscribeFaceUp, readTwoDCardsFaceUp, () => true)
+  const setFaceUp = useCallback((next: boolean) => writeTwoDCardsFaceUp(next), [])
+  return [faceUp, setFaceUp]
+}
