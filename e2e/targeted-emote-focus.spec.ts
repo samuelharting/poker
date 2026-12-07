@@ -1,25 +1,15 @@
 import { expect, test } from '@playwright/test'
-
-const appUrl = process.env.POKER_APP_URL ?? 'http://localhost:3000'
+import { closeAll, createTable, newPlayer } from './helpers'
 
 test.setTimeout(120000)
 
 test('targeted emoji panel owns focus and restores it to the invoking player', async ({ browser }) => {
-  const context = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
-  })
-  const page = await context.newPage()
+  // The old "Create Table" landing button is gone: each test gets a dev scratch table.
+  const host = await newPlayer(browser, 'FocusHost', 'desktop')
+  const { page } = host
 
   try {
-    await page.goto(appUrl, { waitUntil: 'domcontentloaded' })
-    await page.waitForLoadState('networkidle')
-
-    // Nickname-only sign-in. Retry until hydration keeps the typed value.
-    await expect(async () => {
-      await page.getByLabel('Your nickname').fill('FocusHost')
-      await page.getByRole('button', { name: 'Create Table' }).click()
-      await expect(page).toHaveURL(/\/room\/[A-HJ-NP-Z2-9]{6}$/, { timeout: 8000 })
-    }).toPass({ timeout: 60000 })
+    await createTable(host)
     const addBot = page.getByRole('button', { name: 'Add bot' }).filter({ visible: true }).first()
     await expect(addBot).toBeEnabled({ timeout: 60000 })
     await addBot.click()
@@ -33,7 +23,7 @@ test('targeted emoji panel owns focus and restores it to the invoking player', a
     await expect(closeButton).toBeFocused()
 
     await page.getByRole('button', { name: 'More emojis' }).click()
-    const emojiSearch = page.getByPlaceholder(/Search emojis for Bot/i)
+    const emojiSearch = page.getByPlaceholder('Search emojis', { exact: true })
     await expect(emojiSearch).toBeFocused({ timeout: 30000 })
     await page.keyboard.press('Escape')
 
@@ -45,6 +35,6 @@ test('targeted emoji panel owns focus and restores it to the invoking player', a
     await closeButton.click()
     await expect(playerTrigger).toBeFocused()
   } finally {
-    await context.close()
+    await closeAll([host])
   }
 })

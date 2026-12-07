@@ -2948,3 +2948,407 @@
 .room-shell[data-skin='pn'] .mobile-hero-lane[data-show-cards='true'] .own-hand-private-mark {
   display: none;
 }
+
+/* ==========================================================================
+   Round 7: card faces, seat discs and badges, the payoff, waiting states.
+   ========================================================================== */
+
+/* ---- Card faces: printed stock with a crisp edge and a soft two-layer
+   shadow (contact + ambient). Index and pip sizes are unchanged. ---- */
+.room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane, .mobile-edge-seat-cards.is-revealed) .card-face {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 22%),
+    var(--deck-fibre),
+    linear-gradient(to bottom right, #fffdf7 0%, #f6eedb 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(70, 52, 24, 0.18),
+    inset 0 -1px 0 rgba(70, 52, 24, 0.1),
+    0 1px 1px rgba(0, 0, 0, 0.38),
+    0 3px 8px rgba(0, 0, 0, 0.26);
+}
+
+.room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card-corner-top .card-rank-top {
+  font-feature-settings: 'tnum' 1, 'lnum' 1;
+  text-shadow: 0 0.5px 0 rgba(255, 255, 255, 0.6);
+}
+
+.room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card-corner-top .card-rank-top.is-wide {
+  letter-spacing: -0.09em;
+}
+
+/* Court cards (J, Q, K) on the board and in your hand: the big pip sits in
+   a framed gold panel, so picture cards read as picture cards. The panel is
+   drawn around the pip (same size as on any other card). */
+.room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card-face[data-court='true'] .card-center-suit::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -12% -13% -10%;
+  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+  border-radius: 4px;
+  background:
+    repeating-linear-gradient(135deg, rgba(160, 120, 40, 0.08) 0 2px, rgba(160, 120, 40, 0) 2px 5px),
+    linear-gradient(160deg, rgba(236, 200, 104, 0.45), rgba(236, 200, 104, 0.18));
+  box-shadow: inset 0 0 0 2px rgba(255, 253, 246, 0.75), inset 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
+  pointer-events: none;
+}
+
+.room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card-face[data-court='true'] .card-center-suit {
+  z-index: 0;
+  isolation: isolate;
+}
+
+.room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card-face[data-court='true'] .card-center-suit svg {
+  position: relative;
+  scale: 0.86;
+}
+
+/* Face-down board and hero cards: a crisp white rim and the same soft shadow. */
+.room-shell[data-skin='pn'] :is(.mobile-board-zone, .mobile-hero-lane) .card .card-back {
+  box-shadow:
+    inset 0 0 0 1px rgba(90, 70, 40, 0.3),
+    0 1px 1px rgba(0, 0, 0, 0.38),
+    0 3px 8px rgba(0, 0, 0, 0.26);
+}
+
+/* ---- Seat disc: the player's initials on their colour, on the box's outer
+   edge (it takes no text width). The dealer button rides under it, so it
+   never lands on the board or on the next box. ---- */
+.pn-seat-disc {
+  display: none;
+}
+
+.room-shell[data-skin='pn'] {
+  --pn-disc: 20px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] {
+  --pn-disc: 28px;
+}
+
+.room-shell[data-skin='pn'] :is(.mobile-edge-seat, .mobile-hero-seat) > .pn-seat-disc {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  left: calc(var(--pn-disc) * -0.5);
+  width: var(--pn-disc);
+  height: var(--pn-disc);
+  display: grid;
+  place-items: center;
+  margin-top: calc(var(--pn-disc) * -0.5);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 35% 28%, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0) 58%),
+    var(--seat-disc, #4a5160);
+  box-shadow:
+    0 0 0 1.5px #1b1d21,
+    0 0 0 2.5px rgba(255, 255, 255, 0.22),
+    0 2px 5px rgba(0, 0, 0, 0.5);
+  color: var(--seat-disc-ink, #fff);
+  font: 800 calc(var(--pn-disc) * 0.42) / 1 var(--font-ui);
+  letter-spacing: -0.02em;
+  pointer-events: none;
+  transition: opacity 160ms linear;
+}
+
+.room-shell[data-skin='pn'] .pn-seat-disc-initials {
+  translate: 0 0.5px;
+}
+
+/* Right-hand seats wear it on their right edge. */
+.room-shell[data-skin='pn'] :is([data-vseat='5'], [data-vseat='6'], [data-vseat='7']) .mobile-edge-seat > .pn-seat-disc {
+  left: auto;
+  right: calc(var(--pn-disc) * -0.5);
+}
+
+/* Room for it: the text steps in from that edge. */
+.room-shell[data-skin='pn'] .table-scene .mobile-arena :is([data-vseat='0'], [data-vseat='1'], [data-vseat='2'], [data-vseat='3'], [data-vseat='4']) .mobile-edge-seat {
+  padding-left: calc(var(--pn-disc) * 0.5 + 5px);
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-arena :is([data-vseat='5'], [data-vseat='6'], [data-vseat='7']) .mobile-edge-seat {
+  padding-right: calc(var(--pn-disc) * 0.5 + 5px);
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-poker-field .mobile-hero-seat.mobile-hero-seat {
+  padding-left: calc(var(--pn-disc) * 0.4 + 9px);
+}
+
+/* Dealer button: a small white puck under the disc. The old corner puck is
+   hidden from view but kept for screen readers ("Dealer"). */
+.room-shell[data-skin='pn'] .mobile-edge-seat .mobile-seat-puck .mobile-seat-dealer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  box-shadow: none;
+}
+
+.room-shell[data-skin='pn'] .pn-seat-disc-dealer {
+  position: absolute;
+  left: 50%;
+  top: calc(100% - 3px);
+  width: calc(var(--pn-disc) * 0.72);
+  height: calc(var(--pn-disc) * 0.72);
+  display: grid;
+  place-items: center;
+  margin-left: calc(var(--pn-disc) * -0.36);
+  border: 1px solid #a7acb1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, #ffffff 0%, #f3f3f0 55%, #d9d9d3 100%);
+  color: #1d1f22;
+  font: 900 calc(var(--pn-disc) * 0.42) / 1 var(--font-ui);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+/* States carry onto the disc: dim when folded or out, gold ring on a win,
+   a gold ring while it is their turn. */
+.room-shell[data-skin='pn'] .mobile-edge-seat:is(.is-folded, .is-disconnected, .is-busted) > .pn-seat-disc {
+  opacity: 0.55;
+}
+
+.room-shell[data-skin='pn'] :is(.mobile-edge-seat, .mobile-hero-seat).is-acting > .pn-seat-disc {
+  box-shadow:
+    0 0 0 1.5px #1b1d21,
+    0 0 0 3px var(--pn-gold, #f2c94c),
+    0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.room-shell[data-skin='pn'] :is(.mobile-edge-seat, .mobile-hero-seat).is-winner > .pn-seat-disc {
+  box-shadow:
+    0 0 0 1.5px #1b1d21,
+    0 0 0 3px #f2c94c,
+    0 0 12px rgba(242, 201, 76, 0.6);
+}
+
+/* ---- Blind badges: small chips, not loose grey letters ---- */
+.room-shell[data-skin='pn'] .mobile-blind-role strong {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2.2em;
+  padding: 2px 5px 1px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+}
+
+.room-shell[data-skin='pn'] .mobile-blind-role.is-small strong {
+  background: #2f6fb3;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+  color: #fff;
+}
+
+.room-shell[data-skin='pn'] .mobile-blind-role.is-big strong {
+  background: #e3b341;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+  color: #1d1708;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-blind-role strong {
+  font-size: 11px;
+}
+
+/* ---- Action tag: a short pop each time it changes (the tag is keyed on the
+   action, so every new action mounts it fresh) ---- */
+.room-shell[data-skin='pn'] .mobile-edge-seat .mobile-seat-status:not(.is-win) > .mobile-seat-action {
+  animation: pnR7TagPop 260ms cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+@keyframes pnR7TagPop {
+  0% { opacity: 0; transform: scale(0.55); }
+  60% { opacity: 1; transform: scale(1.14); }
+  100% { opacity: 1; transform: none; }
+}
+
+/* ---- Busted: the box steps back, the tag says so ---- */
+.room-shell[data-skin='pn'] .mobile-edge-seat.is-busted :is(.mobile-edge-seat-name, .mobile-edge-seat-stack) {
+  opacity: 0.55;
+}
+
+.room-shell[data-skin='pn'] .mobile-seat-status .mobile-seat-action.pn-seat-busted {
+  color: #ff8f86;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* ---- The payoff: the won amount pops as it counts up ---- */
+.room-shell[data-skin='pn'] .mobile-edge-winners .mobile-edge-winner-line strong {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  animation: pnR7AmountPop 420ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+.room-shell[data-skin='pn'] .mobile-edge-seat .mobile-seat-status.is-win .mobile-seat-action {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes pnR7AmountPop {
+  0% { opacity: 0; transform: scale(0.6); }
+  55% { opacity: 1; transform: scale(1.12); }
+  100% { opacity: 1; transform: none; }
+}
+
+/* ---- Before the first deal: what the table waits for, on the felt ---- */
+.room-shell[data-skin='pn'] .pn-felt[data-waiting='true'] .pn-felt-label {
+  display: none;
+}
+
+/* The empty card spots would show through the plate. */
+.room-shell[data-skin='pn'] .mobile-arena:has(> .pn-felt[data-waiting='true']) .mobile-board-zone .community-card-slot {
+  opacity: 0;
+}
+
+.room-shell[data-skin='pn'] .pn-felt-wait {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: 78%;
+  padding: 14px 20px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background: rgba(10, 26, 16, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.18);
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+
+.room-shell[data-skin='pn'] .pn-felt-wait-kicker {
+  color: rgba(255, 236, 190, 0.72);
+  font: 800 10px / 1.2 var(--font-ui);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.room-shell[data-skin='pn'] .pn-felt-wait-title {
+  color: #fff;
+  font: 800 17px / 1.15 var(--font-ui);
+  white-space: nowrap;
+}
+
+.room-shell[data-skin='pn'] .pn-felt-wait-pips {
+  display: flex;
+  gap: 5px;
+}
+
+.room-shell[data-skin='pn'] .pn-felt-wait-pips i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.room-shell[data-skin='pn'] .pn-felt-wait-pips i.is-filled {
+  background: #f2c94c;
+  box-shadow: 0 0 6px rgba(242, 201, 76, 0.55);
+}
+
+.room-shell[data-skin='pn'] .pn-felt-wait-meta {
+  color: rgba(255, 255, 255, 0.66);
+  font: 600 12px / 1.25 var(--font-ui);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .pn-felt-wait {
+  gap: 8px;
+  padding: 18px 30px 16px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .pn-felt-wait-title {
+  font-size: 26px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .pn-felt-wait-meta {
+  font-size: 14px;
+}
+
+/* Empty chairs before the deal: a quiet outline, the seat number centred. */
+.room-shell[data-skin='pn'] .mobile-arena .pn-empty-seat:not(.is-open) {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.16);
+}
+
+/* ---- Wide table: the "Sitting out / I'm back" and "Out of chips / Rebuy"
+   bar sat on the action panel's title in the bottom-left corner. It now
+   sits just above CHAT / LOG, in the corner the felt leaves free. ---- */
+@media (min-width: 1024px) and (hover: hover) {
+  .room-shell:has(.table-scene[data-chill-wide='true']) > .membership-sitout,
+  .room-shell:has(.table-scene[data-chill-wide='true']) > .membership-notice ~ .membership-sitout {
+    top: auto;
+    right: auto;
+    bottom: calc(214px + env(safe-area-inset-bottom));
+    left: calc(8px + env(safe-area-inset-left));
+    transform: none;
+  }
+}
+
+/* Phones: the bottom corner seats' "+$480" hung under the box, into the
+   action band, and was cut off. It tucks up onto the box's lower edge. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena :is([data-vseat='1'], [data-vseat='7']) .mobile-edge-seat > .mobile-seat-status.is-win {
+  top: calc(100% - 3px);
+}
+
+/* Phones: the blind chip sits on top of the seat disc (the dealer button
+   sits under it), so a 4-digit stack never runs into it on a narrow box. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat .mobile-seat-status > .mobile-blind-role {
+  position: absolute;
+  z-index: 5;
+  top: calc(50% - var(--pn-disc) * 0.5 - 9px);
+  left: 0;
+  translate: -50% 0;
+  pointer-events: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena :is([data-vseat='5'], [data-vseat='6'], [data-vseat='7']) .mobile-edge-seat .mobile-seat-status > .mobile-blind-role {
+  left: auto;
+  right: 0;
+  translate: 50% 0;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat .mobile-blind-role strong {
+  min-width: 0;
+  padding: 1px 4px 0;
+  font-size: 9px;
+  box-shadow: 0 0 0 1.5px #1b1d21, inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+}
+
+/* Narrow phones (360): a long winner name made the result card four lines
+   tall, up over the top seat. A step smaller, it keeps to the felt. */
+@container arena (max-aspect-ratio: 6/5) and (max-width: 380px) {
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winners {
+    padding: 5px 8px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line b {
+    font-size: 13.5px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line strong {
+    font-size: 20px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line small {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-shell[data-skin='pn'] .mobile-edge-seat .mobile-seat-status:not(.is-win) > .mobile-seat-action,
+  .room-shell[data-skin='pn'] .mobile-edge-winners .mobile-edge-winner-line strong {
+    animation: none;
+  }
+}

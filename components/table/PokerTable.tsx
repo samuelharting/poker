@@ -30,6 +30,7 @@ import { CHIP_FLICK_COOLDOWN_MS, type PrankEvent } from '@/lib/pranks'
 import { CompanionBadge } from './CompanionBadge'
 import { BountyToast } from './BountyToast'
 import { TwoDChipFlights } from './TwoDChipFlights'
+import { CountUpAmount } from './CountUpAmount'
 import { ChipStack } from '@/components/ui/ChipStack'
 import { PlayingCard } from '@/components/ui/PlayingCard'
 import { SearchableEmojiPicker } from '@/components/ui/SearchableEmojiPicker'
@@ -242,6 +243,40 @@ export function getSeatInitials(name: string): string {
   }
 
   return `${words[0]!.slice(0, 1)}${words[1]!.slice(0, 1)}`.toUpperCase()
+}
+
+/** 2D seat disc colours for the named tones (a jacket colour is used as is). */
+const SEAT_TONE_COLORS: Record<string, string> = {
+  burgundy: '#8e2a3c',
+  midnight: '#2d4777',
+  emerald: '#1d7a55',
+  ivory: '#d8ccb0',
+  gold: '#c49a2c',
+  violet: '#6b4ba6',
+}
+
+/** Disc fill and ink for a seat tone: dark ink on a light colour, white on a dark one. */
+export function getSeatDiscColors(tone: string): { fill: string; ink: string } {
+  const fill = SEAT_TONE_COLORS[tone] ?? (/^#[0-9a-f]{6}$/i.test(tone) ? tone : '#4a5160')
+  const r = parseInt(fill.slice(1, 3), 16)
+  const g = parseInt(fill.slice(3, 5), 16)
+  const b = parseInt(fill.slice(5, 7), 16)
+  const light = (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62
+  return { fill, ink: light ? '#1a1c20' : '#ffffff' }
+}
+
+type SeatDiscStyle = CSSProperties & { '--seat-disc'?: string; '--seat-disc-ink'?: string }
+
+/** The 2D seat's initials disc (pokernow skin): who sits here, at a glance. */
+function SeatDisc({ player, children }: { player: Pick<SeatPlayer, 'id' | 'avatar' | 'nickname'>; children?: React.ReactNode }) {
+  const { fill, ink } = getSeatDiscColors(getSeatTone(player))
+  const style: SeatDiscStyle = { '--seat-disc': fill, '--seat-disc-ink': ink }
+  return (
+    <span className="pn-seat-disc" style={style} aria-hidden="true">
+      <span className="pn-seat-disc-initials">{getSeatInitials(player.nickname)}</span>
+      {children}
+    </span>
+  )
 }
 
 export type SeatActionTone = 'fold' | 'check' | 'call' | 'raise' | 'all-in'
@@ -682,6 +717,11 @@ function MobileEdgeSeat({
   const isAllIn = player.status === 'all_in'
   // Sat down while a hand was running: dealt in from the next one.
   const isJoiningNextHand = player.status === 'waiting' && !player.hasCards && isHandLive
+  // Out of chips (lost it all): "Busted" until they rebuy. Never while the
+  // showdown is still revealing (that would give the result away): only once
+  // the hand is paid (isLoser), or for a seat that was not in the hand.
+  const isBusted = player.stack <= 0 && displayStack <= 0 && player.bet <= 0 && !isWinner &&
+    player.status !== 'all_in' && (isLoser || !player.hasCards)
   const blindRole = player.isBB ? 'big' : player.isSB ? 'small' : null
   // Your own chair (lobby, rail layout) reads "You" and is marked, never like an opponent.
   const mobileSeatName = isSelf ? 'You' : getMobileSeatName(player)
@@ -710,6 +750,7 @@ function MobileEdgeSeat({
     isLoser && !isWinner ? 'is-loser' : '',
     hasVisibleHoleCards ? 'has-visible-cards' : '',
     isDisconnected ? 'is-disconnected' : '',
+    isBusted ? 'is-busted' : '',
     cardRevealControl ? 'has-reveal-control' : '',
     isSelf ? 'is-self' : '',
   ].filter(Boolean).join(' ')
@@ -738,6 +779,9 @@ function MobileEdgeSeat({
       style={seatStyle}
     >
       {stackTier && stackTier !== 'none' && <ChipPile />}
+      <SeatDisc player={player}>
+        {player.isDealer && <span className="pn-seat-disc-dealer" aria-hidden="true">D</span>}
+      </SeatDisc>
       {onNameClick && !isSelf && (
         <button
           type="button"
@@ -816,9 +860,11 @@ function MobileEdgeSeat({
       <div className={`mobile-seat-status is-${statusTone}`}>
         {statusTone === 'win' ? (
           <>
-            <span className="mobile-seat-action">+{formatAmount(winnerAmount ?? 0)}</span>
+            <CountUpAmount className="mobile-seat-action" value={winnerAmount ?? 0} prefix="+" format={formatAmount} />
             {winnerHandDescription && <small className="mobile-seat-hand">{winnerHandDescription}</small>}
           </>
+        ) : isBusted ? (
+          <span className="mobile-seat-action pn-seat-busted">Busted</span>
         ) : isJoiningNextHand ? (
           <span className="mobile-seat-action">Next hand</span>
         ) : statusTone === 'away' ? (
@@ -914,6 +960,7 @@ function MobileHeroSeat({
     >
       {odds && <OddsPill odds={odds} playerName="You" className="mobile-seat-odds mobile-hero-odds" />}
       {companion}
+      <SeatDisc player={player} />
       <div className="mobile-hero-avatar" aria-hidden="true">
         {getSeatInitials(player.nickname)}
       </div>
@@ -2280,6 +2327,9 @@ export function PokerTable({
   const canRetakeSeat = Boolean(spectatorRailState?.canTakeSeat)
   // 2D table: every open chair is drawn as a numbered dashed box at its real
   // place around the felt; a viewer on the rail taps one to sit in.
+  // 2D felt: nothing dealt yet (no hand, no result, no board), so say what the table waits for.
+  const showFeltWaiting = !isInHand && !hasHandResult && state.communityCards.length === 0 &&
+    (state.handNumber === 0 || state.players.length < 2)
   const twoDEmptySeats = useMemo(() => {
     if (!isMobileViewport) return []
     const occupied = new Set(orderedOpponents.map(player => player.visualSeat))
@@ -2796,10 +2846,29 @@ export function PokerTable({
           >
             <div className="mobile-arena">
             {/* The flat felt: a tall rounded table on phones, a wide oval on a wide screen. */}
-            <div className="pn-felt" aria-hidden="true">
+            <div className="pn-felt" aria-hidden="true" data-waiting={showFeltWaiting ? 'true' : undefined}>
               <span className="pn-felt-label">
                 NLH ~ {formatAmount(state.smallBlind)} / {formatAmount(state.bigBlind)}
               </span>
+              {showFeltWaiting && (
+                // Before the first deal: what the table is waiting for, on the felt itself.
+                <span className="pn-felt-wait">
+                  <span className="pn-felt-wait-kicker">
+                    Hold&apos;em {formatAmount(state.smallBlind)} / {formatAmount(state.bigBlind)}
+                  </span>
+                  <span className="pn-felt-wait-title">
+                    {state.players.length < 2 ? 'Waiting for players' : isHost ? 'Ready to deal' : 'Waiting for the deal'}
+                  </span>
+                  <span className="pn-felt-wait-pips">
+                    {Array.from({ length: 8 }, (_, index) => (
+                      <i key={index} className={index < state.players.length ? 'is-filled' : undefined} />
+                    ))}
+                  </span>
+                  <span className="pn-felt-wait-meta">
+                    {state.players.length} of 8 seats filled
+                  </span>
+                </span>
+              )}
             </div>
             <div
               className="mobile-seat-grid mobile-edge-seats"
@@ -2917,7 +2986,7 @@ export function PokerTable({
                             </b>
                             {detail && <small>{winner.handDescription && detail === winner.handDescription ? `with ${detail}` : detail}</small>}
                           </span>
-                          <strong>{formatAmount(winner.amount)}</strong>
+                          <strong><CountUpAmount value={winner.amount} format={formatAmount} durationMs={700} /></strong>
                         </div>
                       )
                     })}
@@ -4124,7 +4193,7 @@ function TargetedEmotePanel({
           className="targeted-emote-picker"
           isConnected={isConnected}
           height="clamp(240px, calc(100dvh - 260px), 360px)"
-          searchPlaceholder={`Search emojis for ${target.nickname}`}
+          searchPlaceholder="Search emojis"
           onSelect={emoji => onSendEmote(emoji)}
         />
       )}

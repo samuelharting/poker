@@ -2859,7 +2859,10 @@
 
   /* Table controls own the bottom-right between hands (where the action tray
      sits mid-hand); a rabbit-hunt offer steps up to the top-right instead. */
-  .table-scene[data-layout='desktop']:has(> .table-side-panels) > .rabbit-hunt-dock {
+  .table-scene[data-layout='desktop']:has(> .table-side-panels) > .rabbit-hunt-dock,
+  /* The betting tray now stays up between hands ("Next hand soon"), so it
+     would cover a bottom-right offer too. */
+  .room-shell:has(.betting-tray) .table-scene[data-layout='desktop'] > .rabbit-hunt-dock {
     top: calc(96px + env(safe-area-inset-top));
     bottom: auto;
     transform-origin: 100% 0;

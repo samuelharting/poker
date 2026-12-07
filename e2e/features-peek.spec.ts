@@ -19,9 +19,13 @@ import {
 const HAND_NAME = '.own-hand-strength, .mobile-hero-seat-status.is-hand'
 
 /**
- * True when every hole card's back fully covers its face: the cover is opaque,
- * unclipped, unmoved and as large as the face. Checked on the drawn result
- * (opacity, clip, transform, rect), not on aria-hidden.
+ * 'hidden' when no face of the hero's hole cards is drawn by the page:
+ * - 2D cards: every card's back fully covers its face (the cover is opaque,
+ *   unclipped, unmoved and as large as the face).
+ * - Desktop with 3D hands (`data-hero-cards3d` on the scene): the flat cards
+ *   are not painted at all (the 3D hands draw the cards in the room), so
+ *   every slot, face included, must be fully transparent.
+ * Checked on the drawn result (opacity, clip, transform, rect), not on aria-hidden.
  */
 function heroFacesHidden(page: Page) {
   return page.evaluate(() => {
@@ -36,6 +40,13 @@ function heroFacesHidden(page: Page) {
         value *= Number(getComputedStyle(node).opacity)
       }
       return value
+    }
+    if (row.closest('.table-scene')?.getAttribute('data-hero-cards3d') === 'true') {
+      for (const slot of slots) {
+        const face = slot.querySelector('.own-card-peek-face')
+        if (opacityChain(slot) > 0.01 || (face && opacityChain(face) > 0.01)) return 'flat face painted under 3D hands'
+      }
+      return 'hidden'
     }
     for (const slot of slots) {
       const face = slot.querySelector('.own-card-peek-face')
@@ -55,6 +66,28 @@ function heroFacesHidden(page: Page) {
       if (c.left > f.left + 1 || c.top > f.top + 1 || c.right < f.right - 1 || c.bottom < f.bottom - 1) return 'cover smaller than face'
     }
     return 'hidden'
+  })
+}
+
+/** True while the desktop 3D hands draw the hero's cards (the flat row is not painted). */
+function heroCards3d(page: Page) {
+  return page.evaluate(() => [...document.querySelectorAll('.table-scene')]
+    .some(el => el.getAttribute('data-hero-cards3d') === 'true'))
+}
+
+/**
+ * Desktop 3D: whether the 3D room draws the hero as looking at their cards (read only, from the
+ * dev runtime on the stage). 'n/a' when there is no 3D room or the runtime is not reachable.
+ */
+function hero3dPeeking(page: Page) {
+  return page.evaluate(() => {
+    const stage = document.querySelector('.desktop-3d-stage') as
+      (Element & { __pokerRuntime?: { seats?: Map<string, { isHero?: boolean; peeking?: boolean }> } }) | null
+    const seats = stage?.__pokerRuntime?.seats
+    if (!seats || typeof seats.values !== 'function') return 'n/a'
+    const hero = [...seats.values()].find(seat => seat.isHero)
+    if (!hero || typeof hero.peeking !== 'boolean') return 'n/a'
+    return hero.peeking ? 'peeking' : 'idle'
   })
 }
 
@@ -113,8 +146,12 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
 
       // Freshly dealt: face-down, no hand name, nobody sees you look.
       await expect(row).toHaveAttribute('data-peek', 'idle')
-      expect(await heroFacesHidden(host.page)).toBe('hidden')
+      // Polled: the 3D hands can take over the cards (and fade the flat ones out) at any moment.
+      await expect.poll(() => heroFacesHidden(host.page)).toBe('hidden')
+      await expect.poll(() => hero3dPeeking(host.page)).not.toBe('peeking')
       await expect(visible(host.page.locator(HAND_NAME))).toHaveCount(0)
+      const usesHands3d = await heroCards3d(host.page)
+      test.info().annotations.push({ type: 'hero cards', description: usesHands3d ? '3D hands' : '2D cards' })
       const dealModes = await host.page.evaluate(() => (window as unknown as { __peekModes: string[] }).__peekModes)
       expect(dealModes.length).toBeGreaterThan(0)
       expect(dealModes.every(entry => entry === 'idle:none')).toBe(true)
@@ -128,7 +165,12 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
       await host.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
       await host.page.mouse.down()
       await expect(row).toHaveAttribute('data-peek', 'held')
-      await expect.poll(() => heroFacesHidden(host.page)).not.toBe('hidden')
+      // 2D cards: the faces must now be drawn. With 3D hands the faces are drawn in the
+      // room, never in the DOM (heroFacesHidden stays 'hidden'); the held state, the hand
+      // name and the table's eye below still prove the peek.
+      await expect.poll(async () => (await heroCards3d(host.page)) ? 'drawn in 3D' : heroFacesHidden(host.page))
+        .not.toBe('hidden')
+      if (await heroCards3d(host.page)) await expect.poll(() => hero3dPeeking(host.page)).not.toBe('idle')
       await expect(visible(host.page.locator(HAND_NAME)).first()).toBeVisible()
       await waitForSnapshot(guest, (_, tap) => tap.player(host.tap.yourId)?.isPeeking === true, 'guest sees the host peeking')
       await expect(hostEye).toHaveAttribute('data-on', 'true')
@@ -138,6 +180,7 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
       await waitForSnapshot(guest, (_, tap) => !tap.player(host.tap.yourId)?.isPeeking, 'peek cleared on release')
       await expect(hostEye).toHaveAttribute('data-on', 'false')
       await expect.poll(() => heroFacesHidden(host.page)).toBe('hidden')
+      await expect.poll(() => hero3dPeeking(host.page)).not.toBe('peeking')
       await expect(visible(host.page.locator(HAND_NAME))).toHaveCount(0)
 
       // Quick click: a brief squeeze that settles by itself, seen by the table.

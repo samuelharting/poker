@@ -44,7 +44,8 @@ async function startHeadsUp(
 async function sizeRaise(player: Player, amount: number, bigBlind: number) {
   const page = player.page
   if (player.viewport === 'desktop') {
-    const input = visible(page.getByRole('spinbutton')).first()
+    // The desktop amount box is a numeric text field (inputMode numeric).
+    const input = visible(page.getByRole('textbox', { name: /amount, minimum/ })).first()
     await input.fill(String(amount))
     await expect(actionButton(page, 'raise')).toHaveAttribute('aria-label', `Raise to $${amount.toLocaleString()}`)
     return
@@ -178,7 +179,11 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
           state.communityCards.length + (state.rabbitCards?.length ?? 0) === 5 &&
           String(state.recentActions[0]).startsWith('Rabbit hunt:')
         ), 'rabbit hunt ran out the river')
-        await expect(loser.page.locator('.community-cards').first()).toHaveAttribute('data-visible-count', '5')
+        // Hunted cards were never played: the board keeps its played count and
+        // they show in their own labelled strip instead.
+        const played = loser.tap.snapshot.communityCards.length
+        await expect(loser.page.locator('.community-cards').first()).toHaveAttribute('data-visible-count', String(played))
+        await expect(loser.page.locator('[data-rabbit-hunt="true"]').first().locator('.table-rabbit-card')).toHaveCount(5 - played)
         await expect(visible(winner.page.getByRole('button', { name: 'Rabbit hunt' }))).toHaveCount(0)
 
         // The next hand auto-deals without anyone pressing a button.
@@ -289,7 +294,7 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
         // Full emoji picker with search.
         panel = await openTargetPanel(host, guest.name)
         await panel.getByRole('button', { name: 'More emojis' }).click()
-        const search = panel.getByPlaceholder(`Search emojis for ${guest.name}`)
+        const search = panel.getByPlaceholder('Search emojis', { exact: true })
         await expect(search).toBeVisible()
         await search.fill('fire')
         const fire = panel.locator('button[data-unified="1f525"]').first()

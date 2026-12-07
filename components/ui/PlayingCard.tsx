@@ -87,7 +87,11 @@ export function PlayingCard({
         )}
         aria-label={ariaLabel}
       >
-        <div className={clsx('card-face', suitClass, isRed && 'red')}>
+        <div
+          className={clsx('card-face', suitClass, isRed && 'red')}
+          data-rank={card ? card.rank : undefined}
+          data-court={card && (card.rank === 'J' || card.rank === 'Q' || card.rank === 'K') ? 'true' : undefined}
+        >
           {card && (
             <>
               <div className="card-corner card-corner-top">
