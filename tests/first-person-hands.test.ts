@@ -13,10 +13,8 @@ import {
   getHeroGestureSeconds,
   getRestX,
   getRestY,
-  HOLD,
   GRIP_HAND,
   settle,
-  getPeekY,
   getHeroPushStyle,
   getPilePush,
   getStackReachYaw,
@@ -368,27 +366,19 @@ describe('first-person hands: peek, win, flick, deal', () => {
     expect(rest.right.hold).toBe(0)
     expect(rest.cards.held).toBe(0)
     expect(peek.cards.held).toBe(1)
-    // The grip is its own hand shape (fingers on the backs, thumb under the near edge), not a fist or a pinch.
+    // The pose only flags the two hands (the right grips, the left stands guard): the rig seats them
+    // on the cards themselves, and the rest of the pose stays where each hand rests, which is where
+    // it comes from and goes back to.
     expect(peek.right.hold).toBe(1)
-    expect(peek.right.fist).toBe(0)
+    expect(peek.left.hold).toBe(1)
     expect(peek.right.pinch).toBe(0)
-    expect(peek.left.hold).toBe(0)
-    // Palm down across the cards from the right (not turned over, not held up to the face), drawn in toward the eye.
-    expect(Math.abs(peek.right.roll)).toBeLessThan(1)
-    expect(peek.right.yaw).toBeGreaterThan(0.9)
-    expect(peek.right.tilt).toBeCloseTo(HOLD.tilt, 5)
-    expect(peek.right.depth).toBeCloseTo(anchors.holdDepth * HOLD.depthK, 5)
+    expect(peek.right.flutter).toBe(0)
     expect(peek.right.depth).toBeGreaterThanOrEqual(MIN_HAND_DEPTH)
-    // Right of the cards' spot (the indices show at the left corners) and clear of the action tray.
     expect(peek.right.x).toBeGreaterThan(anchors.cardsX)
     expect(peek.right.x).toBeLessThanOrEqual(anchors.trayLeftX)
-    // The bend's fold line sits low in the cards' spot.
-    expect(getPeekY(anchors)).toBeLessThan(anchors.cardsY)
-    expect(getPeekY(anchors)).toBeGreaterThan(anchors.cardsY - 0.12)
-    // The left hand comes off the cards and shields them: left of them, turned on its edge.
-    expect(peek.left.x).toBeLessThan(anchors.cardsX - 0.1)
+    expect(Math.abs(peek.right.x - rest.right.x)).toBeLessThan(0.02)
+    expect(Math.abs(peek.left.x - rest.left.x)).toBeLessThan(0.02)
     expect(peek.left.x).toBeLessThan(peek.right.x)
-    expect(peek.left.roll).toBeLessThan(-0.8)
     // Cards shown to everyone (hand over) lie face up on the rail: no grip and no shield.
     expect(pose('ready', 99, { cardsUp: true }).right).toEqual(rest.right)
     expect(pose('ready', 99, { cardsUp: true }).left).toEqual(rest.left)
@@ -399,6 +389,7 @@ describe('first-person hands: peek, win, flick, deal', () => {
     // The left hand has the drink: the right still grips, nothing shields.
     const away = pose('ready', 99, { peeking: true, leftAway: true })
     expect(away.cards.held).toBe(1)
+    expect(away.right.hold).toBe(1)
     expect(away.left).toEqual(rest.left)
   })
 
@@ -414,6 +405,7 @@ describe('first-person hands: peek, win, flick, deal', () => {
     ]) {
       expect(busy.cards.held).toBe(0)
       expect(busy.right.hold).toBe(0)
+      expect(busy.left.hold).toBe(0)
     }
     // Once the action is over the look is back.
     const after = pose('call', getHeroGestureSeconds('call', small) + 0.05, { profile: small, peeking: true })
@@ -1044,12 +1036,13 @@ describe('first-person hands: the looked-at cards are really bent', () => {
     }
     expect(turns).toBeGreaterThanOrEqual(5)
     expect(length).toBeCloseTo(DEPTH, 1)
-    // The near edge stands up (face down, "up" is -Y in the card's own space), about upright.
+    // The near edge stands up (face down, "up" is -Y in the card's own space), turned to the eye
+    // that looks down on the rail: well raised, short of upright.
     const last = 40 * 3
-    expect(p[last + 1]).toBeLessThan(-0.3)
+    expect(p[last + 1]).toBeLessThan(-0.2)
     const edge = Math.atan2(-(p[last + 1]! - p[last - 2]!), p[last + 2]! - p[last - 1]!)
-    expect(edge).toBeGreaterThan(1.2)
-    expect(edge).toBeLessThan(1.9)
+    expect(edge).toBeGreaterThan(0.8)
+    expect(edge).toBeLessThan(1.5)
   })
 
   it('lies flat again when the look ends', () => {

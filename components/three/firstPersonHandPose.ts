@@ -30,7 +30,12 @@ export interface HandPose {
   pinch: number
   /** Idle finger drift (-1..1): index and middle lift while ring and little finger tuck. */
   flutter: number
-  /** 0..1: the hand grips the hole cards for a look (fingers on their backs, thumb under their near edge). */
+  /**
+   * 0 or 1: the hand is at the hole cards for a look. The right hand grips them (fingers on their
+   * backs, thumb at their near edge), the left stands guard beyond them. Where each goes is measured
+   * from the cards themselves by the rig (GRIP and GUARD in firstPersonHands.ts): the rest of this
+   * pose stays where the hand rests, and is what the hand comes from and goes back to.
+   */
   hold: number
   /** The whole hand turned in the plane of the screen (rad, mirrored for the left hand): a raised forearm comes in from the side. */
   tilt: number
@@ -120,8 +125,8 @@ export const REST_LEFT_OUT = 0.03
 export const REST_LEFT_DROP = 0.04
 export const REST_PITCH_LEFT = 0.55
 export const REST_ROLL_RIGHT = 0.34
-export const REST_ROLL_LEFT = 0.1
-/** The left hand caps the hole cards: its fingers curl down so the tips sit on the card backs. */
+export const REST_ROLL_LEFT = 0.4
+/** The left hand lies beside the hole cards, fingers loosely curled (it never lies on them: see CARDS_ON_RAIL.restLeftPx). */
 export const REST_FIST_LEFT = 0.2
 /** The working hand lies loose by the chips: rolled a little onto its outer edge, fingers softly curled, never spread flat and stiff. */
 export const REST_FIST_RIGHT = 0.24
@@ -208,8 +213,6 @@ export interface HeroHandsAnchors {
   potBottomY: number
   /** The pot readout's top edge (NDC); tossed cards stay above it once they are past the label. */
   potTopY: number
-  /** How far from the lens the left hand holds the hole cards up, so the fan fills the cards' spot on screen (metres). */
-  holdDepth: number
   /** The left edge of the action tray or the pre-action chips (NDC; 2 when neither is up): a hand under them is not seen. */
   trayLeftX: number
   /** The view's width over its height: lets a sideways offset be the same size on screen whatever the window's shape. */
@@ -217,7 +220,7 @@ export interface HeroHandsAnchors {
 }
 
 export function createHeroHandsAnchors(): HeroHandsAnchors {
-  return { restRightX: REST_X, restLeftX: -REST_X, stackX: 0.2, stackY: -0.4, betX: 0.05, betY: -0.3, cardsX: 0, cardsY: -0.7, cardsHalfW: 0.15, cardsTopY: -0.5, dealRightX: DEAL_RIGHT_X, dealRightY: DEAL_RIGHT_Y, dealLeftX: DEAL_LEFT_X, dealLeftY: DEAL_LEFT_Y, potX: 0, potHalfW: 0, potBottomY: 1, potTopY: 1, holdDepth: HOLD_DEPTH, trayLeftX: 2, aspect: 1.65 }
+  return { restRightX: REST_X, restLeftX: -REST_X, stackX: 0.2, stackY: -0.4, betX: 0.05, betY: -0.3, cardsX: 0, cardsY: -0.7, cardsHalfW: 0.15, cardsTopY: -0.5, dealRightX: DEAL_RIGHT_X, dealRightY: DEAL_RIGHT_Y, dealLeftX: DEAL_LEFT_X, dealLeftY: DEAL_LEFT_Y, potX: 0, potHalfW: 0, potBottomY: 1, potTopY: 1, trayLeftX: 2, aspect: 1.65 }
 }
 
 /** Half the width of the column a hand must keep out of to stay clear of the hole-card tray (NDC). */
@@ -377,7 +380,8 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
   if (input.reducedMotion) {
     if (looking) {
       out.cards.held = 1
-      poseHold(input, out.right, 0)
+      out.right.hold = 1
+      if (!input.leftAway) out.left.hold = 1
     }
     return out
   }
@@ -410,8 +414,8 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
     poseWin(input.winnerSeconds, out, anchors)
   } else {
     poseIdle(input, out)
-    // Looking: the free hand comes off the cards and stands beside them, a wall against the neighbour.
-    if (looking && !input.leftAway) poseShield(input, out.left)
+    // Looking: the free hand comes off the cards and stands beyond them, a wall against the table.
+    if (looking && !input.leftAway) out.left.hold = 1
   }
   if (dealing && actionGesture && !flicking) yieldToDeal(e, input, out)
   // Anything that needs the gripping hand (the deal, any action, a chip flick, the win) has the cards set down first.
@@ -421,80 +425,22 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
     || (input.winnerSeconds >= 0 && input.winnerSeconds < WIN_HOLD_SECONDS + 0.6)
   if (looking && !gripBusy) {
     out.cards.held = 1
-    poseHold(input, out.right, 1)
-  }
+    out.right.hold = 1
+    // The drumming fingers lie still on the cards.
+    out.right.flutter = 0
+  } else out.left.hold = 0
   return out
 }
 
 /** The hand that lifts the hole cards to look at them: the right (the index of a bent-up card shows at its left corner, so the lifting thumb works from the right). */
 export const GRIP_HAND: 1 | -1 = 1
 /**
- * Looking at the hole cards, the way it is done at a table: the cards stay face down where they
- * lie, the right hand's fingers press on their backs and its thumb goes under their near edge and
- * bends it up, so the corner indices turn to the player and to nobody else. The pair is drawn in
- * toward the player for this (HOLD_DEPTH from the lens: near enough to read an index), and the
- * hand goes with it. Wrist, NDC, from the middle of the cards' spot at HOLD_DEPTH (scaled with the
- * depth the room picks); angles as HandPose. `size`: the pair's width against the DOM card row's;
- * `below`: the fold line of the bend sits this far (NDC) under the middle of the cards' spot.
+ * Looking at the hole cards, the way it is done at a table: the cards stay face down on the rail,
+ * the right hand comes over them, draws them a little toward the player, and its thumb bends their
+ * near end up, so the corner indices turn to the player and to nobody else. The left hand comes off
+ * them and stands on its edge beyond them, cupped: a wall between the cards and the table.
+ * Both placements are measured from the cards (see GRIP and GUARD in firstPersonHands.ts).
  */
-export const HOLD_DEPTH = 0.5
-export const HOLD = { dx: 0.26, dy: 0.0, depthK: 1.0, pitch: 0.3, yaw: 1.35, roll: 0.3, tilt: 0, size: 0.95, below: 0.03 }
-/**
- * The other hand while the hero looks: it stands on its little-finger edge on the rail just
- * left of the cards, fingers curved round their far side, a wall between the cards and the
- * neighbours (wrist, NDC, from the middle of the cards' spot; angles as HandPose).
- */
-export const SHIELD = { dx: -0.36, dy: 0.0, depth: 0.66, pitch: 0.62, yaw: 0.62, roll: -1.2, fist: 0.34, tilt: 0 }
-
-function poseShield(input: HeroHandsInput, hand: HandPose) {
-  const { anchors } = input
-  const t = input.time
-  const breath = Math.sin(t * 1.15)
-  // (dx is in view heights: the hand sits the same distance from the cards in a wide window as in a narrow one.)
-  const x = anchors.cardsX + SHIELD.dx / Math.max(1, anchors.aspect)
-  hand.x = x + 0.002 * Math.sin(t * 0.37 + 1.1)
-  hand.y = anchors.cardsY + SHIELD.dy + 0.004 * breath
-  hand.depth = SHIELD.depth
-  hand.pitch = SHIELD.pitch + 0.01 * breath
-  hand.yaw = SHIELD.yaw
-  hand.roll = SHIELD.roll + 0.012 * Math.sin(t * 0.43)
-  hand.tilt = SHIELD.tilt
-  hand.fist = SHIELD.fist + 0.02 * Math.sin(t * 0.7)
-  hand.open = 0
-  hand.pinch = 0
-  hand.flutter = 0
-}
-
-/**
- * Where the bent-up cards sit on screen while the hero looks (NDC y of the fold line): just above
- * the name plate, low in the cards' own spot, so the lifted strip stands inside the DOM card row.
- */
-export function getPeekY(anchors: HeroHandsAnchors): number {
-  return anchors.cardsY - HOLD.below
-}
-
-function poseHold(input: HeroHandsInput, hand: HandPose, life: number) {
-  const { anchors } = input
-  const depth = anchors.holdDepth > 0 ? anchors.holdDepth : HOLD_DEPTH
-  const near = HOLD_DEPTH / depth
-  const t = input.time
-  // The cards breathe with the hand, a hair: a held fan is never dead still.
-  const breath = Math.sin(t * 1.15 + 0.9) * life
-  // (dx is in view heights, like the shield's. Never under the action tray: its glass hides a hand.)
-  const x = Math.min(anchors.cardsX + (HOLD.dx * near) / Math.max(1, anchors.aspect), anchors.trayLeftX - HAND_SCREEN_HALF_W * 0.5)
-  hand.x = x + 0.0015 * Math.sin(t * 0.31 + 2.4) * life
-  hand.y = getPeekY(anchors) + HOLD.dy * near + 0.003 * breath
-  hand.depth = depth * HOLD.depthK
-  hand.pitch = HOLD.pitch + 0.008 * breath
-  hand.yaw = HOLD.yaw
-  hand.roll = HOLD.roll + 0.008 * Math.sin(t * 0.39 + 1.7) * life
-  hand.tilt = HOLD.tilt
-  hand.fist = 0
-  hand.open = 0
-  hand.pinch = 0
-  hand.flutter = 0
-  hand.hold = 1
-}
 
 /** Seconds the hands take to slide from the deal stance into an action taken mid-deal, and back. */
 const DEAL_YIELD_SECONDS = 0.25

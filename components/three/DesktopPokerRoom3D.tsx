@@ -485,8 +485,8 @@ function isTableBusy(runtime: SceneRuntime, time: number) {
   for (const wager of runtime.wagers.values()) {
     if (time < wager.motionEndsAt + 0.2) return true
   }
-  const hands = runtime.firstPersonHands
-  if (time - hands.peekChangedAt < 0.9 || hands.peekWas) return true
+  // (The hero's look at the hole cards, from the hand coming over to the cards lying flat again.)
+  if (runtime.firstPersonHands.peek.t > 0) return true
   return false
 }
 
@@ -3896,7 +3896,10 @@ const WAGER_LABEL_LIFT = 0.14
 /** How far in front of the board (toward the camera) the pot readout sits. */
 const POT_LABEL_BOARD_OFFSET = 0.85
 const BOARD_LABEL_HALF_SPAN = BOARD_XS[4]! + BOARD_CARD_WIDTH / 2 + 0.2
-const BOARD_LABEL_CLEARANCE = Math.sin(BOARD_CARD_TILT) * BOARD_CARD_DEPTH + 0.05
+/** The hero's bet label (px: its height with the pointer under it) and the clear gap kept between it and the board cards' near edge. */
+const HERO_BET_LABEL_HEIGHT = 34
+const HERO_BET_BOARD_GAP = 8
+const BOARD_LABEL_CLEARANCE =Math.sin(BOARD_CARD_TILT) * BOARD_CARD_DEPTH + 0.05
 
 function getTableHeat(runtime: SceneRuntime, time: number) {
   // A live raise or all-in from one seat makes everyone else react.
@@ -3936,7 +3939,7 @@ function projectSeatOverlays(runtime: SceneRuntime, host: HTMLDivElement, width:
   scratch.project(runtime.camera)
   const potX = (scratch.x * 0.5 + 0.5) * width
   const potY = (-scratch.y * 0.5 + 0.5) * height
-  let heroBet: { x: number; y: number } | null = null
+  let heroBet: { x: number; y: number; chipsY: number } | null = null
   for (const seat of runtime.seats.values()) {
     if (!seat.root.visible) {
       // The hero's own bet label rides on their chips in front of the camera.
@@ -3945,7 +3948,16 @@ function projectSeatOverlays(runtime: SceneRuntime, host: HTMLDivElement, width:
         scratch.copy(heroWager.target)
         scratch.y += 0.2
         scratch.project(runtime.camera)
-        heroBet = { x: (scratch.x * 0.5 + 0.5) * width, y: (-scratch.y * 0.5 + 0.5) * height }
+        const heroBetY = (-scratch.y * 0.5 + 0.5) * height
+        heroBet = { x: (scratch.x * 0.5 + 0.5) * width, y: heroBetY, chipsY: heroBetY }
+        // The chips sit just in front of the board: the label (which stands above this point)
+        // stays clear of the board cards' near edge, stepping down onto its own chips if it must.
+        if (runtime.board.visibleCount > 0 && Math.abs(heroWager.target.x) < BOARD_LABEL_HALF_SPAN) {
+          scratch.set(heroWager.target.x, FELT_TOP_Y, BOARD_Z + (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT))
+          scratch.project(runtime.camera)
+          const boardNearY = (-scratch.y * 0.5 + 0.5) * height
+          heroBet.y = Math.max(heroBet.y, boardNearY + HERO_BET_LABEL_HEIGHT + HERO_BET_BOARD_GAP)
+        }
       }
     }
     let element = runtime.overlayElements.get(seat.playerId)
@@ -4065,8 +4077,9 @@ function projectSeatOverlays(runtime: SceneRuntime, host: HTMLDivElement, width:
   // Whole pixels: the camera's slow breathing would otherwise nudge these by a
   // fraction of a pixel (and cost a style pass) on every single frame.
   // The hero's own bet label rides on their chips just in front of the board:
-  // when the two would meet, the pot readout steps down below it.
-  const potClearY = heroBet && Math.abs(heroBet.x - potX) < 150 ? Math.max(potY, heroBet.y + 26) : potY
+  // when the two would meet, the pot readout steps down below it (measured from the chips, not from
+  // the label once that has stepped down off the board: the readout must not slide onto the rail).
+  const potClearY = heroBet && Math.abs(heroBet.x - potX) < 150 ? Math.max(potY, heroBet.chipsY + 26) : potY
   const potXValue = `${Math.round(potX)}px`
   const potYValue = `${Math.round(potClearY)}px`
   for (const readout of [cachedQuery(tableScene, '.table-surface .pot-display'), cachedQuery(host, '.payout-pot-readout')]) {

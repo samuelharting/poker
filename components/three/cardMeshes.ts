@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import {
   getBoardCardFaceTexture,
   getCardFaceTexture,
+  getHoleCardFaceTexture,
   type CardSuit,
   type SuitColorMode,
 } from './sceneTextures'
@@ -278,11 +279,24 @@ function roundedCardShape(width: number, depth: number, radius: number) {
   return shape
 }
 
-let sharedGeometry: {
+export interface CardGeometry {
   face: THREE.BufferGeometry
   back: THREE.BufferGeometry
   edge: THREE.BufferGeometry
-} | null = null
+}
+
+let sharedGeometry: CardGeometry | null = null
+
+export interface CardGeometryOptions {
+  /** Corner radius (card widths). */
+  radius?: number
+  /** Thickness of the stock (card widths). */
+  thickness?: number
+  /** Rows of the face grid between the rounded ends (more rows hold a tighter curl). */
+  interiorRows?: number
+  /** 0 = dead flat, 1 = the slight natural bow of a card lying on the felt. */
+  bow?: number
+}
 
 /**
  * Real stock is never perfectly flat: it bows across its width, curls a little
@@ -306,14 +320,27 @@ function cardBend(x: number, z: number, depth: number) {
  */
 function getCardGeometry() {
   if (sharedGeometry) return sharedGeometry
+  sharedGeometry = buildCardGeometry()
+  // Shared by every card: per-seat disposal must leave these alone.
+  for (const geometry of [sharedGeometry.face, sharedGeometry.back, sharedGeometry.edge]) geometry.userData.shared = true
+  return sharedGeometry
+}
+
+/**
+ * A card geometry of its own (not the table's shared one): the hero's hole cards are seen from a
+ * forearm's length, bent in the hand, so they get rounder corners, a stock thick enough to show
+ * its cut edge, and a finer grid. The caller owns it (dispose it).
+ */
+export function buildCardGeometry(options: CardGeometryOptions = {}): CardGeometry {
   const depth = 88 / 63
-  const radius = 0.085
+  const radius = options.radius ?? 0.085
   // Enough steps that the rounded corners stay round even when a card fills the screen.
   const arcSegments = 12
   const columns = 10
-  const interiorRows = 14
+  const interiorRows = options.interiorRows ?? 14
+  const bow = options.bow ?? 1
   const half = { x: 0.5, y: depth / 2 }
-  const faceY = CARD_THICKNESS / 2 + 0.0005
+  const faceY = (options.thickness ?? CARD_THICKNESS) / 2 + 0.0005
 
   // Row list (shape-space y, half-extent in x): a quarter-circle run at each
   // end so the corners are truly rounded, uniform rows in between.
@@ -343,7 +370,7 @@ function getCardGeometry() {
         const z = -row.y
         // The back is the front turned over (rotateZ(PI)): mirrored in x, same UVs.
         const worldX = sign > 0 ? shapeX : -shapeX
-        positions.push(worldX, sign * faceY + cardBend(worldX, z, depth), z)
+        positions.push(worldX, sign * faceY + bow * cardBend(worldX, z, depth), z)
         uvs.push(shapeX + 0.5, row.y / depth + 0.5)
       }
     }
@@ -407,11 +434,7 @@ function getCardGeometry() {
   edge.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(edgePositions.length / 3 * 2), 2))
   edge.setIndex(edgeIndices)
   edge.computeVertexNormals()
-
-  // Shared by every card: per-seat disposal must leave these alone.
-  for (const geometry of [face, back, edge]) geometry.userData.shared = true
-  sharedGeometry = { face, back, edge }
-  return sharedGeometry
+  return { face, back, edge }
 }
 
 /**
@@ -561,8 +584,12 @@ export interface CardMesh {
   propped: boolean
   /** A community card: printed with the big board index (see getBoardCardFaceTexture). */
   boardPrint: boolean
+  /** The hero's own hole card: printed with a jumbo corner index (see getHoleCardFaceTexture). */
+  holePrint?: boolean
   faceMesh: THREE.Mesh
   backMesh: THREE.Mesh
+  /** The cut edge of the stock. */
+  edgeMesh: THREE.Mesh
   /** Soft contact shadow kept flat on the felt under the card (see cullHiddenCardSide). */
   shadowMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
 }
@@ -640,7 +667,7 @@ export function createCardMesh(width: number): CardMesh {
   group.add(edgeMesh, faceMesh, backMesh, shadowMesh)
   group.scale.setScalar(width)
 
-  const card: CardMesh = { group, faceMaterial, backMaterial, face: null, suitMode: activeSuitMode, propped: false, boardPrint: false, faceMesh, backMesh, shadowMesh }
+  const card: CardMesh = { group, faceMaterial, backMaterial, face: null, suitMode: activeSuitMode, propped: false, boardPrint: false, faceMesh, backMesh, edgeMesh, shadowMesh }
   setCardFace(card, null)
   return card
 }
@@ -658,7 +685,9 @@ export function setCardFace(card: CardMesh, face: CardFace | null, mode: SuitCol
   card.face = face
   card.suitMode = mode
   card.faceMaterial.map = face
-    ? card.boardPrint ? getBoardCardFaceTexture(face.rank, face.suit, mode) : getCardFaceTexture(face.rank, face.suit, mode)
+    ? card.boardPrint
+      ? getBoardCardFaceTexture(face.rank, face.suit, mode)
+      : card.holePrint ? getHoleCardFaceTexture(face.rank, face.suit, mode) : getCardFaceTexture(face.rank, face.suit, mode)
     : getCasinoCardBackTexture()
   const faceUniforms = card.faceMaterial.userData.cardFace as CardFaceUniforms | undefined
   if (faceUniforms) {

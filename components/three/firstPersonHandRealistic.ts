@@ -614,23 +614,27 @@ function shapeOf(source: RealisticHandSource, spec: HandPoseSpec, relaxed: HandP
 }
 
 /**
- * The fan of the resting fingers on a real hand (rad about the back-of-hand axis, index to little
- * finger; positive turns a fingertip toward the thumb side): a hand lying on the rail spreads a
- * little, the index reaching toward the thumb and the little finger falling away. Without it the
- * four fingers lie side by side and read as one paddle.
+ * A real hand at rest on the rail.
+ * `fan`: the sideways turn of each finger (rad about the back-of-hand axis, index to little finger;
+ * positive turns a fingertip toward the thumb side) on top of the body's own bind pose, whose
+ * fingers are spread: a resting hand's fingers lie nearly together.
+ * `curls`: per finger (knuckle, middle, tip joints): a soft cascade, each finger a little different,
+ * the little finger curling most.
+ * `thumbOut`, `thumbYaw`, `thumbCurl`: the thumb against the drawn hand's relaxed thumb: swung out
+ * from the index finger and lifted so it lies beside the hand on the rail, not hanging under it.
  */
-export const REAL_REST_FAN = [0.055, 0.014, -0.028, -0.08] as const
-/**
- * Resting curl per finger (knuckle, middle, tip joints): a soft cascade, the little finger curling
- * most. Kept shallow: the hand is seen from the wrist, foreshortened, and at the earlier, deeper
- * curls the fingers bunched into a claw instead of lying along the rail.
- */
-const REAL_REST_CURLS: ReadonlyArray<readonly [number, number, number]> = [
-  [0.16, 0.34, 0.22],
-  [0.24, 0.43, 0.26],
-  [0.34, 0.52, 0.3],
-  [0.46, 0.6, 0.34],
-]
+export const REAL_REST = {
+  fan: [0.055, 0.014, -0.028, -0.08] as [number, number, number, number],
+  curls: [
+    [0.16, 0.34, 0.22],
+    [0.24, 0.43, 0.26],
+    [0.34, 0.52, 0.3],
+    [0.46, 0.6, 0.34],
+  ] as Array<[number, number, number]>,
+  thumbOut: 0.15,
+  thumbYaw: [0, 0, 0] as [number, number, number],
+  thumbCurl: [-0.45, 0, 0] as [number, number, number],
+}
 /**
  * A real fist's thumb: swung in at its base so it lies against the curled index finger (angles
  * as HandPoseSpec.thumb), not standing off the hand. The drawn hand's fist thumb, put on this
@@ -640,8 +644,6 @@ export const REAL_FIST = {
   thumbYaw: [1.2, 0, 0] as [number, number, number],
   thumbCurl: [0, 0, 0] as [number, number, number],
 }
-/** The resting thumb swings out from the index finger by this much (rad), like a hand at rest, instead of lying along it. */
-const REAL_REST_THUMB_OUT = 0.15
 
 /**
  * The hand shapes for a real arm, from the drawn hand's ([relaxed, fist, open,
@@ -651,23 +653,27 @@ const REAL_REST_THUMB_OUT = 0.15
  */
 export function realisticHandShapes(shapes: readonly HandPoseSpec[]): HandPoseSpec[] {
   const relaxed = shapes[0]!
-  const fan = (amount: number) => REAL_REST_FAN.map(value => value * amount)
-  const thumbOut = (thumb: HandPoseSpec['thumb'], amount: number): HandPoseSpec['thumb'] => ({
-    yaw: [thumb.yaw[0] + REAL_REST_THUMB_OUT * amount, thumb.yaw[1], thumb.yaw[2]],
-    curl: thumb.curl,
+  const fan = (amount: number) => REAL_REST.fan.map(value => value * amount)
+  const rest = REAL_REST
+  const thumbOut = (thumb: HandPoseSpec['thumb'], amount: number, own: number): HandPoseSpec['thumb'] => ({
+    yaw: [thumb.yaw[0] + rest.thumbOut * amount + rest.thumbYaw[0] * own, thumb.yaw[1] + rest.thumbYaw[1] * own, thumb.yaw[2] + rest.thumbYaw[2] * own],
+    curl: [thumb.curl[0] + rest.thumbCurl[0] * own, thumb.curl[1] + rest.thumbCurl[1] * own, thumb.curl[2] + rest.thumbCurl[2] * own],
   })
+  const restCurls: ReadonlyArray<readonly [number, number, number]> = rest.curls
+  // (How much of the resting thumb's own lift each shape keeps: relaxed and flutter all of it.)
+  const owns = [1, 0, 0.5, 0.3, 1]
   const amounts = [1, 0.12, 1.9, 0.55, 1.15]
   const thumbs = [1, 0, 1.5, 0.2, 1]
   return shapes.map((shape, index) => ({
     ...shape,
     curls: index === 0
-      ? REAL_REST_CURLS
+      ? restCurls
       // Flutter is the relaxed hand with a few fingers lifted: keep its lift on the real resting curls.
       : index === 4
-        ? shape.curls.map((curl, finger) => [0, 1, 2].map(joint => REAL_REST_CURLS[finger]![joint]! + curl[joint]! - relaxed.curls[finger]![joint]!) as unknown as readonly [number, number, number])
+        ? shape.curls.map((curl, finger) => [0, 1, 2].map(joint => restCurls[finger]![joint]! + curl[joint]! - relaxed.curls[finger]![joint]!) as unknown as readonly [number, number, number])
         : shape.curls,
     spreads: fan(amounts[index] ?? 1),
-    thumb: index === 1 ? { yaw: [...REAL_FIST.thumbYaw], curl: [...REAL_FIST.thumbCurl] } : thumbOut(shape.thumb, thumbs[index] ?? 1),
+    thumb: index === 1 ? { yaw: [...REAL_FIST.thumbYaw], curl: [...REAL_FIST.thumbCurl] } : thumbOut(shape.thumb, thumbs[index] ?? 1, owns[index] ?? 0),
   }))
 }
 
@@ -676,21 +682,21 @@ export const HAND_HOLD_MORPH = 4
 
 /**
  * Gripping the hole cards to look at them: the fingers lie nearly straight on the card backs,
- * a little spread, and the thumb swings in under the index finger to get under the cards' near
- * edge and bend it up (the cards sit between the two). Angles as in HandPoseSpec.
+ * a little spread, and the thumb reaches round the cards' side to their near corner and bends it
+ * up (it passes outside the cards' edge: it never goes through them). Angles as in HandPoseSpec.
  */
 export const REAL_HOLD = {
   curls: [[0.12, 0.18, 0.12], [0.14, 0.2, 0.12], [0.18, 0.22, 0.14], [0.24, 0.28, 0.18]] as Array<[number, number, number]>,
-  fan: 1.3,
-  thumbYaw: [-0.75, 0, 0] as [number, number, number],
-  thumbCurl: [-0.25, 0.1, 0.1] as [number, number, number],
+  spreads: [0.07, 0.018, -0.036, -0.104] as [number, number, number, number],
+  thumbYaw: [0.14, 0, 0] as [number, number, number],
+  thumbCurl: [-0.12, 0.08, 0.08] as [number, number, number],
 }
 
 export function realisticHoldShape(shapes: readonly HandPoseSpec[]): HandPoseSpec {
   return {
     ...shapes[0]!,
     curls: REAL_HOLD.curls.map(curl => [curl[0], curl[1], curl[2]] as const),
-    spreads: REAL_REST_FAN.map(value => value * REAL_HOLD.fan),
+    spreads: REAL_HOLD.spreads.slice(),
     thumb: { yaw: [...REAL_HOLD.thumbYaw], curl: [...REAL_HOLD.thumbCurl] },
   }
 }
@@ -740,7 +746,7 @@ export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: 
 
 const HAND_DETAIL_VERTEX_PARS = 'attribute vec3 handFx;\nattribute vec2 handCrease;\nvarying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec2 vHandCrease;'
 const HAND_DETAIL_VERTEX = 'vHandFx = handFx;\nvHandP = position;\nvHandCrease = handCrease;'
-const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec2 vHandCrease;'
+const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec2 vHandCrease;\nuniform vec3 uHandSkinRef;'
 
 /**
  * What a hand seen from a forearm's length needs on top of the avatars' body
@@ -759,6 +765,15 @@ const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;\n
 const HAND_DETAIL_FRAGMENT = /* glsl */ `
   {
     // Nails are painted pale and unsaturated, which the body look reads as cloth: they are hand, not sleeve.
+    // The body look takes any warm, mid-saturated texel for skin, and a brown sleeve is one: from the
+    // wrist back, cloth is whatever is much darker than this person's own skin (read off the back of
+    // the hand's texels a few mips down, see uHandSkinRef).
+    #ifdef USE_MAP
+      vec3 hB0 = texture2D( map, vMapUv, 2.0 ).rgb;
+      float hRefMax = max(uHandSkinRef.r, max(uHandSkinRef.g, uHandSkinRef.b));
+      float hUnlike = smoothstep(0.16, 0.34, distance(hB0, uHandSkinRef) / max(hRefMax, 0.05));
+      avatarSkinMask *= 1.0 - hUnlike * smoothstep(-0.02, 0.012, vHandP.z);
+    #endif
     float hNail = clamp(vHandFx.y, 0.0, 1.0) * step(vHandP.z, -0.05);
     // Past the heel of the hand there is no cloth: whatever the body look does not take for skin
     // there is a nail the baked mask missed (the thumb's, seen from the side), not sleeve. Without
@@ -824,16 +839,31 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     // bed seen through keratin: a warm pink as bright as the skin around it.
     // (Kept a shade under the skin's own brightness and only semi-gloss: brighter or glossier, ten
     // nails under the lamp read as white chips stuck on the fingers.)
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.68, 0.45, 0.39) * uAvatarSkinTone, hNail);
+    // The colour is this person's own skin (uHandSkinRef, linear) turned a little pinker. A fixed
+    // pale pink was the cause of the white nails: written as if it were a display colour, it is far
+    // paler than skin once the lights are on it, and it did not follow the person's skin tone.
+    vec3 hNailBed = uHandSkinRef * vec3(1.0, 0.8, 0.84) * uAvatarSkinTone;
+    diffuseColor.rgb = mix(diffuseColor.rgb, hNailBed, hNail);
     float hTip = hNail * smoothstep(2.8, 2.9, hU) * clamp(vHandCrease.y, 0.0, 1.0);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.7, 0.62) * uAvatarSkinTone, hTip * 0.22);
+    diffuseColor.rgb = mix(diffuseColor.rgb, hNailBed * vec3(1.25, 1.3, 1.3), hTip * 0.3);
     // Pores, faded by their own screen footprint.
     vec3 hQ = hP * 720.0;
     float hFine = 1.0 - smoothstep(0.2, 0.7, length(fwidth(hQ)));
     vec4 hPore = fabricNoiseD(hQ);
     normal = avatarBump(normal, hPore.yzw * (720.0 * 0.0001 * hFine) * hSkin * (1.0 - hNail), hP);
-    float hRough = clamp(0.44 + 0.16 * hM + 0.08 * hKnuckle, 0.3, 0.9);
-    roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough + 0.2 * hFold, 0.58, hNail), hSkin);
+    // Knuckles and finger joints: loose skin, wrinkled across the finger (a coarser, stretched grain).
+    vec3 hKQ = hP * vec3(150.0, 150.0, 420.0);
+    float hKFine = 1.0 - smoothstep(0.25, 0.8, length(fwidth(hKQ)));
+    vec4 hWrinkle = fabricNoiseD(hKQ);
+    normal = avatarBump(normal, hWrinkle.yzw * vec3(150.0, 150.0, 420.0) * (0.00022 * hKFine) * hKnuckle * (1.0 - hNail), hP);
+    // The sleeve's weave: a fine grain in the cloth's own normal, so the lamp picks out threads.
+    vec3 hWQ = hP * 1500.0;
+    float hWFine = 1.0 - smoothstep(0.25, 0.9, length(fwidth(hWQ)));
+    vec4 hWeave = fabricNoiseD(hWQ);
+    normal = avatarBump(normal, hWeave.yzw * (1500.0 * 0.00005 * hWFine) * hCloth, hP);
+    // Skin is not evenly shiny: oilier patches, drier knuckles; a nail is smooth with a soft gloss.
+    float hRough = clamp(0.4 + 0.24 * hM + 0.1 * hKnuckle - 0.06 * hWrinkle.x * hKnuckle, 0.3, 0.9);
+    roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough + 0.2 * hFold, 0.46, hNail), hSkin);
     // Occlusion: deep red-brown between fingers, neutral on cloth.
     float hShut = 1.0 - hOpen;
     hShut = hShut * (1.35 - 0.35 * hShut);
@@ -846,11 +876,62 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
   }
 `
 
+const HAND_SKIN_FALLBACK: [number, number, number] = [0.58, 0.34, 0.25]
+
+/**
+ * This person's own skin colour (linear RGB), read from the body texture at the back and palm of
+ * the hand (not the fingers: their nails and creases are pale or dark). The hand shader builds
+ * the nail colour from it and tells sleeve from wrist by it. A plain default where there is no
+ * canvas to read the picture with.
+ */
+export function measureHandSkin(source: RealisticHandSource): [number, number, number] {
+  const map = (source.material as THREE.MeshStandardMaterial).map
+  const image = map?.image as CanvasImageSource | undefined
+  if (!map || !image || !source.uv || typeof document === 'undefined') return HAND_SKIN_FALLBACK
+  try {
+    const size = 256
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    if (!context) return HAND_SKIN_FALLBACK
+    context.drawImage(image, 0, 0, size, size)
+    const data = context.getImageData(0, 0, size, size).data
+    const samples: Array<[number, number, number]> = []
+    const p = new THREE.Vector3()
+    for (let vertex = 0; vertex < source.position.length / 3; vertex += 1) {
+      if (source.crease[vertex * 2 + 1]! > 0.5) continue
+      p.fromArray(source.position, vertex * 3).applyMatrix4(source.toHand)
+      if (p.z < -0.085 || p.z > -0.025) continue
+      const u = source.uv[vertex * 2]!
+      const v = source.uv[vertex * 2 + 1]!
+      const x = Math.min(size - 1, Math.floor((u - Math.floor(u)) * size))
+      const row = map.flipY ? 1 - (v - Math.floor(v)) : v - Math.floor(v)
+      const y = Math.min(size - 1, Math.floor(row * size))
+      const at = (y * size + x) * 4
+      samples.push([data[at]! / 255, data[at + 1]! / 255, data[at + 2]! / 255])
+    }
+    if (samples.length < 8) return HAND_SKIN_FALLBACK
+    // The middle half by brightness: no shadowed creases, no highlights.
+    samples.sort((a, b) => a[0] + a[1] + a[2] - (b[0] + b[1] + b[2]))
+    const middle = samples.slice(Math.floor(samples.length * 0.25), Math.ceil(samples.length * 0.75))
+    const linear = (value: number) => (value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4))
+    const out: [number, number, number] = [0, 0, 0]
+    for (const sample of middle) for (let channel = 0; channel < 3; channel += 1) out[channel] = out[channel]! + linear(sample[channel]!) / middle.length
+    return out
+  } catch {
+    return HAND_SKIN_FALLBACK
+  }
+}
+
 /** Adds the hand detail pass to a material already in the shared avatar look (its own program: the avatars stay untouched). */
-function applyHandDetail(material: THREE.MeshStandardMaterial) {
+function applyHandDetail(material: THREE.MeshStandardMaterial, source: RealisticHandSource) {
   const avatarLook = material.onBeforeCompile
+  const skinRef = { value: new THREE.Vector3().fromArray(measureHandSkin(source)) }
+  material.userData.handSkinRef = skinRef.value
   material.onBeforeCompile = (shader, renderer) => {
     avatarLook.call(material, shader, renderer)
+    shader.uniforms.uHandSkinRef = skinRef
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${HAND_DETAIL_VERTEX_PARS}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${HAND_DETAIL_VERTEX}`)
@@ -859,9 +940,9 @@ function applyHandDetail(material: THREE.MeshStandardMaterial) {
       .replace('#include <emissivemap_fragment>', `${HAND_DETAIL_FRAGMENT}\n#include <emissivemap_fragment>`)
       // Shut-in skin gets less of the room's fill and no sheen, not only a darker tone.
       // Light bleeding through thin skin: a warm red edge where the hand turns away from the eye.
-      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.5, 0.13, 0.07) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.5) * handSkin * handOpen * 0.5;\n#include <opaque_fragment>')
+      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.62, 0.19, 0.08) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2) * handSkin * handOpen * 0.7;\n#include <opaque_fragment>')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-realistic-v11'
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v12'
   material.needsUpdate = true
 }
 
@@ -883,7 +964,7 @@ export function createRealisticHandMaterial(source: RealisticHandSource): THREE.
   // Skin picked per pixel from the body texture: the hands shade like the face, the sleeves like cloth.
   setAvatarSurfaceRole(material, 'body')
   applyAvatarSurfaceLook(material)
-  applyHandDetail(material)
+  applyHandDetail(material, source)
   return material
 }
 

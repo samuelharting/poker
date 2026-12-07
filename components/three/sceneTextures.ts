@@ -287,6 +287,41 @@ export function getBoardCardFaceTexture(rank: string, suit: CardSuit, mode: Suit
   })
 }
 
+/**
+ * The hero's own hole cards. They are looked at by bending one end up off the rail, so only that
+ * end is ever read: each end carries one jumbo index, the rank with its suit beside it, filling
+ * the lifted strip (HOLE_PRINT_STRIP of the card's length), and the middle a single pip. The two
+ * ends are the same print turned round, like any card.
+ */
+export const HOLE_PRINT_STRIP = 0.36
+
+export function getHoleCardFaceTexture(rank: string, suit: CardSuit, mode: SuitColorMode = 'two') {
+  return cachedCanvasTexture(`card-hole-face-${mode}-${rank}-${suit}`, CARD_TEXTURE_WIDTH, CARD_TEXTURE_HEIGHT, (context, width, height) => {
+    paintCardBase(context, width, height)
+    const color = getSuitInk(suit, mode)
+    const label = rank === 'T' ? '10' : rank
+    const wide = label.length > 1
+    const font = getDisplayFontFamily()
+    const strip = height * HOLE_PRINT_STRIP
+    const drawIndex = () => {
+      context.fillStyle = color
+      context.textAlign = 'center'
+      context.textBaseline = 'alphabetic'
+      // The rank stands as tall as the strip allows; a "10" is set narrower so its suit still fits beside it.
+      context.font = `800 ${wide ? width * 0.4 : width * 0.47}px ${font}`
+      context.fillText(label, wide ? width * 0.27 : width * 0.22, strip * 0.82)
+      drawSuit(context, suit, wide ? width * 0.68 : width * 0.58, strip * 0.52, wide ? width * 0.27 : width * 0.31, color)
+    }
+    drawIndex()
+    drawSuit(context, suit, width * 0.5, height * 0.5, width * 0.26, color)
+    context.save()
+    context.translate(width, height)
+    context.rotate(Math.PI)
+    drawIndex()
+    context.restore()
+  })
+}
+
 /** Stylized ruby card back with a cream frame, lattice and brass medallion. */
 export function getCardBackTexture() {
   return cachedCanvasTexture('card-back', CARD_TEXTURE_WIDTH, CARD_TEXTURE_HEIGHT, (context, width, height) => {
