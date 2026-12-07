@@ -482,10 +482,10 @@ function createContactShadowMaterial() {
 }
 
 /** How dark the contact shadow gets under a resting hand. */
-export const HAND_SHADOW_OPACITY = 0.36
+export const HAND_SHADOW_OPACITY = 0.33
 /** The shadow's footprint under a flat hand (metres at life size: across the knuckles, along the fingers). */
-const HAND_SHADOW_WIDTH = 0.15
-const HAND_SHADOW_LENGTH = 0.2
+const HAND_SHADOW_WIDTH = 0.17
+const HAND_SHADOW_LENGTH = 0.22
 const shadowUp = new THREE.Vector3()
 const shadowForward = new THREE.Vector3()
 const shadowRight = new THREE.Vector3()
@@ -521,7 +521,8 @@ function applyHandShadow(shadow: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose, c
   // Under the palm (along the drawn fingers, not the flattened ones: the plane is seen at a
   // grazing angle, where a step along it barely moves on screen), a touch toward the player:
   // the bulb hangs ahead of the hero.
-  shadow.position.copy(mesh.position).addScaledVector(shadowFingers, 0.06 * HAND_SCALE).addScaledVector(shadowUp, -0.02 * HAND_SCALE).addScaledVector(shadowForward, -0.012 * HAND_SCALE)
+  // (Low enough to lie on the rail under the hand: nearer the hand it drew as a blob beside it.)
+  shadow.position.copy(mesh.position).addScaledVector(shadowFingers, 0.05 * HAND_SCALE).addScaledVector(shadowUp, -0.034 * HAND_SCALE).addScaledVector(shadowForward, -0.012 * HAND_SCALE)
   // A hand on its edge (cupping the cards, a fist) covers a narrower strip.
   const onEdge = Math.min(1, Math.abs(pose.roll) / 0.9)
   shadow.scale.set(HAND_SHADOW_WIDTH * HAND_SCALE * (1 - 0.45 * onEdge), 1, HAND_SHADOW_LENGTH * HAND_SCALE)

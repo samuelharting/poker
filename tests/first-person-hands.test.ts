@@ -16,7 +16,9 @@ import {
   HOLD,
   getHeroPushStyle,
   getPilePush,
-  getWagerPairWeight,
+  getStackReachYaw,
+  getWagerShove,
+  STACK_REACH_MAX_YAW,
   getWagerTravelSeconds,
   keepCardOffLabel,
   HAND_DEPTH,
@@ -170,7 +172,8 @@ describe('first-person hands: wagers', () => {
     const end = pose('raise', getHeroGestureSeconds('raise', profile) + 0.1, { anchors, profile })
     // Behind the pile on its right, the fingers leaning in.
     expect(atStack.right.x).toBeCloseTo(anchors.stackX + 0.11, 1)
-    expect(atStack.right.fist).toBeGreaterThan(0.5)
+    // (A bigger bet is taken with a flatter hand: see getWagerShove.)
+    expect(atStack.right.fist).toBeGreaterThan(0.4)
     expect(midPush.right.x).toBeLessThan(atStack.right.x)
     expect(midPush.right.x).toBeGreaterThan(arrive.right.x - 1e-6)
     // The hand drives the pile to the betting spot (it ends beside it, not stopped at the tray's side).
@@ -192,14 +195,16 @@ describe('first-person hands: wagers', () => {
     }
   })
 
-  it('only an all-in uses both hands', () => {
-    const allIn = pose('all_in', 0.5, { anchors, profile })
-    const call = pose('call', 0.5, { anchors, profile })
-    // The left hand leaves the rail for the pile.
-    expect(Math.hypot(allIn.left.x - anchors.restLeftX, allIn.left.y - REST_Y)).toBeGreaterThan(0.08)
-    expect(allIn.left.fist).toBeGreaterThan(0.4)
-    // The free hand only braces on the rail.
-    expect(Math.abs(call.left.y - getRestY(-1))).toBeLessThan(0.02)
+  it('every bet is the right hand alone: the left never leaves the hole cards, not even for an all-in', () => {
+    for (const cue of ['call', 'raise', 'all_in'] as const) {
+      const p = getPokerActionMotionProfile(cue, { variant: 0, wagerIntensity: 1 })
+      for (let t = 0; t <= getHeroGestureSeconds(cue, p); t += 0.02) {
+        const left = pose(cue, t, { anchors, profile: p }).left
+        // The free hand only braces on the rail, where it lies on the cards.
+        expect(Math.abs(left.y - getRestY(-1)), `${cue} ${t.toFixed(2)}`).toBeLessThan(0.02)
+        expect(Math.abs(left.x - getRestX(-1, anchors)), `${cue} ${t.toFixed(2)}`).toBeLessThan(0.03)
+      }
+    }
   })
 
   it('matches the chip flight: the push takes as long as animateWagers throws them', () => {
@@ -394,13 +399,13 @@ describe('first-person hands: peek, win, flick, deal', () => {
     const calling = pose('call', 0.5, { profile: small, peeking: true })
     expect(calling.cards.held).toBe(1)
     expect(calling.left.hold).toBe(1)
-    // A two-hand shove, a fold and a win all take the left hand: the cards are on the rail.
-    for (const busy of [pose('all_in', 0.5, { profile: big, peeking: true }), pose('fold', 0.3, { profile: fold, cardsUp: true }), pose('ready', 99, { peeking: true, winnerSeconds: 1 })]) {
+    // An all-in is one hand too: the cards stay up through the shove.
+    expect(pose('all_in', 0.5, { profile: big, peeking: true }).cards.held).toBe(1)
+    // A fold and a win take the left hand: the cards are on the rail.
+    for (const busy of [pose('fold', 0.3, { profile: fold, cardsUp: true }), pose('ready', 99, { peeking: true, winnerSeconds: 1 })]) {
       expect(busy.cards.held).toBe(0)
       expect(busy.left.hold).toBe(0)
     }
-    // ... and they are picked up again afterwards.
-    expect(pose('all_in', getHeroGestureSeconds('all_in', big) + 0.1, { profile: big, peeking: true }).cards.held).toBe(1)
   })
 
   it('a win raises both fists, then lowers them again', () => {
@@ -476,11 +481,11 @@ describe('first-person hands: an action taken mid-deal', () => {
     expect(snap.left.pitch).toBeGreaterThan(cock.left.pitch + 0.3)
   })
 
-  it('a gesture that needs both hands takes the left too, and the cards leave the deck spot', () => {
+  it('no bet needs both hands: the left keeps pitching the deal through a big raise and an all-in', () => {
     const big = pose('raise', 0.6, { deal, profile: getPokerActionMotionProfile('raise', { variant: 0, wagerIntensity: 0.9 }) })
     const allIn = pose('all_in', 0.6, { deal, profile: getPokerActionMotionProfile('all_in', { variant: 0, wagerIntensity: 1 }) })
-    expect(big.dealHand).toBe(0)
-    expect(allIn.dealHand).toBe(0)
+    expect(big.dealHand).toBe(-1)
+    expect(allIn.dealHand).toBe(-1)
     expect(pose('raise', 0.6, { deal, profile: getPokerActionMotionProfile('raise', { variant: 0, wagerIntensity: 0.3 }) }).dealHand).toBe(-1)
   })
 
@@ -826,30 +831,38 @@ describe('first-person hands: wager size', () => {
   }
   const travel = (frames: HeroHandsPose[], side: 'left' | 'right') => Math.max(...frames.map(f => Math.hypot(f[side].x - frames[0]![side].x, f[side].y - frames[0]![side].y)))
 
-  it('a small bet is one hand sliding the chips, a big raise needs both, an all-in always shoves with both', () => {
-    expect(getWagerPairWeight('call', 0.25)).toBe(0)
-    expect(getWagerPairWeight('bet', 0.45)).toBe(0)
-    expect(getWagerPairWeight('raise', 0.9)).toBe(1)
-    expect(getWagerPairWeight('raise', 0.7)).toBe(1)
-    expect(getWagerPairWeight('raise', 0.5)).toBe(0)
-    expect(getWagerPairWeight('all_in', 0)).toBe(1)
+  it('a small bet is pinched up in curled fingers, a shove is driven in with a flatter open hand; the left never comes over', () => {
+    expect(getWagerShove('call', 0.25)).toBe(0)
+    expect(getWagerShove('bet', 0.45)).toBe(0)
+    expect(getWagerShove('raise', 0.9)).toBeGreaterThan(0.7)
+    expect(getWagerShove('raise', 0.9)).toBeLessThan(getWagerShove('all_in', 0))
+    expect(getWagerShove('all_in', 0)).toBe(1)
     const small = run('bet', 0.3)
     const big = run('raise', 1)
     const shove = run('all_in', 1)
-    expect(travel(small, 'left')).toBeLessThan(0.05)
-    expect(travel(big, 'left')).toBeGreaterThan(0.35)
-    expect(travel(shove, 'left')).toBeGreaterThan(0.35)
-    // The pair is symmetric about the pile: both fists close on it.
+    for (const frames of [small, big, shove]) expect(travel(frames, 'left')).toBeLessThan(0.05)
     const grabAt = Math.round((WAGER_DEPART_SECONDS + 0.02) / 0.02)
-    expect(big[grabAt]!.left.fist).toBeGreaterThan(0.4)
-    expect(small[grabAt]!.left.fist).toBeLessThan(0.3)
+    expect(small[grabAt]!.right.fist).toBeGreaterThan(shove[grabAt]!.right.fist + 0.15)
+    expect(shove[grabAt]!.right.open).toBeGreaterThan(0.25)
+    expect(small[grabAt]!.right.open).toBeLessThan(0.05)
   })
 
-  it('the second hand is all or nothing: a half-faded hand would hang over the hole-card tray', () => {
-    for (let intensity = 0.5; intensity <= 0.9; intensity += 0.02) {
-      const left = travel(run('raise', intensity), 'left')
-      expect(left < 0.05 || left > 0.35, `intensity ${intensity.toFixed(2)} moved the left hand ${left.toFixed(2)}`).toBe(true)
-    }
+  it('the hand reaches over onto the stack to take the chips, then sweeps in toward the spot', () => {
+    // The tray keeps the wrist left of the stack: the fingers turn out to it, never past the limit.
+    expect(getStackReachYaw(anchors.stackX, anchors)).toBe(0)
+    expect(getStackReachYaw(anchors.stackX - 0.1, anchors)).toBeGreaterThan(0.2)
+    expect(getStackReachYaw(-1, anchors)).toBe(STACK_REACH_MAX_YAW)
+    const tight = { ...anchors, trayLeftX: 0.33 }
+    const frames: HeroHandsPose[] = []
+    const profile = getPokerActionMotionProfile('raise', { variant: 0, wagerIntensity: 0.5 })
+    for (let t = 0; t <= getHeroGestureSeconds('raise', profile) + 0.1; t += 0.02) frames.push(pose('raise', t, { anchors: tight, profile }))
+    const grabAt = Math.round(WAGER_DEPART_SECONDS / 0.02)
+    // Fingers turned out toward the stack at the grab, in toward the middle by the end of the push.
+    expect(frames[grabAt]!.right.yaw).toBeLessThan(0)
+    const arriveAt = Math.round((WAGER_DEPART_SECONDS + getWagerTravelSeconds(profile)) / 0.02)
+    expect(frames[arriveAt]!.right.yaw).toBeGreaterThan(0.3)
+    // ... and the turn is a sweep, not a snap.
+    for (let i = 1; i < frames.length; i += 1) expect(Math.abs(frames[i]!.right.yaw - frames[i - 1]!.right.yaw)).toBeLessThan(0.16)
   })
 
   it('the hero pushes chips, never throws them: a flicked bet is flattened to a slide and the hand stays low', () => {
@@ -872,17 +885,6 @@ describe('first-person hands: wager size', () => {
     expect(getHeroPushStyle('slide')).toBe('slide')
     expect(lift(run('all_in', 1, 1))).toBeLessThan(0.08)
     expect(lift(run('raise', 1, 1))).toBeLessThan(0.08)
-  })
-
-  it('the second hand crosses above the hole-card tray, never behind it, and comes home the same way', () => {
-    for (const [cue, intensity] of [['raise', 0.66], ['raise', 0.72], ['raise', 0.8], ['raise', 1], ['all_in', 1]] as const) {
-      for (const frame of run(cue, intensity)) {
-        const hand = frame.left
-        if (Math.abs(hand.x - anchors.cardsX) < anchors.cardsHalfW - 0.02 && Math.abs(hand.x - anchors.restLeftX) > 0.08) {
-          expect(hand.y, `${cue} ${intensity}`).toBeGreaterThan(anchors.cardsTopY - 0.02)
-        }
-      }
-    }
   })
 
   it('every size settles onto the rail with no pop at the end of the gesture', () => {

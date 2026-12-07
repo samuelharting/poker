@@ -374,9 +374,10 @@ const BASEMENT: TableThemeDef = {
     envMapIntensity: 0.2,
     bumpScale: 0.5,
   },
-  // The rail albedo is a neutral hide grain, so `color` IS the leather dye (a worn cognac tan).
+  // The rail albedo is a neutral hide grain, so `color` IS the leather dye: a deep saddle brown
+  // (the earlier cognac tan read as one wide orange band, and the hero's hands lay on it tone on tone).
   // Rail, brass and apron carry roughness maps (means ~0.91, ~0.58, ~0.85): `roughness` multiplies them.
-  rail: { color: '#c08252', roughness: 0.7, clearcoat: 0.08, clearcoatRoughness: 0.6, envMapIntensity: 0.55 },
+  rail: { color: '#8a5234', roughness: 0.66, clearcoat: 0.14, clearcoatRoughness: 0.5, envMapIntensity: 0.6 },
   // Old dulled brass, not brushed: with anisotropy the key light smeared along the inlay at
   // the felt's far left/right into a blown white neon-like streak.
   brass: { color: '#9a7850', roughness: 0.95, metalness: 0.8, envMapIntensity: 0.45, anisotropy: 0 },

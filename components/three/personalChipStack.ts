@@ -133,18 +133,22 @@ export function getPersonalStackLayout(
   let columns: PersonalStackColumn[]
   // Every step off the buy-in shows: a short stack is down to a few stray chips,
   // a winner's keeps spreading and climbing all the way to 10x the buy-in.
+  // The hero's last chips stand a row further out on the felt (own keys: they are other chips'
+  // places): in the front row, seen from the hero's own low seat, the rail's padding hid them.
+  const out = options.standShort ? BACK - FRONT : 0
+  const own = options.standShort ? 'far:' : ''
   if (ratio < 0.08) {
     tier = 'crumbs'
-    columns = [column('a:red', LEFT, FRONT, options.standShort ? (ratio >= 0.04 ? 3 : 2) : 1, solid(RED))]
-    if (ratio >= 0.04) columns.push(column('loose:a', LOOSE_A[0], LOOSE_A[1], 1, solid(RED)))
+    columns = [column(`${own}a:red`, LEFT, FRONT + out, options.standShort ? (ratio >= 0.04 ? 3 : 2) : 1, solid(RED))]
+    if (ratio >= 0.04) columns.push(column(`${own}loose:a`, LOOSE_A[0], LOOSE_A[1] + out, 1, solid(RED)))
   } else if (ratio < 0.25) {
     tier = 'short'
     const t = (ratio - 0.08) / 0.17
     columns = [
-      column('a:red', LEFT, FRONT, options.standShort ? grow(4, 6, t) : grow(2, 4, t), options.standShort ? capped(RED, BLUE, 1) : solid(RED)),
-      column('loose:a', LOOSE_A[0], LOOSE_A[1], 1, solid(RED)),
+      column(`${own}a:red`, LEFT, FRONT + out, options.standShort ? grow(4, 6, t) : grow(2, 4, t), options.standShort ? capped(RED, BLUE, 1) : solid(RED)),
+      column(`${own}loose:a`, LOOSE_A[0], LOOSE_A[1] + out, 1, solid(RED)),
     ]
-    if (ratio >= 0.17) columns.push(column('loose:b', LOOSE_B[0], LOOSE_B[1], 1, solid(BLUE)))
+    if (ratio >= 0.17) columns.push(column(`${own}loose:b`, LOOSE_B[0], LOOSE_B[1] + out * 0.5, 1, solid(BLUE)))
   } else if (ratio < 0.6) {
     tier = 'low'
     const t = (ratio - 0.25) / 0.35

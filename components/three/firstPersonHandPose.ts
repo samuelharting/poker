@@ -121,9 +121,9 @@ export const REST_LEFT_DROP = 0.04
 export const REST_PITCH_LEFT = 0.55
 export const REST_ROLL_RIGHT = 0.2
 export const REST_ROLL_LEFT = 0.17
-export const REST_FIST_LEFT = 0.13
+export const REST_FIST_LEFT = 0.1
 /** The working hand lies loose too: fingers softly curled onto the rail, never spread flat and stiff. */
-export const REST_FIST_RIGHT = 0.15
+export const REST_FIST_RIGHT = 0.08
 /** It rests a touch nearer the player than the top of the rail (it lies on the padding, it does not hover over the felt). */
 export const REST_RIGHT_DROP = 0.025
 /**
@@ -134,14 +134,21 @@ export const REST_RIGHT_DROP = 0.025
 export const TURN_REACH_Y = 0.012
 export const TURN_PITCH = 0.03
 /** How far the two tapping fingers lift (flutter units) and how often the hand drums them while it is the hero's turn (s). */
-export const TURN_FLUTTER = 0.55
-export const TURN_TAP_EVERY = 4.6
+export const TURN_FLUTTER = 0.42
+export const TURN_TAP_EVERY = 5.4
+/** One lift of a tapping finger, up and down (s). */
+export const TURN_TAP_SECONDS = 0.34
 /**
  * Pushing chips: the wrist sits this far (NDC) below the pile, so the fingertips
  * stop at the pile's near edge and the hand pushes from behind instead of
  * covering the chips it is moving.
  */
 const WRIST_BELOW = 0.17 * K
+/**
+ * Taking chips off the stack, the wrist sits nearer to it: the fingers are turned out to the
+ * stack and lie on its near chips (at WRIST_BELOW they stopped a hand's width short of it).
+ */
+const STACK_WRIST_BELOW = 0.075 * K
 /** Beyond the hole-card tray's half width (NDC), how far its influence on a passing hand reaches. */
 const CARDS_CLEAR_FADE = 0.1
 /** The hand trails the chips by this long (s): the pile leads, the hand follows. */
@@ -403,10 +410,9 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
     if (input.peeking && looking) poseShield(input, out.right)
   }
   if (dealing && actionGesture && !flicking) yieldToDeal(e, input, out)
-  // Anything that needs the left hand (the deal, a fold, a two-hand shove, the win) has the cards set down first.
+  // Anything that needs the left hand (the deal, a fold, the win) has the cards set down first. (A bet does not: it is the right hand's alone.)
   const leftBusy = dealing
     || (acting && input.cue === 'fold')
-    || (acting && (input.cue === 'call' || input.cue === 'bet' || input.cue === 'raise' || input.cue === 'all_in') && getWagerPairWeight(input.cue, input.profile.wagerIntensity) > 0)
     || (!actionGesture && !flicking && input.winnerSeconds >= 0 && input.winnerSeconds < WIN_HOLD_SECONDS + 0.6)
   if (looking && !leftBusy) {
     out.cards.held = 1
@@ -482,9 +488,7 @@ const dealScratch = createHeroHandsPose()
 /**
  * An action taken mid-deal (the gesture is already written to `out`, starting from the rail):
  * the right hand comes out of the deal stance instead of dropping to the rail first, and the left
- * hand, when the gesture leaves it free (a check, a fold, a small bet), stays on the deck and keeps
- * pitching the remaining cards. A gesture that needs both hands (a big raise, an all-in) takes
- * the left too, and the cards leave the deck's spot.
+ * hand stays on the deck and keeps pitching the remaining cards (no gesture needs both hands).
  */
 function yieldToDeal(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   const deal = input.deal!
@@ -494,16 +498,9 @@ function yieldToDeal(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   poseDeal(deal, dealScratch, anchors, 1)
   const into = smooth(e / DEAL_YIELD_SECONDS)
   mixHand(out.right, dealScratch.right, into)
-  const cue = input.cue
-  const leftFree = cue === 'check' || cue === 'fold' || getWagerPairWeight(cue, input.profile.wagerIntensity) === 0
-  if (leftFree) {
-    poseDealLeft(deal, out.left, anchors)
-    mixHand(out.left, dealScratch.left, into)
-    out.dealHand = -1
-  } else {
-    mixHand(out.left, dealScratch.left, into)
-    out.dealHand = 0
-  }
+  poseDealLeft(deal, out.left, anchors)
+  mixHand(out.left, dealScratch.left, into)
+  out.dealHand = -1
 }
 
 /** The left hand pitching cards off the deck (the same cock and snap the right hand shows, mirrored). */
@@ -745,18 +742,17 @@ function poseFold(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   if (t >= FOLD_RELEASE_AT) cards.released = (t - FOLD_RELEASE_AT) / tempo
 }
 
-/** Wager size (the action's intensity, 0..1) at which a push starts to need a second hand, and how fast it fades in. */
-const PAIR_FROM_INTENSITY = 0.64
-const restScratch = createHandPose()
-
 /**
- * How much of a second hand a wager needs: none for a small bet or call (one hand slides
- * the chips), both hands for a big raise, and always both for an all-in shove. The change is
- * quick on purpose: a half-faded second hand would hang over the hole-card tray on its way.
+ * Every push, the all-in shove included, is the right hand's alone. The hero's hole cards lie
+ * under the left hand's fingers, so a second hand coming over to the pile had to pass across them
+ * (and across the fan when it held them up): the left stays on the cards and presses down on them
+ * while the chips go in.
+ *
+ * How much of a shove a wager is: 0 = a lazy slide of a few chips, 1 = the whole stack driven in
+ * with a flat hand.
  */
-export function getWagerPairWeight(cue: ThreeActionCue, wagerIntensity: number): number {
-  if (cue === 'all_in') return 1
-  return wagerIntensity >= PAIR_FROM_INTENSITY ? 1 : 0
+export function getWagerShove(cue: ThreeActionCue, wagerIntensity: number): number {
+  return cue === 'all_in' ? 1 : smooth((wagerIntensity - 0.45) / 0.4) * 0.8
 }
 
 /**
@@ -775,11 +771,20 @@ export function getHeroPushStyle(style: PokerActionMotionProfile['wagerStyle']):
 
 /** A pushing hand sits this far (NDC) right of the pile's middle: the fingers lean in and the thumb side leads. */
 const PUSH_SIDE = 0.11 * K
-/** A two-hand shove: each wrist's offset from the pile's middle (NDC). */
-const PAIR_RIGHT = 0.085 * K
-const PAIR_LEFT = -0.105 * K
 /** Beyond this share of the pile's way the hand lets go and the last stretch is the chips' own glide. */
 const PUSH_RELEASE_AT = 0.86
+/** The most the fingers swing out (rad past straight up the screen) to reach a stack the wrist cannot get behind. */
+export const STACK_REACH_MAX_YAW = 0.62
+
+/**
+ * How far the right hand's fingers must turn out to lie on the stack (rad, 0 = straight up the
+ * screen): the action tray keeps the wrist left of the stack, so the hand reaches over to it
+ * instead of pushing at thin air beside it.
+ */
+export function getStackReachYaw(wristX: number, anchors: HeroHandsAnchors): number {
+  const across = Math.max(0, anchors.stackX - wristX) * anchors.aspect
+  return Math.min(STACK_REACH_MAX_YAW, Math.atan2(across, HAND_SCREEN_REACH * 1.25))
+}
 
 function poseWager(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   const { anchors, profile, cue } = input
@@ -788,113 +793,66 @@ function poseWager(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   const departAt = WAGER_DEPART_SECONDS
   const arriveAt = departAt + travel
   const reach = smooth(e / 0.22)
-  const reachSecond = smooth(e / 0.36)
   // The pile leads and the hand trails it by a hair: fingertips on the pile's trailing edge all the way.
   const push = getPilePush(e - PUSH_LAG_SECONDS, travel)
   const back = smooth((e - arriveAt - 0.12) / 0.38)
   const release = smooth((push - PUSH_RELEASE_AT) / (1 - PUSH_RELEASE_AT))
   const grab = smooth((e - 0.1) / 0.12)
-  const allIn = cue === 'all_in'
-  const pair = getWagerPairWeight(cue, profile.wagerIntensity)
+  const shove = getWagerShove(cue, profile.wagerIntensity)
   // A shove drives flat and hard; a small bet is a lazy slide.
-  const lift = allIn ? 0.015 : pushStyle === 'shove' ? 0.01 : 0.025
+  const lift = cue === 'all_in' ? 0.015 : pushStyle === 'shove' ? 0.01 : 0.025
 
-  const stackY = Math.min(MAX_REACH_Y, anchors.stackY - WRIST_BELOW)
+  const hand = out.right
+  const stackY = Math.min(MAX_REACH_Y, anchors.stackY - STACK_WRIST_BELOW)
   // The push always carries the chips forward a little (never back toward the player,
   // even when the spot projects lower than the stack).
   const betY = Math.min(MAX_REACH_Y, Math.max(anchors.betY, anchors.stackY + 0.05) - WRIST_BELOW)
-  // How far the action tray pushed the right hand left: the left hand moves over by as much,
-  // so the pair stays side by side instead of one hand lying on the other.
-  let pairShift = 0
-  for (let index = 0; index < 2; index += 1) {
-    const sign: 1 | -1 = index === 0 ? 1 : -1
-    // The second hand fades in with the size of the wager (an all-in shoves with both).
-    const weight = index === 0 ? 1 : pair
-    if (weight <= 0.001) continue
-    const hand = sign === 1 ? out.right : out.left
-    if (weight < 1) copyHand(restScratch, hand)
-    // The second hand has the whole width of the hole-card tray to cross: a touch slower, so it does not whip over.
-    const rch = index === 0 ? reach : reachSecond
-    // Two hands shove from behind the pile, side by side and both in view: the left well out to
-    // its left, the right just right of its middle (the action tray is right there: see below).
-    const spread = (sign === 1 ? PAIR_RIGHT : PAIR_LEFT) * pair
-    const side = PUSH_SIDE * (1 - pair)
-    const stackX = anchors.stackX + spread + side
-    const betX = anchors.betX + spread + side
-    const restX = getRestX(sign, anchors)
-    const restY = getRestY(sign)
-    // How far this hand is from the way it lies at rest (the left one rests differently: see setRest).
-    const away = rch * (1 - back)
-    const restPitch = sign === 1 ? REST_PITCH : lerp(REST_PITCH_LEFT, REST_PITCH, away)
-    const restYaw = sign === 1 ? REST_YAW_RIGHT : lerp(REST_YAW_LEFT, REST_YAW_RIGHT, away)
-    const restRoll = sign === 1 ? REST_ROLL_RIGHT : lerp(REST_ROLL_LEFT, REST_ROLL_RIGHT, away)
-    const restFist = (sign === 1 ? REST_FIST_RIGHT : REST_FIST_LEFT) * (1 - away)
-    let x = lerp(restX, stackX, rch)
-    let y = lerp(restY, stackY, rch)
-    // The wrist follows the pile all the way along its path, over the felt where the chips land.
-    x = lerp(x, betX, push)
-    y = lerp(y, betY, push)
-    y += Math.sin(push * Math.PI) * lift
-    x = lerp(x, restX, back)
-    y = lerp(y, restY, back)
-    // Never under the action tray (its glass hides a hand): the right hand stays left of it.
-    if (sign === 1) {
-      const clear = Math.min(x, Math.max(restX, anchors.trayLeftX - HAND_SCREEN_HALF_W * 0.9))
-      pairShift = clear - x
-      x = clear
-    } else {
-      x += pairShift * (1 - back)
-    }
-    // Over the hole-card tray (the hand coming over to the pile, or heading home): ride just above
-    // its top edge instead of under it. The opaque cards hide a hand much worse than the small pot
-    // pill does, so this one has the last word. The pill is only passed under for the last moment,
-    // when the fingers follow the pile to the spot it lands on.
-    // (A hand resting beside the cards is not "passing": the constraint fades out near home so
-    // the settle at the end of the gesture never pops the hand down.)
-    const overCards = (1 - smooth((Math.abs(x - anchors.cardsX) - cardColumn(anchors)) / CARDS_CLEAR_FADE)) * smooth(Math.abs(x - restX) / 0.045)
-    y = lerp(y, Math.max(y, anchors.cardsTopY), overCards)
-    // Settle: the hand pats down a touch as it lands back on the rail.
-    const land = Math.sin(clamp01((e - arriveAt - 0.32) / 0.3) * Math.PI) * back
-    hand.x = x
-    hand.y = y - 0.012 * land
-    // The wrist dips as the fingers close on the chips, drives through the push leaning in toward
-    // the spot, and flicks up as they let go.
-    const flick = Math.sin(release * Math.PI) * (1 - back)
-    hand.pitch = restPitch + 0.08 * away - 0.08 * grab * (1 - push) + 0.14 * push * (1 - back) + 0.16 * flick
-    hand.yaw = restYaw + (0.06 * rch + 0.22 * push) * (1 - back)
-    hand.roll = restRoll - 0.14 * push * (1 - back)
-    hand.fist = restFist + grab * 0.55 * (1 - release)
-    hand.open = release * (1 - back) * 0.65
-    hand.depth = HAND_DEPTH - 0.04 * push * (1 - back)
-    if (weight < 1) {
-      mixHand(hand, restScratch, weight)
-      // A half-faded second hand can land anywhere on its way over: it too rides above the tray.
-      const half = (1 - smooth((Math.abs(hand.x - anchors.cardsX) - cardColumn(anchors)) / CARDS_CLEAR_FADE)) * smooth(Math.abs(hand.x - restX) / 0.045)
-      hand.y = lerp(hand.y, Math.max(hand.y, anchors.cardsTopY), half)
-    }
-  }
-  // The free hand braces on the rail through the push (a little weight onto it), until it is needed for the pile.
-  const brace = Math.sin(clamp01(e / (arriveAt + 0.3)) * Math.PI) * (1 - pair)
-  if (brace > 0) {
-    out.left.y -= 0.008 * brace
-    out.left.x += 0.012 * brace
-    out.left.fist += 0.14 * brace
-  }
-}
+  const stackX = anchors.stackX + PUSH_SIDE
+  const betX = anchors.betX + PUSH_SIDE
+  const restX = getRestX(1, anchors)
+  const restY = getRestY(1)
+  const away = reach * (1 - back)
+  // Never under the action tray (its glass hides a hand): the wrist stays left of it.
+  const trayLimit = Math.max(restX, anchors.trayLeftX - HAND_SCREEN_HALF_W * 0.9)
+  let x = lerp(restX, stackX, reach)
+  let y = lerp(restY, stackY, reach)
+  // The wrist follows the pile all the way along its path, over the felt where the chips land.
+  x = lerp(x, betX, push)
+  y = lerp(y, betY, push)
+  y += Math.sin(push * Math.PI) * lift
+  x = lerp(x, restX, back)
+  y = lerp(y, restY, back)
+  x = Math.min(x, trayLimit)
+  // Over the hole-card tray (the hand following the pile, or heading home): ride just above its top
+  // edge instead of under it. (A hand resting beside the cards is not "passing": the constraint
+  // fades out near home so the settle at the end of the gesture never pops the hand down.)
+  const overCards = (1 - smooth((Math.abs(x - anchors.cardsX) - cardColumn(anchors)) / CARDS_CLEAR_FADE)) * smooth(Math.abs(x - restX) / 0.045)
+  y = lerp(y, Math.max(y, anchors.cardsTopY), overCards)
+  // Settle: the hand pats down a touch as it lands back on the rail.
+  const land = Math.sin(clamp01((e - arriveAt - 0.32) / 0.3) * Math.PI) * back
+  hand.x = x
+  hand.y = y - 0.012 * land
+  // The wrist dips as the fingers close on the chips, drives through the push leaning in toward
+  // the spot, and flicks up as they let go.
+  const flick = Math.sin(release * Math.PI) * (1 - back)
+  hand.pitch = REST_PITCH + 0.08 * away - 0.08 * grab * (1 - push) + 0.14 * push * (1 - back) + 0.16 * flick
+  // The fingers swing out onto the stack to take the chips, then sweep in with them toward the spot.
+  const onStack = reach * (1 - smooth(push / 0.55)) * (1 - back)
+  const sweepYaw = REST_YAW_RIGHT + (0.06 * reach + 0.22 * push) * (1 - back)
+  hand.yaw = lerp(sweepYaw, -getStackReachYaw(Math.min(stackX, trayLimit), anchors), onStack)
+  hand.roll = REST_ROLL_RIGHT - (0.14 * push + 0.1 * onStack) * (1 - back)
+  // A few chips are pinched up in curled fingers; a stack is driven in with a flatter, open hand.
+  hand.fist = REST_FIST_RIGHT * (1 - away) + grab * (0.55 - 0.3 * shove) * (1 - release)
+  hand.open = Math.max(release * (1 - back) * 0.65, 0.35 * shove * grab * (1 - back))
+  hand.depth = HAND_DEPTH - (0.04 + 0.02 * shove) * push * (1 - back)
 
-function copyHand(to: HandPose, from: HandPose) {
-  to.x = from.x
-  to.y = from.y
-  to.depth = from.depth
-  to.pitch = from.pitch
-  to.yaw = from.yaw
-  to.roll = from.roll
-  to.fist = from.fist
-  to.open = from.open
-  to.pinch = from.pinch
-  to.flutter = from.flutter
-  to.hold = from.hold
-  to.tilt = from.tilt
+  // The left hand stays on the hole cards and takes a little weight through the push; on a shove
+  // it presses down on them (a player guards their cards when the whole stack goes in).
+  const brace = Math.sin(clamp01(e / (arriveAt + 0.3)) * Math.PI)
+  out.left.y -= 0.008 * brace
+  out.left.x += 0.012 * brace * (1 - shove)
+  out.left.fist += (0.14 - 0.08 * shove) * brace
+  out.left.pitch -= 0.05 * shove * brace
 }
 
 /** Pulls `hand` back toward `rest` (the pose before the gesture wrote it): weight 1 keeps the gesture. */

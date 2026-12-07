@@ -590,12 +590,16 @@ function shapeOf(source: RealisticHandSource, spec: HandPoseSpec, relaxed: HandP
  * four fingers lie side by side and read as one paddle.
  */
 export const REAL_REST_FAN = [0.055, 0.014, -0.028, -0.08] as const
-/** Resting curl per finger (knuckle, middle, tip joints): a soft cascade, the little finger curling most. */
+/**
+ * Resting curl per finger (knuckle, middle, tip joints): a soft cascade, the little finger curling
+ * most. Kept shallow: the hand is seen from the wrist, foreshortened, and at the earlier, deeper
+ * curls the fingers bunched into a claw instead of lying along the rail.
+ */
 const REAL_REST_CURLS: ReadonlyArray<readonly [number, number, number]> = [
-  [0.14, 0.34, 0.22],
-  [0.24, 0.44, 0.26],
-  [0.34, 0.54, 0.29],
-  [0.46, 0.62, 0.32],
+  [0.08, 0.24, 0.17],
+  [0.14, 0.31, 0.2],
+  [0.22, 0.39, 0.23],
+  [0.32, 0.47, 0.26],
 ]
 /**
  * A real fist's thumb: swung in at its base so it lies against the curled index finger (angles
@@ -722,6 +726,10 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
   {
     // Nails are painted pale and unsaturated, which the body look reads as cloth: they are hand, not sleeve.
     float hNail = clamp(vHandFx.y, 0.0, 1.0) * step(vHandP.z, -0.05);
+    // Past the heel of the hand there is no cloth: whatever the body look does not take for skin
+    // there is a nail the baked mask missed (the thumb's, seen from the side), not sleeve. Without
+    // this it was shaded as cloth and drew as a grey-blue cap on the thumb.
+    hNail = max(hNail, (1.0 - avatarSkinMask) * (1.0 - smoothstep(-0.05, -0.034, vHandP.z)));
     // The seam where the cuff ends and the wrist begins: a soft shadow line under the hem, so
     // the sleeve reads as cloth lying over the wrist and not as paint on the arm.
     float hHem = 4.0 * avatarSkinMask * (1.0 - avatarSkinMask) * (1.0 - hNail);
@@ -742,14 +750,17 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     // Living skin under a warm lamp is not beige: a little more blood in it everywhere.
     diffuseColor.rgb *= mix(vec3(1.0), vec3(1.05, 0.955, 0.89), hSkin * (1.0 - hNail));
     diffuseColor.rgb *= 1.0 - 0.5 * hHem;
-    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.0, 0.98) + vec3(0.01, 0.004, 0.003), hNail * 0.6);
+    // Nails: the body texture paints them a cold grey-white, which under the room's cool fill drew
+    // as a blue-grey cap (worst on the thumb, whose nail faces the ceiling). A nail is pink nail
+    // bed seen through keratin: a warm pink as bright as the skin around it.
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.69, 0.6) * uAvatarSkinTone, hNail * 0.85);
     // Pores, faded by their own screen footprint.
     vec3 hQ = hP * 720.0;
     float hFine = 1.0 - smoothstep(0.2, 0.7, length(fwidth(hQ)));
     vec4 hPore = fabricNoiseD(hQ);
     normal = avatarBump(normal, hPore.yzw * (720.0 * 0.0001 * hFine) * hSkin * (1.0 - hNail), hP);
     float hRough = clamp(0.44 + 0.16 * hM + 0.08 * hKnuckle, 0.3, 0.9);
-    roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough, 0.5, hNail), hSkin);
+    roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough, 0.6, hNail), hSkin);
     // Occlusion: deep red-brown between fingers, neutral on cloth.
     float hShut = 1.0 - hOpen;
     hShut = hShut * (1.35 - 0.35 * hShut);
@@ -777,7 +788,7 @@ function applyHandDetail(material: THREE.MeshStandardMaterial) {
       // Light bleeding through thin skin: a warm red edge where the hand turns away from the eye.
       .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.5, 0.13, 0.07) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.5) * handSkin * handOpen * 0.5;\n#include <opaque_fragment>')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-realistic-v3'
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v7'
   material.needsUpdate = true
 }
 
