@@ -152,6 +152,14 @@ export interface FirstPersonHands {
   /** A soft contact shadow under each hand (right, left), lying in the table's plane: the hands sit on the rail instead of floating over it. */
   shadows: THREE.Mesh[]
   shadowMaterial: THREE.MeshBasicMaterial
+  /**
+   * Each hand's cast shadow (right, left): the hand's own shape, laid flat on the rail away from the
+   * lamp, so fingers throw finger-shaped shadows (the soft blob above is only the dark under the palm).
+   */
+  casts: THREE.Mesh[]
+  castMaterial: THREE.MeshBasicMaterial
+  /** The soft dark under the two hole cards while they lie on the rail. */
+  cardsShadow: THREE.Mesh
   /** Smoothed pose actually drawn. */
   shown: HeroHandsPose
   /** Spring velocities that carry each drawn hand to its target (no sudden starts). */
@@ -275,10 +283,35 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     root.add(shadow)
     return shadow
   })
+  const castMaterial = createCastShadowMaterial()
+  const casts = [right, left].map((hand, index) => {
+    const cast = new THREE.Mesh(geometry, index === 0 ? castMaterial : castMaterial.clone())
+    cast.name = index === 0 ? 'first-person-hand-cast-right' : 'first-person-hand-cast-left'
+    cast.frustumCulled = false
+    cast.castShadow = false
+    cast.receiveShadow = false
+    cast.renderOrder = 7
+    cast.matrixAutoUpdate = false
+    cast.visible = false
+    root.add(cast)
+    return cast
+  })
+  const cardsShadow = new THREE.Mesh(shadowGeometry, shadowMaterial.clone())
+  cardsShadow.name = 'first-person-hole-cards-shadow'
+  cardsShadow.frustumCulled = false
+  cardsShadow.visible = false
+  // Its own draw group, ahead of the cards' (8): the shadow is under them, not on them.
+  const cardsShadowGroup = new THREE.Group()
+  cardsShadowGroup.renderOrder = 7
+  cardsShadowGroup.add(cardsShadow)
+  root.add(cardsShadowGroup)
   camera.add(root)
   const hands: FirstPersonHands = {
     shadows,
     shadowMaterial,
+    casts,
+    castMaterial,
+    cardsShadow,
     root,
     right,
     left,
@@ -374,7 +407,7 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
           mesh.material = material
           mesh.updateMorphTargets()
         }
-        for (const ink of hands.hulls) {
+        for (const ink of [...hands.hulls, ...hands.casts]) {
           ink.geometry = geometry
           ink.updateMorphTargets()
         }
@@ -383,7 +416,7 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
         // Dev: re-pose the hand shapes in place (tune REAL_HOLD from the console, then call this).
         if (DEV_HOOKS && hands.dev) hands.dev.rebuild = () => {
           const next = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes), realisticHoldShape(shapes)], realisticShapeReference(shapes), geometry.userData.occlusion as Float32Array | undefined)
-          for (const mesh of [hands.right, hands.left, ...hands.hulls]) {
+          for (const mesh of [hands.right, hands.left, ...hands.hulls, ...hands.casts]) {
             mesh.geometry = next
             mesh.updateMorphTargets()
           }
@@ -399,7 +432,13 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
       const probe = new THREE.Mesh(geometry, material)
       probe.castShadow = hands.right.castShadow
       probe.receiveShadow = hands.right.receiveShadow
-      hands.linkBeforeSwap(probe, swap)
+      // (And the cast shadow's program for this geometry: its morph count differs from the drawn hand's.)
+      const castProbe = new THREE.Mesh(geometry, hands.castMaterial)
+      castProbe.castShadow = false
+      castProbe.receiveShadow = false
+      const probes = new THREE.Group()
+      probes.add(probe, castProbe)
+      hands.linkBeforeSwap(probes, swap)
     })
     .catch(error => {
       if (hands.realisticGeneration === generation) hands.realisticFailed = true
@@ -430,6 +469,15 @@ function makeBendable(card: CardMesh): BendableCard {
 /** The peek pick-up and put-down: the hands follow at this share of their usual speed, easing back to full over this long. */
 const PEEK_EASE_RATE = 0.4
 const PEEK_EASE_SECONDS = 0.5
+/** The put-down starts at this multiple of the hands' usual speed, back to normal over this long. */
+const PEEK_DOWN_RATE = 1.7
+const PEEK_DOWN_SECONDS = 0.22
+/**
+ * How far into the hold (0 on the rail, 1 held up) the hand must have the cards before their faces
+ * are printed: the reveal follows the lift (they come up edge on and turn to the eye already
+ * printed), and is never ahead of it. It only ever delays a face; nothing can show one earlier.
+ */
+const PEEK_FACE_AT_HOLD = 0.1
 
 /** Bows a hole card (0 = as it lies on the rail, 1 = as it is held): unit card space, face on +Y, top edge at -Z. */
 function bendCard(card: BendableCard, amount: number, share: number) {
@@ -490,8 +538,95 @@ function createContactShadowMaterial() {
   })
 }
 
-/** How dark the contact shadow gets under a resting hand. */
-export const HAND_SHADOW_OPACITY = 0.33
+/**
+ * A hand's cast shadow: the hand mesh itself, flattened onto the rail (see applyHandCast). Flat near
+ * black, blended like the contact blob and drawn before the hands with no depth test (the rail is a
+ * padded curve, not the plane the shadow lies in). The forearm's share fades out: its shadow would
+ * otherwise run down the front of the table.
+ */
+function createCastShadowMaterial() {
+  const material = new THREE.MeshBasicMaterial({
+    name: 'first-person-hand-cast-shadow',
+    color: '#0a0604',
+    transparent: false,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.SrcAlphaFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendEquation: THREE.AddEquation,
+    opacity: HAND_CAST_OPACITY,
+    depthWrite: false,
+    depthTest: false,
+    side: THREE.DoubleSide,
+    fog: false,
+  })
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vCastFade;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCastFade = 1.0 - smoothstep(-0.02, 0.085, position.z);')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vCastFade;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vCastFade;')
+  }
+  material.customProgramCacheKey = () => 'first-person-hand-cast-shadow-v1'
+  return material
+}
+
+/**
+ * How dark one layer of the cast shadow is. The flattened hand covers most pixels twice (its top and
+ * its underside), so the shadow comes out at about twice this, and a little darker where fingers overlap.
+ */
+export const HAND_CAST_OPACITY = 0.17
+/** Where the lamp is, seen from a resting hand: overhead and ahead of the hero (so shadows fall toward the player), a touch toward the middle. */
+const CAST_LIGHT = { back: 0.62, inward: 0.34 }
+const castNormal = new THREE.Vector3()
+const castBack = new THREE.Vector3()
+const castSide = new THREE.Vector3()
+const castLight = new THREE.Vector3()
+const castPoint = new THREE.Vector3()
+const castFingers = new THREE.Vector3()
+const castProjection = new THREE.Matrix4()
+
+/**
+ * Lays a hand's cast shadow: the hand's own (posed, morphed) mesh projected along the lamp's light
+ * onto the table's plane just under the palm. Same fade as the contact blob: gone when the hand is
+ * in the air or holding the cards up.
+ */
+function applyHandCast(cast: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose, camera: THREE.Camera) {
+  const lifted = (pose.y - MAX_REACH_Y) / 0.08
+  const grounded = 1 - (lifted <= 0 ? 0 : lifted >= 1 ? 1 : lifted * lifted * (3 - 2 * lifted))
+  const strength = grounded * (pose.show < 1 ? Math.max(0, pose.show) : 1) * (1 - clamp(pose.hold, 0, 1))
+  cast.visible = mesh.visible && strength > 0.02
+  if (!cast.visible) return
+  // World up, and "toward the player along the table", in the camera's frame (the hands' parent).
+  castNormal.set(0, 1, 0).applyQuaternion(shadowQuat.copy(camera.quaternion).invert())
+  castBack.set(0, 0, 1).addScaledVector(castNormal, -castNormal.z).normalize()
+  castSide.crossVectors(castNormal, castBack).normalize()
+  const inward = mesh.position.x > 0 ? 1 : -1
+  castLight.copy(castNormal).multiplyScalar(-1).addScaledVector(castBack, CAST_LIGHT.back).addScaledVector(castSide, -inward * CAST_LIGHT.inward).normalize()
+  // The plane: the table's, at the height the palm rests on.
+  castFingers.set(0, 0, -1).applyQuaternion(mesh.quaternion)
+  castPoint.copy(mesh.position).addScaledVector(castFingers, 0.05 * HAND_SCALE).addScaledVector(castNormal, -0.03 * HAND_SCALE)
+  const d = castLight.dot(castNormal)
+  const k = castPoint.dot(castNormal) / d
+  const n = castNormal
+  const l = castLight
+  castProjection.set(
+    1 - (l.x * n.x) / d, -(l.x * n.y) / d, -(l.x * n.z) / d, l.x * k,
+    -(l.y * n.x) / d, 1 - (l.y * n.y) / d, -(l.y * n.z) / d, l.y * k,
+    -(l.z * n.x) / d, -(l.z * n.y) / d, 1 - (l.z * n.z) / d, l.z * k,
+    0, 0, 0, 1
+  )
+  mesh.updateMatrix()
+  cast.matrix.multiplyMatrices(castProjection, mesh.matrix)
+  cast.matrixWorldNeedsUpdate = true
+  const influences = mesh.morphTargetInfluences
+  const own = cast.morphTargetInfluences
+  if (influences && own) for (let index = 0; index < influences.length; index += 1) own[index] = influences[index]!
+  ;(cast.material as THREE.MeshBasicMaterial).opacity = HAND_CAST_OPACITY * strength
+}
+
+/** How dark the contact shadow gets under a resting hand (the cast shadow above carries the shape). */
+export const HAND_SHADOW_OPACITY = 0.24
 /** The shadow's footprint under a flat hand (metres at life size: across the knuckles, along the fingers). */
 const HAND_SHADOW_WIDTH = 0.17
 const HAND_SHADOW_LENGTH = 0.22
@@ -644,6 +779,9 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
     card.group.visible = visible
     if (!visible) continue
     const group = card.group
+    // Lying on the rail the cards are drawn before the hands' shadows, which then fall across them
+    // (the fingers rest on them); in the hand or in the air they are drawn after, clear of any shadow.
+    group.renderOrder = held < 0.02 && !mucking && toss < 0.001 ? 8 : 10
     if (mucking) {
       // Thrown low and flat, spinning; they touch down, skid on toward the middle of the table
       // while slipping apart, lie there a moment (face down, like every mucked hand) and fade.
@@ -729,6 +867,20 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
       scale = width * (1 + (TOSS_CARD_SCALE * pose.scale - 1) * toss)
     }
     group.scale.setScalar(scale)
+  }
+  // The pair's own soft shadow on the rail leather (gone as they are picked up, thrown or turned over).
+  const pairShadow = hands.cardsShadow
+  const onRail = show[0] && show[1] && !mucking ? (1 - held) * (1 - toss) * (1 - smoothstep01(up * 2)) : 0
+  pairShadow.visible = onRail > 0.02
+  if (pairShadow.visible) {
+    const depth = CARDS_ON_RAIL.depth
+    pairShadow.position.set(anchors.cardsX * depth * tanHalf * aspect, CARDS_ON_RAIL.y * depth * tanHalf, -depth)
+      .addScaledVector(railForward, -0.012 * width / HOLE_CARD_WIDTH)
+      .addScaledVector(railUp, -0.002)
+    cardBasis.makeBasis(railRight, railUp, cardZ.copy(railForward).negate())
+    pairShadow.quaternion.setFromRotationMatrix(cardBasis)
+    pairShadow.scale.set(width * (1.55 + CARDS_ON_RAIL.shift), 1, width * CARD_ASPECT * 1.5)
+    ;(pairShadow.material as THREE.MeshBasicMaterial).opacity = 0.42 * onRail
   }
 }
 
@@ -1212,7 +1364,10 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   const revealed = row !== null && !concealable && !rowFolded && !tucked
   const looking = hasCards && peekingNow
   input.peeking = looking
-  setHoleFaces(hands, hasCards && (looking || revealed))
+  // (While looking, the faces also wait for the hand to have actually started lifting them: shown.left.hold
+  // is last frame's drawn pose. With reduced motion the pose snaps, so they are there on the next frame.)
+  const lifted = hands.shown.left.hold > PEEK_FACE_AT_HOLD
+  setHoleFaces(hands, hasCards && ((looking && lifted) || revealed))
   let landed = 2
   const gate = row?.parentElement?.dataset.dealGate
   if (gate === 'pending') landed = row!.querySelectorAll('.own-card-slot.is-landed').length
@@ -1245,13 +1400,19 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   hands.wasHidden = false
   const shown = hands.shown
   // Picking the cards up and setting them down is unhurried: for a moment after the peek starts or
-  // ends both hands follow at about half speed (the face itself still goes on and off at once, above).
+  // starts the hands follow at about half speed (the faces are printed once the lift is under way, see above).
   if (looking !== hands.peekWas) {
     hands.peekWas = looking
     hands.peekChangedAt = frame.time
   }
   const sincePeek = frame.time - hands.peekChangedAt
-  const peekEase = !(input.cue !== 'ready' && input.elapsedMs < 1200) && sincePeek < PEEK_EASE_SECONDS ? PEEK_EASE_RATE + (1 - PEEK_EASE_RATE) * smoothstep01(sincePeek / PEEK_EASE_SECONDS) : 1
+  // Setting them down is the other way round: the faces are gone the instant the look ends (the
+  // rule above), so the hand turns the cards away briskly at first instead of holding their backs up.
+  const peekEase = !(input.cue !== 'ready' && input.elapsedMs < 1200) && sincePeek < PEEK_EASE_SECONDS
+    ? looking
+      ? PEEK_EASE_RATE + (1 - PEEK_EASE_RATE) * smoothstep01(sincePeek / PEEK_EASE_SECONDS)
+      : 1 + (PEEK_DOWN_RATE - 1) * (1 - smoothstep01(sincePeek / PEEK_DOWN_SECONDS))
+    : 1
   followHandPose(shown.right, hands.target.right, dt * peekEase, snap, hands.velocity.right)
   followHandPose(shown.left, hands.target.left, dt * peekEase, snap, hands.velocity.left)
   const cardsTarget = hands.target.cards
@@ -1274,6 +1435,8 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   applyHand(hands.left, shown.left, -1, tanHalf, aspect, true)
   applyHandShadow(hands.shadows[0]!, hands.right, shown.right, camera)
   applyHandShadow(hands.shadows[1]!, hands.left, shown.left, camera)
+  applyHandCast(hands.casts[0]!, hands.right, shown.right, camera)
+  applyHandCast(hands.casts[1]!, hands.left, shown.left, camera)
   applyCards(hands, camera, tanHalf, aspect, holeShow, frame.time)
   // The fold has let go of them: from here they fly to the muck by themselves, and are gone
   // from the hand until the next deal.
@@ -1344,5 +1507,8 @@ export function disposeFirstPersonHands(hands: FirstPersonHands | null) {
   hands.shadowMaterial.alphaMap?.dispose()
   hands.shadowMaterial.dispose()
   ;(hands.shadows[1]?.material as THREE.Material | undefined)?.dispose()
+  hands.castMaterial.dispose()
+  ;(hands.casts[1]?.material as THREE.Material | undefined)?.dispose()
+  ;(hands.cardsShadow.material as THREE.Material).dispose()
   hands.root.removeFromParent()
 }

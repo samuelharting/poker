@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import {
+  getBoardCardFaceTexture,
   getCardFaceTexture,
   type CardSuit,
   type SuitColorMode,
@@ -558,6 +559,8 @@ export interface CardMesh {
   suitMode: SuitColorMode
   /** Propped up on a stand: its shadow is the footprint, not a lifted card's. */
   propped: boolean
+  /** A community card: printed with the big board index (see getBoardCardFaceTexture). */
+  boardPrint: boolean
   faceMesh: THREE.Mesh
   backMesh: THREE.Mesh
   /** Soft contact shadow kept flat on the felt under the card (see cullHiddenCardSide). */
@@ -637,7 +640,7 @@ export function createCardMesh(width: number): CardMesh {
   group.add(edgeMesh, faceMesh, backMesh, shadowMesh)
   group.scale.setScalar(width)
 
-  const card: CardMesh = { group, faceMaterial, backMaterial, face: null, suitMode: activeSuitMode, propped: false, faceMesh, backMesh, shadowMesh }
+  const card: CardMesh = { group, faceMaterial, backMaterial, face: null, suitMode: activeSuitMode, propped: false, boardPrint: false, faceMesh, backMesh, shadowMesh }
   setCardFace(card, null)
   return card
 }
@@ -654,7 +657,9 @@ export function setCardFace(card: CardMesh, face: CardFace | null, mode: SuitCol
   if (sameFace && card.suitMode === mode && card.faceMaterial.map) return
   card.face = face
   card.suitMode = mode
-  card.faceMaterial.map = face ? getCardFaceTexture(face.rank, face.suit, mode) : getCasinoCardBackTexture()
+  card.faceMaterial.map = face
+    ? card.boardPrint ? getBoardCardFaceTexture(face.rank, face.suit, mode) : getCardFaceTexture(face.rank, face.suit, mode)
+    : getCasinoCardBackTexture()
   const faceUniforms = card.faceMaterial.userData.cardFace as CardFaceUniforms | undefined
   if (faceUniforms) {
     // Only a printed face is two-tone; the back art (shown while face-down) is not.
@@ -770,6 +775,8 @@ interface BoardSlot {
   slop: { x: number; z: number; yaw: number }
   /** 0..1, fixed for this card: which way and how much it turns as it is pitched (same on every client). */
   spinSeed: number
+  /** +1 or -1: which way round the card is turned face up (every card of a street the same way). */
+  flipSide: number
 }
 
 export interface BoardRuntime {
@@ -866,6 +873,7 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
   const slots: BoardSlot[] = BOARD_XS.map(x => {
     const card = createCardMesh(BOARD_CARD_WIDTH)
     card.propped = true
+    card.boardPrint = true
     card.group.position.set(x, FELT_TOP_Y + 0.008, BOARD_Z)
     const stand = new THREE.Mesh(standGeometry, standMaterial)
     stand.name = 'board-card-stand'
@@ -903,6 +911,7 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
       fromHand: false,
       slop: { x: 0, z: 0, yaw: 0 },
       spinSeed: 0,
+      flipSide: 1,
     }
   })
 
@@ -976,7 +985,9 @@ const boardTurn = createBoardTurnSample()
  */
 export const BOARD_DEAL_SECONDS = 0.62
 /** How far toward the seated player (of its resting spot) a board card lies face down before it is turned. */
-const BOARD_FACE_DOWN_FORWARD = 0.35
+const BOARD_FACE_DOWN_FORWARD = 0.16
+/** Share of the turn's rock (BOARD_TURN_ROCK, sized for the old upright board) the low-lying card dips by. */
+const BOARD_ROCK_SHARE = 0.6
 
 /** Face brightness of board cards outside the winning hand once the winners are lit. */
 const BOARD_LOSER_DIM = 0.55
@@ -1038,22 +1049,25 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
     const launch = reducedMotion ? 1 : THREE.MathUtils.clamp((time - slot.dealtAt) / DEAL_LAUNCH_SECONDS, 0, 1)
     group.scale.setScalar(BOARD_CARD_WIDTH * Math.max(0.001, launch))
     // Pitched low and flat, face down, it lands short and slides to a stop just
-    // in front of its spot; then the near edge is lifted and it turns over on
-    // its far edge (which skids back to the card's foot) and rocks onto its
-    // lean toward the seated player. The last frame is the resting pose exactly.
+    // in front of its spot; then it is turned over sideways, about its own long
+    // axis like a dealer turns a card (it never stands up taller than half its
+    // width, so it does not loom over the table mid-turn), is set back onto its
+    // spot as it comes round, and settles onto its low lean toward the seated
+    // player. The last frame is the resting pose exactly.
     const turn = sampleBoardCardTurn(progress, slot.spinSeed, boardTurn)
-    const angle = Math.PI + (BOARD_TILT - Math.PI) * turn.turn - turn.rock
-    // The edge it turns on: the far edge of the face-down card, the foot of the propped one.
-    const hingeDown = slotTarget.z + BOARD_FACE_DOWN_FORWARD - BOARD_CARD_DEPTH / 2
-    const hingeUp = slotTarget.z + STAND_Z_OFFSET
-    const hingeZ = hingeDown + (hingeUp - hingeDown) * turn.turn
-    const restZ = hingeZ - (BOARD_CARD_DEPTH / 2) * Math.cos(angle)
+    const flip = Math.PI * (1 - turn.turn)
+    // The lean comes in over the second half of the turn; the rock is a small dip of the raised edge.
+    const lean = Math.max(0, BOARD_TILT * THREE.MathUtils.smoothstep(turn.turn, 0.45, 1) - turn.rock * BOARD_ROCK_SHARE)
+    const restZ = slotTarget.z + BOARD_FACE_DOWN_FORWARD * (1 - THREE.MathUtils.smoothstep(turn.turn, 0.1, 0.9))
     group.position.set(
       origin.x + (slotTarget.x - origin.x) * turn.travel,
-      slotTarget.y + (origin.y - slotTarget.y) * turn.height + turn.lift + (BOARD_CARD_DEPTH / 2) * Math.max(0, Math.sin(angle)),
+      slotTarget.y + (origin.y - slotTarget.y) * turn.height + turn.lift
+        + (BOARD_CARD_DEPTH / 2) * Math.sin(lean)
+        + (BOARD_CARD_WIDTH / 2) * Math.abs(Math.sin(flip)),
       origin.z + (restZ - origin.z) * turn.travel
     )
-    group.rotation.set(angle, slop.yaw + turn.spin, 0)
+    // (Euler XYZ: the turn about the card's long axis first, then its yaw, then the lean.)
+    group.rotation.set(lean, slop.yaw + turn.spin, flip * slot.flipSide)
     // The dark stands were removed: the card rests directly on the felt.
     slot.stand.visible = false
 

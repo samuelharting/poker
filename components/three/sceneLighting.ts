@@ -517,10 +517,10 @@ export const AO_MAX_PIXEL_RATIO = 1
 export const AO_MAX_PIXELS = 1_300_000
 
 /** The AO buffers' scale against the drawing buffer for a canvas of this CSS size and pixel ratio. */
-export function getAmbientOcclusionScale(width: number, height: number, pixelRatio: number) {
+export function getAmbientOcclusionScale(width: number, height: number, pixelRatio: number, detail = 1) {
   const ratio = Math.max(pixelRatio, 1e-3)
   const pixels = Math.max(1, width * height * ratio * ratio)
-  return Math.min(1, AO_MAX_PIXEL_RATIO / ratio, Math.sqrt(AO_MAX_PIXELS / pixels))
+  return Math.min(1, AO_MAX_PIXEL_RATIO / ratio, Math.sqrt(AO_MAX_PIXELS / pixels)) * THREE.MathUtils.clamp(detail, 0.25, 1)
 }
 
 const SKIP_SKELETON_UPDATE = () => {}
@@ -892,6 +892,8 @@ export interface PostFx {
   ambientOcclusion: GTAOPass | null
   /** Top quality tier only: AO on. Off frees its buffers. */
   setAmbientOcclusion: (enabled: boolean) => void
+  /** Scale on the AO buffer (a fine quality step); takes effect at the next setSize. */
+  setAmbientOcclusionDetail: (detail: number) => void
   /**
    * Load-time warm-up: draws the idle lens passes once, and (unless
    * `drawAmbientOcclusion` is false) the AO pass, so its override-normal
@@ -1018,6 +1020,7 @@ export function createPostFx(
   const maxSamples = renderer.capabilities.maxSamples ?? 0
 
   let reducedBloom = false
+  let aoDetail = 1
   const size = { width: 1, height: 1, pixelRatio: 1 }
   const applyBloomSize = () => {
     const scale = reducedBloom ? 0.5 : 1
@@ -1093,6 +1096,9 @@ export function createPostFx(
     },
     get focusPull() {
       return focusAmount
+    },
+    setAmbientOcclusionDetail(detail) {
+      aoDetail = detail
     },
     setAmbientOcclusion(enabled) {
       if (!ambientOcclusion || ambientOcclusion.enabled === enabled) return
@@ -1209,7 +1215,7 @@ export function createPostFx(
       size.height = height
       size.pixelRatio = pixelRatio
       // composer.setSize resizes every pass (the AO pass applies this scale).
-      if (ambientOcclusion) ambientOcclusion.resolutionScale = getAmbientOcclusionScale(width, height, pixelRatio)
+      if (ambientOcclusion) ambientOcclusion.resolutionScale = getAmbientOcclusionScale(width, height, pixelRatio, aoDetail)
       composer.setPixelRatio(pixelRatio)
       composer.setSize(width, height)
       applyBloomSize()
@@ -1264,26 +1270,68 @@ export function createPostFx(
 export type RenderQuality = 0 | 1 | 2
 
 /**
+ * Small steps inside the top tier (RenderQuality 0), taken one at a time before the room gives up a
+ * whole tier: fewer MSAA samples first (least visible), then a slightly coarser contact-shadow buffer
+ * and pixel ratio. None of them changes a shader program, only render target sizes.
+ */
+export interface FineQualityStep {
+  /** MSAA samples on the composer targets. */
+  msaa: number
+  /** Scale on the contact-shadow (AO) buffer, on top of getAmbientOcclusionScale. */
+  ao: number
+  /** Scale on the canvas pixel ratio. */
+  pixelRatio: number
+}
+export const FINE_QUALITY_STEPS: readonly FineQualityStep[] = [
+  { msaa: 4, ao: 1, pixelRatio: 1 },
+  { msaa: 2, ao: 1, pixelRatio: 1 },
+  { msaa: 2, ao: 0.8, pixelRatio: 0.94 },
+  { msaa: 2, ao: 0.65, pixelRatio: 0.88 },
+]
+export const FINE_QUALITY_MAX = FINE_QUALITY_STEPS.length - 1
+
+/** Median frame time (ms) above which a window counts as slow: about 45 fps. */
+export const FRAME_BUDGET_SLOW_MS = 22
+/** Median frame time (ms) below which a window counts as having headroom (with p80 under 18.5). */
+export const FRAME_BUDGET_FAST_MS = 17.5
+/** Seconds no step down is tried again after the whole ladder bought nothing (see FrameBudget). */
+export const FRAME_BUDGET_FUTILE_SECONDS = 1800
+
+/**
  * Adaptive quality: watches steady-state frame times and steps render quality
- * down when the device can't hold ~60fps, and back up when it can.
+ * down when the device can't hold about 45fps, and back up when it has headroom.
  *
+ * - It walks a ladder: the fine steps of the top tier (`fine`, see FINE_QUALITY_STEPS),
+ *   then tier 1, then tier 2. One rung at a time, never two.
  * - The first seconds after start (and after any avatar load, resume or
  *   resize, see `settle`) are ignored: shader compiles and model uploads are
  *   one-off stalls, not the device's steady cost.
  * - Single hitches (>250ms: GC, tab switch, a React commit) never count.
- * - It uses the window median, so a few slow frames can't trigger a change.
- * - It recovers: sustained headroom steps quality back up, with a longer
- *   hold-off whenever an upgrade had to be undone (no oscillation).
+ * - It uses the window median, and needs two slow windows in a row to step down
+ *   and five fast ones to step up: a few slow frames can't trigger a change.
+ * - Hysteresis: between the slow and the fast mark nothing moves; after any step
+ *   down no step up is tried for 45s, and for 3 minutes when an upgrade had to be undone
+ *   (doubling each time it happens again).
+ * - If the bottom of the ladder is no faster than the top was (the frame time is the
+ *   CPU's or the display's, not the pixels'), it goes back to full quality and stays.
  */
 export class FrameBudget {
   level: RenderQuality = 0
+  /** Rung inside the top tier (index into FINE_QUALITY_STEPS); stays at the last rung in tiers 1 and 2. */
+  fine = 0
+  /** Median of the last full window (ms), for the debug readout; 0 before the first. */
+  lastMedian = 0
   private samples: number[] = []
   private settleUntil: number
   private cooldownUntil = 0
   private upgradeBlockedUntil = 0
+  private downBlockedUntil = 0
   private lastUpgradeAt = Number.NEGATIVE_INFINITY
   private fastWindows = 0
+  private failedUpgrades = 0
   private slowWindows = 0
+  /** Median frame time at full quality when the current descent began (0 when not descending). */
+  private descentFrom = 0
   private readonly window: number
 
   constructor(startTime = 0, private readonly warmupSeconds = 5, window = 120) {
@@ -1297,7 +1345,10 @@ export class FrameBudget {
     this.samples.length = 0
   }
 
-  /** @returns the new quality level when it changes, otherwise null. */
+  /**
+   * Feed one real (unclamped) frame time.
+   * @returns the new quality tier when the tier changes, otherwise null. A fine step changes `fine` only.
+   */
   push(deltaSeconds: number, time: number): RenderQuality | null {
     if (time < this.settleUntil || time < this.cooldownUntil) return null
     const ms = deltaSeconds * 1000
@@ -1308,34 +1359,88 @@ export class FrameBudget {
     this.samples.length = 0
     const median = sorted[sorted.length >> 1]!
     const p80 = sorted[Math.floor(sorted.length * 0.8)]!
+    this.lastMedian = median
     // One slow window (a GC, a model load, a busy tab) is not a slow machine.
-    this.slowWindows = median > 22 ? this.slowWindows + 1 : 0
-    if (this.slowWindows >= 2 && this.level < 2) {
+    this.slowWindows = median > FRAME_BUDGET_SLOW_MS ? this.slowWindows + 1 : 0
+    if (this.slowWindows >= 2 && time >= this.downBlockedUntil) {
       this.slowWindows = 0
-      // Every quality change reallocates the render targets (a visible hitch
-      // of its own), so settle on a level: after any step down, stay there for
-      // a while, and much longer if the last step up did not hold.
+      this.fastWindows = 0
+      if (this.level >= 2) {
+        // The whole ladder is spent. If it bought nothing, the pixels were never the cost:
+        // give the picture back and leave it alone.
+        if (this.descentFrom > 0 && median > this.descentFrom * 0.9) {
+          this.descentFrom = 0
+          this.downBlockedUntil = time + FRAME_BUDGET_FUTILE_SECONDS
+          this.cooldownUntil = time + 1.5
+          this.level = 0
+          this.fine = 0
+          return this.level
+        }
+        this.descentFrom = 0
+        return null
+      }
+      if (this.level === 0 && this.fine === 0) this.descentFrom = median
+      // Every quality change reallocates the render targets (a hitch of its own),
+      // so settle on a rung: after any step down, stay there for a while, and
+      // much longer if the last step up did not hold.
+      // An upgrade that is undone again and again backs off further each time (3, 6, 12... minutes).
+      const undone = time - this.lastUpgradeAt < 20
+      this.failedUpgrades = undone ? this.failedUpgrades + 1 : time - this.lastUpgradeAt > 120 ? 0 : this.failedUpgrades
       this.upgradeBlockedUntil = Math.max(
         this.upgradeBlockedUntil,
-        time + (time - this.lastUpgradeAt < 20 ? 180 : 45)
+        time + (undone ? Math.min(FRAME_BUDGET_FUTILE_SECONDS, 180 * 2 ** (this.failedUpgrades - 1)) : 45)
       )
-      this.fastWindows = 0
       this.cooldownUntil = time + 1.5
+      if (this.level === 0 && this.fine < FINE_QUALITY_MAX) {
+        this.fine += 1
+        return null
+      }
+      this.fine = FINE_QUALITY_MAX
       this.level = (this.level + 1) as RenderQuality
       return this.level
     }
-    if (this.level > 0 && median < 17.5 && p80 < 18.5 && time >= this.upgradeBlockedUntil) {
+    const lowered = this.level > 0 || this.fine > 0
+    if (lowered && median < FRAME_BUDGET_FAST_MS && p80 < 18.5 && time >= this.upgradeBlockedUntil) {
       this.fastWindows += 1
       if (this.fastWindows >= 5) {
         this.fastWindows = 0
+        this.descentFrom = 0
         this.cooldownUntil = time + 1.5
         this.lastUpgradeAt = time
-        this.level = (this.level - 1) as RenderQuality
-        return this.level
+        if (this.level > 0) {
+          this.level = (this.level - 1) as RenderQuality
+          return this.level
+        }
+        this.fine -= 1
       }
     } else {
       this.fastWindows = 0
     }
     return null
+  }
+}
+
+/**
+ * Holds a decided quality change until the table is still, so the picture never changes under a
+ * moving card, chip or hand. `busy` is asked each frame; after `maxHold` seconds it goes anyway.
+ */
+export class QualityChangeGate {
+  private pendingSince = Number.NEGATIVE_INFINITY
+  pending = false
+
+  constructor(private readonly maxHold = 14) {}
+
+  request(time: number) {
+    if (this.pending) return
+    this.pending = true
+    this.pendingSince = time
+  }
+
+  /** True on the one frame the pending change should be applied. */
+  release(time: number, busy: boolean, maxHold = this.maxHold): boolean {
+    if (!this.pending) return false
+    if (busy && time - this.pendingSince < maxHold) return false
+    this.pending = false
+    return true
   }
 }

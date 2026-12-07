@@ -38,6 +38,8 @@ export interface RealisticHandSource {
   material: THREE.Material
   /** Per vertex: fingernail weight and knuckle / finger-joint weight (0..1), from the bones (pose independent). */
   detail: Float32Array
+  /** Per vertex: how far along its digit (0 knuckle, 1 and 2 the finger joints, 3 the tip; -0.5 off the digits) and whether it is on one (0..1). */
+  crease: Float32Array
 }
 
 const posOf = (m: THREE.Matrix4) => new THREE.Vector3().setFromMatrixPosition(m)
@@ -122,9 +124,11 @@ export function createRealisticHandSource(scene: THREE.Object3D): RealisticHandS
   // curved subdivision rounds the fingers, the wrist and the sleeve's opening, which are seen from a
   // forearm's length away.
   const fine = tessellateArm({ ...out, index: Uint32Array.from(triangles.map(vertex => keep[vertex]!)) })
+  const crease = new Float32Array((fine.position.length / 3) * 2)
   return {
     ...fine,
-    detail: bakeHandDetail(fine, bind, boneIndex, axisY),
+    detail: bakeHandDetail(fine, bind, boneIndex, axisY, crease),
+    crease,
     bind,
     boneIndex,
     toHand: frame.clone().invert(),
@@ -272,9 +276,11 @@ const smoothstep = (edge0: number, edge1: number, value: number) => {
  * masks let the shader give the nail its gloss and the joints their redder
  * skin (see HAND_DETAIL_FRAGMENT).
  */
-function bakeHandDetail(arm: ArmArrays, bind: THREE.Matrix4[], boneIndex: Map<string, number>, axisY: THREE.Vector3): Float32Array {
+function bakeHandDetail(arm: ArmArrays, bind: THREE.Matrix4[], boneIndex: Map<string, number>, axisY: THREE.Vector3, crease?: Float32Array): Float32Array {
   const count = arm.position.length / 3
   const detail = new Float32Array(count * 2)
+  // Off the digits the crease coordinate sits between joints (no fold is drawn at -0.5).
+  if (crease) for (let vertex = 0; vertex < count; vertex += 1) crease[vertex * 2] = -0.5
   const joint = (name: string) => posOf(bind[boneIndex.get(name)!]!)
   const indexKnuckle = joint(FINGER_BONES[0]![0])
   const v = new THREE.Vector3()
@@ -298,10 +304,34 @@ function bakeHandDetail(arm: ArmArrays, bind: THREE.Matrix4[], boneIndex: Map<st
       tipLength = Math.max(tipLength, v.fromArray(arm.position, vertex * 3).sub(joints[2]!).dot(tipDir))
     }
     const radii = [thumb ? 0.011 : 0.014, 0.0095, 0.008]
+    // The digit as three straight runs: knuckle, middle joint, last joint, fingertip.
+    const chain = [joints[0]!, joints[1]!, joints[2]!, joints[2]!.clone().addScaledVector(tipDir, tipLength)]
     for (let vertex = 0; vertex < count; vertex += 1) {
       const onDigit = owned(vertex, ids[0]!) + owned(vertex, ids[1]!) + owned(vertex, ids[2]!)
       v.fromArray(arm.position, vertex * 3)
       n.fromArray(arm.normal, vertex * 3)
+      if (crease && onDigit >= 0.5) {
+        // How far along the digit this vertex is, in joints: 0 at the knuckle, 1 and 2 at the finger
+        // joints, 3 at the tip. Linear along each bone, so the shader can draw a fold exactly at a
+        // joint however coarse the mesh is there.
+        let best = Number.POSITIVE_INFINITY
+        let along = 0
+        for (let run = 0; run < 3; run += 1) {
+          const from = chain[run]!
+          const span = chain[run + 1]!.clone().sub(from)
+          const length = Math.max(1e-5, span.length())
+          const t = v.clone().sub(from).dot(span) / (length * length)
+          const clamped = Math.min(1, Math.max(0, t))
+          const off = v.clone().sub(from).addScaledVector(span, -clamped).lengthSq()
+          if (off < best) {
+            best = off
+            // Past either end of the chain the coordinate runs on (no pile-up of folds at the tip).
+            along = run + (run === 0 ? Math.min(1, t) : run === 2 ? Math.max(0, t) : clamped)
+          }
+        }
+        crease[vertex * 2] = along
+        crease[vertex * 2 + 1] = onDigit
+      }
       const facing = n.dot(back)
       if (owned(vertex, ids[2]!) >= 0.5) {
         const along = v.clone().sub(joints[2]!).dot(tipDir) / tipLength
@@ -694,6 +724,7 @@ export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: 
     fx[vertex * 3 + 2] = source.detail[vertex * 2 + 1]!
   }
   geometry.setAttribute('handFx', new THREE.BufferAttribute(fx, 3))
+  geometry.setAttribute('handCrease', new THREE.BufferAttribute(source.crease.slice(), 2))
   geometry.userData.occlusion = shade
   const deltas = (a: Float32Array, b: Float32Array) => {
     const out = new Float32Array(a.length)
@@ -707,9 +738,9 @@ export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: 
   return geometry
 }
 
-const HAND_DETAIL_VERTEX_PARS = 'attribute vec3 handFx;\nvarying vec3 vHandFx;\nvarying vec3 vHandP;'
-const HAND_DETAIL_VERTEX = 'vHandFx = handFx;\nvHandP = position;'
-const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;'
+const HAND_DETAIL_VERTEX_PARS = 'attribute vec3 handFx;\nattribute vec2 handCrease;\nvarying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec2 vHandCrease;'
+const HAND_DETAIL_VERTEX = 'vHandFx = handFx;\nvHandP = position;\nvHandCrease = handCrease;'
+const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec2 vHandCrease;'
 
 /**
  * What a hand seen from a forearm's length needs on top of the avatars' body
@@ -718,6 +749,9 @@ const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;'
  *    glossy nails;
  *  - the baked occlusion, red-brown on skin (light bleeding through fingers)
  *    and neutral on cloth: the fingers separate, the wrist sits inside the cuff;
+ *  - the folds across the two joints of every finger (drawn from the per-vertex joint coordinate,
+ *    so they are thin lines even on this coarse mesh), a nail with an edge, a free tip and a gloss;
+ *  - the cuff: the wrist is in its shadow just inside the sleeve, and the hem itself catches the lamp;
  *  - the sleeve: its fine pattern (a tweed check shimmers when it is minified at
  *    a grazing angle) blurred a little, matte, and falling into shadow toward
  *    the bottom of the view so the eye stays on the hands.
@@ -729,11 +763,20 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     // Past the heel of the hand there is no cloth: whatever the body look does not take for skin
     // there is a nail the baked mask missed (the thumb's, seen from the side), not sleeve. Without
     // this it was shaded as cloth and drew as a grey-blue cap on the thumb.
-    hNail = max(hNail, (1.0 - avatarSkinMask) * (1.0 - smoothstep(-0.05, -0.034, vHandP.z)));
+    // Not along the middle of a finger though: the pale texels there are the texture's own
+    // crease lines, and as "nail" they drew as glossy white specks across each joint.
+    float hU = vHandCrease.x;
+    float hMid = clamp(vHandCrease.y, 0.0, 1.0) * smoothstep(0.2, 0.4, hU) * (1.0 - smoothstep(2.2, 2.5, hU));
+    float hMissed = (1.0 - avatarSkinMask) * (1.0 - smoothstep(-0.05, -0.034, vHandP.z));
+    hNail = max(hNail, hMissed * (1.0 - hMid));
+    // The baked mask is per vertex and soft: give the nail an edge, and keep the soft part for the fold of skin around it.
+    float hNailSoft = hNail;
+    hNail = smoothstep(0.3, 0.55, hNail);
+    float hNailFold = hNailSoft * (1.0 - hNail);
     // The seam where the cuff ends and the wrist begins: a soft shadow line under the hem, so
     // the sleeve reads as cloth lying over the wrist and not as paint on the arm.
     float hHem = 4.0 * avatarSkinMask * (1.0 - avatarSkinMask) * (1.0 - hNail);
-    float hSkin = max(avatarSkinMask, smoothstep(0.1, 0.5, hNail));
+    float hSkin = max(max(avatarSkinMask, smoothstep(0.1, 0.5, hNail)), hMissed * hMid);
     float hCloth = 1.0 - hSkin;
     float hOpen = clamp(vHandFx.x, 0.0, 1.0);
     float hKnuckle = clamp(vHandFx.z, 0.0, 1.0) * hSkin;
@@ -741,6 +784,7 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     #ifdef USE_MAP
       vec3 hSoft = texture2D( map, vMapUv, 1.6 ).rgb;
       diffuseColor.rgb = mix(diffuseColor.rgb, hSoft, 0.6 * hCloth);
+      diffuseColor.rgb = mix(diffuseColor.rgb, texture2D( map, vMapUv, 3.0 ).rgb, hMissed * hMid);
     #endif
     diffuseColor.rgb *= 1.0 - 0.55 * hCloth * smoothstep(0.06, 0.5, hP.z);
     // Skin tone: warm and cool patches, redder over the joints, paler nails.
@@ -750,17 +794,44 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     // Living skin under a warm lamp is not beige: a little more blood in it everywhere.
     diffuseColor.rgb *= mix(vec3(1.0), vec3(1.05, 0.955, 0.89), hSkin * (1.0 - hNail));
     diffuseColor.rgb *= 1.0 - 0.5 * hHem;
+    // The cuff. How near cloth a skin pixel is (and the other way round) comes from the body texture a
+    // few mips down: the wrist just inside the sleeve is in the cuff's shadow, and the hem's own rolled
+    // edge is the brightest cloth there is. Without both the sleeve read as paint on the arm.
+    #ifdef USE_MAP
+      vec3 hB = texture2D( map, vMapUv, 3.2 ).rgb;
+      float hBMax = max(hB.r, max(hB.g, hB.b));
+      float hBSat = (hBMax - min(hB.r, min(hB.g, hB.b))) / max(hBMax, 1e-3);
+      float hNearSkin = step(hB.b, hB.g) * step(hB.g, hB.r) * smoothstep(0.12, 0.26, hBSat) * (1.0 - smoothstep(0.72, 0.88, hBSat));
+      // Only around the wrist (the texture has other skin-coloured places; the fingers have none of the sleeve's).
+      float hWrist = smoothstep(-0.03, 0.0, hP.z);
+      float hCuffShade = hSkin * (1.0 - hNail) * (1.0 - hNearSkin) * hWrist;
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 0.4, 0.36), clamp(hCuffShade * 1.6, 0.0, 1.0));
+      float hCuffRim = hCloth * hNearSkin * hWrist;
+      diffuseColor.rgb *= 1.0 + 0.55 * clamp(hCuffRim * 2.0, 0.0, 1.0);
+    #endif
+    // Finger joints: one fold across each, a finer one either side of it, faded by their own screen footprint.
+    float hJoint = abs(hU - floor(hU + 0.5));
+    float hUW = fwidth(hU);
+    float hFoldOn = clamp(vHandCrease.y, 0.0, 1.0) * step(0.5, hU) * (1.0 - step(2.5, hU)) * hSkin * (1.0 - hNail) * (1.0 - smoothstep(0.05, 0.14, hUW));
+    float hFold = 1.0 - smoothstep(0.008, 0.03 + hUW, hJoint);
+    hFold += 0.4 * (1.0 - smoothstep(0.004, 0.028 + hUW, abs(hJoint - 0.085)));
+    hFold = clamp(hFold, 0.0, 1.0) * hFoldOn;
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.74, 0.63, 0.59), hFold * 0.62);
+    // The fold of skin around the nail, and the nail's free tip.
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.78, 0.62, 0.58), hNailFold * 1.4 * step(vHandP.z, -0.05));
     // Nails: the body texture paints them a cold grey-white, which under the room's cool fill drew
     // as a blue-grey cap (worst on the thumb, whose nail faces the ceiling). A nail is pink nail
     // bed seen through keratin: a warm pink as bright as the skin around it.
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.69, 0.6) * uAvatarSkinTone, hNail * 0.85);
+    float hTip = hNail * smoothstep(2.8, 2.9, hU) * clamp(vHandCrease.y, 0.0, 1.0);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.86, 0.78) * uAvatarSkinTone, hTip * 0.32);
     // Pores, faded by their own screen footprint.
     vec3 hQ = hP * 720.0;
     float hFine = 1.0 - smoothstep(0.2, 0.7, length(fwidth(hQ)));
     vec4 hPore = fabricNoiseD(hQ);
     normal = avatarBump(normal, hPore.yzw * (720.0 * 0.0001 * hFine) * hSkin * (1.0 - hNail), hP);
     float hRough = clamp(0.44 + 0.16 * hM + 0.08 * hKnuckle, 0.3, 0.9);
-    roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough, 0.6, hNail), hSkin);
+    roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough + 0.2 * hFold, 0.36, hNail), hSkin);
     // Occlusion: deep red-brown between fingers, neutral on cloth.
     float hShut = 1.0 - hOpen;
     hShut = hShut * (1.35 - 0.35 * hShut);
@@ -788,7 +859,7 @@ function applyHandDetail(material: THREE.MeshStandardMaterial) {
       // Light bleeding through thin skin: a warm red edge where the hand turns away from the eye.
       .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.5, 0.13, 0.07) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.5) * handSkin * handOpen * 0.5;\n#include <opaque_fragment>')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-realistic-v7'
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v10'
   material.needsUpdate = true
 }
 

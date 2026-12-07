@@ -251,15 +251,15 @@ describe('chip samplers', () => {
 })
 
 describe('sliding chips and the board', () => {
-  // The renderer's keep-out (BOARD_KEEP_OUT): the propped board plus room for a chip.
+  // The renderer's keep-out (BOARD_KEEP_OUT): the low-lying board plus room for a chip (less beside the cards and at their near edge, which is on the felt).
   const board: FeltRect = {
-    minX: BOARD_XS[0]! - BOARD_CARD_WIDTH / 2 - 0.16,
-    maxX: BOARD_XS[4]! + BOARD_CARD_WIDTH / 2 + 0.16,
+    minX: BOARD_XS[0]! - BOARD_CARD_WIDTH / 2 - 0.08,
+    maxX: BOARD_XS[4]! + BOARD_CARD_WIDTH / 2 + 0.08,
     minZ: BOARD_Z - (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT) - 0.16,
-    maxZ: BOARD_Z + (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT) + 0.16,
+    maxZ: BOARD_Z + (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT) + 0.02,
   }
   const inside = (x: number, z: number) => x > board.minX && x < board.maxX && z > board.minZ && z < board.maxZ
-  const HOP = 0.95
+  const HOP = 0.55
 
   it('never has a bet or the pot resting inside the board keep-out', () => {
     for (const seat of TABLE_VISUAL_SEATS) {

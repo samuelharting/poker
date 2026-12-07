@@ -259,6 +259,34 @@ export function getCardFaceTexture(rank: string, suit: CardSuit, mode: SuitColor
   })
 }
 
+/**
+ * The community cards' face. They lie low on the felt and are read across the table at a shallow
+ * angle, so the print is a TV-table one: one very large rank with its suit beside it at the far
+ * (top) end, one big pip below, and no upside-down second index (nobody reads the board from the far side).
+ */
+const BOARD_PRINT_STRETCH = 1.22
+
+export function getBoardCardFaceTexture(rank: string, suit: CardSuit, mode: SuitColorMode = 'two') {
+  return cachedCanvasTexture(`card-board-face-${mode}-${rank}-${suit}`, CARD_TEXTURE_WIDTH, CARD_TEXTURE_HEIGHT, (context, width, height) => {
+    paintCardBase(context, width, height)
+    const color = getSuitInk(suit, mode)
+    const label = rank === 'T' ? '10' : rank
+    const wide = label.length > 1
+    context.fillStyle = color
+    context.textAlign = 'center'
+    context.textBaseline = 'alphabetic'
+    context.font = `800 ${wide ? width * 0.47 : width * 0.6}px ${getDisplayFontFamily()}`
+    // Printed a little tall (BOARD_PRINT_STRETCH): seen along the felt it comes out in proportion.
+    context.save()
+    context.scale(1, BOARD_PRINT_STRETCH)
+    const row = (y: number) => (height * y) / BOARD_PRINT_STRETCH
+    context.fillText(label, wide ? width * 0.33 : width * 0.3, row(0.43))
+    drawSuit(context, suit, wide ? width * 0.78 : width * 0.72, row(0.26), wide ? width * 0.3 : width * 0.38, color)
+    drawSuit(context, suit, width * 0.5, row(0.72), width * 0.5, color)
+    context.restore()
+  })
+}
+
 /** Stylized ruby card back with a cream frame, lattice and brass medallion. */
 export function getCardBackTexture() {
   return cachedCanvasTexture('card-back', CARD_TEXTURE_WIDTH, CARD_TEXTURE_HEIGHT, (context, width, height) => {

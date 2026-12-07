@@ -25,17 +25,21 @@ export const FELT_TOP_Y = 0.4
 export const RAIL_WIDTH = 0.66
 export const RAIL_PEAK_Y = FELT_TOP_Y + 0.26
 
-export const BOARD_CARD_WIDTH = 0.68
+export const BOARD_CARD_WIDTH = 0.72
 export const BOARD_CARD_DEPTH = BOARD_CARD_WIDTH * (88 / 63)
-export const BOARD_CARD_GAP = 0.1
-/** Radians the board cards lean back from flat (~50 degrees) so they face the camera. */
-export const BOARD_CARD_TILT = 0.88
+export const BOARD_CARD_GAP = 0.06
+/**
+ * Radians the board cards are raised from flat. They lie on the felt, far edge up about 21 degrees toward
+ * the seated player: low enough that the far seats' cards, chips and peek badges show over their tops
+ * (they used to stand at 50 degrees and wall those off), steep enough that the index still reads.
+ */
+export const BOARD_CARD_TILT = 0.37
 /** The little stand each board card is seated in (depth along Z, height above the felt). */
 export const BOARD_STAND_DEPTH = 0.15
 export const BOARD_STAND_HEIGHT = 0.07
 /** Felt area a propped card really covers: its slanted footprint plus the stand lip. */
-export const BOARD_CARD_FOOTPRINT_DEPTH = BOARD_CARD_DEPTH * Math.cos(BOARD_CARD_TILT) + BOARD_STAND_DEPTH
-export const BOARD_Z = -0.3
+export const BOARD_CARD_FOOTPRINT_DEPTH = BOARD_CARD_DEPTH * Math.cos(BOARD_CARD_TILT)
+export const BOARD_Z = -0.2
 export const BOARD_XS = [-2, -1, 0, 1, 2].map(index => index * (BOARD_CARD_WIDTH + BOARD_CARD_GAP))
 
 export const FELT_LAYOUT: FeltLayout = {

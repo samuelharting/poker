@@ -161,6 +161,8 @@ import type { DrinkEvent } from '@/lib/drinks'
 import { claimTableSoundRoom, emitDrinkSound, emitHoleDealSound, emitSeatActionSound, emitSweepSound, emitTableSound, emitWagerSound, noteSeatBody } from '@/lib/audio/tableSoundBus'
 import {
   animateBoardRuntime,
+  BOARD_CLEAR_SECONDS,
+  BOARD_DEAL_SECONDS,
   createBoardRuntime,
   createCardMesh,
   cullHiddenCardSide,
@@ -184,7 +186,9 @@ import {
   createStageLights,
   FOCUS_FAR_MARGIN,
   FOCUS_SEAT_POINTS,
+  FINE_QUALITY_STEPS,
   FrameBudget,
+  QualityChangeGate,
   KEY_SWAY_FOLLOW,
   setKeyShadowQuality,
   type PostFx,
@@ -463,6 +467,29 @@ interface WagerRuntime {
   collectSeed: number
 }
 
+/** Seconds after the last thing that set the table moving (an action, a street, a payout) that it counts as still. */
+const TABLE_STILL_SECONDS = 2.4
+
+/**
+ * Something is visibly animating: the room does not change render quality under it.
+ * (Cheap: a few numbers per frame, and only asked while a change is waiting.)
+ */
+function isTableBusy(runtime: SceneRuntime, time: number) {
+  if (time - runtime.lastActivityAt < TABLE_STILL_SECONDS) return true
+  if (runtime.dealer) return true
+  if (time - runtime.pot.payoutStartedAt < POT_PAYOUT_SECONDS + 1) return true
+  if (time - runtime.board.clearedAt < BOARD_CLEAR_SECONDS + 0.4) return true
+  for (const slot of runtime.board.slots) {
+    if (slot.card.group.visible && time < slot.dealtAt + BOARD_DEAL_SECONDS + 0.3) return true
+  }
+  for (const wager of runtime.wagers.values()) {
+    if (time < wager.motionEndsAt + 0.2) return true
+  }
+  const hands = runtime.firstPersonHands
+  if (time - hands.peekChangedAt < 0.9 || hands.peekWas) return true
+  return false
+}
+
 interface PotRuntime {
   group: THREE.Group
   chipMeshes: THREE.Mesh[]
@@ -526,6 +553,9 @@ interface SceneRuntime {
   effects: { cone: LightCone; confetti: Confetti; shockwave: Shockwave; winnerKey: string; allInKey: string }
   /** Scene time when community cards last landed. */
   boardRevealAt: number
+  /** Scene time the game last moved on (an action, a new street, a payout): see isTableBusy. */
+  lastActivityAt: number
+  activityKey: string
   /** The dealer avatar's deal in progress (hole cards or a street), if one is physically dealing. */
   dealer: DealerRuntime | null
   anyWinner: boolean
@@ -2463,19 +2493,23 @@ const WAGER_SWEEP_TRAIL = 0.32
 /** Swept chips spread over this radius as they join the pot (less when they go straight to a winner's stack). */
 const WAGER_SWEEP_SCATTER = 0.26
 /** How high swept and paid-out chips hop where their line crosses the propped board. */
-const WAGER_SWEEP_HOP = 0.95
+const WAGER_SWEEP_HOP = 0.55
 /** Clearance kept around the board cards by chips sliding past. */
 const BOARD_KEEP_OUT_MARGIN = 0.16
+/** At the cards' near edge (which lies on the felt) and beside them a passing chip needs far less room. */
+const BOARD_KEEP_OUT_FOOT = 0.02
+const BOARD_KEEP_OUT_SIDE = 0.08
 
 /**
- * How messy a bet rests (0 = hand-squared, 1 = chips everywhere): a floor, plus
- * its size, how hard it was put in, and a shove. The chill room keeps
- * WAGER_CHILL_CALM of the mess and of the bounce.
+ * How messy a bet rests (0 = hand-squared, 1 = chips everywhere): its size, how
+ * hard it was put in, and a shove. A bet in front of a player is a neat stack
+ * (or a few, by its size) that reads at a glance; only a shoved all-in still
+ * leans over. The chill room keeps WAGER_CHILL_CALM of the mess and of the bounce.
  */
-const WAGER_MESS_BASE = 0.2
-const WAGER_MESS_PER_SIZE = 0.45
-const WAGER_MESS_PER_INTENSITY = 0.2
-const WAGER_MESS_SHOVE = 0.3
+const WAGER_MESS_BASE = 0
+const WAGER_MESS_PER_SIZE = 0.06
+const WAGER_MESS_PER_INTENSITY = 0.05
+const WAGER_MESS_SHOVE = 0.22
 const WAGER_CHILL_CALM = 0.45
 
 /** Floats per chip in WagerRuntime.motion: start pose (x, y, z, rx, ry, rz), delay (s), kind. */
@@ -2501,10 +2535,10 @@ const WAGER_NUDGE_SECONDS = 0.3
  * plus room for a chip: nothing slides through here, it hops over.
  */
 const BOARD_KEEP_OUT: FeltRect = {
-  minX: BOARD_XS[0]! - BOARD_CARD_WIDTH / 2 - BOARD_KEEP_OUT_MARGIN,
-  maxX: BOARD_XS[4]! + BOARD_CARD_WIDTH / 2 + BOARD_KEEP_OUT_MARGIN,
+  minX: BOARD_XS[0]! - BOARD_CARD_WIDTH / 2 - BOARD_KEEP_OUT_SIDE,
+  maxX: BOARD_XS[4]! + BOARD_CARD_WIDTH / 2 + BOARD_KEEP_OUT_SIDE,
   minZ: BOARD_Z - (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT) - BOARD_KEEP_OUT_MARGIN,
-  maxZ: BOARD_Z + (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT) + BOARD_KEEP_OUT_MARGIN,
+  maxZ: BOARD_Z + (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT) + BOARD_KEEP_OUT_FOOT,
 }
 
 /** When the chips currently being swept off the betting line land (-inf if none). */
@@ -2875,7 +2909,7 @@ const POT_PAYOUT_STAGGER_SECONDS = 0.42
 const CHIP_FLIGHT_SECONDS = 0.6
 const POT_PAYOUT_SECONDS = POT_PAYOUT_STAGGER_SECONDS + CHIP_FLIGHT_SECONDS + 0.05
 /** Payout chips slide along the felt; where their line crosses the board they hop this high to clear the cards. */
-const PAYOUT_ARC_PEAK = 1.05
+const PAYOUT_ARC_PEAK = 0.6
 /** They stop this far short of the winner's stack (on the pot's side of it), spread over this radius. */
 const PAYOUT_STOP_SHORT = 0.24
 const PAYOUT_SPREAD = 0.11
@@ -3860,7 +3894,7 @@ function releaseChipProxies(chips: readonly THREE.Object3D[]) {
 const NAMEPLATE_ANCHOR = new THREE.Vector3(0, 2.32, 0.08)
 const WAGER_LABEL_LIFT = 0.14
 /** How far in front of the board (toward the camera) the pot readout sits. */
-const POT_LABEL_BOARD_OFFSET = 0.95
+const POT_LABEL_BOARD_OFFSET = 0.85
 const BOARD_LABEL_HALF_SPAN = BOARD_XS[4]! + BOARD_CARD_WIDTH / 2 + 0.2
 const BOARD_LABEL_CLEARANCE = Math.sin(BOARD_CARD_TILT) * BOARD_CARD_DEPTH + 0.05
 
@@ -3972,7 +4006,17 @@ function projectSeatOverlays(runtime: SceneRuntime, host: HTMLDivElement, width:
   }
   // Bet labels never sit on top of each other: neighbours' bets (and bets lifted
   // above the board) would otherwise stack into one unreadable pile of "$20 $40".
+  // Nor on a peek badge: with the board lying low the far seats' bet labels hang right where
+  // the eye badges float. A label that would cover one rides above it instead.
+  peekBadgeScratch.length = 0
+  for (const seat of runtime.seats.values()) {
+    if (!seat.root.visible || !seat.peekMarker.visible || seat.peekMarker.material.opacity < 0.2) continue
+    seat.peekMarker.getWorldPosition(scratch).project(runtime.camera)
+    peekBadgeScratch.push({ x: (scratch.x * 0.5 + 0.5) * width, y: (-scratch.y * 0.5 + 0.5) * height })
+  }
+  liftBetLabelsOffBadges(betLabelScratch, peekBadgeScratch, height * PEEK_BADGE_SCREEN_RADIUS)
   resolveBetLabelOverlaps(betLabelScratch)
+  liftBetLabelsOffBadges(betLabelScratch, peekBadgeScratch, height * PEEK_BADGE_SCREEN_RADIUS)
   betLabelScratch.length = 0
   // Resolve collisions: nudge plates apart so no two nameplates overlap, even
   // when the camera pushes in or neighbours pin to the same screen edge.
@@ -4088,6 +4132,24 @@ const betLabelScratch: Array<{ x: number; y: number }> = []
 const BET_LABEL_WIDTH = 90
 const BET_LABEL_HEIGHT = 40
 const compareBetLabelY = (a: { y: number }, b: { y: number }) => a.y - b.y
+const peekBadgeScratch: Array<{ x: number; y: number }> = []
+/** Radius of an opponent's eye badge on screen, as a share of the view height (far seats). */
+const PEEK_BADGE_SCREEN_RADIUS = 0.019
+
+/** A bet label (hanging above its anchor) that overlaps an eye badge moves up to sit just above the badge. */
+function liftBetLabelsOffBadges(
+  labels: Array<{ x: number; y: number }>,
+  badges: ReadonlyArray<{ x: number; y: number }>,
+  radius: number,
+) {
+  for (const label of labels) {
+    for (const badge of badges) {
+      if (Math.abs(label.x - badge.x) >= BET_LABEL_WIDTH / 2 + radius) continue
+      if (badge.y + radius <= label.y - BET_LABEL_HEIGHT || badge.y - radius >= label.y) continue
+      label.y = badge.y - radius
+    }
+  }
+}
 
 /**
  * Labels hang above their anchor (bottom edge on the anchor). Side-by-side
@@ -4723,6 +4785,8 @@ function createSceneRuntime(
     pranks,
     effects,
     boardRevealAt: Number.NEGATIVE_INFINITY,
+    lastActivityAt: Number.NEGATIVE_INFINITY,
+    activityKey: '',
     dealer: null as DealerRuntime | null,
     anyWinner: false,
     chipInstancer: createChipInstancer(scene),
@@ -4773,6 +4837,12 @@ function createSceneRuntime(
   let baseFov: number = DESKTOP_CAMERA_FRAMING.fov
   /** Adaptive render quality from the frame budget (see FrameBudget). */
   let quality: RenderQuality = 0
+  /** The fine step inside the top tier that is applied right now (FINE_QUALITY_STEPS). */
+  let fineQuality = 0
+  /** What the frame budget has asked for; applied by resize() once the table is still. */
+  let wantedQuality: RenderQuality = 0
+  let wantedFine = 0
+  const qualityGate = new QualityChangeGate()
   const resize = () => {
     // A host that collapses to 0x0 for a moment (hidden, mid-layout) keeps the
     // last real size: a 1x1 canvas and a NaN-prone aspect read as a black table.
@@ -4783,12 +4853,14 @@ function createSceneRuntime(
     const { width, height } = viewport
     viewportWidth = width
     viewportHeight = height
-    const pixelRatio = getSafePixelRatio(window.devicePixelRatio, width * height, quality >= 1)
+    const fine = FINE_QUALITY_STEPS[quality === 0 ? fineQuality : 0]!
+    const pixelRatio = Math.max(0.75, getSafePixelRatio(window.devicePixelRatio, width * height, quality >= 1) * fine.pixelRatio)
     renderer.setPixelRatio(pixelRatio)
     renderer.setSize(width, height, false)
     // Top tier: 4x MSAA on the composer (crisp card, chip and rail edges);
     // lower tiers keep single-sample targets and the cheap FXAA pass.
-    runtime.postFx?.setMultisample(quality === 0 ? 4 : 0)
+    runtime.postFx?.setMultisample(quality === 0 ? fine.msaa : 0)
+    runtime.postFx?.setAmbientOcclusionDetail(fine.ao)
     runtime.postFx?.setSize(width, height, pixelRatio)
     runtime.postFx?.setReducedBloom(quality >= 1)
     // Lowest tier: scene pass + output pass only (same programs as every other tier).
@@ -4798,6 +4870,7 @@ function createSceneRuntime(
     if (setKeyShadowQuality(lights.key, quality)) renderer.shadowMap.needsUpdate = true
     setThemeQuality(runtime, quality)
     host.dataset.postFx = !runtime.postFx || quality >= 2 ? 'off' : quality === 1 ? 'reduced' : 'on'
+    host.dataset.qualityStep = `${quality}.${quality === 0 ? fineQuality : 0}`
     runtime.frameBudget.settle((performance.now() - runtime.startTime) / 1000, 1.5)
     camera.aspect = width / height
     // Narrow windows widen the lens so the far seats stay in view.
@@ -4950,7 +5023,9 @@ function createSceneRuntime(
   }
   const renderFrame = () => {
     const time = (performance.now() - runtime.startTime) / 1000
-    const delta = Math.min(0.05, Math.max(0.001, time - lastTime))
+    /** The real time since the last frame: what the frame budget measures (delta is clamped for the animation). */
+    const frameSeconds = time - lastTime
+    const delta = Math.min(0.05, Math.max(0.001, frameSeconds))
     lastTime = time
     const reducedMotion = runtime.reducedMotion
 
@@ -4960,9 +5035,20 @@ function createSceneRuntime(
       renderer.shadowMap.needsUpdate = true
       lastShadowAt = time
     }
-    const nextQuality = runtime.frameBudget.push(delta, time)
-    if (nextQuality !== null && nextQuality !== quality) {
-      quality = nextQuality
+    // Automatic quality. The budget decides; the change itself waits until nothing on the table is
+    // moving (a deal, a flip, chips in flight, the hero's own hands), so it is never seen mid-animation.
+    // While a change is waiting the budget is not fed: it would be judging the old picture.
+    if (!qualityGate.pending) {
+      const nextQuality = runtime.frameBudget.push(frameSeconds, time)
+      if (nextQuality !== null) wantedQuality = nextQuality
+      wantedFine = runtime.frameBudget.fine
+      if (wantedQuality !== quality || (wantedQuality === 0 && wantedFine !== fineQuality)) qualityGate.request(time)
+    }
+    // A whole tier swaps shadows and materials, so it waits much longer for a
+    // still table than a small pixel-ratio step does.
+    if (qualityGate.release(time, isTableBusy(runtime, time), wantedQuality !== quality ? 45 : undefined)) {
+      quality = wantedQuality
+      fineQuality = wantedFine
       resize()
     }
 
@@ -5774,6 +5860,12 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       }
     }
     const liveRuntime = runtimeRef.current
+    // Anything that sets hands, chips or cards moving shows up in one of these (the turn clock does not).
+    const activityKey = `${view.phase}|${view.handNumber ?? 0}|${view.communityCards.length}|${view.actingVisualSeat ?? ''}|${view.pot}|${view.collectedPot}|${view.players.length}`
+    if (activityKey !== liveRuntime.activityKey) {
+      liveRuntime.activityKey = activityKey
+      liveRuntime.lastActivityAt = (performance.now() - liveRuntime.startTime) / 1000
+    }
     syncSafely('player', () => syncPlayers(liveRuntime, view))
     syncSafely('wager', () => syncWagers(liveRuntime, view))
     syncSafely('pot', () => syncPot(liveRuntime, view))
