@@ -20,7 +20,24 @@ export function getNoticeText(notice: RoomNotice, yourId: string): string {
   if (notice.kind === 'host_changed' && notice.playerId && notice.playerId === yourId) {
     return 'You are now the host'
   }
+  if (notice.kind === 'ledger') return shortLedgerText(notice.message)
   return notice.message
+}
+
+/**
+ * Chip changes as a short toast: "Nova +$2,600", "Dan -$100" instead of
+ * "Sam removed $100 from Bot Dan" (the LOG keeps the full line).
+ */
+export function shortLedgerText(message: string): string {
+  const name = (raw: string) => raw.replace(/^Bot\s+/i, '').trim()
+  const money = /(\$[\d,.]+[KkMm]?)/.source
+  const added = new RegExp(`^(.+?) added ${money} to (.+)$`).exec(message)
+  const removed = new RegExp(`^(.+?) removed ${money} from (.+)$`).exec(message)
+  const match = added ?? removed
+  if (!match) return message
+  const [, actor, amount, target] = match
+  const who = /^their own stack$/i.test(target!) ? actor! : target!
+  return `${name(who)} ${added ? '+' : '-'}${amount}`
 }
 
 interface MembershipLayerProps {

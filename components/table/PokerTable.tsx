@@ -627,6 +627,7 @@ function MobileEdgeSeat({
   secondsLeft,
   timerPercent,
   isWinner = false,
+  isLoser = false,
   winnerAmount,
   winnerHandDescription,
   winningCards = [],
@@ -644,6 +645,8 @@ function MobileEdgeSeat({
   secondsLeft?: number
   timerPercent?: number
   isWinner?: boolean
+  /** The hand is paid and this seat did not win: shown cards dim. */
+  isLoser?: boolean
   winnerAmount?: number
   /** "Flush, Queen high": named under the winner's amount. */
   winnerHandDescription?: string
@@ -689,6 +692,7 @@ function MobileEdgeSeat({
     isFolded ? 'is-folded' : '',
     isAllIn ? 'is-all-in' : '',
     isWinner ? 'is-winner' : '',
+    isLoser && !isWinner ? 'is-loser' : '',
     hasVisibleHoleCards ? 'has-visible-cards' : '',
     isDisconnected ? 'is-disconnected' : '',
     cardRevealControl ? 'has-reveal-control' : '',
@@ -835,12 +839,17 @@ function MobileEdgeSeat({
 }
 
 /**
- * 2D skin: a small pile of chips by a stack. Pure CSS: the seat's
- * data-stack-tier sets how many columns show and how tall they are.
+ * 2D skin: a pile of chips by a stack. Pure CSS: the seat's data-stack-tier
+ * sets how many towers show and how tall they are (a lone chip or two for a
+ * short stack, up to a two-row wall of eight towers for the chip leader).
  */
 function ChipPile() {
   return (
     <span className="pn-pile" aria-hidden="true">
+      <i />
+      <i />
+      <i />
+      <i />
       <i />
       <i />
       <i />
@@ -858,6 +867,7 @@ function MobileHeroSeat({
   odds,
   statusIsHand = false,
   stackTier,
+  isHandLive = false,
 }: {
   player: SeatPlayer
   displayStack: number
@@ -868,8 +878,12 @@ function MobileHeroSeat({
   /** The status line is your hand's name ("Two Pair, Aces and Tens"), not a game status. */
   statusIsHand?: boolean
   stackTier?: StackTier
+  /** A hand is running (the ALL IN tag only shows while it is). */
+  isHandLive?: boolean
 }) {
   const blindRole = player.isBB ? 'big' : player.isSB ? 'small' : null
+  // All in and the hand still running: the status line is the red ALL IN plate.
+  const isAllInLive = isHandLive && player.status === 'all_in' && !statusIsHand
 
   return (
     <div
@@ -899,7 +913,7 @@ function MobileHeroSeat({
           {formatAmount(displayStack)}
           {stackTier && stackTier !== 'none' && <ChipPile />}
         </div>
-        <div className={`mobile-hero-seat-status ${statusIsHand ? 'is-hand' : ''}`}>{status}</div>
+        <div className={`mobile-hero-seat-status ${statusIsHand ? 'is-hand' : ''} ${isAllInLive ? 'is-all-in' : ''}`}>{status}</div>
       </div>
       {player.bet > 0 && (
         <MobileBetIndicator
@@ -2221,6 +2235,13 @@ export function PokerTable({
   // 2D chip piles: the one clear chip leader gets the biggest pile and a gold number.
   const chipLeaderId = getChipLeaderId(state.players.map(player => ({ id: player.id, stack: getDisplayStack(player) })))
   const everyoneFolded = hasHandResult && !isTrueShowdown(state) && !acceptedRunItTwice
+  // 2D: a big pot (50 big blinds and up) or an all-in showdown gets a gold
+  // glow and a slower fade on the winner (CSS, data-big-win on the scene).
+  const wonTotal = [...winnerTotals.values()].reduce((sum, amount) => sum + amount, 0)
+  const isBigWin = hasHandResult && (
+    (state.bigBlind > 0 && wonTotal >= state.bigBlind * 50) ||
+    (!everyoneFolded && (tabledHandIds.size > 0 || state.players.some(player => player.status === 'all_in')))
+  )
   // Busted: no chips left once the hand is over (still seated, or already on the rail).
   const isBustedViewer = !isSpectator && hasHandResult && Boolean(me) && me!.stack <= 0 &&
     (!showdownPresentation.isShowdown || showdownPresentation.complete)
@@ -2277,7 +2298,7 @@ export function PokerTable({
           : me?.status === 'all_in'
             ? 'All-in'
             : actingPlayer
-              ? `${getMobileSeatName(actingPlayer)}'s turn`
+              ? `${getMobileSeatName(actingPlayer)} to act`
               : 'In hand'
 
   // 2D phones: your box names your hand (PokerNow style) instead of a status the
@@ -2641,6 +2662,7 @@ export function PokerTable({
       data-showdown={showdownPresentation.isShowdown ? 'true' : 'false'}
       data-run-it-twice={state.runItTwice?.status ?? 'none'}
       data-showdown-stage={showdownPresentation.stage}
+      data-big-win={isBigWin ? 'true' : undefined}
       data-settings-open={settingsOpen ? 'true' : 'false'}
       data-layout={isMobileViewport ? '2d' : 'desktop'}
       data-chill-wide={isChillWide ? 'true' : undefined}
@@ -2791,6 +2813,7 @@ export function PokerTable({
                       secondsLeft={isActingSeat ? turnTimer.secondsLeft : undefined}
                       timerPercent={isActingSeat ? turnTimer.percent : undefined}
                       isWinner={betweenHands && showWinnerHighlights && winnerAmounts.has(player.id)}
+                      isLoser={hasHandResult && showWinnerHighlights && !winnerAmounts.has(player.id)}
                       winnerAmount={winnerTotals.get(player.id)}
                       winnerHandDescription={winnerDescriptions.get(player.id)}
                       winningCards={winnerCardsByPlayer.get(player.id)}
@@ -2848,12 +2871,16 @@ export function PokerTable({
                         ? null
                         : rawDetail
                       return (
+                        // "Nova wins $2,000 with Two Pair": who, how much, with what.
                         <div key={winner.playerId} className="mobile-edge-winner-line">
                           <span>
-                            <b>{formatWinnerPaymentLabel(winner.playerId === yourId ? 'You' : winner.displayName, winner.venmoUsername)}</b>
-                            {detail && <small>{detail}</small>}
+                            <b>
+                              {formatWinnerPaymentLabel(winner.playerId === yourId ? 'You' : winner.displayName, winner.venmoUsername)}
+                              <i className="pn-win-verb">{winner.playerId === yourId ? ' win' : ' wins'}</i>
+                            </b>
+                            {detail && <small>{winner.handDescription && detail === winner.handDescription ? `with ${detail}` : detail}</small>}
                           </span>
-                          <strong>+{formatAmount(winner.amount)}</strong>
+                          <strong>{formatAmount(winner.amount)}</strong>
                         </div>
                       )
                     })}
@@ -2889,6 +2916,7 @@ export function PokerTable({
                 data-gif-anchor={visibleOwnPlayer.id}
                 data-show-cards={showMobileShowCardsToggle ? 'true' : 'false'}
                 data-strength-slot="true"
+                data-result={hasHandResult && showWinnerHighlights ? (myWinnerAmount > 0 || runItTwiceWon > 0 ? 'won' : 'lost') : undefined}
               >
                 <MobileHeroSeat
                   player={visibleOwnPlayer}
@@ -2899,6 +2927,7 @@ export function PokerTable({
                   statusIsHand={heroSeatShowsHand}
                   odds={handOddsView?.byPlayer.get(visibleOwnPlayer.id)}
                   stackTier={getStackTier(getDisplayStack(visibleOwnPlayer), state.startingStack, visibleOwnPlayer.id === chipLeaderId)}
+                  isHandLive={isInHand}
                 />
                 <CompanionBadge companion={presentedCompanion} playerId={visibleOwnPlayer.id} placement="hero" canMute />
 
@@ -2938,6 +2967,7 @@ export function PokerTable({
             <TwoDChipFlights
               players={state.players}
               winnerIds={betweenHands && showWinnerHighlights ? [...winnerAmounts.keys()] : NO_WINNER_IDS}
+              big={isBigWin}
             />
             </div>
           </div>
@@ -3660,7 +3690,11 @@ function TwoDLogDock({
       const viewportBottom = window.innerHeight
       const lift = docks.reduce((top, dock) => {
         const rect = dock.getBoundingClientRect()
-        return rect.height > 0 ? Math.max(top, viewportBottom - rect.top) : top
+        // Only bars docked at the bottom count (the wide table shows the
+        // rabbit-hunt offer up top, which must not lift CHAT / LOG onto
+        // the toolbar).
+        const isBottomBar = rect.height > 0 && rect.bottom > viewportBottom * 0.6
+        return isBottomBar ? Math.max(top, viewportBottom - rect.top) : top
       }, 0)
       shell.style.setProperty('--pn-dock-lift', `${Math.max(0, Math.round(lift))}px`)
     }

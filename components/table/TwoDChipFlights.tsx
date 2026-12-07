@@ -12,8 +12,11 @@ import { useLayoutEffect, useRef } from 'react'
  */
 
 const FLIGHT_MS = 200
-const WIN_STAGGER_MS = 20
-const WIN_CHIPS = 3
+/** The pot to the winner: a little stream of chips (each one under 250ms). */
+const WIN_FLIGHT_MS = 240
+const WIN_STAGGER_MS = 28
+const WIN_CHIPS = 6
+const BIG_WIN_CHIPS = 10
 
 interface Point {
   x: number
@@ -28,10 +31,13 @@ interface SeatBet {
 export function TwoDChipFlights({
   players,
   winnerIds,
+  big = false,
 }: {
   players: ReadonlyArray<{ id: string; bet: number }>
   /** The players being paid right now (empty until the payout shows). */
   winnerIds: ReadonlyArray<string>
+  /** A big pot or an all-in showdown: more chips, gold ones. */
+  big?: boolean
 }) {
   const layerRef = useRef<HTMLDivElement>(null)
   const lastBets = useRef(new Map<string, SeatBet>())
@@ -62,18 +68,18 @@ export function TwoDChipFlights({
       ?? centreOf(arena.querySelector('.mobile-board-zone .community-cards'))
     const potTarget = pot ?? lastPot.current
 
-    const fly = (from: Point, to: Point, delay = 0) => {
+    const fly = (from: Point, to: Point, delay = 0, kind: 'bet' | 'win' = 'bet') => {
       if (reduce || typeof layer.animate !== 'function') return
       const chip = document.createElement('span')
-      chip.className = 'pn-flight-chip'
+      chip.className = kind === 'win' ? `pn-flight-chip is-win${big ? ' is-big' : ''}` : 'pn-flight-chip'
       chip.style.transform = `translate(${from.x}px, ${from.y}px)`
       layer.appendChild(chip)
       const animation = chip.animate(
         [
           { transform: `translate(${from.x}px, ${from.y}px) scale(1)`, opacity: 1 },
-          { transform: `translate(${to.x}px, ${to.y}px) scale(0.8)`, opacity: 0.15 },
+          { transform: `translate(${to.x}px, ${to.y}px) scale(0.8)`, opacity: kind === 'win' ? 0.4 : 0.15 },
         ],
-        { duration: FLIGHT_MS, delay, easing: 'cubic-bezier(0.3, 0.7, 0.3, 1)', fill: 'both' }
+        { duration: kind === 'win' ? WIN_FLIGHT_MS : FLIGHT_MS, delay, easing: 'cubic-bezier(0.3, 0.7, 0.3, 1)', fill: 'both' }
       )
       const done = () => chip.remove()
       animation.onfinish = done
@@ -98,8 +104,12 @@ export function TwoDChipFlights({
         const anchor = anchorOf(winnerId)
         const target = centreOf(anchor?.querySelector('.mobile-edge-seat, .mobile-hero-seat') ?? anchor)
         if (!target) continue
-        for (let index = 0; index < WIN_CHIPS; index += 1) {
-          fly(potTarget, target, index * WIN_STAGGER_MS)
+        const count = big ? BIG_WIN_CHIPS : WIN_CHIPS
+        for (let index = 0; index < count; index += 1) {
+          // A loose stream, not one dot: each chip leaves a little off centre.
+          const spread = (index % 3 - 1) * 9
+          const from = { x: potTarget.x + spread, y: potTarget.y + ((index * 7) % 3 - 1) * 5 }
+          fly(from, { x: target.x + spread * 0.6, y: target.y }, index * WIN_STAGGER_MS, 'win')
         }
       }
     }
