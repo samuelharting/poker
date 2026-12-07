@@ -1,11 +1,14 @@
 import * as THREE from 'three'
-import { createCardMesh, disposeCardMesh, type CardMesh } from './cardMeshes'
+import { createCardMesh, disposeCardMesh, setCardFace, type CardFace, type CardMesh } from './cardMeshes'
 import {
   createHeroHandsAnchors,
   createHeroHandsPose,
   DEAL_LEFT_X,
   DEAL_RIGHT_X,
   evaluateHeroHands,
+  getHeroGestureSeconds,
+  HOLD,
+  HOLD_DEPTH,
   REST_X,
   followHandPose,
   HAND_DEPTH,
@@ -40,6 +43,11 @@ import {
   buildRealisticHandGeometry,
   createRealisticHandMaterial,
   createRealisticHandSource,
+  HAND_HOLD_MORPH,
+  REAL_HOLD,
+  realisticHandShapes,
+  realisticHoldShape,
+  realisticShapeReference,
   setActiveRealisticHand,
 } from './firstPersonHandRealistic'
 import { getPokerActionMotionProfile } from './pokerActionPose'
@@ -53,7 +61,26 @@ import type { ThreeActionCue } from './tableViewModel'
  * the room's seat/wager/prank state into the pose input.
  */
 
-const CARD_WIDTH = 0.082
+/** A tossed card is drawn this much larger than one lying on the rail (it is seen from further off, and has to read as it flies). */
+const TOSS_CARD_SCALE = 1.15
+/** The hero's own hole cards as drawn in the hands and on the rail (metres across: a touch over a real card, for the indices). */
+const HOLE_CARD_WIDTH = 0.066
+const CARD_ASPECT = 88 / 63
+/**
+ * Where the fan of two cards sits in the hand that holds it up (hand space, metres: x toward the
+ * little finger, -y out of the palm, -z along the fingers). `lean` turns the fan in the palm
+ * (the cards stand upright on screen while the forearm comes in at a slant), `fan` opens the two
+ * cards about a point near their lower edge and `shift` slides the front card along the fan
+ * (card widths), so both corner indices show.
+ */
+export const CARD_IN_HAND = { x: 0.016, y: -0.03, z: -0.085, lean: 0.4, fan: 0.13, shift: 0.5, gap: 0.0016 }
+/**
+ * The cards lying on the rail in front of the hero: where (NDC y: the near part of the padded
+ * rail, which the camera always frames at the same height; x is the DOM card row's), how far
+ * from the lens, the overlap of the two, how far they are askew, and how far left of them the
+ * left wrist rests (px at an 850 px tall view) so its fingers lie on them.
+ */
+export const CARDS_ON_RAIL = { y: -0.53, depth: 0.78, shift: 0.62, skew: 0.2, restLeftPx: 100 }
 /** A dealing wrist keeps this far (NDC) left of the action tray: half a drawn hand, the cocked swing and a margin. */
 const HAND_CLEAR_OF_TRAY = 0.1 * (HAND_SCALE / 0.66)
 /** Half a drawn hand's width on screen (NDC). */
@@ -73,6 +100,24 @@ export interface FirstPersonHands {
   colors: HandColors
   colorKey: string
   cards: CardMesh[]
+  /**
+   * The hero's own two hole cards, drawn by the rig (the same two meshes the fold tosses): which
+   * cards they show, the DOM card row they stand in for (measured for the spot, read for its
+   * concealed / peeking / folded / dealt state) and where they are between rail and hand.
+   */
+  hole: {
+    key: string
+    /** The cards of this key have been folded away. */
+    foldedKey: string
+    foldSeenAt: number
+    row: HTMLElement | null
+    rowAt: number
+    host: HTMLElement | null
+    /** 0..1: face up on the rail (the cards are not concealed from the hero). */
+    up: number
+    /** Dev/test: draw the cards without a DOM row (face up when set to 'up'). */
+    force?: 'down' | 'up' | null
+  }
   /** A soft contact shadow under each hand (right, left), lying in the table's plane: the hands sit on the rail instead of floating over it. */
   shadows: THREE.Mesh[]
   shadowMaterial: THREE.MeshBasicMaterial
@@ -114,7 +159,13 @@ export interface FirstPersonHands {
    */
   linkBeforeSwap?: (probe: THREE.Object3D, swap: () => void) => void
   disposed: boolean
-  debugForce: { cue: ThreeActionCue; elapsedMs: number; peeking?: boolean; winnerSeconds?: number; flickSeconds?: number } | null
+  /** Dev: the drawn hands follow their targets this much slower (to look at a transition frame by frame). */
+  debugSlow?: number
+  /** Dev: rebuilds the realistic hand after REAL_HOLD was changed. */
+  rebuildHold?: () => void
+  /** Dev: the live tuning tables (hold pose, card placement, hold shape). */
+  tune: { hold: typeof HOLD; cardInHand: typeof CARD_IN_HAND; rail: typeof CARDS_ON_RAIL; shape: typeof REAL_HOLD }
+  debugForce: { cue: ThreeActionCue; elapsedMs: number; peeking?: boolean; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean } | null
 }
 
 export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
@@ -155,11 +206,13 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   }
   const right = makeHand(false)
   const left = makeHand(true)
-  const cards = [createCardMesh(CARD_WIDTH), createCardMesh(CARD_WIDTH)]
+  const cards = [createCardMesh(HOLE_CARD_WIDTH), createCardMesh(HOLE_CARD_WIDTH)]
   for (const card of cards) {
-    // Just the card: no contact shadow on the felt, no printed face (the back is what shows).
+    // Just the card: no contact shadow on the felt.
     card.shadowMesh.visible = false
-    card.faceMesh.visible = false
+    // Held up, a face is turned away from the lamp over the table: lift it to the top of the
+    // cards' light band (the clamp in cardMeshes keeps it from blowing out), so it reads at a glance.
+    card.faceMaterial.emissive.setScalar(0.3)
     card.group.visible = false
     card.group.renderOrder = 10
     card.group.traverse(object => {
@@ -197,6 +250,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     colors,
     colorKey: '',
     cards,
+    hole: { key: '', foldedKey: '', foldSeenAt: -1, row: null, rowAt: -1, host: null, up: 0 },
     shown: createHeroHandsPose(),
     velocity: { right: createHandVelocity(), left: createHandVelocity() },
     target: createHeroHandsPose(),
@@ -226,6 +280,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     realisticFailed: false,
     realisticRequestedAt: 0,
     disposed: false,
+    tune: { hold: HOLD, cardInHand: CARD_IN_HAND, rail: CARDS_ON_RAIL, shape: REAL_HOLD },
     debugForce: null,
   }
   hands.input.anchors = hands.anchors
@@ -253,7 +308,8 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
         return
       }
       const shapes = getHandShapePoses()
-      const geometry = buildRealisticHandGeometry(source, shapes, shapes[0]!)
+      // The same gestures, with a real hand's resting fan, curl and thumb.
+      const geometry = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes), realisticHoldShape(shapes)], realisticShapeReference(shapes))
       const material = createRealisticHandMaterial(source)
       setAvatarSkinTone(material, ROCKETBOX_BODY_SKIN_TONE[person])
       const swap = () => {
@@ -275,8 +331,18 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
           ink.geometry = geometry
           ink.updateMorphTargets()
         }
-        setActiveRealisticHand({ person, source, relaxed: shapes[0]! })
+        setActiveRealisticHand({ person, source, relaxed: shapes[0]!, occlusion: geometry.userData.occlusion as Float32Array | undefined })
         hands.realisticReady = true
+        // Dev: re-pose the card-hold shape in place (tune REAL_HOLD from the console, then call this).
+        hands.rebuildHold = () => {
+          const next = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes), realisticHoldShape(shapes)], realisticShapeReference(shapes), geometry.userData.occlusion as Float32Array | undefined)
+          for (const mesh of [hands.right, hands.left, ...hands.hulls]) {
+            mesh.geometry = next
+            mesh.updateMorphTargets()
+          }
+          hands.geometry.dispose()
+          hands.geometry = next
+        }
       }
       if (!hands.linkBeforeSwap) {
         swap()
@@ -356,7 +422,8 @@ function applyHandShadow(shadow: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose, c
   // Above the line a pushing hand never passes, the hand is in the air.
   const lifted = (pose.y - MAX_REACH_Y) / 0.08
   const grounded = 1 - (lifted <= 0 ? 0 : lifted >= 1 ? 1 : lifted * lifted * (3 - 2 * lifted))
-  const strength = grounded * (pose.show < 1 ? Math.max(0, pose.show) : 1)
+  // (A hand holding the cards up is off the rail too.)
+  const strength = grounded * (pose.show < 1 ? Math.max(0, pose.show) : 1) * (1 - clamp(pose.hold, 0, 1))
   shadow.visible = mesh.visible && strength > 0.02
   if (!shadow.visible) return
   // World up in the camera's own frame (the hands' parent).
@@ -384,6 +451,8 @@ function applyHandShadow(shadow: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose, c
 const HAND_DEPTH_FOR_INK = 0.72
 
 const scratchPoint = new THREE.Vector3()
+const VIEW_AXIS = new THREE.Vector3(0, 0, 1)
+const tiltQuat = new THREE.Quaternion()
 const clamp = (value: number, min: number, max: number) => (value < min ? min : value > max ? max : value)
 
 function applyHand(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, tanHalf: number, aspect: number, visible: boolean) {
@@ -395,40 +464,168 @@ function applyHand(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, tanHalf: numb
   const ndcY = pose.y - (1 - pose.show) * 0.55
   mesh.position.set(pose.x * depth * tanHalf * aspect, ndcY * depth * tanHalf, -depth)
   mesh.rotation.set(pose.pitch, pose.yaw * side, pose.roll * side)
+  if (pose.tilt !== 0) mesh.quaternion.premultiply(tiltQuat.setFromAxisAngle(VIEW_AXIS, pose.tilt * side))
   mesh.scale.set(side * HAND_SCALE, HAND_SCALE, HAND_SCALE)
   const influences = mesh.morphTargetInfluences
   if (influences) {
-    influences[HAND_MORPH.fist] = pose.fist
+    const holds = influences.length > HAND_HOLD_MORPH
+    const hold = clamp(pose.hold, 0, 1)
+    // The hold is a shape of its own on a real hand; the drawn hand makes do with a loose pinch.
+    influences[HAND_MORPH.fist] = holds ? pose.fist : pose.fist + 0.2 * hold
     influences[HAND_MORPH.open] = pose.open
-    influences[HAND_MORPH.pinch] = pose.pinch
+    influences[HAND_MORPH.pinch] = holds ? pose.pinch : pose.pinch + 0.35 * hold
     influences[HAND_MORPH.flutter] = pose.flutter
+    if (holds) influences[HAND_HOLD_MORPH] = hold
   }
   const ink = mesh.children[0] as THREE.Mesh | undefined
   const inkInfluences = ink?.morphTargetInfluences
   if (inkInfluences && influences) for (let index = 0; index < influences.length; index += 1) inkInfluences[index] = influences[index]!
 }
 
-function applyCards(hands: FirstPersonHands, tanHalf: number, aspect: number) {
+const railUp = new THREE.Vector3()
+const railForward = new THREE.Vector3()
+const railRight = new THREE.Vector3()
+const railQuat = new THREE.Quaternion()
+const cardBasis = new THREE.Matrix4()
+const cardLocal = new THREE.Matrix4()
+const cardStep = new THREE.Matrix4()
+const cardWorld = new THREE.Matrix4()
+const cardX = new THREE.Vector3()
+const cardY = new THREE.Vector3()
+const cardZ = new THREE.Vector3()
+const downPos = new THREE.Vector3()
+const downQuat = new THREE.Quaternion()
+const upQuat = new THREE.Quaternion()
+const heldPos = new THREE.Vector3()
+const heldQuat = new THREE.Quaternion()
+const heldScale = new THREE.Vector3()
+const tossPos = new THREE.Vector3()
+const tossQuat = new THREE.Quaternion()
+const MIRROR_X = new THREE.Matrix4().makeScale(-1, 1, 1)
+const smoothstep01 = (value: number) => {
+  const t = clamp(value, 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * Places the hero's two hole cards. They are real cards in the hands' own space: lying on the
+ * rail under the left hand's fingers (face down while they are concealed), standing in that
+ * hand when it holds them up (set into the hand's own frame between the palm and the thumb, so
+ * the thumb draws over the faces and the fingers behind them), and riding the fold's toss.
+ * `show` says which of the two are on the table at all (dealt, not folded away).
+ */
+function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: number, aspect: number, show: readonly [boolean, boolean]) {
   const pose = hands.shown.cards
-  const [a, b] = hands.cards
-  if (!a || !b) return
-  a.group.visible = pose.visible
-  b.group.visible = pose.visible
-  if (!pose.visible) return
-  const depth = Math.max(MIN_FORWARD, pose.depth)
-  const fan = pose.spread
-  const place = (card: CardMesh, dir: number) => {
-    card.group.position.set(
-      (pose.x + dir * 0.03 * fan) * depth * tanHalf * aspect,
-      (pose.y + dir * 0.012 * fan) * depth * tanHalf,
-      -depth
-    )
-    // Back up, lying on the rail seen from above: lean the top away.
-    card.group.rotation.set(-Math.PI / 2 + 0.35, pose.yaw, pose.roll + dir * 0.28 * fan, 'ZYX')
-    card.group.scale.setScalar(CARD_WIDTH * pose.scale)
+  const anchors = hands.anchors
+  const left = hands.left
+  const held = left.visible ? smoothstep01(hands.shown.left.hold) : 0
+  const toss = pose.visible ? clamp(pose.toss, 0, 1) : 0
+  // The rail's plane, as the camera sees it (the hands' parent is the camera).
+  railQuat.copy(camera.quaternion).invert()
+  railUp.set(0, 1, 0).applyQuaternion(railQuat)
+  railForward.set(0, 0, -1).addScaledVector(railUp, railUp.z).normalize()
+  railRight.crossVectors(railForward, railUp).normalize()
+  if (held > 0.001) left.updateMatrix()
+  const up = hands.hole.up
+  const tune = CARD_IN_HAND
+  const width = HOLE_CARD_WIDTH
+  for (let index = 0; index < 2; index += 1) {
+    const card = hands.cards[index]
+    if (!card) continue
+    const dir = index === 0 ? -1 : 1
+    const visible = show[index]! || toss > 0
+    card.group.visible = visible
+    if (!visible) continue
+    // On the rail: side by side, overlapped, a little askew; the second card lies on the first.
+    const depth = CARDS_ON_RAIL.depth
+    downPos.set(anchors.cardsX * depth * tanHalf * aspect, CARDS_ON_RAIL.y * depth * tanHalf, -depth)
+      .addScaledVector(railRight, dir * 0.5 * CARDS_ON_RAIL.shift * width)
+      .addScaledVector(railForward, dir * 0.006)
+      .addScaledVector(railUp, index * 0.0018)
+    const skew = dir * 0.5 * CARDS_ON_RAIL.skew - 0.05
+    cardX.copy(railRight).multiplyScalar(Math.cos(skew)).addScaledVector(railForward, Math.sin(skew))
+    cardZ.crossVectors(cardX, railUp)
+    // Face down: turned over about the card's long axis.
+    cardBasis.makeBasis(cardY.copy(cardX).negate(), heldScale.copy(railUp).negate(), cardZ)
+    downQuat.setFromRotationMatrix(cardBasis)
+    if (up > 0.001) {
+      cardBasis.makeBasis(cardX, cardY.copy(railUp), cardZ)
+      upQuat.setFromRotationMatrix(cardBasis)
+      downQuat.slerp(upQuat, up)
+      // A card turning over lifts off the rail on its way round.
+      downPos.addScaledVector(railUp, Math.sin(up * Math.PI) * 0.5 * width)
+    }
+    const group = card.group
+    group.position.copy(downPos)
+    group.quaternion.copy(downQuat)
+    let scale = width
+    if (held > 0.001) {
+      // In the hand: the fan's own frame (leaning in the palm), each card turned about a point
+      // near its lower edge and the front one slid along the fan and a hair nearer the eye.
+      cardLocal.makeTranslation(tune.x, tune.y - index * tune.gap, tune.z)
+      cardLocal.multiply(cardStep.makeRotationY(tune.lean))
+      cardLocal.multiply(cardStep.makeTranslation(dir * 0.5 * tune.shift * width / HAND_SCALE, 0, 0))
+      const pivot = 0.36 * width * CARD_ASPECT / HAND_SCALE
+      cardLocal.multiply(cardStep.makeTranslation(0, 0, pivot))
+      cardLocal.multiply(cardStep.makeRotationY(-dir * 0.5 * tune.fan))
+      cardLocal.multiply(cardStep.makeTranslation(0, 0, -pivot))
+      // Face out of the palm.
+      cardLocal.multiply(cardStep.makeRotationZ(Math.PI))
+      // The left hand is a mirrored mesh: mirror the card back so its face is not.
+      cardWorld.multiplyMatrices(left.matrix, cardLocal).multiply(MIRROR_X)
+      cardWorld.decompose(heldPos, heldQuat, heldScale)
+      group.position.lerp(heldPos, held)
+      group.quaternion.slerp(heldQuat, held)
+    }
+    if (toss > 0.001) {
+      const tossDepth = Math.max(MIN_FORWARD, pose.depth)
+      const fan = pose.spread
+      tossPos.set(
+        (pose.x + dir * 0.03 * fan) * tossDepth * tanHalf * aspect,
+        (pose.y + dir * 0.012 * fan) * tossDepth * tanHalf,
+        -tossDepth
+      )
+      // Face down and flat in the table's plane, spinning about its normal as they slide away.
+      const spin = pose.roll + dir * 0.28 * fan
+      cardX.copy(railRight).multiplyScalar(Math.cos(spin)).addScaledVector(railForward, Math.sin(spin))
+      cardZ.crossVectors(cardX, railUp)
+      cardBasis.makeBasis(cardY.copy(cardX).negate(), heldScale.copy(railUp).negate(), cardZ)
+      tossQuat.setFromRotationMatrix(cardBasis)
+      group.position.lerp(tossPos, toss)
+      group.quaternion.slerp(tossQuat, toss)
+      scale = width * (1 + (TOSS_CARD_SCALE * pose.scale - 1) * toss)
+    }
+    group.scale.setScalar(scale)
   }
-  place(a, -1)
-  place(b, 1)
+}
+
+const HERO_CARD_STYLE_ID = 'first-person-hole-cards-style'
+
+/**
+ * The hero's cards are drawn in the room: the flat cards of the DOM row are not painted while
+ * they are (the row itself stays, for its size and for the click and key that look at the cards).
+ */
+function setDomCardsHidden(hands: FirstPersonHands, host: HTMLElement | null, hidden: boolean) {
+  const hole = hands.hole
+  if (hole.host && hole.host !== host) delete hole.host.dataset.heroCards3d
+  hole.host = host
+  if (!host) return
+  if (!hidden) {
+    if (host.dataset.heroCards3d) delete host.dataset.heroCards3d
+    return
+  }
+  if (host.dataset.heroCards3d === 'true') return
+  host.dataset.heroCards3d = 'true'
+  const doc = host.ownerDocument
+  if (doc.getElementById(HERO_CARD_STYLE_ID)) return
+  const style = doc.createElement('style')
+  style.id = HERO_CARD_STYLE_ID
+  style.textContent = [
+    "[data-hero-cards3d='true'] .own-card-slot { opacity: 0 !important; }",
+    "[data-hero-cards3d='true'] .own-card-row { background: none !important; border-color: transparent !important; box-shadow: none !important; filter: none !important; }",
+    "[data-hero-cards3d='true'] .own-card-row::before { display: none !important; }",
+  ].join('\n')
+  doc.head.appendChild(style)
 }
 
 /** The seat fields the hands read (SeatRuntime satisfies this structurally). */
@@ -492,6 +689,10 @@ export interface HeroHandsFrame {
   hero: { id: string; avatarProfile: { skinColor: string; sleeveColor: string; realisticPerson?: RocketboxAvatarModelId } } | null
   /** The camera is the hero's eyes (not the full-table spectator view). */
   firstPerson: boolean
+  /** It is the hero's turn to act. */
+  turn?: boolean
+  /** The hero's hole cards (empty: none dealt). */
+  cards?: ReadonlyArray<CardFace>
   host: HTMLElement | null
 }
 
@@ -537,7 +738,7 @@ function trackPotLabel(hands: FirstPersonHands, frame: HeroHandsFrame) {
 }
 
 /** Re-measures the hole cards and the action tray (a few times a second) so the hands rest between them. */
-function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame) {
+function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame, tanHalf: number) {
   const host = frame.host
   const { anchors } = hands
   const { width, height } = frame
@@ -546,13 +747,16 @@ function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame) {
   let cardsRight = width * 0.5 + 105
   let cardsMidY = height - 130
   let cardsTopPx: number | null = null
+  let cardsHeightPx = 140 * clamp(height / 850, 0.6, 1.6)
   let trayLeft = width
   // Overlays the dealing hands must stay clear of: the pot readout and the hero's own bet label.
   let avoidLeft = Number.POSITIVE_INFINITY
   let avoidRight = Number.NEGATIVE_INFINITY
   if (host) {
     const hostRect = host.getBoundingClientRect()
-    const cardsEl = host.querySelector('.own-card-row') as HTMLElement | null
+    const scene = host.closest('.table-scene') ?? host
+    // (The card row is a sibling overlay of the 3D stage, inside the table scene.)
+    const cardsEl = scene.querySelector('.own-card-row') as HTMLElement | null
     const cardsBox = cardsEl?.getBoundingClientRect()
     // Only a settled, on-screen row counts (mid-animation boxes can be wild).
     if (
@@ -564,8 +768,8 @@ function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame) {
       cardsRight = cardsBox.right - hostRect.left
       cardsMidY = (cardsBox.top + cardsBox.bottom) / 2 - hostRect.top
       cardsTopPx = cardsBox.top - hostRect.top
+      cardsHeightPx = cardsBox.height
     }
-    const scene = host.closest('.table-scene') ?? host
     anchors.potHalfW = 0
     for (const selector of ['.pot-display', '.hero-table-bet']) {
       const box = (scene.querySelector(selector) as HTMLElement | null)?.getBoundingClientRect()
@@ -604,7 +808,11 @@ function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame) {
   // Left hand just left of the cards; right hand just right of them, tucked toward the tray when it
   // is close but never under the cards (a hand half under the card row is a ghost, one half under the
   // tray's glass is still seen).
-  hands.layoutTarget.restLeftX = clamp(toNdcX(cardsLeft - clearance), -0.6, -0.12)
+  // The left hand lies with its fingers on the hole cards (they are in the room, on the rail, not an overlay).
+  hands.layoutTarget.restLeftX = clamp(toNdcX((cardsLeft + cardsRight) / 2 - CARDS_ON_RAIL.restLeftPx * handPx), -0.6, -0.08)
+  // Held up, the fan fills the cards' spot: near enough for that, never too near the lens.
+  const fanNdc = (cardsHeightPx * 0.94 / height) * 2
+  anchors.holdDepth = clamp((HOLE_CARD_WIDTH * CARD_ASPECT * 1.06) / Math.max(1e-3, fanNdc * tanHalf), MIN_HAND_DEPTH, 0.62)
   hands.layoutTarget.restRightX = clamp(toNdcX(clamp(trayLeft - 70 * handPx, cardsRight + 52 * handPx, cardsRight + clearance)), 0.12, 0.6)
 }
 
@@ -664,6 +872,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     hands.root.visible = false
     hands.wasHidden = true
     hands.winnerSince = -1
+    setDomCardsHidden(hands, hands.hole.host, false)
     return
   }
   hands.root.visible = true
@@ -686,12 +895,14 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   if (person && !hands.realisticReady && !hands.realisticFailed && frame.time - hands.realisticRequestedAt < 12) {
     hands.root.visible = false
     hands.wasHidden = true
+    setDomCardsHidden(hands, hands.hole.host, false)
     return
   }
 
+  const lensTanHalf = Math.tan(THREE.MathUtils.degToRad(scene.camera.fov / 2))
   if (frame.time - hands.measureAt > 0.35 || hands.wasHidden) {
     hands.measureAt = frame.time
-    measureLayout(hands, frame)
+    measureLayout(hands, frame, lensTanHalf)
   }
 
   const { camera } = scene
@@ -777,6 +988,47 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   input.time = frame.time
   input.drunkLevel = heroSeat.drunkLevel
   input.reducedMotion = frame.reducedMotion
+  input.turn = Boolean(frame.turn) && !forced?.offTurn
+
+  // The hole cards: which they are, and what the DOM row that stands for them says (it knows
+  // whether they are concealed, being looked at, folded, and how many have landed from the deal).
+  const hole = hands.hole
+  const host = frame.host ? (frame.host.closest('.table-scene') as HTMLElement | null) ?? frame.host : null
+  if (host && (!hole.row || !hole.row.isConnected) && frame.time - hole.rowAt > 0.1) {
+    hole.rowAt = frame.time
+    hole.row = host.querySelector('.own-card-row') as HTMLElement | null
+  }
+  const row = host && hole.row && hole.row.isConnected ? hole.row : null
+  const faces = frame.cards ?? NO_CARDS
+  const holeKey = faces.length >= 2 ? `${faces[0]!.rank}${faces[0]!.suit}${faces[1]!.rank}${faces[1]!.suit}` : ''
+  if (holeKey && holeKey !== hole.key) {
+    hole.key = holeKey
+    hole.foldedKey = ''
+    hole.foldSeenAt = -1
+    setCardFace(hands.cards[0]!, faces[0]!)
+    setCardFace(hands.cards[1]!, faces[1]!)
+  }
+  const gestureSeconds = getHeroGestureSeconds(input.cue, profile)
+  const folding = input.cue === 'fold' && input.elapsedMs >= 0 && input.elapsedMs / 1000 < gestureSeconds
+  if (forced && !folding) hole.foldedKey = ''
+  const rowFolded = Boolean(row?.classList.contains('is-folded'))
+  if (!rowFolded) hole.foldSeenAt = -1
+  else if (hole.foldSeenAt < 0) hole.foldSeenAt = frame.time
+  // A fold shows first in the DOM: the cards stay a moment for the hand to take them.
+  const foldedAway = hole.foldedKey === holeKey || (rowFolded && !folding && frame.time - hole.foldSeenAt > 0.3)
+  const dealt = Boolean(holeKey) && (row !== null || !host)
+  // (Dev: forced cards stay whatever the hand's real state, until a forced fold throws them.)
+  const hasCards = hole.force ? hole.foldedKey !== holeKey || !holeKey : dealt && !foldedAway
+  const concealed = hole.force ? hole.force === 'down' : Boolean(row?.classList.contains('is-concealed'))
+  if (!forced && row?.classList.contains('is-peeking')) input.peeking = true
+  let landed = 2
+  const gate = row?.parentElement?.dataset.dealGate
+  if (gate === 'pending') landed = row!.querySelectorAll('.own-card-slot.is-landed').length
+  holeShow[0] = hasCards && landed > 0
+  holeShow[1] = hasCards && landed > 1
+  input.hasCards = hasCards && landed > 1
+  input.cardsUp = !concealed
+  input.leftAway = scene.firstPersonDrink.root.visible || scene.pranks.firstPerson.root.visible
   if (!frame.reducedMotion && (input.deal || (input.cue !== 'ready' && input.elapsedMs < 3000))) trackPotLabel(hands, frame)
   evaluateHeroHands(input, hands.target)
 
@@ -800,10 +1052,16 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   const snap = frame.reducedMotion || hands.wasHidden
   hands.wasHidden = false
   const shown = hands.shown
-  followHandPose(shown.right, hands.target.right, dt, snap, hands.velocity.right)
-  followHandPose(shown.left, hands.target.left, dt, snap, hands.velocity.left)
+  const followDt = hands.debugSlow ? dt * hands.debugSlow : dt
+  followHandPose(shown.right, hands.target.right, followDt, snap, hands.velocity.right)
+  followHandPose(shown.left, hands.target.left, followDt, snap, hands.velocity.left)
   const cardsTarget = hands.target.cards
   Object.assign(shown.cards, cardsTarget)
+  // The fold has thrown them: these two cards are gone until the next deal.
+  if (cardsTarget.flight > 0.98 && holeKey) hole.foldedKey = holeKey
+  const upTarget = concealed ? 0 : 1
+  hole.up = snap ? upTarget : hole.up + (upTarget - hole.up) * (1 - Math.exp(-dt * 9))
+  setDomCardsHidden(hands, host, holeShow[0] || holeShow[1] || cardsTarget.visible)
 
   const lens = camera
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(lens.fov / 2))
@@ -815,8 +1073,11 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   applyHand(hands.left, shown.left, -1, tanHalf, aspect, true)
   applyHandShadow(hands.shadows[0]!, hands.right, shown.right, camera)
   applyHandShadow(hands.shadows[1]!, hands.left, shown.left, camera)
-  applyCards(hands, tanHalf, aspect)
+  applyCards(hands, camera, tanHalf, aspect, holeShow)
 }
+
+const NO_CARDS: ReadonlyArray<CardFace> = []
+const holeShow: [boolean, boolean] = [false, false]
 
 /** Wrist to fingertip along the drawn hand (metres, at HAND_SCALE). */
 const HAND_REACH = 0.12 * (HAND_SCALE / 0.66)
@@ -853,6 +1114,7 @@ export function getHeroDealTipWorld(hands: FirstPersonHands, camera: THREE.Persp
 export function disposeFirstPersonHands(hands: FirstPersonHands | null) {
   if (!hands) return
   hands.disposed = true
+  setDomCardsHidden(hands, hands.hole.host, false)
   setActiveRealisticHand(null)
   hands.cards.forEach(card => disposeCardMesh(card))
   hands.geometry.dispose()

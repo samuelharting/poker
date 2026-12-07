@@ -36,6 +36,8 @@ export interface RealisticHandSource {
   axisY: THREE.Vector3
   axisZ: THREE.Vector3
   material: THREE.Material
+  /** Per vertex: fingernail weight and knuckle / finger-joint weight (0..1), from the bones (pose independent). */
+  detail: Float32Array
 }
 
 const posOf = (m: THREE.Matrix4) => new THREE.Vector3().setFromMatrixPosition(m)
@@ -116,9 +118,13 @@ export function createRealisticHandSource(scene: THREE.Object3D): RealisticHandS
   axisX.addScaledVector(axisZ, -axisX.dot(axisZ)).normalize()
   const axisY = new THREE.Vector3().crossVectors(axisZ, axisX).normalize()
   const frame = new THREE.Matrix4().makeBasis(axisX, axisY, axisZ).setPosition(wrist)
+  // The body is a game-resolution mesh (about a thousand triangles for the whole arm): one level of
+  // curved subdivision rounds the fingers, the wrist and the sleeve's opening, which are seen from a
+  // forearm's length away.
+  const fine = tessellateArm({ ...out, index: Uint32Array.from(triangles.map(vertex => keep[vertex]!)) })
   return {
-    ...out,
-    index: Uint32Array.from(triangles.map(vertex => keep[vertex]!)),
+    ...fine,
+    detail: bakeHandDetail(fine, bind, boneIndex, axisY),
     bind,
     boneIndex,
     toHand: frame.clone().invert(),
@@ -127,6 +133,344 @@ export function createRealisticHandSource(scene: THREE.Object3D): RealisticHandS
     axisZ,
     material: Array.isArray(mesh.material) ? mesh.material[0]! : mesh.material,
   }
+}
+
+interface ArmArrays {
+  position: Float32Array
+  normal: Float32Array
+  uv: Float32Array | null
+  skinIndex: Uint16Array
+  skinWeight: Float32Array
+  index: Uint32Array
+}
+
+/** Vertices that share a position (the texture seams split them): one id per place. */
+function weldByPosition(position: ArrayLike<number>): Uint32Array {
+  const count = position.length / 3
+  const weld = new Uint32Array(count)
+  const seen = new Map<string, number>()
+  for (let vertex = 0; vertex < count; vertex += 1) {
+    const key = `${Math.round(position[vertex * 3]! * 2e4)},${Math.round(position[vertex * 3 + 1]! * 2e4)},${Math.round(position[vertex * 3 + 2]! * 2e4)}`
+    let id = seen.get(key)
+    if (id === undefined) {
+      id = seen.size
+      seen.set(key, id)
+    }
+    weld[vertex] = id
+  }
+  return weld
+}
+
+/** How far a new edge midpoint moves from the flat triangle onto the curved surface its normals describe (0 = flat). */
+const TESSELLATION_CURVE = 0.72
+
+/**
+ * One level of Phong tessellation: every triangle becomes four, and each new
+ * edge midpoint is pushed onto the tangent planes of the edge's two ends, so
+ * round forms (fingers, wrist, the sleeve's opening) become rounder without the
+ * original vertices moving or the form shrinking. Midpoints inherit the mean
+ * uv, normal and skin weights of their edge; seams stay closed because the
+ * push uses position-welded normals.
+ */
+function tessellateArm(arm: ArmArrays): ArmArrays {
+  const count = arm.position.length / 3
+  const weld = weldByPosition(arm.position)
+  const smooth = new Float32Array(count * 3)
+  {
+    const sum = new Map<number, [number, number, number]>()
+    for (let vertex = 0; vertex < count; vertex += 1) {
+      const at = sum.get(weld[vertex]!) ?? [0, 0, 0]
+      at[0] += arm.normal[vertex * 3]!
+      at[1] += arm.normal[vertex * 3 + 1]!
+      at[2] += arm.normal[vertex * 3 + 2]!
+      sum.set(weld[vertex]!, at)
+    }
+    for (let vertex = 0; vertex < count; vertex += 1) {
+      const at = sum.get(weld[vertex]!)!
+      const length = Math.hypot(at[0], at[1], at[2]) || 1
+      smooth.set([at[0] / length, at[1] / length, at[2] / length], vertex * 3)
+    }
+  }
+  const position: number[] = Array.from(arm.position)
+  const normal: number[] = Array.from(arm.normal)
+  const uv: number[] | null = arm.uv ? Array.from(arm.uv) : null
+  const skinIndex: number[] = Array.from(arm.skinIndex)
+  const skinWeight: number[] = Array.from(arm.skinWeight)
+  const midpoints = new Map<number, number>()
+  const midpoint = (a: number, b: number) => {
+    const lo = Math.min(a, b)
+    const hi = Math.max(a, b)
+    const key = lo * count + hi
+    const known = midpoints.get(key)
+    if (known !== undefined) return known
+    const id = position.length / 3
+    midpoints.set(key, id)
+    const m = [0, 0, 0]
+    for (let axis = 0; axis < 3; axis += 1) m[axis] = (arm.position[lo * 3 + axis]! + arm.position[hi * 3 + axis]!) / 2
+    const curved = [0, 0, 0]
+    for (const end of [lo, hi]) {
+      let off = 0
+      for (let axis = 0; axis < 3; axis += 1) off += (m[axis]! - arm.position[end * 3 + axis]!) * smooth[end * 3 + axis]!
+      for (let axis = 0; axis < 3; axis += 1) curved[axis] = curved[axis]! + (m[axis]! - off * smooth[end * 3 + axis]!) / 2
+    }
+    let nx = arm.normal[lo * 3]! + arm.normal[hi * 3]!
+    let ny = arm.normal[lo * 3 + 1]! + arm.normal[hi * 3 + 1]!
+    let nz = arm.normal[lo * 3 + 2]! + arm.normal[hi * 3 + 2]!
+    const length = Math.hypot(nx, ny, nz) || 1
+    nx /= length
+    ny /= length
+    nz /= length
+    for (let axis = 0; axis < 3; axis += 1) position.push(m[axis]! + (curved[axis]! - m[axis]!) * TESSELLATION_CURVE)
+    normal.push(nx, ny, nz)
+    if (uv && arm.uv) uv.push((arm.uv[lo * 2]! + arm.uv[hi * 2]!) / 2, (arm.uv[lo * 2 + 1]! + arm.uv[hi * 2 + 1]!) / 2)
+    // The mean of the two ends' skin weights, the four strongest kept.
+    const weights = new Map<number, number>()
+    for (const end of [lo, hi]) {
+      for (let slot = 0; slot < 4; slot += 1) {
+        const weight = arm.skinWeight[end * 4 + slot]!
+        const bone = arm.skinIndex[end * 4 + slot]!
+        if (weight > 0) weights.set(bone, (weights.get(bone) ?? 0) + weight / 2)
+      }
+    }
+    const top = [...weights.entries()].sort((left, right) => right[1] - left[1]).slice(0, 4)
+    const total = top.reduce((sum, entry) => sum + entry[1], 0) || 1
+    for (let slot = 0; slot < 4; slot += 1) {
+      skinIndex.push(top[slot]?.[0] ?? 0)
+      skinWeight.push((top[slot]?.[1] ?? 0) / total)
+    }
+    return id
+  }
+  const index: number[] = []
+  for (let triangle = 0; triangle < arm.index.length; triangle += 3) {
+    const a = arm.index[triangle]!
+    const b = arm.index[triangle + 1]!
+    const c = arm.index[triangle + 2]!
+    const ab = midpoint(a, b)
+    const bc = midpoint(b, c)
+    const ca = midpoint(c, a)
+    index.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca)
+  }
+  return {
+    position: Float32Array.from(position),
+    normal: Float32Array.from(normal),
+    uv: uv ? Float32Array.from(uv) : null,
+    skinIndex: Uint16Array.from(skinIndex),
+    skinWeight: Float32Array.from(skinWeight),
+    index: Uint32Array.from(index),
+  }
+}
+
+const smoothstep = (edge0: number, edge1: number, value: number) => {
+  const t = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)))
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * Where the nails and the knuckles are, per vertex (bind space, from the bones):
+ * the nail is the back of the last half of each tip bone, a knuckle the back of
+ * the hand or finger around a joint. The body texture has them painted; these
+ * masks let the shader give the nail its gloss and the joints their redder
+ * skin (see HAND_DETAIL_FRAGMENT).
+ */
+function bakeHandDetail(arm: ArmArrays, bind: THREE.Matrix4[], boneIndex: Map<string, number>, axisY: THREE.Vector3): Float32Array {
+  const count = arm.position.length / 3
+  const detail = new Float32Array(count * 2)
+  const joint = (name: string) => posOf(bind[boneIndex.get(name)!]!)
+  const indexKnuckle = joint(FINGER_BONES[0]![0])
+  const v = new THREE.Vector3()
+  const n = new THREE.Vector3()
+  const chains: Array<{ bones: readonly string[]; thumb: boolean }> = [...FINGER_BONES.map(bones => ({ bones, thumb: false })), { bones: THUMB_BONES, thumb: true }]
+  for (const { bones, thumb } of chains) {
+    const ids = bones.map(name => boneIndex.get(name)!)
+    const joints = bones.map(joint)
+    const tipDir = joints[2]!.clone().sub(joints[1]!).normalize()
+    // The back of the digit: away from the palm (for the thumb, away from the index finger it closes on).
+    const back = thumb ? joints[2]!.clone().sub(indexKnuckle) : axisY.clone()
+    back.addScaledVector(tipDir, -back.dot(tipDir)).normalize()
+    const owned = (vertex: number, bone: number) => {
+      let weight = 0
+      for (let slot = 0; slot < 4; slot += 1) if (arm.skinIndex[vertex * 4 + slot] === bone) weight += arm.skinWeight[vertex * 4 + slot]!
+      return weight
+    }
+    let tipLength = 0.012
+    for (let vertex = 0; vertex < count; vertex += 1) {
+      if (owned(vertex, ids[2]!) < 0.5) continue
+      tipLength = Math.max(tipLength, v.fromArray(arm.position, vertex * 3).sub(joints[2]!).dot(tipDir))
+    }
+    const radii = [thumb ? 0.011 : 0.014, 0.0095, 0.008]
+    for (let vertex = 0; vertex < count; vertex += 1) {
+      const onDigit = owned(vertex, ids[0]!) + owned(vertex, ids[1]!) + owned(vertex, ids[2]!)
+      v.fromArray(arm.position, vertex * 3)
+      n.fromArray(arm.normal, vertex * 3)
+      const facing = n.dot(back)
+      if (owned(vertex, ids[2]!) >= 0.5) {
+        const along = v.clone().sub(joints[2]!).dot(tipDir) / tipLength
+        const nail = smoothstep(0.4, 0.56, along) * smoothstep(0.35, 0.75, facing)
+        detail[vertex * 2] = Math.max(detail[vertex * 2]!, nail)
+      }
+      // The big knuckle sits on the hand bone too; the finger joints only on their own finger.
+      for (let at = 0; at < 3; at += 1) {
+        if (at > 0 && onDigit < 0.5) continue
+        const distance = v.distanceTo(joints[at]!) / radii[at]!
+        if (distance > 2.2) continue
+        const knuckle = Math.exp(-distance * distance) * smoothstep(0.05, 0.6, facing) * (at === 0 ? 1 : 0.85)
+        detail[vertex * 2 + 1] = Math.max(detail[vertex * 2 + 1]!, knuckle)
+      }
+    }
+  }
+  return detail
+}
+
+/** Rays per vertex and how far (metres) a neighbouring surface still shades it. */
+const OCCLUSION_RAYS = 20
+const OCCLUSION_REACH = 0.034
+
+/**
+ * Baked ambient occlusion per vertex (1 = open, lower = shut in) for a posed
+ * arm: a hemisphere of short rays against the arm's own triangles. It is what
+ * separates the fingers (their touching flanks and the webs between them go
+ * dark), seats the thumb against the palm and puts the wrist in the shadow of
+ * the sleeve's opening. A hundred milliseconds or so, once per person.
+ */
+export function bakeHandOcclusion(position: ArrayLike<number>, normal: ArrayLike<number>, index: ArrayLike<number>): Float32Array {
+  const count = position.length / 3
+  const triangles = index.length / 3
+  const occlusion = new Float32Array(count).fill(1)
+  // Triangle bounding spheres, for a cheap reject.
+  const centre = new Float32Array(triangles * 3)
+  const radius = new Float32Array(triangles)
+  for (let triangle = 0; triangle < triangles; triangle += 1) {
+    const a = index[triangle * 3]! * 3
+    const b = index[triangle * 3 + 1]! * 3
+    const c = index[triangle * 3 + 2]! * 3
+    const cx = (position[a]! + position[b]! + position[c]!) / 3
+    const cy = (position[a + 1]! + position[b + 1]! + position[c + 1]!) / 3
+    const cz = (position[a + 2]! + position[b + 2]! + position[c + 2]!) / 3
+    centre[triangle * 3] = cx
+    centre[triangle * 3 + 1] = cy
+    centre[triangle * 3 + 2] = cz
+    radius[triangle] = Math.max(
+      Math.hypot(position[a]! - cx, position[a + 1]! - cy, position[a + 2]! - cz),
+      Math.hypot(position[b]! - cx, position[b + 1]! - cy, position[b + 2]! - cz),
+      Math.hypot(position[c]! - cx, position[c + 1]! - cy, position[c + 2]! - cz)
+    )
+  }
+  // A fixed cosine-weighted hemisphere (a golden-angle spiral), the same for every vertex.
+  const rays: Array<[number, number, number]> = []
+  for (let ray = 0; ray < OCCLUSION_RAYS; ray += 1) {
+    const u = (ray + 0.5) / OCCLUSION_RAYS
+    const r = Math.sqrt(u)
+    const phi = ray * 2.399963
+    rays.push([r * Math.cos(phi), r * Math.sin(phi), Math.sqrt(1 - u)])
+  }
+  const near: number[] = []
+  for (let vertex = 0; vertex < count; vertex += 1) {
+    const px = position[vertex * 3]!
+    const py = position[vertex * 3 + 1]!
+    const pz = position[vertex * 3 + 2]!
+    // Only the hand, the wrist and the mouth of the sleeve are seen up close; the rest of the arm runs out of view.
+    if (pz > 0.09) continue
+    let nx = normal[vertex * 3]!
+    let ny = normal[vertex * 3 + 1]!
+    let nz = normal[vertex * 3 + 2]!
+    const nl = Math.hypot(nx, ny, nz) || 1
+    nx /= nl
+    ny /= nl
+    nz /= nl
+    const ox = px + nx * 0.0016
+    const oy = py + ny * 0.0016
+    const oz = pz + nz * 0.0016
+    near.length = 0
+    for (let triangle = 0; triangle < triangles; triangle += 1) {
+      const dx = centre[triangle * 3]! - ox
+      const dy = centre[triangle * 3 + 1]! - oy
+      const dz = centre[triangle * 3 + 2]! - oz
+      const reach = OCCLUSION_REACH + radius[triangle]!
+      if (dx * dx + dy * dy + dz * dz < reach * reach) near.push(triangle)
+    }
+    // Tangent frame about the normal.
+    let tx = Math.abs(nx) < 0.8 ? 1 : 0
+    let ty = tx ? 0 : 1
+    let tz = 0
+    const along = tx * nx + ty * ny
+    tx -= nx * along
+    ty -= ny * along
+    tz -= nz * along
+    const tl = Math.hypot(tx, ty, tz) || 1
+    tx /= tl
+    ty /= tl
+    tz /= tl
+    const bx = ny * tz - nz * ty
+    const by = nz * tx - nx * tz
+    const bz = nx * ty - ny * tx
+    let shut = 0
+    for (const [rx, ry, rz] of rays) {
+      const dx = tx * rx + bx * ry + nx * rz
+      const dy = ty * rx + by * ry + ny * rz
+      const dz = tz * rx + bz * ry + nz * rz
+      let nearest = OCCLUSION_REACH
+      for (const triangle of near) {
+        const ia = index[triangle * 3]!
+        const ib = index[triangle * 3 + 1]!
+        const ic = index[triangle * 3 + 2]!
+        if (ia === vertex || ib === vertex || ic === vertex) continue
+        // Moeller-Trumbore, both faces.
+        const ax = position[ia * 3]!
+        const ay = position[ia * 3 + 1]!
+        const az = position[ia * 3 + 2]!
+        const e1x = position[ib * 3]! - ax
+        const e1y = position[ib * 3 + 1]! - ay
+        const e1z = position[ib * 3 + 2]! - az
+        const e2x = position[ic * 3]! - ax
+        const e2y = position[ic * 3 + 1]! - ay
+        const e2z = position[ic * 3 + 2]! - az
+        const hx = dy * e2z - dz * e2y
+        const hy = dz * e2x - dx * e2z
+        const hz = dx * e2y - dy * e2x
+        const det = e1x * hx + e1y * hy + e1z * hz
+        if (det > -1e-12 && det < 1e-12) continue
+        const inv = 1 / det
+        const sx = ox - ax
+        const sy = oy - ay
+        const sz = oz - az
+        const u = (sx * hx + sy * hy + sz * hz) * inv
+        if (u < 0 || u > 1) continue
+        const qx = sy * e1z - sz * e1y
+        const qy = sz * e1x - sx * e1z
+        const qz = sx * e1y - sy * e1x
+        const w = (dx * qx + dy * qy + dz * qz) * inv
+        if (w < 0 || u + w > 1) continue
+        const t = (e2x * qx + e2y * qy + e2z * qz) * inv
+        if (t > 1e-5 && t < nearest) nearest = t
+      }
+      shut += 1 - nearest / OCCLUSION_REACH
+    }
+    occlusion[vertex] = 1 - shut / OCCLUSION_RAYS
+  }
+  // One smoothing pass over the triangle mesh (welded, so texture seams agree).
+  const weld = weldByPosition(position)
+  const sum = new Map<number, [number, number]>()
+  const add = (id: number, value: number, weight: number) => {
+    const at = sum.get(id) ?? [0, 0]
+    at[0] += value * weight
+    at[1] += weight
+    sum.set(id, at)
+  }
+  for (let vertex = 0; vertex < count; vertex += 1) add(weld[vertex]!, occlusion[vertex]!, 2)
+  for (let corner = 0; corner < index.length; corner += 3) {
+    for (let edge = 0; edge < 3; edge += 1) {
+      const a = index[corner + edge]!
+      const b = index[corner + ((edge + 1) % 3)]!
+      add(weld[a]!, occlusion[b]!, 0.5)
+      add(weld[b]!, occlusion[a]!, 0.5)
+    }
+  }
+  const out = new Float32Array(count)
+  for (let vertex = 0; vertex < count; vertex += 1) {
+    const at = sum.get(weld[vertex]!)!
+    out[vertex] = at[0] / at[1]
+  }
+  return out
 }
 
 /** Rotates `m` (a world transform) about a world pivot. */
@@ -240,10 +584,87 @@ function shapeOf(source: RealisticHandSource, spec: HandPoseSpec, relaxed: HandP
 }
 
 /**
- * A hand geometry with `shapes[0]` as the base and the rest as relative morph
- * targets (same layout as the procedural hand and grip geometries).
+ * The fan of the resting fingers on a real hand (rad about the back-of-hand axis, index to little
+ * finger; positive turns a fingertip toward the thumb side): a hand lying on the rail spreads a
+ * little, the index reaching toward the thumb and the little finger falling away. Without it the
+ * four fingers lie side by side and read as one paddle.
  */
-export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: readonly HandPoseSpec[], relaxed: HandPoseSpec) {
+export const REAL_REST_FAN = [0.075, 0.02, -0.04, -0.115] as const
+/** Resting curl per finger (knuckle, middle, tip joints): a soft cascade, the little finger curling most. */
+const REAL_REST_CURLS: ReadonlyArray<readonly [number, number, number]> = [
+  [0.1, 0.3, 0.2],
+  [0.2, 0.4, 0.24],
+  [0.3, 0.5, 0.27],
+  [0.42, 0.58, 0.3],
+]
+/** The resting thumb swings out from the index finger by this much (rad), like a hand at rest, instead of lying along it. */
+const REAL_REST_THUMB_OUT = 0.15
+
+/**
+ * The hand shapes for a real arm, from the drawn hand's ([relaxed, fist, open,
+ * pinch, flutter], see getHandShapePoses): the same gestures with a real hand's
+ * resting fan, curl cascade and thumb, and the fingers spreading when the hand
+ * opens and closing up in a fist. Pose them with `realisticShapeReference`.
+ */
+export function realisticHandShapes(shapes: readonly HandPoseSpec[]): HandPoseSpec[] {
+  const relaxed = shapes[0]!
+  const fan = (amount: number) => REAL_REST_FAN.map(value => value * amount)
+  const thumbOut = (thumb: HandPoseSpec['thumb'], amount: number): HandPoseSpec['thumb'] => ({
+    yaw: [thumb.yaw[0] + REAL_REST_THUMB_OUT * amount, thumb.yaw[1], thumb.yaw[2]],
+    curl: thumb.curl,
+  })
+  const amounts = [1, 0.12, 1.9, 0.55, 1.15]
+  const thumbs = [1, 0, 1.5, 0.2, 1]
+  return shapes.map((shape, index) => ({
+    ...shape,
+    curls: index === 0
+      ? REAL_REST_CURLS
+      // Flutter is the relaxed hand with a few fingers lifted: keep its lift on the real resting curls.
+      : index === 4
+        ? shape.curls.map((curl, finger) => [0, 1, 2].map(joint => REAL_REST_CURLS[finger]![joint]! + curl[joint]! - relaxed.curls[finger]![joint]!) as unknown as readonly [number, number, number])
+        : shape.curls,
+    spreads: fan(amounts[index] ?? 1),
+    thumb: thumbOut(shape.thumb, thumbs[index] ?? 1),
+  }))
+}
+
+/** Morph target of the card-hold shape on a realistic hand (after the four of HAND_MORPH). */
+export const HAND_HOLD_MORPH = 4
+
+/**
+ * Holding a fan of two cards up, palm to the face: the fingers lie nearly straight and spread
+ * behind the cards, the thumb comes round in front of the palm and lies across the lower corner
+ * of the fan (the cards sit between the two). Angles as in HandPoseSpec.
+ */
+export const REAL_HOLD = {
+  curls: [[0.12, 0.2, 0.15], [0.1, 0.18, 0.15], [0.14, 0.22, 0.15], [0.2, 0.28, 0.2]] as Array<[number, number, number]>,
+  fan: 1.4,
+  thumbYaw: [0.1, -0.14, 0] as [number, number, number],
+  thumbCurl: [0.6, 0.15, 0.1] as [number, number, number],
+}
+
+export function realisticHoldShape(shapes: readonly HandPoseSpec[]): HandPoseSpec {
+  return {
+    ...shapes[0]!,
+    curls: REAL_HOLD.curls.map(curl => [curl[0], curl[1], curl[2]] as const),
+    spreads: REAL_REST_FAN.map(value => value * REAL_HOLD.fan),
+    thumb: { yaw: [...REAL_HOLD.thumbYaw], curl: [...REAL_HOLD.thumbCurl] },
+  }
+}
+
+/** The shape `realisticHandShapes` are measured from: the drawn relaxed thumb, and no fan (the body's own bind fan). */
+export function realisticShapeReference(shapes: readonly HandPoseSpec[]): HandPoseSpec {
+  return { ...shapes[0]!, spreads: [0, 0, 0, 0] }
+}
+
+/**
+ * A hand geometry with `shapes[0]` as the base and the rest as relative morph
+ * targets (same layout as the procedural hand and grip geometries). `handFx`
+ * carries the baked occlusion, nail and knuckle masks the hand material reads;
+ * pass `occlusion` (from another geometry of the same arm, see
+ * `geometry.userData.occlusion`) to skip the bake.
+ */
+export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: readonly HandPoseSpec[], relaxed: HandPoseSpec, occlusion?: Float32Array) {
   const built = shapes.map(spec => shapeOf(source, spec, relaxed))
   const base = built[0]!
   const geometry = new THREE.BufferGeometry()
@@ -251,6 +672,16 @@ export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: 
   geometry.setAttribute('normal', new THREE.BufferAttribute(base.normal, 3))
   if (source.uv) geometry.setAttribute('uv', new THREE.BufferAttribute(source.uv.slice(), 2))
   geometry.setIndex(new THREE.BufferAttribute(source.index.slice(), 1))
+  const count = base.position.length / 3
+  const shade = occlusion && occlusion.length === count ? occlusion : bakeHandOcclusion(base.position, base.normal, source.index)
+  const fx = new Float32Array(count * 3)
+  for (let vertex = 0; vertex < count; vertex += 1) {
+    fx[vertex * 3] = shade[vertex]!
+    fx[vertex * 3 + 1] = source.detail[vertex * 2]!
+    fx[vertex * 3 + 2] = source.detail[vertex * 2 + 1]!
+  }
+  geometry.setAttribute('handFx', new THREE.BufferAttribute(fx, 3))
+  geometry.userData.occlusion = shade
   const deltas = (a: Float32Array, b: Float32Array) => {
     const out = new Float32Array(a.length)
     for (let i = 0; i < a.length; i += 1) out[i] = a[i]! - b[i]!
@@ -261,6 +692,76 @@ export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: 
   geometry.morphTargetsRelative = true
   geometry.computeBoundingSphere()
   return geometry
+}
+
+const HAND_DETAIL_VERTEX_PARS = 'attribute vec3 handFx;\nvarying vec3 vHandFx;\nvarying vec3 vHandP;'
+const HAND_DETAIL_VERTEX = 'vHandFx = handFx;\nvHandP = position;'
+const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;'
+
+/**
+ * What a hand seen from a forearm's length needs on top of the avatars' body
+ * look (runs after it, before the lights; hand space is metres):
+ *  - skin: mottled tone, pores, a soft oily sheen, redder knuckles and joints,
+ *    glossy nails;
+ *  - the baked occlusion, red-brown on skin (light bleeding through fingers)
+ *    and neutral on cloth: the fingers separate, the wrist sits inside the cuff;
+ *  - the sleeve: its fine pattern (a tweed check shimmers when it is minified at
+ *    a grazing angle) blurred a little, matte, and falling into shadow toward
+ *    the bottom of the view so the eye stays on the hands.
+ */
+const HAND_DETAIL_FRAGMENT = /* glsl */ `
+  {
+    // Nails are painted pale and unsaturated, which the body look reads as cloth: they are hand, not sleeve.
+    float hNail = clamp(vHandFx.y, 0.0, 1.0) * step(vHandP.z, -0.05);
+    float hSkin = max(avatarSkinMask, smoothstep(0.1, 0.5, hNail));
+    float hCloth = 1.0 - hSkin;
+    float hOpen = clamp(vHandFx.x, 0.0, 1.0);
+    float hKnuckle = clamp(vHandFx.z, 0.0, 1.0) * hSkin;
+    vec3 hP = vHandP;
+    #ifdef USE_MAP
+      vec3 hSoft = texture2D( map, vMapUv, 1.6 ).rgb;
+      diffuseColor.rgb = mix(diffuseColor.rgb, hSoft, 0.6 * hCloth);
+    #endif
+    diffuseColor.rgb *= 1.0 - 0.55 * hCloth * smoothstep(0.06, 0.5, hP.z);
+    // Skin tone: warm and cool patches, redder over the joints, paler nails.
+    float hM = fabricNoise(hP * 48.0) * 0.6 + fabricNoise(hP * 150.0 + 4.3) * 0.4;
+    diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.95, 0.985, 1.0), vec3(1.06, 0.975, 0.95), hM), hSkin);
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(1.07, 0.9, 0.86), hKnuckle * 0.6);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.0, 0.98) + vec3(0.01, 0.004, 0.003), hNail * 0.6);
+    // Pores, faded by their own screen footprint.
+    vec3 hQ = hP * 720.0;
+    float hFine = 1.0 - smoothstep(0.2, 0.7, length(fwidth(hQ)));
+    vec4 hPore = fabricNoiseD(hQ);
+    normal = avatarBump(normal, hPore.yzw * (720.0 * 0.0001 * hFine) * hSkin * (1.0 - hNail), hP);
+    float hRough = clamp(0.44 + 0.16 * hM + 0.08 * hKnuckle, 0.3, 0.9);
+    roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough, 0.5, hNail), hSkin);
+    // Occlusion: deep red-brown between fingers, neutral on cloth.
+    float hShut = 1.0 - hOpen;
+    hShut = hShut * (1.35 - 0.35 * hShut);
+    diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.34, 0.17, 0.13), vec3(0.2), hCloth), clamp(hShut * 1.5, 0.0, 1.0));
+    // The nail's own skin-ness also feeds the lights (wrap, fill, soft sheen).
+    avatarSkinMask = hSkin;
+    avatarSkinLobe = max(avatarSkinLobe, hSkin * (1.0 - hNail));
+    handOpen = mix(1.0, hOpen, 0.75);
+  }
+`
+
+/** Adds the hand detail pass to a material already in the shared avatar look (its own program: the avatars stay untouched). */
+function applyHandDetail(material: THREE.MeshStandardMaterial) {
+  const avatarLook = material.onBeforeCompile
+  material.onBeforeCompile = (shader, renderer) => {
+    avatarLook.call(material, shader, renderer)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${HAND_DETAIL_VERTEX_PARS}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${HAND_DETAIL_VERTEX}`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${HAND_DETAIL_FRAGMENT_PARS}\nfloat handOpen = 1.0;`)
+      .replace('#include <emissivemap_fragment>', `${HAND_DETAIL_FRAGMENT}\n#include <emissivemap_fragment>`)
+      // Shut-in skin gets less of the room's fill and no sheen, not only a darker tone.
+      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\n#include <opaque_fragment>')
+  }
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v2'
+  material.needsUpdate = true
 }
 
 /** The person's body material (skin and sleeve textures) in the avatars' physical look, for a camera-attached hand. */
@@ -281,6 +782,7 @@ export function createRealisticHandMaterial(source: RealisticHandSource): THREE.
   // Skin picked per pixel from the body texture: the hands shade like the face, the sleeves like cloth.
   setAvatarSurfaceRole(material, 'body')
   applyAvatarSurfaceLook(material)
+  applyHandDetail(material)
   return material
 }
 
@@ -288,9 +790,17 @@ export function createRealisticHandMaterial(source: RealisticHandSource): THREE.
  * The hero's realistic hand, once loaded (firstPersonHands sets it): the glass
  * grip (firstPersonGripHand) builds its geometry from the same arm.
  */
-let activeHand: { person: string; source: RealisticHandSource; relaxed: HandPoseSpec } | null = null
+export interface ActiveRealisticHand {
+  person: string
+  source: RealisticHandSource
+  relaxed: HandPoseSpec
+  /** The resting hands' baked occlusion (per vertex of the arm): the glass grip reuses it instead of baking again mid-game. */
+  occlusion?: Float32Array
+}
 
-export function setActiveRealisticHand(hand: { person: string; source: RealisticHandSource; relaxed: HandPoseSpec } | null) {
+let activeHand: ActiveRealisticHand | null = null
+
+export function setActiveRealisticHand(hand: ActiveRealisticHand | null) {
   activeHand = hand
 }
 

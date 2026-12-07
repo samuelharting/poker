@@ -89,7 +89,12 @@ const MOUTH = new THREE.Vector3(-0.35, -0.44, -0.62)
 const LOWER_SECONDS = 0.45
 /** A modest tip: the glass bottom stays below the rim on screen instead of swinging up over the table. */
 const MOUTH_TIP = 1.12
-const VIEW_SCALE = 0.48
+/**
+ * The glass and the hand on it, as drawn (the grip is 1.6 to 1.7 of this, at 0.66 m): sized so
+ * the drinking hand matches the hero's other hand on the rail (0.96 at 0.72 m) instead of
+ * reading a size smaller next to it.
+ */
+const VIEW_SCALE = 0.52
 /** The view only nods a little with the sip (the room scales this further). */
 const HEAD_TILT_SCALE = 0.3
 

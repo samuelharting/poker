@@ -1784,6 +1784,8 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       delay,
       // The hero's own stack sits just below the camera: keep it low.
       maxLevels: player.isHero ? HERO_STACK_MAX_LEVELS : undefined,
+      // The clear chip leader's stack is built as a pyramid nobody else has.
+      leader: isClearChipLeader(view.players, player),
       reducedMotion: runtime.reducedMotion,
     })
     seat.lastStackAmount = player.stack
@@ -1826,8 +1828,12 @@ const CHIP_RADIUS = 0.13
 const CHIP_HEIGHT = 0.042
 const CHIPS_PER_COLUMN = 5
 const WAGER_CHIPS_PER_COLUMN = 6
-/** Tallest column the hero's own stack may build (it sits under the camera). */
-const HERO_STACK_MAX_LEVELS = 14
+/**
+ * Tallest column the hero's own stack may build. It sits right under the camera, where a
+ * chip is drawn several times the size of one across the table: a rich hero's stack shows
+ * its size in its rows of towers, and stays below the board and the pot in the view.
+ */
+const HERO_STACK_MAX_LEVELS = 11
 /** How far right of the hero's chair their own stack sits. */
 const HERO_STACK_SIDE = 0.95
 /**
@@ -2120,6 +2126,18 @@ const leaderStacks: SeatRuntime[] = []
  * Personal stacks: drop-in growth, shrinking bets, and a gold glint loop on
  * the chip leader's stack (only when they are clearly ahead of the table).
  */
+/** Is this player the table's chip leader by a clear margin (15% over the next stack)? The same rule as the leader's glint. */
+function isClearChipLeader(players: ReadonlyArray<{ id: string; stack: number }>, player: { id: string; stack: number }) {
+  if (players.length < 2) return false
+  let runnerUp = 0
+  for (const other of players) {
+    if (other.id === player.id) continue
+    if (other.stack > player.stack) return false
+    if (other.stack > runnerUp) runnerUp = other.stack
+  }
+  return player.stack > runnerUp * 1.15
+}
+
 function animatePersonalStacks(runtime: SceneRuntime, time: number, delta: number, reducedMotion: boolean) {
   leaderStacks.length = 0
   let best = 0
@@ -5069,6 +5087,8 @@ function createSceneRuntime(
       reducedMotion,
       hero: viewRef.current.players.find(player => player.isHero) ?? null,
       firstPerson: !viewRef.current.players.some(player => player.visualSeat === 0 && !player.isHero),
+      turn: viewRef.current.players.some(player => player.isHero && player.isActing),
+      cards: viewRef.current.heroCards,
       host,
     })
     projectSeatOverlays(runtime, host, viewportWidth, viewportHeight)
@@ -5551,6 +5571,8 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
     if (runtime) {
       runtime.board.slots.forEach(slot => cards.push(slot.card))
       runtime.seats.forEach(seat => cards.push(...seat.holeCards))
+      // The hero's own two cards, in their hands (a card with no face yet keeps its back).
+      cards.push(...runtime.firstPersonHands.cards.filter(card => card.face))
     }
     applySuitColorMode(cards, suitColorMode)
   }, [suitColorMode, sceneGeneration])

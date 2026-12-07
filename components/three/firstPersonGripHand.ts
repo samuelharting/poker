@@ -71,7 +71,7 @@ export function createGripHand(options: GripHandOptions): GripHand {
   // A realistic palm is thicker: its glass axis sits further off the palm (built and placed with it).
   const spec: GripSpec = realistic ? { ...options.spec, axis: fitRealisticGripAxis(realistic.source, options.spec) } : options.spec
   const geometry = realistic
-    ? buildRealisticHandGeometry(realistic.source, realisticGripPoses(realistic.source, spec, getGripShapePoses(options.spec)), realistic.relaxed)
+    ? buildRealisticHandGeometry(realistic.source, realisticGripPoses(realistic.source, spec, getGripShapePoses(options.spec)), realistic.relaxed, realistic.occlusion)
     : buildGripHandGeometry(options.spec)
   const material = realistic ? createRealisticHandMaterial(realistic.source) : createHandMaterial(colors)
   if (realistic && realistic.person in ROCKETBOX_BODY_SKIN_TONE) setAvatarSkinTone(material, ROCKETBOX_BODY_SKIN_TONE[realistic.person as RocketboxAvatarModelId])

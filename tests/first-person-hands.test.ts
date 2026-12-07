@@ -11,6 +11,9 @@ import {
   followHandPose,
   getFoldLaneX,
   getHeroGestureSeconds,
+  getRestX,
+  getRestY,
+  HOLD,
   getHeroPushStyle,
   getPilePush,
   getWagerPairWeight,
@@ -88,11 +91,20 @@ describe('first-person hands: resting', () => {
 
   it('keeps resting under reduced motion whatever the cue', () => {
     for (const cue of CUES) {
-      const rest = pose(cue, 0.4, { reducedMotion: true, peeking: true, winnerSeconds: 1 })
+      const rest = pose(cue, 0.4, { reducedMotion: true, winnerSeconds: 1 })
       expect(rest.right.y).toBeCloseTo(REST_Y, 5)
-      expect(rest.left.y).toBeCloseTo(REST_Y, 5)
+      // (The left hand is parked a little lower than the right: the two do not mirror each other.)
+      expect(rest.left.y).toBeCloseTo(getRestY(-1), 5)
       expect(rest.right.fist).toBe(0)
       expect(rest.cards.visible).toBe(false)
+      expect(rest.cards.held).toBe(0)
+      // Looking at the cards still means holding them up: a still hold, no gesture.
+      const look = pose(cue, 0.4, { reducedMotion: true, peeking: true, winnerSeconds: 1 })
+      expect(look.right.y).toBeCloseTo(REST_Y, 5)
+      expect(look.left.hold).toBe(1)
+      expect(look.cards.held).toBe(1)
+      expect(look.cards.visible).toBe(false)
+      expect(look.left).toEqual(pose(cue, 0.4, { reducedMotion: true, peeking: true, winnerSeconds: 1, time: 77 }).left)
     }
   })
 
@@ -186,7 +198,7 @@ describe('first-person hands: wagers', () => {
     expect(Math.hypot(allIn.left.x - anchors.restLeftX, allIn.left.y - REST_Y)).toBeGreaterThan(0.08)
     expect(allIn.left.fist).toBeGreaterThan(0.4)
     // The free hand only braces on the rail.
-    expect(Math.abs(call.left.y - REST_Y)).toBeLessThan(0.02)
+    expect(Math.abs(call.left.y - getRestY(-1))).toBeLessThan(0.02)
   })
 
   it('matches the chip flight: the push takes as long as animateWagers throws them', () => {
@@ -304,43 +316,82 @@ describe('first-person hands: fold', () => {
     const carried = pose('fold', 0.4, { profile })
     const flying = pose('fold', 0.62, { profile })
     const end = pose('fold', getHeroGestureSeconds('fold', profile) + 0.05, { profile })
-    expect(before.cards.visible).toBe(false)
-    expect(carried.cards.visible).toBe(true)
-    expect(carried.right.fist).toBeGreaterThan(0.4)
     const anchors = createHeroHandsAnchors()
-    // Lifted beside the card tray (never behind it), the cards flicked in toward the middle.
-    expect(carried.right.x).toBeGreaterThan(anchors.cardsX + anchors.cardsHalfW * 0.7)
-    expect(flying.cards.x).toBeLessThan(flying.right.x)
+    expect(before.cards.visible).toBe(false)
+    expect(before.cards.toss).toBe(0)
+    expect(carried.cards.visible).toBe(true)
+    // The hand that has the cards flicks them: the left (they lie under its fingers). It has them fully before it lets go.
+    expect(carried.cards.toss).toBeGreaterThan(0.95)
+    expect(carried.cards.flight).toBe(0)
+    expect(carried.left.fist).toBeGreaterThan(0.4)
+    // Lifted on its own side of the cards, and the cards flicked in toward the middle.
+    expect(carried.left.x).toBeLessThan(anchors.cardsX - anchors.cardsHalfW * 0.7)
+    expect(flying.cards.x).toBeGreaterThan(flying.left.x)
+    expect(flying.cards.flight).toBeGreaterThan(0)
+    const rest = pose('ready', 99)
     for (let t = 0; t <= getHeroGestureSeconds('fold', profile); t += 0.02) {
-      const hand = pose('fold', t, { profile }).right
-      // (Inside the tray's width only by its top corner: the fingers reach over the top edge.)
-      // (A life-size hand: the wrist sits a hand's reach below the edge its fingers lie over.)
-      if (Math.abs(hand.x - anchors.cardsX) < anchors.cardsHalfW) expect(hand.y).toBeGreaterThan(anchors.cardsTopY - 0.13 * (HAND_SCALE / 0.66))
+      const hands = pose('fold', t, { profile })
+      // The folding hand never crosses over the cards' spot to the other side...
+      expect(hands.left.x).toBeLessThan(anchors.cardsX - anchors.cardsHalfW * 0.5)
+      // ... and the other hand only braces on the rail where it lies.
+      expect(Math.hypot(hands.right.x - rest.right.x, hands.right.y - rest.right.y)).toBeLessThan(0.04)
     }
     expect(flying.cards.depth).toBeGreaterThan(HAND_DEPTH)
     expect(flying.cards.scale).toBeLessThan(1)
-    expect(flying.right.fist).toBeLessThan(carried.right.fist)
+    expect(flying.left.fist).toBeLessThan(carried.left.fist)
     expect(end.cards.visible).toBe(false)
     // Home on the rail (give or take the idle weight drift).
-    expect(Math.abs(end.right.x - createHeroHandsAnchors().restRightX)).toBeLessThan(0.012)
+    expect(Math.abs(end.left.x - getRestX(-1, anchors))).toBeLessThan(0.012)
+    expect(Math.abs(end.right.x - anchors.restRightX)).toBeLessThan(0.012)
   })
 })
 
 describe('first-person hands: peek, win, flick, deal', () => {
-  it('peeking holds the top corners of the cards with both hands, just outside the cards and in view', () => {
+  it('looking at the cards holds them up in the left hand, palm to the player; the right hand stays on the rail', () => {
     const anchors = createHeroHandsAnchors()
     const rest = pose('ready', 99)
     const peek = pose('ready', 99, { peeking: true })
-    // Fingers close on the corners (a loose pinch, not a clamp).
-    expect(peek.right.pinch).toBeGreaterThan(0.25)
-    expect(peek.left.pinch).toBeGreaterThan(0.25)
-    // Outside the tray (a DOM overlay: a hand under it would not be seen), closer in than at rest.
-    expect(peek.right.x).toBeGreaterThan(anchors.cardsX + anchors.cardsHalfW + 0.05)
-    expect(peek.left.x).toBeLessThan(anchors.cardsX - anchors.cardsHalfW - 0.05)
-    expect(peek.right.x).toBeLessThan(rest.right.x)
-    // Turned in toward the cards.
-    expect(peek.right.yaw).toBeGreaterThan(rest.right.yaw + 0.2)
-    expect(peek.right.y).toBeLessThan(-0.5)
+    expect(rest.left.hold).toBe(0)
+    expect(rest.cards.held).toBe(0)
+    expect(peek.cards.held).toBe(1)
+    // The hold is its own hand shape (thumb across the fan), not a fist or a pinch.
+    expect(peek.left.hold).toBe(1)
+    expect(peek.left.fist).toBe(0)
+    expect(peek.left.pinch).toBe(0)
+    // Turned over (palm to the face), fingers up, the forearm coming in at a slant, nearer the eye.
+    expect(peek.left.roll).toBeLessThan(-2.4)
+    expect(peek.left.pitch).toBeGreaterThan(1)
+    expect(peek.left.tilt).toBeCloseTo(HOLD.tilt, 5)
+    expect(peek.left.depth).toBeCloseTo(anchors.holdDepth, 5)
+    expect(peek.left.depth).toBeGreaterThanOrEqual(MIN_HAND_DEPTH)
+    // Under the cards' spot: the fan stands where the cards are shown.
+    expect(Math.abs(peek.left.x - anchors.cardsX)).toBeLessThan(0.2)
+    expect(peek.left.y).toBeLessThan(anchors.cardsY)
+    // The right hand is not part of it.
+    expect(peek.right).toEqual(rest.right)
+    // Cards that are never hidden from the hero are held up all the time.
+    expect(pose('ready', 99, { cardsUp: true }).cards.held).toBe(1)
+    // No cards, or no left hand to hold them (it has the drink): nothing is held.
+    expect(pose('ready', 99, { peeking: true, hasCards: false }).cards.held).toBe(0)
+    expect(pose('ready', 99, { peeking: true, hasCards: false }).left).toEqual(rest.left)
+    expect(pose('ready', 99, { peeking: true, leftAway: true }).left.hold).toBe(0)
+  })
+
+  it('the left hand sets the cards down for anything that needs it, and keeps them up through a one-hand bet', () => {
+    const small = getPokerActionMotionProfile('call', { variant: 0, wagerIntensity: 0.2 })
+    const big = getPokerActionMotionProfile('all_in', { variant: 0, wagerIntensity: 1 })
+    const fold = getPokerActionMotionProfile('fold', { variant: 0 })
+    // One hand slides a small bet out: the other keeps looking at the cards.
+    const calling = pose('call', 0.5, { profile: small, peeking: true })
+    expect(calling.cards.held).toBe(1)
+    expect(calling.left.hold).toBe(1)
+    // A two-hand shove, a fold and a win all take the left hand: the cards are on the rail.
+    for (const busy of [pose('all_in', 0.5, { profile: big, peeking: true }), pose('fold', 0.3, { profile: fold, cardsUp: true }), pose('ready', 99, { peeking: true, winnerSeconds: 1 })]) {
+      expect(busy.cards.held).toBe(0)
+      expect(busy.left.hold).toBe(0)
+    }
+    // ... and they are picked up again afterwards.
+    expect(pose('all_in', getHeroGestureSeconds('all_in', big) + 0.1, { profile: big, peeking: true }).cards.held).toBe(1)
   })
 
   it('a win raises both fists, then lowers them again', () => {
@@ -490,7 +541,9 @@ describe('first-person hands: invariants', () => {
           const p = pose(cue, t, { profile, anchors, peeking: t > 1 })
           for (const hand of [p.right, p.left]) {
             for (const value of Object.values(hand)) expect(Number.isFinite(value)).toBe(true)
-            expect(hand.depth).toBeGreaterThanOrEqual(0.65)
+            // (A hand holding the cards up brings them nearer the eye, never near the lens.)
+            expect(hand.depth).toBeGreaterThanOrEqual(hand.hold > 0 ? MIN_HAND_DEPTH : 0.65)
+            expect(hand.hold === 0 || hand.hold === 1).toBe(true)
             expect(Math.abs(hand.x)).toBeLessThan(1.05)
             expect(hand.y).toBeLessThan(0)
             expect(hand.y).toBeGreaterThan(-1.1)
@@ -705,13 +758,19 @@ describe('first-person hands: the fold toss clears the pot label', () => {
   it('the toss lane sits beyond the label by more than a card width, and is never under the tray', () => {
     for (const layout of Object.values(LAYOUTS)) {
       const anchors = { ...createHeroHandsAnchors(), ...layout }
+      // The lane is on the side of the hand that has the cards: the left by default.
       const lane = getFoldLaneX(anchors)
-      expect(lane).toBeGreaterThanOrEqual(anchors.potX + anchors.potHalfW + 0.1)
-      expect(lane).toBeGreaterThan(anchors.cardsX + anchors.cardsHalfW)
+      expect(lane).toBeLessThanOrEqual(anchors.potX - anchors.potHalfW - 0.1)
+      expect(lane).toBeLessThan(anchors.cardsX - anchors.cardsHalfW)
+      const right = getFoldLaneX(anchors, 1)
+      expect(right).toBeGreaterThanOrEqual(anchors.potX + anchors.potHalfW + 0.1)
+      expect(right).toBeGreaterThan(anchors.cardsX + anchors.cardsHalfW)
     }
-    // No label measured: the lane is just beside the tray as before.
+    // No label measured: the lane is just beside the cards.
     const none = createHeroHandsAnchors()
-    expect(getFoldLaneX(none)).toBeCloseTo(none.cardsX + none.cardsHalfW + 0.075 * (HAND_SCALE / 0.66) - 0.025, 5)
+    const beside = none.cardsHalfW + 0.075 * (HAND_SCALE / 0.66) - 0.025
+    expect(getFoldLaneX(none)).toBeCloseTo(none.cardsX - beside, 5)
+    expect(getFoldLaneX(none, 1)).toBeCloseTo(none.cardsX + beside, 5)
   })
 
   it('a carried card stays under the label until it has slid out past it; a flying one stays above', () => {
