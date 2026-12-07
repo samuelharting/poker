@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { getSuitInk, type SuitColorMode } from '@/lib/suitColors'
 import { isTexturePaintDeferred, queueTexturePaint } from './texturePaintQueue'
+import { CARD_FACE_LAYOUTS, paintCardFace, type CardFaceLayout } from './cardFaceArt'
 
 /**
  * Canvas-painted textures for the stylized desktop room. Everything is drawn at
@@ -11,7 +12,8 @@ import { isTexturePaintDeferred, queueTexturePaint } from './texturePaintQueue'
 export type CardSuit = 'clubs' | 'diamonds' | 'hearts' | 'spades'
 
 export const CARD_ASPECT = 88 / 63
-const CARD_TEXTURE_WIDTH = 512
+/** Print resolution: fine enough for the court cards and a card held near the lens; mipmaps do the rest. */
+const CARD_TEXTURE_WIDTH = 768
 const CARD_TEXTURE_HEIGHT = Math.round(CARD_TEXTURE_WIDTH * CARD_ASPECT)
 
 export type { SuitColorMode } from '@/lib/suitColors'
@@ -182,144 +184,54 @@ export function drawSuit(
   context.restore()
 }
 
-function paintCardBase(context: CanvasRenderingContext2D, width: number, height: number) {
-  const radius = width * 0.09
-  // Stock-coloured ground under the printed face: the mesh edge and its rounded
-  // corners run a hair past the artwork, and transparent (black) texels there
-  // read as a dark outline around every card.
-  context.fillStyle = '#ebe2cb'
-  context.fillRect(0, 0, width, height)
-  roundedRectPath(context, 1, 1, width - 2, height - 2, radius)
-  const face = context.createLinearGradient(0, 0, width, height)
-  face.addColorStop(0, '#fffdf6')
-  face.addColorStop(1, '#f3e9d2')
-  context.fillStyle = face
-  context.fill()
-  context.lineWidth = 3
-  context.strokeStyle = 'rgba(80, 60, 30, 0.22)'
-  context.stroke()
-  // Paper: fine fibre flecks and a faint worn edge, so a card is stock, not a flat sticker.
-  context.save()
-  roundedRectPath(context, 1, 1, width - 2, height - 2, radius)
-  context.clip()
-  const random = seededRandom(0x9a9e12)
-  for (let fleck = 0; fleck < 1400; fleck += 1) {
-    const light = random() > 0.55
-    context.fillStyle = light ? 'rgba(255, 255, 255, 0.35)' : 'rgba(120, 95, 50, 0.07)'
-    const length = 2 + random() * 5
-    context.save()
-    context.translate(random() * width, random() * height)
-    context.rotate(random() * Math.PI)
-    context.fillRect(0, 0, length, 0.9)
-    context.restore()
+/**
+ * Card faces are big textures and a long game shows the whole deck: only the
+ * most recently used ones are kept (far more than a table can show at once).
+ */
+const CARD_FACE_CACHE_LIMIT = 40
+const cardFaceRecency: string[] = []
+
+function cardFaceTexture(key: string, rank: string, suit: CardSuit, mode: SuitColorMode, layout: CardFaceLayout) {
+  const at = cardFaceRecency.indexOf(key)
+  if (at >= 0) cardFaceRecency.splice(at, 1)
+  cardFaceRecency.push(key)
+  while (cardFaceRecency.length > CARD_FACE_CACHE_LIMIT) {
+    const old = cardFaceRecency.shift()!
+    textureCache.get(old)?.dispose()
+    textureCache.delete(old)
   }
-  const wear = context.createLinearGradient(0, 0, 0, height)
-  wear.addColorStop(0, 'rgba(120, 95, 50, 0.1)')
-  wear.addColorStop(0.06, 'rgba(120, 95, 50, 0)')
-  wear.addColorStop(0.94, 'rgba(120, 95, 50, 0)')
-  wear.addColorStop(1, 'rgba(120, 95, 50, 0.12)')
-  context.fillStyle = wear
-  context.fillRect(0, 0, width, height)
-  context.restore()
+  return cachedCanvasTexture(key, CARD_TEXTURE_WIDTH, CARD_TEXTURE_HEIGHT, (context, width, height) => {
+    paintCardFace(context, width, height, rank, suit, getSuitInk(suit, mode), layout)
+  }, { fontFree: true, anisotropy: 16 })
 }
 
 /**
- * A rounded, high-contrast card face: jumbo rank plus a suit pip in the top
- * corner, a big centre pip and a smaller mirrored index. Textures are cached per
- * suit-color mode so toggling four-color suits just swaps maps.
+ * A card face of the room's deck (see cardFaceArt.ts): jumbo corner indices,
+ * standard pips, drawn court cards. Textures are cached per suit-color mode so
+ * toggling four-color suits just swaps maps.
  */
 export function getCardFaceTexture(rank: string, suit: CardSuit, mode: SuitColorMode = 'two') {
-  return cachedCanvasTexture(`card-face-${mode}-${rank}-${suit}`, CARD_TEXTURE_WIDTH, CARD_TEXTURE_HEIGHT, (context, width, height) => {
-    paintCardBase(context, width, height)
-    const color = getSuitInk(suit, mode)
-    const label = rank === 'T' ? '10' : rank
-    const font = getDisplayFontFamily()
-
-    context.fillStyle = color
-    context.textAlign = 'center'
-    context.textBaseline = 'alphabetic'
-    const wide = label.length > 1
-    const indexSize = wide ? width * 0.28 : width * 0.34
-    // One index column (rank over a small pip), repeated rotated 180deg in the
-    // opposite corner, with a single centred pip between them: the classic
-    // balanced layout, so nothing crowds the corners or drifts off-centre.
-    const drawIndex = () => {
-      context.font = `800 ${indexSize}px ${font}`
-      context.fillText(label, width * 0.19, height * 0.2)
-      drawSuit(context, suit, width * 0.19, height * 0.285, width * 0.17, color)
-    }
-    drawIndex()
-    drawSuit(context, suit, width * 0.5, height * 0.5, width * 0.42, color)
-
-    context.save()
-    context.translate(width, height)
-    context.rotate(Math.PI)
-    drawIndex()
-    context.restore()
-  })
+  return cardFaceTexture(`card-face-${mode}-${rank}-${suit}`, rank, suit, mode, CARD_FACE_LAYOUTS.standard)
 }
 
 /**
- * The community cards' face. They lie low on the felt and are read across the table at a shallow
- * angle, so the print is a TV-table one: one very large rank with its suit beside it at the far
- * (top) end, one big pip below, and no upside-down second index (nobody reads the board from the far side).
+ * The community cards' face. They lie low on the felt and are read across the
+ * table at a shallow angle, so they are the same deck with the larger "magnum"
+ * index poker rooms use for the board.
  */
-const BOARD_PRINT_STRETCH = 1.22
-
 export function getBoardCardFaceTexture(rank: string, suit: CardSuit, mode: SuitColorMode = 'two') {
-  return cachedCanvasTexture(`card-board-face-${mode}-${rank}-${suit}`, CARD_TEXTURE_WIDTH, CARD_TEXTURE_HEIGHT, (context, width, height) => {
-    paintCardBase(context, width, height)
-    const color = getSuitInk(suit, mode)
-    const label = rank === 'T' ? '10' : rank
-    const wide = label.length > 1
-    context.fillStyle = color
-    context.textAlign = 'center'
-    context.textBaseline = 'alphabetic'
-    context.font = `800 ${wide ? width * 0.47 : width * 0.6}px ${getDisplayFontFamily()}`
-    // Printed a little tall (BOARD_PRINT_STRETCH): seen along the felt it comes out in proportion.
-    context.save()
-    context.scale(1, BOARD_PRINT_STRETCH)
-    const row = (y: number) => (height * y) / BOARD_PRINT_STRETCH
-    context.fillText(label, wide ? width * 0.33 : width * 0.3, row(0.43))
-    drawSuit(context, suit, wide ? width * 0.78 : width * 0.72, row(0.26), wide ? width * 0.3 : width * 0.38, color)
-    drawSuit(context, suit, width * 0.5, row(0.72), width * 0.5, color)
-    context.restore()
-  })
+  return cardFaceTexture(`card-board-face-${mode}-${rank}-${suit}`, rank, suit, mode, CARD_FACE_LAYOUTS.board)
 }
 
 /**
- * The hero's own hole cards. They are looked at by bending one end up off the rail, so only that
- * end is ever read: each end carries one jumbo index, the rank with its suit beside it, filling
- * the lifted strip (HOLE_PRINT_STRIP of the card's length), and the middle a single pip. The two
- * ends are the same print turned round, like any card.
+ * How much of a hole card's length the hero bends up off the rail to look at it.
+ * The deck's corner index (rank over suit) sits inside this strip.
  */
 export const HOLE_PRINT_STRIP = 0.36
 
+/** The hero's own hole cards: the deck's peek index, suit beside rank, all of it inside the lifted strip. */
 export function getHoleCardFaceTexture(rank: string, suit: CardSuit, mode: SuitColorMode = 'two') {
-  return cachedCanvasTexture(`card-hole-face-${mode}-${rank}-${suit}`, CARD_TEXTURE_WIDTH, CARD_TEXTURE_HEIGHT, (context, width, height) => {
-    paintCardBase(context, width, height)
-    const color = getSuitInk(suit, mode)
-    const label = rank === 'T' ? '10' : rank
-    const wide = label.length > 1
-    const font = getDisplayFontFamily()
-    const strip = height * HOLE_PRINT_STRIP
-    const drawIndex = () => {
-      context.fillStyle = color
-      context.textAlign = 'center'
-      context.textBaseline = 'alphabetic'
-      // The rank stands as tall as the strip allows; a "10" is set narrower so its suit still fits beside it.
-      context.font = `800 ${wide ? width * 0.4 : width * 0.47}px ${font}`
-      context.fillText(label, wide ? width * 0.27 : width * 0.22, strip * 0.82)
-      drawSuit(context, suit, wide ? width * 0.68 : width * 0.58, strip * 0.52, wide ? width * 0.27 : width * 0.31, color)
-    }
-    drawIndex()
-    drawSuit(context, suit, width * 0.5, height * 0.5, width * 0.26, color)
-    context.save()
-    context.translate(width, height)
-    context.rotate(Math.PI)
-    drawIndex()
-    context.restore()
-  })
+  return cardFaceTexture(`card-hole-face-${mode}-${rank}-${suit}`, rank, suit, mode, CARD_FACE_LAYOUTS.hole)
 }
 
 /** Stylized ruby card back with a cream frame, lattice and brass medallion. */

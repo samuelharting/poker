@@ -5691,6 +5691,15 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
           else runtime.avatarOverrides.delete(playerId)
           syncPlayers(runtime, viewRef.current)
         }
+        // Development-only: print chosen faces on the dealt board cards (print review). They stay until the board changes.
+        ;(host as HTMLDivElement & { __setBoardFaces?: (cards: string[]) => void }).__setBoardFaces = cards => {
+          const suits = { s: 'spades', h: 'hearts', d: 'diamonds', c: 'clubs' } as const
+          cards.forEach((code, index) => {
+            const slot = runtime.board.slots[index]
+            const suit = suits[code[1] as keyof typeof suits]
+            if (slot && suit) setCardFace(slot.card, { rank: code[0]!, suit })
+          })
+        }
         // Development-only: replay a prank locally (e.g. a house cheers) for visual checks.
         // Development-only: make a seat drink locally (animation review).
         ;(host as HTMLDivElement & { __playDrink?: (playerId: string, kind?: 'beer' | 'water') => void }).__playDrink = (playerId, kind = 'beer') => {

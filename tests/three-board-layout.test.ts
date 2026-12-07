@@ -62,7 +62,7 @@ describe('community cards lie low on the felt', () => {
     expect(BOARD_XS[1]! - BOARD_XS[0]!).toBeGreaterThan(BOARD_CARD_WIDTH + 0.04)
   })
 
-  it('are printed with the big board index, hole cards with the regular one', async () => {
+  it('are printed with the larger board index, hole cards with the regular one', async () => {
     const { createCardMesh, setCardFace } = await import('@/components/three/cardMeshes')
     const { getBoardCardFaceTexture, getCardFaceTexture } = await import('@/components/three/sceneTextures')
     const board = createCardMesh(BOARD_CARD_WIDTH)

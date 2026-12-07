@@ -8,6 +8,7 @@ import {
   type SuitColorMode,
 } from './sceneTextures'
 import { getSuitInk } from '@/lib/suitColors'
+import { isMultiColourFace, paintCardBack } from './cardFaceArt'
 import {
   BOARD_CARD_DEPTH,
   BOARD_CARD_TILT,
@@ -26,7 +27,9 @@ export interface CardFace {
   suit: CardSuit
 }
 
-const CARD_THICKNESS = 0.012
+const CARD_THICKNESS = 0.01
+/** Corner radius in card widths: an eighth of an inch on a 2.5 inch card. */
+export const CARD_CORNER_RADIUS = 0.055
 
 // ---------------------------------------------------------------------------
 // Card stock textures: the printed back (canvas, sRGB) and the finish maps
@@ -54,20 +57,10 @@ export function disposeCardTextures() {
   for (const texture of cardTextures.values()) texture.dispose()
 }
 
-function cardRoundedRect(context: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) {
-  context.beginPath()
-  context.moveTo(x + radius, y)
-  context.arcTo(x + width, y, x + width, y + height, radius)
-  context.arcTo(x + width, y + height, x, y + height, radius)
-  context.arcTo(x, y + height, x, y, radius)
-  context.arcTo(x, y, x + width, y, radius)
-  context.closePath()
-}
-
 /**
- * The printed back: a classic casino design, a red panel filled with a fine
- * white diamond lattice inside a plain white border, with a small centre
- * lozenge. Symmetric under a half turn, like every real back.
+ * The printed back (see paintCardBack): a classic bordered design, a red panel
+ * of white diamond lattice inside a plain white margin, with a centre
+ * medallion. The same on every card and either way up, like every real back.
  */
 function getCasinoCardBackTexture() {
   const cached = cardTextures.get('casino-card-back') as THREE.CanvasTexture | undefined
@@ -78,98 +71,10 @@ function getCasinoCardBackTexture() {
   canvas.width = width
   canvas.height = height
   const context = canvas.getContext('2d')
-  if (context) {
-    const paper = '#f4efe2'
-    // Stock right to the canvas edge: the mesh's rounded corners run a hair
-    // past the artwork and must never sample a dark texel.
-    context.fillStyle = paper
-    context.fillRect(0, 0, width, height)
-
-    const inset = width * 0.064
-    const panelRadius = width * 0.045
-    cardRoundedRect(context, inset, inset, width - inset * 2, height - inset * 2, panelRadius)
-    const body = context.createLinearGradient(0, 0, 0, height)
-    body.addColorStop(0, '#c22a3a')
-    body.addColorStop(0.5, '#b32233')
-    body.addColorStop(1, '#c22a3a')
-    context.fillStyle = body
-    context.fill()
-
-    context.save()
-    context.clip()
-    // Diamond lattice: a bold grid with a finer one woven between its lines.
-    const step = (width - inset * 2) / 15
-    for (const [shift, alpha, line] of [[0, 0.72, width * 0.0042], [step / 2, 0.34, width * 0.0022]] as const) {
-      context.strokeStyle = `rgba(255, 246, 232, ${alpha})`
-      context.lineWidth = line
-      context.beginPath()
-      for (let offset = inset + shift - height; offset < width + height; offset += step) {
-        context.moveTo(offset, 0)
-        context.lineTo(offset + height, height)
-        context.moveTo(width - offset, 0)
-        context.lineTo(width - offset - height, height)
-      }
-      context.stroke()
-    }
-    // A pinpoint in every other diamond.
-    context.fillStyle = 'rgba(255, 246, 232, 0.6)'
-    for (let row = -1; row * (step / 2) < height; row += 1) {
-      for (let column = -1; column * step < width; column += 1) {
-        const x = inset + column * step + (row % 2 === 0 ? step / 2 : 0)
-        const y = inset + row * (step / 2) + step / 2
-        context.beginPath()
-        context.arc(x, y, width * 0.0032, 0, Math.PI * 2)
-        context.fill()
-      }
-    }
-    context.restore()
-
-    // White keyline just inside the panel, the way the lattice is framed on real backs.
-    context.strokeStyle = paper
-    context.lineWidth = width * 0.011
-    cardRoundedRect(context, inset * 1.42, inset * 1.42, width - inset * 2.84, height - inset * 2.84, panelRadius * 0.7)
-    context.stroke()
-    context.lineWidth = width * 0.004
-    cardRoundedRect(context, inset * 1.72, inset * 1.72, width - inset * 3.44, height - inset * 3.44, panelRadius * 0.5)
-    context.stroke()
-
-    // Centre lozenge.
-    const cx = width / 2
-    const cy = height / 2
-    const lozenge = (halfWidth: number, halfHeight: number) => {
-      context.beginPath()
-      context.moveTo(cx, cy - halfHeight)
-      context.lineTo(cx + halfWidth, cy)
-      context.lineTo(cx, cy + halfHeight)
-      context.lineTo(cx - halfWidth, cy)
-      context.closePath()
-    }
-    lozenge(width * 0.17, width * 0.235)
-    context.fillStyle = paper
-    context.fill()
-    lozenge(width * 0.145, width * 0.2)
-    context.fillStyle = '#b32233'
-    context.fill()
-    lozenge(width * 0.1, width * 0.14)
-    context.strokeStyle = paper
-    context.lineWidth = width * 0.006
-    context.stroke()
-    lozenge(width * 0.045, width * 0.063)
-    context.fillStyle = paper
-    context.fill()
-
-    // Faint edge wear on the white border.
-    const wear = context.createLinearGradient(0, 0, 0, height)
-    wear.addColorStop(0, 'rgba(120, 95, 50, 0.08)')
-    wear.addColorStop(0.05, 'rgba(120, 95, 50, 0)')
-    wear.addColorStop(0.95, 'rgba(120, 95, 50, 0)')
-    wear.addColorStop(1, 'rgba(120, 95, 50, 0.08)')
-    context.fillStyle = wear
-    context.fillRect(0, 0, width, height)
-  }
+  if (context) paintCardBack(context, width, height)
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
-  // The fine lattice is seen at grazing angles on the felt: full anisotropy keeps it from smearing.
+  // The lattice is seen at grazing angles on the felt: full anisotropy keeps it from smearing.
   texture.anisotropy = 16
   return shareCardTexture('casino-card-back', texture)
 }
@@ -333,7 +238,7 @@ function getCardGeometry() {
  */
 export function buildCardGeometry(options: CardGeometryOptions = {}): CardGeometry {
   const depth = 88 / 63
-  const radius = options.radius ?? 0.085
+  const radius = options.radius ?? CARD_CORNER_RADIUS
   // Enough steps that the rounded corners stay round even when a card fills the screen.
   const arcSegments = 12
   const columns = 10
@@ -596,7 +501,7 @@ export interface CardMesh {
 
 let cardShadowTexture: THREE.CanvasTexture | null = null
 let cardShadowGeometry: THREE.PlaneGeometry | null = null
-const CARD_SHADOW_OPACITY = 0.5
+const CARD_SHADOW_OPACITY = 0.62
 
 /** A blurred rounded rectangle: a card's soft contact shadow on the felt. */
 function getCardShadowTexture() {
@@ -691,8 +596,9 @@ export function setCardFace(card: CardMesh, face: CardFace | null, mode: SuitCol
     : getCasinoCardBackTexture()
   const faceUniforms = card.faceMaterial.userData.cardFace as CardFaceUniforms | undefined
   if (faceUniforms) {
-    // Only a printed face is two-tone; the back art (shown while face-down) is not.
-    faceUniforms.uCardSharp.value = face ? 1 : 0
+    // Only a number card or a plain ace is two-tone (paper and one ink); the court cards,
+    // the ace of spades and the back art (shown while face-down) are not.
+    faceUniforms.uCardSharp.value = face && !isMultiColourFace(face.rank, face.suit) ? 1 : 0
     if (face) faceUniforms.uCardInk.value.set(getSuitInk(face.suit, mode))
   }
   card.faceMaterial.needsUpdate = true
@@ -762,7 +668,8 @@ function placeCardShadow(card: CardMesh, elements: ArrayLike<number>) {
   const spread = unitScale * (1 + Math.max(0, lift) * 2)
   // A propped card only covers the felt under its footprint (plus a soft spill).
   shadowScale.set(spread, 1, card.propped ? spread * (0.42 + 0.58 * flat) : spread)
-  shadowPosition.set(cardWorld.x, FELT_TOP_Y + 0.003, cardWorld.z)
+  // (A propped card's shadow lies a little toward its resting edge: the raised end hides the rest from the seat.)
+  shadowPosition.set(cardWorld.x, FELT_TOP_Y + 0.003, cardWorld.z + (card.propped ? 0.1 * unitScale : 0))
   shadowWorld.compose(shadowPosition, shadowQuaternion, shadowScale)
   shadowParentInverse.copy(card.group.matrixWorld).invert()
   shadow.matrix.multiplyMatrices(shadowParentInverse, shadowWorld)
@@ -863,7 +770,7 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
 
   // Winning cards get a thin gold rim hugging the card (in card-unit space, so
   // it tilts and lifts with the card) instead of any brightening of the face.
-  const rimGeometry = roundedFrameGeometry(1.0, 88 / 63, 0.085, 0.07)
+  const rimGeometry = roundedFrameGeometry(1.0, 88 / 63, CARD_CORNER_RADIUS, 0.07)
 
   // All five slot outlines merge into one faint draw on the felt.
   const outlineParts = BOARD_XS.map(x => {

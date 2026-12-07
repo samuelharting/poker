@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { HOLE_PRINT_STRIP } from './sceneTextures'
 import { buildCardGeometry, createCardMesh, disposeCardMesh, setCardFace, type CardFace, type CardMesh } from './cardMeshes'
 import {
   createHeroHandsAnchors,
@@ -51,7 +52,6 @@ import {
   setActiveRealisticHand,
 } from './firstPersonHandRealistic'
 import { getPokerActionMotionProfile } from './pokerActionPose'
-import { HOLE_PRINT_STRIP } from './sceneTextures'
 import { FELT_TOP_Y } from './tableArt'
 import type { ThreeActionCue } from './tableViewModel'
 
@@ -68,21 +68,21 @@ const TOSS_CARD_SCALE = 1.15
 /** The hero's own hole cards as drawn in the hands and on the rail (metres across: a touch over a real card, for the indices). */
 const HOLE_CARD_WIDTH = 0.066
 const CARD_ASPECT = 88 / 63
-/** The hole cards' own stock: thick enough that its cut edge is seen, with rounder corners than the table's cards (card widths). */
-const HOLE_CARD_THICKNESS = 0.03
-const HOLE_CARD_RADIUS = 0.1
+/** The hole cards' own stock: thick enough that its cut edge is seen (card widths). */
+const HOLE_CARD_THICKNESS = 0.018
+const HOLE_CARD_RADIUS = 0.06
 /**
  * The hole cards while the hero looks at them. They stay face down on the rail, are drawn a little
  * toward the player (`depth` from the lens, along the rail's own plane: they never leave it), and
  * their near end is bent up by the thumb: a real curve in the cards' own geometry.
- * `curl`: the share of the card's length that bends (the jumbo index of the hole print fills it);
+ * `curl`: the share of the card's length that bends (the corner index, rank over suit, stands in it);
  * `angle`: how far its near edge turns up (rad; the eye looks down on the rail at about 27 degrees,
  * and the cards lie low in the view, so a strip stood nearly upright faces it best); `arc`: the share of the bent part that is
  * the curve itself (the rest stands straight); `twist`: how much more the thumb's corner lifts than
  * the other; `shift` and `skew`: the overlap of the two cards (card widths) and how far they are
  * askew; `under`: the lower card bends a little less, so the two never read as one sheet.
  */
-export const PEEK_CARDS = { curl: HOLE_PRINT_STRIP, angle: 1.45, arc: 0.6, twist: 0.16, shift: 0.76, skew: 0.05, under: 0.95, depth: 0.62 }
+export const PEEK_CARDS = { curl: HOLE_PRINT_STRIP, angle: 1.45, arc: 0.36, twist: 0.16, shift: 0.76, skew: 0.05, under: 0.95, depth: 0.62 }
 /**
  * The gripping hand on the looked-at cards, set in the pair's own frame (metres from the middle of
  * the fold line: `right` along the rail, `forward` away from the player, `up` off the rail), so
@@ -714,8 +714,8 @@ const castProjection = new THREE.Matrix4()
  * crosses them too), or just under the hand when it is well above the rail (a hand out over the
  * felt pushing chips is on the table there, further off). Returns its height along the rail's up.
  */
-function getShadowPlane(mesh: THREE.Mesh) {
-  const rail = restSpot.dot(railUp) + (2.06 * HOLE_CARD_THICKNESS) * HOLE_CARD_WIDTH + 0.0006
+function getShadowPlane(mesh: THREE.Mesh, look: number) {
+  const rail = restLevel + (peekLevel - restLevel) * look + (2.06 * HOLE_CARD_THICKNESS) * HOLE_CARD_WIDTH + 0.0006
   return Math.max(rail, mesh.position.dot(railUp) - 0.05 * HAND_SCALE)
 }
 
@@ -729,7 +729,7 @@ function getGrounded(pose: HandPose) {
  * Lays a hand's cast shadow: the hand's own (posed, morphed) mesh projected along the lamp's light
  * onto the rail's plane (see getShadowPlane). It fades when the hand is in the air.
  */
-function applyHandCast(cast: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose) {
+function applyHandCast(cast: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose, look: number) {
   const strength = getGrounded(pose)
   cast.visible = mesh.visible && strength > 0.02
   if (!cast.visible) return
@@ -740,7 +740,7 @@ function applyHandCast(cast: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose) {
   const inward = mesh.position.x > 0 ? 1 : -1
   castLight.copy(castNormal).multiplyScalar(-1).addScaledVector(castBack, CAST_LIGHT.back).addScaledVector(castSide, -inward * CAST_LIGHT.inward).normalize()
   const d = castLight.dot(castNormal)
-  const k = getShadowPlane(mesh) / d
+  const k = getShadowPlane(mesh, look) / d
   const n = castNormal
   const l = castLight
   castProjection.set(
@@ -775,7 +775,7 @@ const shadowBasis = new THREE.Matrix4()
  * with the fingers. It fades as the hand leaves the table (fists in the air on a win) and narrows
  * under a hand standing on its edge.
  */
-function applyHandShadow(shadow: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose) {
+function applyHandShadow(shadow: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose, look: number) {
   const strength = getGrounded(pose)
   shadow.visible = mesh.visible && strength > 0.02
   if (!shadow.visible) return
@@ -790,7 +790,7 @@ function applyHandShadow(shadow: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose) {
   shadow.quaternion.setFromRotationMatrix(shadowBasis)
   // Under the palm, dropped straight onto the plane, a touch toward the player: the bulb hangs ahead of the hero.
   shadow.position.copy(mesh.position).addScaledVector(shadowFingers, 0.05 * HAND_SCALE)
-  shadow.position.addScaledVector(shadowUp, getShadowPlane(mesh) - shadow.position.dot(shadowUp)).addScaledVector(shadowForward, -0.012 * HAND_SCALE)
+  shadow.position.addScaledVector(shadowUp, getShadowPlane(mesh, look) - shadow.position.dot(shadowUp)).addScaledVector(shadowForward, -0.012 * HAND_SCALE)
   // A hand on its edge (guarding the cards, a fist) covers a narrower strip.
   shadowSide.set(1, 0, 0).applyQuaternion(mesh.quaternion)
   const onEdge = Math.min(1, Math.abs(shadowSide.dot(shadowUp)) / 0.8)
@@ -856,6 +856,8 @@ function setRailFrame(camera: THREE.Camera, anchors: HeroHandsAnchors, tanHalf: 
   restSpot.set(anchors.cardsX * depth * tanHalf * aspect, CARDS_ON_RAIL.y * depth * tanHalf, -depth)
   // (Along the plane until the lens is PEEK_CARDS.depth away.)
   peekSpot.copy(restSpot).addScaledVector(railForward, (depth - PEEK_CARDS.depth) / Math.min(-0.2, railForward.z))
+  restLevel = restSpot.dot(railUp)
+  peekLevel = peekSpot.dot(railUp)
 }
 
 /** The fold line's distance from the middle of a hole card (metres). */
@@ -935,6 +937,9 @@ const cardY = new THREE.Vector3()
 const cardZ = new THREE.Vector3()
 const restSpot = new THREE.Vector3()
 const peekSpot = new THREE.Vector3()
+/** Height (along the rail's up) of the surface the cards lie on, and of the level they are looked at on. */
+let restLevel = 0
+let peekLevel = 0
 const downPos = new THREE.Vector3()
 const downQuat = new THREE.Quaternion()
 const upQuat = new THREE.Quaternion()
@@ -1660,10 +1665,11 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   applyHand(hands.left, shown.left, -1, tanHalf, aspect, true)
   applyGrip(hands, frame.time)
   applyGuard(hands, frame.time)
-  applyHandShadow(hands.shadows[0]!, hands.right, shown.right)
-  applyHandShadow(hands.shadows[1]!, hands.left, shown.left)
-  applyHandCast(hands.casts[0]!, hands.right, shown.right)
-  applyHandCast(hands.casts[1]!, hands.left, shown.left)
+  // (Each hand's shadows fall on the level it is on: the rail, or the look's as it comes over to the cards.)
+  applyHandShadow(hands.shadows[0]!, hands.right, shown.right, peek.slide)
+  applyHandShadow(hands.shadows[1]!, hands.left, shown.left, peek.guard)
+  applyHandCast(hands.casts[0]!, hands.right, shown.right, peek.slide)
+  applyHandCast(hands.casts[1]!, hands.left, shown.left, peek.guard)
   applyCards(hands, camera, tanHalf, aspect, holeShow, frame.time)
   // The fold has let go of them: from here they fly to the muck by themselves, and are gone
   // from the hand until the next deal.
