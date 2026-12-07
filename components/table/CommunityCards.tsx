@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 
 import type { Card } from '@/lib/poker/types'
@@ -11,21 +11,39 @@ interface CommunityCardsProps {
   highlightedCards?: Card[]
 }
 
-const CARD_REVEAL_STAGGER_MS = 180
-const CARD_REVEAL_SETTLE_MS = 620
+/**
+ * A new street lands face down in its spots at once (a short slide), then each
+ * card turns over in order: the dealer's flop, not a fade. Only transform and
+ * opacity move (the card's own rotateY flip, see cards.css / globals.css).
+ */
+const CARD_FLIP_START_MS = 140
+const CARD_REVEAL_STAGGER_MS = 150
+/** How long a card keeps its "just turned" class: the flip has finished by then. */
+const CARD_REVEAL_SETTLE_MS = 520
 
 export function getVisibleCommunityCardCount(cards: Card[]): number {
   return Math.min(cards.length, 5)
+}
+
+const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 export function CommunityCards({ cards, highlightedCards = [] }: CommunityCardsProps) {
   const visibleCount = getVisibleCommunityCardCount(cards)
   const [revealedCount, setRevealedCount] = useState(visibleCount)
   const [revealingIndexes, setRevealingIndexes] = useState<number[]>([])
+  /** Landed face down, waiting for their turn to flip. */
+  const [dealtIndexes, setDealtIndexes] = useState<number[]>([])
   const isFirstRenderRef = useRef(true)
   const previousVisibleCountRef = useRef(visibleCount)
 
-  useEffect(() => {
+  // Layout effect: the new cards are face down in their spots before the first
+  // paint, so no frame shows an empty spot or a face that has not turned yet.
+  useIsomorphicLayoutEffect(() => {
     if (isFirstRenderRef.current) {
       isFirstRenderRef.current = false
       previousVisibleCountRef.current = visibleCount
@@ -36,35 +54,37 @@ export function CommunityCards({ cards, highlightedCards = [] }: CommunityCardsP
     const previousVisibleCount = previousVisibleCountRef.current
     previousVisibleCountRef.current = visibleCount
 
-    if (visibleCount <= previousVisibleCount) {
+    if (visibleCount <= previousVisibleCount || prefersReducedMotion()) {
       setRevealedCount(visibleCount)
       setRevealingIndexes([])
+      setDealtIndexes([])
       return
     }
 
-    const timers: number[] = []
+    const fresh: number[] = []
+    for (let index = previousVisibleCount; index < visibleCount; index += 1) fresh.push(index)
+    setRevealedCount(previousVisibleCount)
+    setDealtIndexes(fresh)
 
-    for (let index = previousVisibleCount; index < visibleCount; index += 1) {
-      const delay = (index - previousVisibleCount) * CARD_REVEAL_STAGGER_MS
-
-      timers.push(
+    const timers = fresh.flatMap((index, order) => {
+      const delay = CARD_FLIP_START_MS + order * CARD_REVEAL_STAGGER_MS
+      return [
         window.setTimeout(() => {
-          setRevealedCount((current) => Math.max(current, index + 1))
-          setRevealingIndexes((current) =>
-            current.includes(index) ? current : [...current, index]
-          )
-        }, delay)
-      )
-
-      timers.push(
+          setRevealedCount(current => Math.max(current, index + 1))
+          setRevealingIndexes(current => (current.includes(index) ? current : [...current, index]))
+          setDealtIndexes(current => current.filter(item => item !== index))
+        }, delay),
         window.setTimeout(() => {
-          setRevealingIndexes((current) => current.filter((item) => item !== index))
-        }, delay + CARD_REVEAL_SETTLE_MS)
-      )
-    }
+          setRevealingIndexes(current => current.filter(item => item !== index))
+        }, delay + CARD_REVEAL_SETTLE_MS),
+      ]
+    })
 
     return () => {
-      timers.forEach((timer) => window.clearTimeout(timer))
+      timers.forEach(timer => window.clearTimeout(timer))
+      // Cut short (a new street or hand): nothing may stay face down for good.
+      setRevealedCount(current => Math.max(current, Math.min(previousVisibleCountRef.current, 5)))
+      setDealtIndexes([])
     }
   }, [visibleCount])
 
@@ -79,13 +99,15 @@ export function CommunityCards({ cards, highlightedCards = [] }: CommunityCardsP
         const isBoardCard = i < visibleCount && card !== undefined
         const isRevealed = i < revealedCount && isBoardCard
         const isAnimating = revealingIndexes.includes(i)
+        const isDealt = isBoardCard && dealtIndexes.includes(i)
 
         return (
           <div
             key={i}
             className={clsx(
               'community-card-slot',
-              (isRevealed || isAnimating) && 'is-live',
+              (isRevealed || isAnimating || isDealt) && 'is-live',
+              isDealt && 'is-dealt',
               isAnimating && 'is-revealing'
             )}
           >

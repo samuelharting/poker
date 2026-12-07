@@ -883,6 +883,7 @@ function MobileHeroSeat({
   statusIsHand = false,
   stackTier,
   isHandLive = false,
+  companion = null,
 }: {
   player: SeatPlayer
   displayStack: number
@@ -895,6 +896,11 @@ function MobileHeroSeat({
   stackTier?: StackTier
   /** A hand is running (the ALL IN tag only shows while it is). */
   isHandLive?: boolean
+  /**
+   * Your Lady Luck badge. It sits on your own box's corner, so it can never
+   * stick out over the name of the player beside you.
+   */
+  companion?: React.ReactNode
 }) {
   const blindRole = player.isBB ? 'big' : player.isSB ? 'small' : null
   // All in and the hand still running: the status line is the red ALL IN plate.
@@ -907,6 +913,7 @@ function MobileHeroSeat({
       data-stack-tier={stackTier}
     >
       {odds && <OddsPill odds={odds} playerName="You" className="mobile-seat-odds mobile-hero-odds" />}
+      {companion}
       <div className="mobile-hero-avatar" aria-hidden="true">
         {getSeatInitials(player.nickname)}
       </div>
@@ -2359,13 +2366,21 @@ export function PokerTable({
   // Phones: sizing to the whole stack turns the Raise slot into the all-in.
   const mobileRaiseIsAllIn = showDesktopRaiseSizing && hasLiveAllIn && maxRaise > 0 && raiseAmount >= maxRaise
   const wagerVerb = state.currentBet > 0 ? 'Raise to' : 'Bet'
+  const mobilePotRaiseTo = (fraction: number) => getPotFractionRaiseTo({
+    totalPot: state.totalPot,
+    currentBet: state.currentBet,
+    toCall: Math.max(0, toCall),
+    fraction,
+  })
   const raisePresets: ActionAreaPreset[] = isMobileViewport
     ? [
       { key: 'min', label: 'Min', amount: effectiveMin },
-      ...(isChillWide ? [{ key: 'quarter', label: '¼ Pot', amount: Math.floor(state.totalPot / 4) }] : []),
-      { key: 'half', label: '½ Pot', amount: Math.floor(state.totalPot / 2) },
-      { key: 'three-quarter', label: '¾ Pot', amount: Math.floor((state.totalPot * 3) / 4) },
-      { key: 'pot', label: 'Pot', amount: state.totalPot },
+      // Facing a bet, a pot-sized raise is the call plus the pot after the
+      // call (the same sizes as the desktop tray); with no bet it is the pot.
+      ...(isChillWide ? [{ key: 'quarter', label: '¼ Pot', amount: mobilePotRaiseTo(0.25) }] : []),
+      { key: 'half', label: '½ Pot', amount: mobilePotRaiseTo(0.5) },
+      { key: 'three-quarter', label: '¾ Pot', amount: mobilePotRaiseTo(0.75) },
+      { key: 'pot', label: 'Pot', amount: mobilePotRaiseTo(1) },
       { key: 'all-in', label: 'All-in', amount: maxRaise },
     ].map((preset, index, all) => ({
       ...preset,
@@ -2950,8 +2965,8 @@ export function PokerTable({
                   odds={handOddsView?.byPlayer.get(visibleOwnPlayer.id)}
                   stackTier={getStackTier(getDisplayStack(visibleOwnPlayer), state.startingStack, visibleOwnPlayer.id === chipLeaderId)}
                   isHandLive={isInHand}
+                  companion={<CompanionBadge companion={presentedCompanion} playerId={visibleOwnPlayer.id} placement="hero" canMute />}
                 />
-                <CompanionBadge companion={presentedCompanion} playerId={visibleOwnPlayer.id} placement="hero" canMute />
 
                 <OwnHand
                   cards={ownHandCards}
@@ -2990,6 +3005,7 @@ export function PokerTable({
               players={state.players}
               winnerIds={betweenHands && showWinnerHighlights ? [...winnerAmounts.keys()] : NO_WINNER_IDS}
               big={isBigWin}
+              dealKey={isInHand ? state.handNumber : null}
             />
             </div>
           </div>
@@ -4025,7 +4041,7 @@ function TargetedEmotePanel({
       <div className="table-panel-header">
         <div>
           <div className="table-panel-kicker">Send to</div>
-          <div className="table-panel-title" title={target.nickname}>{target.nickname}</div>
+          <div className="table-panel-title" title={target.nickname}>{getMobileSeatName(target)}</div>
         </div>
         <button
           ref={closeButtonRef}
