@@ -7,6 +7,7 @@ import {
   DEAL_RIGHT_X,
   evaluateHeroHands,
   getHeroGestureSeconds,
+  getPeekY,
   HOLD,
   SHIELD,
   HOLD_DEPTH,
@@ -70,26 +71,38 @@ const TOSS_CARD_SCALE = 1.15
 const HOLE_CARD_WIDTH = 0.066
 const CARD_ASPECT = 88 / 63
 /**
- * Where the fan of two cards sits in the hand that holds it up (hand space, metres: x toward the
- * little finger, -y out of the palm, -z along the fingers). `lean` turns the fan in the palm
- * (the cards stand upright on screen while the forearm comes in at a slant), `fan` opens the two
- * cards about a point near their lower edge and `shift` slides the front card along the fan
- * (card widths), so both corner indices show.
+ * The hole cards while the hero looks at them. They stay face down and flat under the gripping
+ * fingers, and their near end is bent up by the thumb: a real curve in the cards' own geometry.
+ * `curl`: the share of the card's length that bends; `angle`: how far its near edge turns up
+ * (rad; the camera looks along the rail at about 30 degrees, so near upright faces the eye);
+ * `arc`: the share of the bent part that is the curve itself (the rest stands straight);
+ * `twist`: how much more the thumb's corner lifts than the other; `shift` and `skew`: the
+ * overlap of the two cards (card widths) and how far they are askew; `under`: the lower card
+ * bends a little less, so the two never read as one sheet; `prop`: the fingers draw the far end
+ * up off the rail by this much (rad), so the backs under them are seen over the lifted strip.
  */
-export const CARD_IN_HAND = { x: 0.004, y: -0.03, z: -0.112, lean: 1.05, fan: 0.24, shift: 0.64, gap: 0.0016 }
+export const PEEK_CARDS = { curl: 0.55, angle: 1.6, arc: 0.36, twist: 0.1, shift: 0.66, skew: 0.06, under: 0.95, prop: 0 }
+/**
+ * The gripping hand on the looked-at cards, set in the pair's own frame (metres from the middle of
+ * the fold line: `right` along the rail, `forward` away from the player, `up` off the cards), so
+ * the fingers lie on the backs behind the lifted strip and the thumb comes under its near edge
+ * whatever the window's size. `turn`: the fingers point across the cards, this much toward the
+ * far side (rad); `lean`: the palm rolled toward the player; `dip`: fingertips pressed down.
+ */
+export const GRIP = { right: 0.1, forward: 0.03, up: 0.012, turn: 0.2, lean: 0.4, dip: 0.12 }
+/**
+ * The hole cards once they are face up for good (showdown, between hands): no hand holds them.
+ * They lie nearer the player (`depth` from the lens) and propped toward the eye (`tilt`, rad),
+ * big enough to read; `dy` is their middle against the DOM card row's (NDC).
+ */
+export const CARDS_SHOWN = { depth: 0.62, tilt: 0.62, dy: 0.05 }
 /**
  * The cards lying on the rail in front of the hero: where (NDC y: the near part of the padded
  * rail, which the camera always frames at the same height; x is the DOM card row's), how far
  * from the lens, the overlap of the two, how far they are askew, and how far left of them the
  * left wrist rests (px at an 850 px tall view) so its fingers lie on them.
  */
-export const CARDS_ON_RAIL = { y: -0.53, depth: 0.78, shift: 0.62, skew: 0.2, restLeftPx: 100 }
-/**
- * A held card is never a flat plate: pinched at its lower corner it bows across its width (the
- * long edges come toward the eye, `bow`, in card widths) and its top leans back (`curl`). The
- * second card bows a little less, so the two do not read as one sheet.
- */
-export const CARD_HELD_BEND = { bow: 0.075, curl: 0.1 }
+export const CARDS_ON_RAIL = { y: -0.53, depth: 0.78, shift: 0.62, skew: 0.2, restLeftPx: 84 }
 /**
  * The muck: where the hero's folded cards land (screen NDC of the spot on the felt, left of the
  * pot readout and in front of the pot), how big they are there (world units: the table's own
@@ -362,7 +375,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     disposed: false,
     debugForce: null,
   }
-  if (DEV_HOOKS) hands.dev = { hold: HOLD, shield: SHIELD, cardInHand: CARD_IN_HAND, rail: CARDS_ON_RAIL, shape: REAL_HOLD, fist: REAL_FIST, muck: MUCK }
+  if (DEV_HOOKS) hands.dev = { hold: HOLD, shield: SHIELD, peek: PEEK_CARDS, grip: GRIP, shown: CARDS_SHOWN, rail: CARDS_ON_RAIL, shape: REAL_HOLD, fist: REAL_FIST, muck: MUCK }
   hands.input.anchors = hands.anchors
   root.visible = false
   return hands
@@ -479,22 +492,44 @@ const PEEK_DOWN_SECONDS = 0.22
  */
 const PEEK_FACE_AT_HOLD = 0.1
 
-/** Bows a hole card (0 = as it lies on the rail, 1 = as it is held): unit card space, face on +Y, top edge at -Z. */
-function bendCard(card: BendableCard, amount: number, share: number) {
-  const bow = CARD_HELD_BEND.bow * amount * share
-  const curl = CARD_HELD_BEND.curl * amount * share
+/**
+ * Bends a hole card's near end up (0 = flat on the rail, 1 = as it is looked at). Unit card space:
+ * face on +Y, top edge at -Z. The card lies face down, so its near end is +Z and "up" is -Y; the
+ * far part stays flat, then a true arc (constant radius), then a straight run to the edge.
+ */
+export function bendCard(card: BendableCard, amount: number, share: number) {
+  const tune = PEEK_CARDS
+  const length = CARD_ASPECT * tune.curl
+  const start = CARD_ASPECT / 2 - length
+  const full = Math.max(0.05, tune.angle)
+  const radius = (length * tune.arc) / full
   card.geometries.forEach((geometry, which) => {
     const position = geometry.getAttribute('position') as THREE.BufferAttribute
     const base = card.base[which]!
     const array = position.array as Float32Array
     for (let at = 0; at < base.length; at += 3) {
-      const u = base[at]! * 2
-      // 0 at the bottom edge (in the fingers), 1 at the top.
-      const up = 0.5 - base[at + 2]! / CARD_ASPECT
-      array[at + 1] = base[at + 1]! + bow * u * u * (0.35 + 0.65 * up) - curl * up * up
+      const x = base[at]!
+      const y = base[at + 1]!
+      const z = base[at + 2]!
+      const along = z - start
+      if (along <= 0 || amount <= 0) {
+        array[at + 1] = y
+        array[at + 2] = z
+        continue
+      }
+      // (+x in card space is the far side from the thumb once the card is face down.)
+      const most = full * amount * share * (1 - tune.twist * (x + 0.5))
+      const arc = radius * most
+      const angle = along < arc ? along / radius : most
+      const run = along < arc ? 0 : along - arc
+      const sin = Math.sin(angle)
+      const cos = Math.cos(angle)
+      array[at + 1] = -radius * (1 - cos) - run * sin + y * cos
+      array[at + 2] = start + radius * sin + run * cos + y * sin
     }
     position.needsUpdate = true
     geometry.computeVertexNormals()
+    geometry.computeBoundingSphere()
   })
 }
 
@@ -708,17 +743,58 @@ function applyHand(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, tanHalf: numb
   if (inkInfluences && influences) for (let index = 0; index < influences.length; index += 1) inkInfluences[index] = influences[index]!
 }
 
+const gripFingers = new THREE.Vector3()
+const gripPalm = new THREE.Vector3()
+const gripSide = new THREE.Vector3()
+const gripPos = new THREE.Vector3()
+const gripQuat = new THREE.Quaternion()
+const gripBasis = new THREE.Matrix4()
+
+/**
+ * Seats the gripping hand on the looked-at cards (see GRIP): as the hold comes in, the hand leaves
+ * its screen-space pose for a place measured from the cards themselves, in the rail's own frame.
+ */
+function applyGrip(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: number, aspect: number) {
+  const mesh = hands.right
+  const hold = mesh.visible ? smoothstep01(hands.shown.right.hold) : 0
+  if (hold <= 0.001) return
+  const anchors = hands.anchors
+  const tune = GRIP
+  railQuat.copy(camera.quaternion).invert()
+  railUp.set(0, 1, 0).applyQuaternion(railQuat)
+  railForward.set(0, 0, -1).addScaledVector(railUp, railUp.z).normalize()
+  railRight.crossVectors(railForward, railUp).normalize()
+  const prop = PEEK_CARDS.prop
+  peekForward.copy(railForward).multiplyScalar(Math.cos(prop)).addScaledVector(railUp, Math.sin(prop))
+  peekUp.copy(railUp).multiplyScalar(Math.cos(prop)).addScaledVector(railForward, -Math.sin(prop))
+  const depth = anchors.holdDepth > 0 ? anchors.holdDepth : HOLD_DEPTH
+  gripPos.set(anchors.cardsX * depth * tanHalf * aspect, getPeekY(anchors) * depth * tanHalf, -depth)
+    .addScaledVector(railRight, tune.right)
+    .addScaledVector(peekForward, tune.forward)
+    .addScaledVector(peekUp, tune.up)
+  // Fingers across the cards (toward the left, a little toward the far side, tips pressed down); palm down, rolled toward the player.
+  gripFingers.copy(railRight).multiplyScalar(-Math.cos(tune.turn)).addScaledVector(peekForward, Math.sin(tune.turn)).addScaledVector(peekUp, -tune.dip).normalize()
+  gripSide.crossVectors(gripFingers, peekUp).normalize()
+  gripPalm.crossVectors(gripFingers, gripSide).normalize()
+  // (gripSide: toward the little finger, the far side; gripPalm: out of the palm, down.)
+  gripPalm.applyAxisAngle(gripFingers, -tune.lean)
+  gripSide.crossVectors(gripPalm, gripFingers).normalize()
+  gripBasis.makeBasis(gripSide, gripPalm.negate(), gripFingers.negate())
+  gripQuat.setFromRotationMatrix(gripBasis)
+  mesh.position.lerp(gripPos, hold)
+  mesh.quaternion.slerp(gripQuat, hold)
+}
+
 const railUp = new THREE.Vector3()
 const railForward = new THREE.Vector3()
 const railRight = new THREE.Vector3()
 const railQuat = new THREE.Quaternion()
 const cardBasis = new THREE.Matrix4()
-const cardLocal = new THREE.Matrix4()
-const cardStep = new THREE.Matrix4()
-const cardWorld = new THREE.Matrix4()
 const cardX = new THREE.Vector3()
 const cardY = new THREE.Vector3()
 const cardZ = new THREE.Vector3()
+const peekForward = new THREE.Vector3()
+const peekUp = new THREE.Vector3()
 const downPos = new THREE.Vector3()
 const downQuat = new THREE.Quaternion()
 const upQuat = new THREE.Quaternion()
@@ -727,7 +803,6 @@ const heldQuat = new THREE.Quaternion()
 const heldScale = new THREE.Vector3()
 const tossPos = new THREE.Vector3()
 const tossQuat = new THREE.Quaternion()
-const MIRROR_X = new THREE.Matrix4().makeScale(-1, 1, 1)
 const smoothstep01 = (value: number) => {
   const t = clamp(value, 0, 1)
   return t * t * (3 - 2 * t)
@@ -735,17 +810,16 @@ const smoothstep01 = (value: number) => {
 
 /**
  * Places the hero's two hole cards. They are real cards in the hands' own space: lying on the
- * rail under the left hand's fingers (face down while they are concealed), standing in that
- * hand when it holds them up (set into the hand's own frame between the palm and the thumb, so
- * the thumb draws over the faces and the fingers behind them), and riding the fold's toss.
+ * rail under the left hand's fingers (face down while they are concealed), drawn in and bent up
+ * at their near end while the right hand grips them for a look (see PEEK_CARDS), propped face up
+ * once the hand is over (CARDS_SHOWN), and riding the fold's toss.
  * `show` says which of the two are on the table at all (dealt, not folded away).
  */
 function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: number, aspect: number, show: readonly [boolean, boolean], time: number) {
   const pose = hands.shown.cards
   const anchors = hands.anchors
-  const left = hands.left
   const hole = hands.hole
-  const held = left.visible ? smoothstep01(hands.shown.left.hold) : 0
+  const held = hands.right.visible ? smoothstep01(hands.shown.right.hold) : 0
   const mucking = hole.muckAt >= 0
   const toss = pose.visible && !mucking ? clamp(pose.toss, 0, 1) : 0
   // The rail's plane, as the camera sees it (the hands' parent is the camera).
@@ -753,15 +827,14 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
   railUp.set(0, 1, 0).applyQuaternion(railQuat)
   railForward.set(0, 0, -1).addScaledVector(railUp, railUp.z).normalize()
   railRight.crossVectors(railForward, railUp).normalize()
-  if (held > 0.001) left.updateMatrix()
-  // The cards bow as they are picked up (their own geometry: re-bent only while the hold changes).
-  const bend = Math.round(held * 24) / 24
+  // The cards' near end bends up as the thumb lifts it (their own geometry: re-bent only while the hold changes).
+  const bend = Math.round(held * 32) / 32
   if (bend !== hole.bend) {
     hole.bend = bend
-    hands.bendable.forEach((card, index) => bendCard(card, bend, index === 0 ? 1 : 0.72))
+    hands.bendable.forEach((card, index) => bendCard(card, bend, index === 0 ? 1 : PEEK_CARDS.under))
   }
   const up = hole.up
-  const tune = CARD_IN_HAND
+  const tune = PEEK_CARDS
   const width = HOLE_CARD_WIDTH
   const muckT = mucking ? time - hole.muckAt : -1
   let muckFade = 0
@@ -813,7 +886,8 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
     downPos.set(anchors.cardsX * depth * tanHalf * aspect, CARDS_ON_RAIL.y * depth * tanHalf, -depth)
       .addScaledVector(railRight, dir * 0.5 * CARDS_ON_RAIL.shift * width)
       .addScaledVector(railForward, dir * 0.006)
-      .addScaledVector(railUp, index * 0.0018)
+      // (The left card lies on the right one: bent up, the lower card is the nearer, and its index must not cover the other's.)
+      .addScaledVector(railUp, (1 - index) * 0.0018)
     const skew = dir * 0.5 * CARDS_ON_RAIL.skew - 0.05
     cardX.copy(railRight).multiplyScalar(Math.cos(skew)).addScaledVector(railForward, Math.sin(skew))
     cardZ.crossVectors(cardX, railUp)
@@ -823,7 +897,18 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
     if (up > 0.001) {
       cardBasis.makeBasis(cardX, cardY.copy(railUp), cardZ)
       upQuat.setFromRotationMatrix(cardBasis)
+      // Face up for good, they are drawn in toward the player and propped to the eye (see CARDS_SHOWN).
+      const shown = CARDS_SHOWN
+      cardY.copy(railUp).multiplyScalar(Math.cos(shown.tilt * up)).addScaledVector(railForward, -Math.sin(shown.tilt * up))
+      cardZ.crossVectors(cardX, cardY).normalize()
+      cardBasis.makeBasis(heldScale.crossVectors(cardY, cardZ), cardY, cardZ)
+      upQuat.setFromRotationMatrix(cardBasis)
       downQuat.slerp(upQuat, up)
+      heldPos.set(anchors.cardsX * shown.depth * tanHalf * aspect, (anchors.cardsY + shown.dy) * shown.depth * tanHalf, -shown.depth)
+        .addScaledVector(railRight, dir * 0.5 * CARDS_ON_RAIL.shift * width)
+        // (Face up it is the right card that lies on top: both corner indices show.)
+        .addScaledVector(cardY, index * 0.0018)
+      downPos.lerp(heldPos, smoothstep01(up))
       // A card turning over lifts off the rail on its way round.
       downPos.addScaledVector(railUp, Math.sin(up * Math.PI) * 0.5 * width)
     }
@@ -831,20 +916,21 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
     group.quaternion.copy(downQuat)
     let scale = width
     if (held > 0.001) {
-      // In the hand: the fan's own frame (leaning in the palm), each card turned about a point
-      // near its lower edge and the front one slid along the fan and a hair nearer the eye.
-      cardLocal.makeTranslation(tune.x, tune.y - index * tune.gap, tune.z)
-      cardLocal.multiply(cardStep.makeRotationY(tune.lean))
-      cardLocal.multiply(cardStep.makeTranslation(dir * 0.5 * tune.shift * width / HAND_SCALE, 0, 0))
-      const pivot = 0.36 * width * CARD_ASPECT / HAND_SCALE
-      cardLocal.multiply(cardStep.makeTranslation(0, 0, pivot))
-      cardLocal.multiply(cardStep.makeRotationY(-dir * 0.5 * tune.fan))
-      cardLocal.multiply(cardStep.makeTranslation(0, 0, -pivot))
-      // Face out of the palm.
-      cardLocal.multiply(cardStep.makeRotationZ(Math.PI))
-      // The left hand is a mirrored mesh: mirror the card back so its face is not.
-      cardWorld.multiplyMatrices(left.matrix, cardLocal).multiply(MIRROR_X)
-      cardWorld.decompose(heldPos, heldQuat, heldScale)
+      // Looked at: still face down and flat in the rail's plane, drawn in toward the player so the
+      // index reads; the fold line of the bend sits on the peek spot, the lower (right) card nearer the eye.
+      const depth = anchors.holdDepth > 0 ? anchors.holdDepth : HOLD_DEPTH
+      const skew = dir * 0.5 * tune.skew
+      // (The pair's own plane: the rail's, its far end propped up a little.)
+      peekForward.copy(railForward).multiplyScalar(Math.cos(tune.prop)).addScaledVector(railUp, Math.sin(tune.prop))
+      peekUp.copy(railUp).multiplyScalar(Math.cos(tune.prop)).addScaledVector(railForward, -Math.sin(tune.prop))
+      cardX.copy(railRight).multiplyScalar(Math.cos(skew)).addScaledVector(peekForward, Math.sin(skew))
+      cardZ.crossVectors(cardX, peekUp)
+      cardBasis.makeBasis(cardY.copy(cardX).negate(), heldScale.copy(peekUp).negate(), cardZ)
+      heldQuat.setFromRotationMatrix(cardBasis)
+      heldPos.set(anchors.cardsX * depth * tanHalf * aspect, getPeekY(anchors) * depth * tanHalf, -depth)
+        .addScaledVector(railRight, dir * 0.5 * tune.shift * width)
+        .addScaledVector(peekForward, (0.5 - tune.curl) * CARD_ASPECT * width + (1 - index) * 0.0018)
+        .addScaledVector(peekUp, (1 - index) * 0.0018)
       group.position.lerp(heldPos, held)
       group.quaternion.slerp(heldQuat, held)
     }
@@ -1131,9 +1217,9 @@ function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame, tanHalf: 
   // tray's glass is still seen).
   // The left hand lies with its fingers on the hole cards (they are in the room, on the rail, not an overlay).
   hands.layoutTarget.restLeftX = clamp(toNdcX((cardsLeft + cardsRight) / 2 - CARDS_ON_RAIL.restLeftPx * handPx), -0.6, -0.08)
-  // Held up, the fan fills the cards' spot: near enough for that, never too near the lens.
-  const fanNdc = (cardsHeightPx * HOLD.size / height) * 2
-  anchors.holdDepth = clamp((HOLE_CARD_WIDTH * CARD_ASPECT * 1.06) / Math.max(1e-3, fanNdc * tanHalf), MIN_HAND_DEPTH, 0.62)
+  // Looked at, the pair is as wide as the cards' spot: near enough for that, never too near the lens.
+  const pairNdc = ((cardsRight - cardsLeft) * HOLD.size / height) * 2
+  anchors.holdDepth = clamp((HOLE_CARD_WIDTH * (1 + PEEK_CARDS.shift)) / Math.max(1e-3, pairNdc * tanHalf), MIN_HAND_DEPTH, 0.62)
   anchors.trayLeftX = trayLeft < width ? toNdcX(trayLeft) : 2
   anchors.aspect = width / Math.max(1, height)
   hands.layoutTarget.restRightX = clamp(toNdcX(clamp(trayLeft - 70 * handPx, cardsRight + 52 * handPx, cardsRight + clearance)), 0.12, 0.6)
@@ -1364,9 +1450,9 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   const revealed = row !== null && !concealable && !rowFolded && !tucked
   const looking = hasCards && peekingNow
   input.peeking = looking
-  // (While looking, the faces also wait for the hand to have actually started lifting them: shown.left.hold
+  // (While looking, the faces also wait for the hand to have actually started lifting them: shown.right.hold
   // is last frame's drawn pose. With reduced motion the pose snaps, so they are there on the next frame.)
-  const lifted = hands.shown.left.hold > PEEK_FACE_AT_HOLD
+  const lifted = hands.shown.right.hold > PEEK_FACE_AT_HOLD
   setHoleFaces(hands, hasCards && ((looking && lifted) || revealed))
   let landed = 2
   const gate = row?.parentElement?.dataset.dealGate
@@ -1433,6 +1519,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   hands.hull.width.value = getHullWidth(1.5, renderPx, HAND_DEPTH_FOR_INK, tanHalf)
   applyHand(hands.right, shown.right, 1, tanHalf, aspect, true)
   applyHand(hands.left, shown.left, -1, tanHalf, aspect, true)
+  applyGrip(hands, camera, tanHalf, aspect)
   applyHandShadow(hands.shadows[0]!, hands.right, shown.right, camera)
   applyHandShadow(hands.shadows[1]!, hands.left, shown.left, camera)
   applyHandCast(hands.casts[0]!, hands.right, shown.right, camera)

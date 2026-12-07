@@ -626,10 +626,10 @@ export const REAL_REST_FAN = [0.055, 0.014, -0.028, -0.08] as const
  * curls the fingers bunched into a claw instead of lying along the rail.
  */
 const REAL_REST_CURLS: ReadonlyArray<readonly [number, number, number]> = [
-  [0.08, 0.24, 0.17],
-  [0.14, 0.31, 0.2],
-  [0.22, 0.39, 0.23],
-  [0.32, 0.47, 0.26],
+  [0.16, 0.34, 0.22],
+  [0.24, 0.43, 0.26],
+  [0.34, 0.52, 0.3],
+  [0.46, 0.6, 0.34],
 ]
 /**
  * A real fist's thumb: swung in at its base so it lies against the curled index finger (angles
@@ -675,15 +675,15 @@ export function realisticHandShapes(shapes: readonly HandPoseSpec[]): HandPoseSp
 export const HAND_HOLD_MORPH = 4
 
 /**
- * Holding a fan of two cards up, palm to the face: the fingers lie nearly straight and spread
- * behind the cards, the thumb comes round in front of the palm and lies across the lower corner
- * of the fan (the cards sit between the two). Angles as in HandPoseSpec.
+ * Gripping the hole cards to look at them: the fingers lie nearly straight on the card backs,
+ * a little spread, and the thumb swings in under the index finger to get under the cards' near
+ * edge and bend it up (the cards sit between the two). Angles as in HandPoseSpec.
  */
 export const REAL_HOLD = {
-  curls: [[0.12, 0.2, 0.15], [0.1, 0.18, 0.15], [0.14, 0.22, 0.15], [0.2, 0.28, 0.2]] as Array<[number, number, number]>,
-  fan: 2.6,
-  thumbYaw: [0.1, -0.14, 0] as [number, number, number],
-  thumbCurl: [0.6, 0.15, 0.1] as [number, number, number],
+  curls: [[0.12, 0.18, 0.12], [0.14, 0.2, 0.12], [0.18, 0.22, 0.14], [0.24, 0.28, 0.18]] as Array<[number, number, number]>,
+  fan: 1.3,
+  thumbYaw: [-0.75, 0, 0] as [number, number, number],
+  thumbCurl: [-0.25, 0.1, 0.1] as [number, number, number],
 }
 
 export function realisticHoldShape(shapes: readonly HandPoseSpec[]): HandPoseSpec {
@@ -822,16 +822,18 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     // Nails: the body texture paints them a cold grey-white, which under the room's cool fill drew
     // as a blue-grey cap (worst on the thumb, whose nail faces the ceiling). A nail is pink nail
     // bed seen through keratin: a warm pink as bright as the skin around it.
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.69, 0.6) * uAvatarSkinTone, hNail * 0.85);
+    // (Kept a shade under the skin's own brightness and only semi-gloss: brighter or glossier, ten
+    // nails under the lamp read as white chips stuck on the fingers.)
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.68, 0.45, 0.39) * uAvatarSkinTone, hNail);
     float hTip = hNail * smoothstep(2.8, 2.9, hU) * clamp(vHandCrease.y, 0.0, 1.0);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.86, 0.78) * uAvatarSkinTone, hTip * 0.32);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.7, 0.62) * uAvatarSkinTone, hTip * 0.22);
     // Pores, faded by their own screen footprint.
     vec3 hQ = hP * 720.0;
     float hFine = 1.0 - smoothstep(0.2, 0.7, length(fwidth(hQ)));
     vec4 hPore = fabricNoiseD(hQ);
     normal = avatarBump(normal, hPore.yzw * (720.0 * 0.0001 * hFine) * hSkin * (1.0 - hNail), hP);
     float hRough = clamp(0.44 + 0.16 * hM + 0.08 * hKnuckle, 0.3, 0.9);
-    roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough + 0.2 * hFold, 0.36, hNail), hSkin);
+    roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough + 0.2 * hFold, 0.58, hNail), hSkin);
     // Occlusion: deep red-brown between fingers, neutral on cloth.
     float hShut = 1.0 - hOpen;
     hShut = hShut * (1.35 - 0.35 * hShut);
@@ -859,7 +861,7 @@ function applyHandDetail(material: THREE.MeshStandardMaterial) {
       // Light bleeding through thin skin: a warm red edge where the hand turns away from the eye.
       .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.5, 0.13, 0.07) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.5) * handSkin * handOpen * 0.5;\n#include <opaque_fragment>')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-realistic-v10'
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v11'
   material.needsUpdate = true
 }
 

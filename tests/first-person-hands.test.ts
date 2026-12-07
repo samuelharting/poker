@@ -14,6 +14,9 @@ import {
   getRestX,
   getRestY,
   HOLD,
+  GRIP_HAND,
+  settle,
+  getPeekY,
   getHeroPushStyle,
   getPilePush,
   getStackReachYaw,
@@ -30,7 +33,7 @@ import {
   type HeroHandsInput,
   type HeroHandsPose,
 } from '@/components/three/firstPersonHandPose'
-import { getDealRightX, getPileOffset } from '@/components/three/firstPersonHands'
+import { bendCard, getDealRightX, getPileOffset, PEEK_CARDS } from '@/components/three/firstPersonHands'
 import {
   buildHandGeometry,
   createCelMaterial,
@@ -78,7 +81,9 @@ describe('first-person hands: resting', () => {
       expect(hand.y).toBeGreaterThan(-0.7)
       expect(hand.show).toBe(1)
       expect(hand.depth).toBeGreaterThanOrEqual(MIN_HAND_DEPTH)
-      expect(hand.fist).toBeLessThan(0.2)
+      // Loosely curled (never flat and stiff), and nowhere near a fist.
+      expect(hand.fist).toBeGreaterThan(0.12)
+      expect(hand.fist).toBeLessThan(0.36)
     }
     expect(rest.right.x).toBeGreaterThan(0)
     expect(rest.left.x).toBeLessThan(0)
@@ -101,13 +106,13 @@ describe('first-person hands: resting', () => {
       expect(rest.right.fist).toBe(REST_FIST_RIGHT)
       expect(rest.cards.visible).toBe(false)
       expect(rest.cards.held).toBe(0)
-      // Looking at the cards still means holding them up: a still hold, no gesture.
+      // Looking at the cards still means gripping them: a still grip in the right hand, no gesture.
       const look = pose(cue, 0.4, { reducedMotion: true, peeking: true, winnerSeconds: 1 })
-      expect(look.right.y).toBeCloseTo(getRestY(1), 5)
-      expect(look.left.hold).toBe(1)
+      expect(look.left.y).toBeCloseTo(getRestY(-1), 5)
+      expect(look.right.hold).toBe(1)
       expect(look.cards.held).toBe(1)
       expect(look.cards.visible).toBe(false)
-      expect(look.left).toEqual(pose(cue, 0.4, { reducedMotion: true, peeking: true, winnerSeconds: 1, time: 77 }).left)
+      expect(look.right).toEqual(pose(cue, 0.4, { reducedMotion: true, peeking: true, winnerSeconds: 1, time: 77 }).right)
     }
   })
 
@@ -137,7 +142,7 @@ describe('first-person hands: check', () => {
     expect(strike.right.y).toBeLessThan(reach.right.y - 0.06)
     expect(strike.right.fist).toBeGreaterThan(0.7)
     expect(end.right.y).toBeCloseTo(rest.right.y, 3)
-    expect(end.right.fist).toBeLessThan(0.2)
+    expect(end.right.fist).toBeLessThan(0.36)
     expect(strike.left.y).toBeCloseTo(rest.left.y, 1)
   })
 
@@ -355,57 +360,65 @@ describe('first-person hands: fold', () => {
 })
 
 describe('first-person hands: peek, win, flick, deal', () => {
-  it('looking at the cards holds them up in the left hand, palm to the player; the right hand stays on the rail', () => {
+  it('looking at the cards grips them in the right hand where they lie; the left hand stands guard beside them', () => {
     const anchors = createHeroHandsAnchors()
     const rest = pose('ready', 99)
     const peek = pose('ready', 99, { peeking: true })
-    expect(rest.left.hold).toBe(0)
+    expect(GRIP_HAND).toBe(1)
+    expect(rest.right.hold).toBe(0)
     expect(rest.cards.held).toBe(0)
     expect(peek.cards.held).toBe(1)
-    // The hold is its own hand shape (thumb across the fan), not a fist or a pinch.
-    expect(peek.left.hold).toBe(1)
-    expect(peek.left.fist).toBe(0)
-    expect(peek.left.pinch).toBe(0)
-    // Turned over (palm to the face), fingers up, the forearm coming in at a slant, nearer the eye.
-    expect(peek.left.roll).toBeLessThan(-2.4)
-    expect(peek.left.pitch).toBeGreaterThan(1)
-    expect(peek.left.tilt).toBeCloseTo(HOLD.tilt, 5)
-    expect(peek.left.depth).toBeCloseTo(anchors.holdDepth, 5)
-    expect(peek.left.depth).toBeGreaterThanOrEqual(MIN_HAND_DEPTH)
-    // Under the cards' spot: the fan stands where the cards are shown.
-    expect(Math.abs(peek.left.x - anchors.cardsX)).toBeLessThan(0.2)
-    expect(peek.left.y).toBeLessThan(anchors.cardsY)
-    // The right hand comes up beside the fan and shields it: right of the left hand, behind the
-    // cards (never in front of the indexes), turned on its edge, and clear of the action tray.
-    expect(peek.right.x).toBeGreaterThan(peek.left.x)
-    expect(peek.right.depth).toBeGreaterThan(peek.left.depth)
-    expect(peek.right.roll).toBeLessThan(-0.8)
+    // The grip is its own hand shape (fingers on the backs, thumb under the near edge), not a fist or a pinch.
+    expect(peek.right.hold).toBe(1)
+    expect(peek.right.fist).toBe(0)
+    expect(peek.right.pinch).toBe(0)
+    expect(peek.left.hold).toBe(0)
+    // Palm down across the cards from the right (not turned over, not held up to the face), drawn in toward the eye.
+    expect(Math.abs(peek.right.roll)).toBeLessThan(1)
+    expect(peek.right.yaw).toBeGreaterThan(0.9)
+    expect(peek.right.tilt).toBeCloseTo(HOLD.tilt, 5)
+    expect(peek.right.depth).toBeCloseTo(anchors.holdDepth * HOLD.depthK, 5)
+    expect(peek.right.depth).toBeGreaterThanOrEqual(MIN_HAND_DEPTH)
+    // Right of the cards' spot (the indices show at the left corners) and clear of the action tray.
+    expect(peek.right.x).toBeGreaterThan(anchors.cardsX)
     expect(peek.right.x).toBeLessThanOrEqual(anchors.trayLeftX)
-    // Cards shown to everyone (hand over) need no shield.
+    // The bend's fold line sits low in the cards' spot.
+    expect(getPeekY(anchors)).toBeLessThan(anchors.cardsY)
+    expect(getPeekY(anchors)).toBeGreaterThan(anchors.cardsY - 0.12)
+    // The left hand comes off the cards and shields them: left of them, turned on its edge.
+    expect(peek.left.x).toBeLessThan(anchors.cardsX - 0.1)
+    expect(peek.left.x).toBeLessThan(peek.right.x)
+    expect(peek.left.roll).toBeLessThan(-0.8)
+    // Cards shown to everyone (hand over) lie face up on the rail: no grip and no shield.
     expect(pose('ready', 99, { cardsUp: true }).right).toEqual(rest.right)
-    // Cards that are never hidden from the hero are held up all the time.
-    expect(pose('ready', 99, { cardsUp: true }).cards.held).toBe(1)
-    // No cards, or no left hand to hold them (it has the drink): nothing is held.
+    expect(pose('ready', 99, { cardsUp: true }).left).toEqual(rest.left)
+    expect(pose('ready', 99, { cardsUp: true }).cards.held).toBe(0)
+    // No cards: nothing is gripped.
     expect(pose('ready', 99, { peeking: true, hasCards: false }).cards.held).toBe(0)
-    expect(pose('ready', 99, { peeking: true, hasCards: false }).left).toEqual(rest.left)
-    expect(pose('ready', 99, { peeking: true, leftAway: true }).left.hold).toBe(0)
+    expect(pose('ready', 99, { peeking: true, hasCards: false }).right).toEqual(rest.right)
+    // The left hand has the drink: the right still grips, nothing shields.
+    const away = pose('ready', 99, { peeking: true, leftAway: true })
+    expect(away.cards.held).toBe(1)
+    expect(away.left).toEqual(rest.left)
   })
 
-  it('the left hand sets the cards down for anything that needs it, and keeps them up through a one-hand bet', () => {
+  it('the gripping hand sets the cards down for anything it has to do: a bet, a fold, a win', () => {
     const small = getPokerActionMotionProfile('call', { variant: 0, wagerIntensity: 0.2 })
     const big = getPokerActionMotionProfile('all_in', { variant: 0, wagerIntensity: 1 })
     const fold = getPokerActionMotionProfile('fold', { variant: 0 })
-    // One hand slides a small bet out: the other keeps looking at the cards.
-    const calling = pose('call', 0.5, { profile: small, peeking: true })
-    expect(calling.cards.held).toBe(1)
-    expect(calling.left.hold).toBe(1)
-    // An all-in is one hand too: the cards stay up through the shove.
-    expect(pose('all_in', 0.5, { profile: big, peeking: true }).cards.held).toBe(1)
-    // A fold and a win take the left hand: the cards are on the rail.
-    for (const busy of [pose('fold', 0.3, { profile: fold, cardsUp: true }), pose('ready', 99, { peeking: true, winnerSeconds: 1 })]) {
+    for (const busy of [
+      pose('call', 0.5, { profile: small, peeking: true }),
+      pose('all_in', 0.5, { profile: big, peeking: true }),
+      pose('fold', 0.3, { profile: fold, peeking: true }),
+      pose('ready', 99, { peeking: true, winnerSeconds: 1 }),
+    ]) {
       expect(busy.cards.held).toBe(0)
-      expect(busy.left.hold).toBe(0)
+      expect(busy.right.hold).toBe(0)
     }
+    // Once the action is over the look is back.
+    const after = pose('call', getHeroGestureSeconds('call', small) + 0.05, { profile: small, peeking: true })
+    expect(after.cards.held).toBe(1)
+    expect(after.right.hold).toBe(1)
   })
 
   it('a win gathers the pot first: both hands go out to the stack, open, and draw the chips in', () => {
@@ -626,6 +639,31 @@ describe('first-person hands: invariants', () => {
     // A huge frame (tab switch) cannot blow the spring up.
     followHandPose(current, createHandPose(), 5, false, velocity)
     expect(Number.isFinite(current.x)).toBe(true)
+  })
+
+  it('idle fingers re-seat now and then: a slow bump, mostly nothing, never at the same moment in both hands', () => {
+    let on = 0
+    let both = 0
+    for (let t = 0; t < 160; t += 0.05) {
+      const right = settle(t, 11.3, 2.1)
+      const left = settle(t, 13.7, 7.9)
+      expect(right).toBeGreaterThanOrEqual(0)
+      expect(right).toBeLessThanOrEqual(1)
+      // Slow: no jump between two frames.
+      expect(Math.abs(right - settle(t + 0.016, 11.3, 2.1))).toBeLessThan(0.03)
+      if (right > 0.01) on += 1
+      if (right > 0.5 && left > 0.5) both += 1
+    }
+    // At rest most of the time.
+    expect(on / 3200).toBeLessThan(0.25)
+    expect(on).toBeGreaterThan(100)
+    expect(both / 3200).toBeLessThan(0.02)
+    // It moves the fingers a little, never the wrist.
+    const calm = pose('ready', 99, { time: 5 })
+    const bump = pose('ready', 99, { time: 11.3 - 2.1 + 1.2 })
+    expect(settle(11.3 - 2.1 + 1.2, 11.3, 2.1)).toBeCloseTo(1, 2)
+    expect(bump.right.fist - calm.right.fist).toBeGreaterThan(0.02)
+    expect(Math.abs(bump.right.y - calm.right.y)).toBeLessThan(0.02)
   })
 
   it('idle fingers drift on their own slow clocks, right and left out of step', () => {
@@ -962,5 +1000,62 @@ describe('first-person hands: acting while dealing', () => {
     expect(after.cards.visible).toBe(false)
     // A ready cue is still just dealing.
     expect(pose('ready', 99, { deal }).right.x).toBeGreaterThan(0.25)
+  })
+})
+
+describe('first-person hands: the looked-at cards are really bent', () => {
+  const DEPTH = 88 / 63
+  const strip = () => {
+    // A line of points down the middle of a unit card (top edge at -Z), like the card mesh's own rows.
+    const points: number[] = []
+    for (let row = 0; row <= 40; row += 1) points.push(0, 0, -DEPTH / 2 + (row / 40) * DEPTH)
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+    return { geometries: [geometry], base: [Float32Array.from(points)] }
+  }
+  const read = (card: ReturnType<typeof strip>) => Array.from(card.geometries[0]!.getAttribute('position').array as Float32Array)
+
+  it('the far part stays flat, the near end curves up past the fold line, and the card keeps its length', () => {
+    const card = strip()
+    bendCard(card, 1, 1)
+    const p = read(card)
+    const start = DEPTH / 2 - DEPTH * PEEK_CARDS.curl
+    let length = 0
+    let turns = 0
+    for (let row = 0; row <= 40; row += 1) {
+      const z0 = card.base[0]![row * 3 + 2]!
+      if (z0 <= start) {
+        expect(p[row * 3 + 1]).toBeCloseTo(0, 6)
+        expect(p[row * 3 + 2]).toBeCloseTo(z0, 6)
+      }
+      if (row > 0) {
+        const dy = p[row * 3 + 1]! - p[(row - 1) * 3 + 1]!
+        const dz = p[row * 3 + 2]! - p[(row - 1) * 3 + 2]!
+        length += Math.hypot(dy, dz)
+        // A curve, not a hinge: no step between rows turns more than a fraction of the whole bend.
+        if (row > 1) {
+          const py = p[(row - 1) * 3 + 1]! - p[(row - 2) * 3 + 1]!
+          const pz = p[(row - 1) * 3 + 2]! - p[(row - 2) * 3 + 2]!
+          const turn = Math.abs(Math.atan2(-dy, dz) - Math.atan2(-py, pz))
+          expect(turn).toBeLessThan(PEEK_CARDS.angle * 0.3)
+          if (turn > 0.02) turns += 1
+        }
+      }
+    }
+    expect(turns).toBeGreaterThanOrEqual(5)
+    expect(length).toBeCloseTo(DEPTH, 1)
+    // The near edge stands up (face down, "up" is -Y in the card's own space), about upright.
+    const last = 40 * 3
+    expect(p[last + 1]).toBeLessThan(-0.3)
+    const edge = Math.atan2(-(p[last + 1]! - p[last - 2]!), p[last + 2]! - p[last - 1]!)
+    expect(edge).toBeGreaterThan(1.2)
+    expect(edge).toBeLessThan(1.9)
+  })
+
+  it('lies flat again when the look ends', () => {
+    const card = strip()
+    bendCard(card, 1, 1)
+    bendCard(card, 0, 1)
+    expect(read(card)).toEqual(Array.from(card.base[0]!))
   })
 })
