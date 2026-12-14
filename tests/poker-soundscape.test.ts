@@ -231,7 +231,7 @@ describe('poker sound preferences', () => {
       volume: 1,
     })
     expect(normalizePokerSoundPreferences({ volume: -2 })).toEqual({
-      muted: false,
+      muted: true,
       volume: 0,
     })
     expect(normalizePokerSoundPreferences({ muted: 'yes', volume: Number.NaN })).toEqual(

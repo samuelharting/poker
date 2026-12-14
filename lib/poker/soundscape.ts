@@ -8,7 +8,7 @@ export interface PokerSoundPreferences {
 }
 
 export const DEFAULT_POKER_SOUND_PREFERENCES: Readonly<PokerSoundPreferences> = {
-  muted: false,
+  muted: true,
   volume: 0.65,
 }
 
