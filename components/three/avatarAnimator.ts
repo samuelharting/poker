@@ -3196,20 +3196,36 @@ export function computeAvatarTargetPose(
     const t = input.punchedElapsed
     if (t <= PUNCH_TARGET_REACT_SECONDS) {
       const side = input.punchedSide !== undefined ? (input.punchedSide < 0 ? -1 : 1) : (seed < 0.5 ? 1 : -1)
-      const snap = pulse(t, 0, 0.05, PUNCH_TARGET_IMPACT_SECONDS - 0.05)
-      const body = pulse(t, 0.02, 0.07, 0.55)
-      // (Mostly turned away and tipped, only a little back: a straight-up chin read as a broken neck.)
-      add(bones.Head, -0.4 * snap, -side * 0.72 * snap, side * 0.42 * snap)
-      add(bones.Neck, -0.12 * snap, -side * 0.24 * snap, side * 0.1 * snap)
-      add(bones.Chest, -0.24 * body, -side * 0.18 * body, side * 0.12 * body)
-      add(bones.Torso, -0.12 * body, -side * 0.06 * body, side * 0.1 * body)
-      add(bones.ShoulderR, 0, 0, 0.16 * snap)
-      add(bones.ShoulderL, 0, 0, -0.16 * snap)
-      // The chair rocks back and comes down with a little bounce.
-      const rock = 0.16 * body + 0.035 * Math.sin(clamp01((t - 0.3) / 1.1) * Math.PI * 3) * Math.exp(-1.6 * t)
-      pose.bodyPosition[2] += rock
-      pose.bodyPosition[0] += side * 0.05 * body
-      pose.bodyRotation[2] += -side * 0.05 * body
+      // (Round 12, modelled on the chip bonk, which reads well because it is one clean move
+      // straight away from the hit: a 0.05 s snap, a long ease back, the shoulders jumping with it.
+      // The old punch mostly TURNED the head, so it read as a look away rather than a knock.)
+      // Knock direction: straight away from the fist, in seat space. 'away' is how much of it goes
+      // back (+z), 'lateral' how much sideways; a punch from beside the chair is mostly sideways.
+      const from = input.punchedFrom
+      const flat = from ? Math.hypot(from[0], from[2]) : 0
+      const lateral = from && flat > 0.05 ? Math.min(1, Math.abs(from[0]) / flat) : 0.7
+      const away = from && flat > 0.05 ? clamp01(0.45 - from[2] / flat * 0.55) : 0.6
+      // Snap in 0.05 s, HOLD the extreme for ~0.12 s, then a slow ease back (the chip's curve, longer).
+      // (Kept with reduced motion, as before: it is the story of the prank; only the rebound and
+      // the chair bounce are dropped.)
+      const snap = envelope(t, 0.7, 0.05, 0.5)
+      // Neck whips a beat behind the head, chest and hips a beat behind that.
+      const whip = envelope(t - 0.03, 0.75, 0.06, 0.5)
+      const body = envelope(t - 0.04, 0.95, 0.08, 0.6)
+      // A small rebound forward as the neck catches the head.
+      const rebound = pulse(t, 0.62, 0.1, 0.35) * motion
+      const back = 0.7 + 0.3 * away
+      add(bones.Head, -0.78 * back * snap + 0.12 * rebound, -side * 0.3 * snap, side * (0.22 + 0.3 * lateral) * snap)
+      add(bones.Neck, -0.28 * back * whip + 0.05 * rebound, -side * 0.12 * whip, side * (0.08 + 0.12 * lateral) * whip)
+      add(bones.Chest, -0.3 * back * body, -side * 0.14 * body, side * (0.06 + 0.12 * lateral) * body)
+      add(bones.Torso, -0.14 * back * body, -side * 0.05 * body, side * 0.1 * lateral * body)
+      add(bones.ShoulderR, 0, 0, 0.2 * snap)
+      add(bones.ShoulderL, 0, 0, -0.2 * snap)
+      // The chair rocks back (and away) with the body and comes down with a little bounce.
+      const rock = 0.2 * body + 0.04 * Math.sin(clamp01((t - 0.45) / 1.1) * Math.PI * 3) * Math.exp(-1.6 * t) * motion
+      pose.bodyPosition[2] += rock * (0.6 + 0.4 * away)
+      pose.bodyPosition[0] += side * 0.09 * lateral * body
+      pose.bodyRotation[2] += -side * 0.07 * body
       const flinch = pulse(t, 0.02, 0.06, 0.5)
       add(pose.handR, 0.12 * flinch, 0.2 * flinch, 0.1 * flinch)
       add(pose.handL, -0.12 * flinch, 0.2 * flinch, 0.1 * flinch)
@@ -3218,7 +3234,7 @@ export function computeAvatarTargetPose(
       pose.cardLift = Math.min(pose.cardLift, 1 - smoothStep(t / 0.06))
 
       // Dazed: a slow, shrinking wobble.
-      const daze = smoothStep((t - 0.35) / 0.3) *
+      const daze = smoothStep((t - 0.5) / 0.35) *
         (1 - smoothStep((t - PUNCH_TARGET_DAZED_END) / 0.5))
       if (daze > 0.001) {
         const circle = t * 4.2

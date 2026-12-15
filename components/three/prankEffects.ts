@@ -155,7 +155,8 @@ const walkC = new THREE.Vector3()
 /**
  * Round 11: a far target is reached by getting up and hustling round the outside of the
  * table, behind the other chairs. Planned once per punch (the seats do not move), in the
- * puncher's seat space. The hero never walks (first person), and nobody walks to the hero.
+ * puncher's seat space. The hero never walks (first person). (Round 12: they do walk to the hero, so
+ * the hero sees them get up and come round the table before the fist comes in from their side.)
  */
 function ensurePunchWalk(punch: PunchPrank, seats: ReadonlyMap<string, PrankSeat>): PunchWalk | null {
   if (punch.walk !== undefined) return punch.walk
@@ -163,7 +164,7 @@ function ensurePunchWalk(punch: PunchPrank, seats: ReadonlyMap<string, PrankSeat
   const target = seats.get(punch.targetId)
   if (!sender || !target || !sender.avatar) return null
   punch.walk = null
-  if (punch.fromHero || punch.toHero || sender.isHero || target.isHero) return null
+  if (punch.fromHero || sender.isHero) return null
   sender.root.getWorldPosition(walkA)
   target.root.getWorldPosition(walkB)
   const others: Array<[number, number]> = []
@@ -796,11 +797,54 @@ function updateFirstPersonPunch(runtime: PrankRuntime, frame: PrankFrame, render
   }
 }
 
-/** The last stretch of a punch at the hero, seen from their seat: the fist comes out of the puncher's
- * direction and grows toward the middle of the view, stopping well short of the lens, as the flash hits. */
-const INCOMING_LEAD = 0.22
-const INCOMING_TAIL = 0.14
-const incomingAt = { from: new THREE.Vector3(), to: new THREE.Vector3(), anchor: new THREE.Vector3() }
+/** The last stretch of a punch at the hero, seen from their seat. Round 12: a real swing, not a
+ * dot growing in the middle. The puncher's arm comes into view from their side (from where they
+ * stand on screen if they are in view, else from the edge on their side), cocks back with the fist
+ * clear and readable, then drives into the face, stopping well short of the lens as the flash
+ * hits, and is pulled back out the way it came. The camera never moves. */
+const INCOMING_LEAD = 0.55
+const INCOMING_DRIVE = 0.17
+const INCOMING_TAIL = 0.3
+const incomingAt = { from: new THREE.Vector3(), cock: new THREE.Vector3(), to: new THREE.Vector3(), anchor: new THREE.Vector3(), cam: new THREE.Vector3() }
+/** Where the incoming fist is, in view units (x, y in -1..1 of the view, z depth), at `since` seconds from impact. Exported for tests. */
+export function getIncomingPunchPath(since: number, side: number, start: { x: number; y: number } | null) {
+  const sx = start ? start.x : side * 1.35
+  const sy = start ? start.y : -0.18
+  const sz = start ? -2.6 : -1.1
+  // Cocked: big and clear on the puncher's side, fist turned in, a little below the eye line.
+  const cx = side * 0.62
+  const cy = 0.02
+  const cz = -1.05
+  // Impact: just off centre, stopping short of the lens.
+  const hx = side * 0.05
+  const hy = 0.05
+  const hz = -0.42
+  if (since < -INCOMING_DRIVE) {
+    // Comes in and draws back (eases out into the cock).
+    const u = Math.min(1, Math.max(0, (since + INCOMING_LEAD) / (INCOMING_LEAD - INCOMING_DRIVE)))
+    const e = 1 - (1 - u) * (1 - u)
+    return { x: sx + (cx - sx) * e, y: sy + (cy - sy) * e, z: sz + (cz - sz) * e, phase: 'cock' as const, u }
+  }
+  if (since <= 0) {
+    // The drive accelerates all the way into the face.
+    const u = Math.min(1, Math.max(0, (since + INCOMING_DRIVE) / INCOMING_DRIVE))
+    const e = u * u
+    return { x: cx + (hx - cx) * e, y: cy + (hy - cy) * e, z: cz + (hz - cz) * e, phase: 'drive' as const, u }
+  }
+  // Pulled back out toward the puncher's side.
+  const u = Math.min(1, since / INCOMING_TAIL)
+  const e = u * u
+  return { x: hx + (side * 1.4 - hx) * e, y: hy + (-0.3 - hy) * e, z: hz + (-0.9 - hz) * e, phase: 'back' as const, u }
+}
+
+function isSenderOnScreen(runtime: PrankRuntime, frame: PrankFrame, punch: PunchPrank) {
+  const sender = frame.seats.get(punch.fromId)
+  if (!sender?.avatar) return false
+  headWorld(sender, scratch, -0.2)
+  scratchB.copy(scratch).project(runtime.camera)
+  return Number.isFinite(scratchB.x) && scratchB.z < 1 && Math.abs(scratchB.x) < 1 && Math.abs(scratchB.y) < 1
+}
+
 function updateIncomingPunch(runtime: PrankRuntime, frame: PrankFrame) {
   const fp = runtime.incomingPunch
   let active: PunchPrank | null = null
@@ -817,7 +861,9 @@ function updateIncomingPunch(runtime: PrankRuntime, frame: PrankFrame) {
     const since = frame.time - punch.startedAt - getPunchImpactAt(punchWalkSeconds(punch))
     if (since >= -INCOMING_LEAD && since <= INCOMING_TAIL) active = punch
   }
-  if (!active || frame.reducedMotion) {
+  if (!active || frame.reducedMotion || isSenderOnScreen(runtime, frame, active)) {
+    // (Round 12: a puncher who walked round into view swings their own arm at the lens;
+    // the stand-in fist, in the hero's own sleeve, is only for one who is out of view.)
     fp.root.visible = false
     return
   }
@@ -826,30 +872,29 @@ function updateIncomingPunch(runtime: PrankRuntime, frame: PrankFrame) {
   const key = `incoming|${realisticKey}`
   if (fp.colorKey !== key || !fp.fist) buildFirstPersonPunch(fp, frame.heroColors.skin, frame.heroColors.sleeve, realisticKey)
   fp.colorKey = key
-  // Start where the puncher is on screen.
-  let sx = 0.4
-  let sy = 0.25
+  // Which side the puncher is on, and where on screen if they are in view.
+  let side = 1
+  let start: { x: number; y: number } | null = null
   if (sender) {
     headWorld(sender, scratch, -0.05)
+    incomingAt.cam.copy(scratch).applyMatrix4(runtime.camera.matrixWorldInverse)
+    side = incomingAt.cam.x < 0 ? -1 : 1
     scratchB.copy(scratch).project(runtime.camera)
-    if (Number.isFinite(scratchB.x) && scratchB.z < 1) {
-      sx = THREE.MathUtils.clamp(scratchB.x, -0.9, 0.9)
-      sy = THREE.MathUtils.clamp(scratchB.y, -0.4, 0.7)
+    if (Number.isFinite(scratchB.x) && scratchB.z < 1 && Math.abs(scratchB.x) < 0.95 && Math.abs(scratchB.y) < 0.95) {
+      start = { x: scratchB.x, y: THREE.MathUtils.clamp(scratchB.y, -0.4, 0.7) }
     }
   }
   const since = frame.time - active.startedAt - getPunchImpactAt(punchWalkSeconds(active))
-  const u = THREE.MathUtils.clamp((since + INCOMING_LEAD) / INCOMING_LEAD, 0, 1)
-  const fly = u * u
-  incomingAt.anchor.set(sx, sy, -2.4)
+  const at = getIncomingPunchPath(since, side, start)
+  incomingAt.anchor.set(at.x, at.y, at.z)
   shotAnchor(incomingAt.anchor, runtime.camera, incomingAt.from)
-  incomingAt.anchor.set(0.04, 0.06, -0.42)
-  shotAnchor(incomingAt.anchor, runtime.camera, incomingAt.to)
-  fp.root.position.lerpVectors(incomingAt.from, incomingAt.to, fly)
-  // Knuckles toward the viewer, a little turned in like a real cross.
+  fp.root.position.copy(incomingAt.from)
+  // Knuckles toward the viewer, the forearm trailing back toward the puncher's side (a hook
+  // from the side turns in more; it straightens as it lands).
+  const turn = at.phase === 'drive' ? 0.55 * (1 - at.u) + 0.2 : at.phase === 'back' ? 0.35 : 0.55
   fp.root.rotation.order = 'YXZ'
-  fp.root.rotation.set(0.1, Math.PI + 0.25 * sx, 0.35)
-  const fade = since > 0 ? 1 - since / INCOMING_TAIL : 1
-  fp.root.scale.setScalar(Math.max(0.001, fade))
+  fp.root.rotation.set(0.08, Math.PI + side * turn, side * 0.3)
+  fp.root.scale.setScalar(1)
   fp.root.visible = true
 }
 
@@ -1115,7 +1160,18 @@ export function getSeatPrankInput(runtime: PrankRuntime, seat: PrankSeat, time: 
     const walk = ensurePunchWalk(punch, seats)
     const walkSeconds = walk?.seconds ?? 0
     if (punch.fromId === seat.playerId && !seat.passedOut && elapsed >= 0 && elapsed <= getPunchGestureSeconds(walkSeconds)) {
-      headWorld(seats.get(punch.targetId), scratch)
+      const targetSeat = seats.get(punch.targetId)
+      if (targetSeat?.isHero && !targetSeat.avatar) {
+        // (Round 12: the hero has no body in their own view. Aim at the eye, a fist short of
+        // the lens, so the swing comes straight at the viewer instead of past them.)
+        runtime.camera.getWorldPosition(scratch)
+        seat.root.getWorldPosition(scratchB)
+        scratchB.sub(scratch).setY(0)
+        if (scratchB.lengthSq() > 1e-6) scratch.addScaledVector(scratchB.normalize(), 0.3)
+        scratch.y -= 0.06
+      } else {
+        headWorld(targetSeat, scratch)
+      }
       const local = seat.root.worldToLocal(scratch.clone())
       const entry = ensure()
       entry.punch = { elapsed, beat: getPunchBeatTime(elapsed, walkSeconds), target: [local.x, local.y, local.z], targetId: punch.targetId, walk }
@@ -1398,6 +1454,72 @@ function addDazedVignette(runtime: PrankRuntime) {
   runtime.flashes.push({ element, removeAt: runtime.lastTime + life })
 }
 
+/** Which side of the hero's view the puncher is on (+1 right). */
+function getIncomingSide(runtime: PrankRuntime, frame: PrankFrame, punch: PunchPrank) {
+  const sender = frame.seats.get(punch.fromId)
+  if (!sender) return 1
+  headWorld(sender, scratch, -0.05)
+  scratch.applyMatrix4(runtime.camera.matrixWorldInverse)
+  return scratch.x < 0 ? -1 : 1
+}
+
+const STAR_PATH = 'M12 1 L14.6 8.6 L22.6 8.8 L16.2 13.6 L18.5 21.4 L12 16.8 L5.5 21.4 L7.8 13.6 L1.4 8.8 L9.4 8.6 Z'
+/** Overlay element filling the view, removed after `life` seconds. */
+function addOverlay(runtime: PrankRuntime, life: number, style: Partial<CSSStyleDeclaration>) {
+  const element = document.createElement('div')
+  element.className = 'prank-hit-flash is-punch-overlay'
+  element.setAttribute('aria-hidden', 'true')
+  Object.assign(element.style, { position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: '6', opacity: '0' }, style)
+  runtime.host.append(element)
+  runtime.flashes.push({ element, removeAt: runtime.lastTime + life })
+  return element
+}
+
+/**
+ * Round 12, the hero punched: a short white-hot flash with a red rim, a drawn impact burst
+ * where the fist landed, a blur that clears, and little stars circling for a moment. All of it
+ * is drawn over the view; the camera does not move. Reduced motion: the flash and stars fade
+ * in and out where they are, nothing travels.
+ */
+function addPunchImpactOverlay(runtime: PrankRuntime, side: number, reducedMotion: boolean) {
+  if (typeof document === 'undefined') return
+  countOnHost(runtime, 'punchImpact')
+  const hitX = 50 + side * 4
+  const hitY = 45
+  const flash = addOverlay(runtime, 0.35, {
+    background: `radial-gradient(circle at ${hitX}% ${hitY}%, rgba(255,255,255,0.95) 0%, rgba(255,240,220,0.75) 18%, rgba(220,40,30,0.45) 55%, rgba(120,0,0,0.6) 100%)`,
+  })
+  flash.animate?.([{ opacity: 1 }, { opacity: 0.55, offset: 0.25 }, { opacity: 0 }], { duration: 300, easing: 'ease-out', fill: 'forwards' })
+  // The drawn burst: a spiky star with a ring, where the knuckles hit.
+  const burst = addOverlay(runtime, 0.5, {})
+  burst.innerHTML = `<svg viewBox="-50 -50 100 100" style="position:absolute;left:${hitX}%;top:${hitY}%;width:34vmin;height:34vmin;transform:translate(-50%,-50%)"><polygon points="${Array.from({ length: 24 }, (_, k) => { const a = (k / 24) * Math.PI * 2; const r = k % 2 === 0 ? 46 : 20; return `${(Math.cos(a) * r).toFixed(1)},${(Math.sin(a) * r).toFixed(1)}` }).join(' ')}" fill="#fff6d8" stroke="#ff5a2a" stroke-width="3"/><circle r="13" fill="#ffffff"/></svg>`
+  burst.animate?.(
+    reducedMotion
+      ? [{ opacity: 1 }, { opacity: 0 }]
+      : [{ opacity: 1, transform: 'scale(0.6)' }, { opacity: 1, transform: 'scale(1.05)', offset: 0.3 }, { opacity: 0, transform: 'scale(1.25)' }],
+    { duration: 450, easing: 'ease-out', fill: 'forwards' }
+  )
+  // Seeing fuzzy for a second: a blur over the view that clears.
+  const blur = addOverlay(runtime, 1.4, { backdropFilter: 'blur(3px)', webkitBackdropFilter: 'blur(3px)' } as Partial<CSSStyleDeclaration>)
+  blur.animate?.([{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 0.8, offset: 0.5 }, { opacity: 0 }], { duration: 1300, easing: 'ease-out', fill: 'forwards' })
+  // Stars circling round the top of the view.
+  const stars = addOverlay(runtime, 2.1, {})
+  stars.animate?.([{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 2000, fill: 'forwards' })
+  for (let k = 0; k < 5; k += 1) {
+    const star = document.createElement('div')
+    Object.assign(star.style, { position: 'absolute', left: '50%', top: '24%', width: '4.2vmin', height: '4.2vmin', marginLeft: '-2.1vmin', marginTop: '-2.1vmin' })
+    star.innerHTML = `<svg viewBox="0 0 24 24" style="width:100%;height:100%"><path d="${STAR_PATH}" fill="#ffe36a" stroke="#a8620a" stroke-width="1.2"/></svg>`
+    const frames: Keyframe[] = []
+    for (let i = 0; i <= 12; i += 1) {
+      const a = (k / 5 + i / 12) * Math.PI * 2
+      frames.push({ transform: `translate(${(Math.cos(a) * 16).toFixed(2)}vmin, ${(Math.sin(a) * 4).toFixed(2)}vmin) scale(${(0.8 + 0.25 * Math.sin(a)).toFixed(2)})` })
+    }
+    if (reducedMotion) star.style.transform = frames[0]!.transform as string
+    else star.animate?.(frames, { duration: 1100, iterations: 2 })
+    stars.append(star)
+  }
+}
+
 const BURST_LIFE = 0.42
 let burstTexture: THREE.Texture | null = null
 /** A drawn four-point star with a soft glow (canvas, made once). */
@@ -1491,7 +1613,10 @@ function updatePunch(runtime: PrankRuntime, punch: PunchPrank, frame: PrankFrame
     // shake or kick at all (the owner gets motion sick): the hit is drawn, not felt.
     if (punch.toHero && !punch.fromHero) {
       addFlash(runtime, 'bonk', time, { x: 0.5, y: 0.42 }, punch.peripheral)
-      if (!punch.peripheral) addDazedVignette(runtime)
+      if (!punch.peripheral) {
+        addDazedVignette(runtime)
+        addPunchImpactOverlay(runtime, getIncomingSide(runtime, frame, punch), frame.reducedMotion)
+      }
     }
     // A small drawn burst at the point of contact (stars and dust, no emoji).
     if (!punch.toHero) {
