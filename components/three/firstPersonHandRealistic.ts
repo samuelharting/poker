@@ -778,6 +778,89 @@ export function realisticFlipShapes(shapes: readonly HandPoseSpec[], person?: st
   return [make(tune.half), make(tune.curls[1]!)]
 }
 
+/**
+ * Holding things for the first-person smoke (components/three/firstPersonSmoke.ts): the cigarette
+ * between the index and middle fingers (both nearly straight and a little apart at their middle
+ * joints, ring and little finger curled in, the thumb at rest), and the lighter in a loose fist with
+ * the thumb along the top of the index finger, on the wheel. Angles as in HandPoseSpec.
+ */
+export const REAL_SMOKE = {
+  curls: [[0.3, 0.32, 0.16], [0.34, 0.36, 0.18], [1.25, 1.5, 0.9], [1.3, 1.5, 0.9]] as Array<[number, number, number]>,
+  spreads: [0.12, -0.05, -0.07, -0.11] as [number, number, number, number],
+}
+export const REAL_LIGHTER = {
+  curls: [[1.15, 1.35, 0.8], [1.3, 1.45, 0.9], [1.35, 1.5, 0.9], [1.4, 1.5, 0.9]] as Array<[number, number, number]>,
+  spreads: [0.02, 0, -0.02, -0.05] as [number, number, number, number],
+  thumbYaw: [0.15, -0.25, 0] as [number, number, number],
+  thumbCurl: [0.1, 0.15, 0.05] as [number, number, number],
+}
+
+/** The smoke's two hand shapes on a real hand: [cigarette, lighter] (see REAL_SMOKE). */
+export function realisticPropShapes(shapes: readonly HandPoseSpec[], person?: string | null): [HandPoseSpec, HandPoseSpec] {
+  const relaxed = realisticHandShapes(shapes, person)[0]!
+  return [
+    { ...relaxed, curls: REAL_SMOKE.curls.map(curl => [curl[0], curl[1], curl[2]] as const), spreads: REAL_SMOKE.spreads.slice() },
+    {
+      ...relaxed,
+      curls: REAL_LIGHTER.curls.map(curl => [curl[0], curl[1], curl[2]] as const),
+      spreads: REAL_LIGHTER.spreads.slice(),
+      thumb: { yaw: [...REAL_LIGHTER.thumbYaw], curl: [...REAL_LIGHTER.thumbCurl] },
+    },
+  ]
+}
+
+/** Points on a real hand that props are seated on (see getHeroHandSite in firstPersonHands.ts). */
+export type HandSite = 'palm' | 'indexMid' | 'middleMid' | 'between' | 'indexTip' | 'thumbTip'
+
+/** Which bone's skin each site is the middle of ('between' is the mean of indexMid and middleMid). */
+const SITE_BONES: Record<Exclude<HandSite, 'between'>, RegExp> = {
+  palm: /_Hand$/,
+  indexMid: /Finger11$/,
+  middleMid: /Finger21$/,
+  indexTip: /Finger12$/,
+  thumbTip: /Finger02$/,
+}
+
+/**
+ * Each site's place on a built hand geometry: the middle of the vertices its bone mostly carries,
+ * in the base shape and each morph's (relative) change to it, packed [base xyz, morph 0 xyz, ...].
+ * A site's place in any blend is then base + the influences times the changes (a mean is linear).
+ */
+export function measureRealisticHandSites(source: RealisticHandSource, geometry: THREE.BufferGeometry): Record<HandSite, Float32Array> | null {
+  const position = geometry.getAttribute('position')
+  const morphs = geometry.morphAttributes.position ?? []
+  const names = new Map<number, string>()
+  for (const [name, index] of source.boneIndex) names.set(index, name)
+  const groups = new Map<string, number[]>()
+  for (let vertex = 0; vertex < position.count; vertex += 1) {
+    let best = -1
+    let weight = 0
+    for (let k = 0; k < 4; k += 1) {
+      const w = source.skinWeight[vertex * 4 + k]!
+      if (w > weight) { weight = w; best = source.skinIndex[vertex * 4 + k]! }
+    }
+    if (weight < 0.5) continue
+    const name = names.get(best) ?? ''
+    for (const [site, pattern] of Object.entries(SITE_BONES)) if (pattern.test(name)) (groups.get(site) ?? groups.set(site, []).get(site)!).push(vertex)
+  }
+  const out = {} as Record<HandSite, Float32Array>
+  for (const site of Object.keys(SITE_BONES) as Array<Exclude<HandSite, 'between'>>) {
+    const ids = groups.get(site)
+    if (!ids?.length) return null
+    const packed = new Float32Array(3 * (1 + morphs.length))
+    for (const id of ids) {
+      packed[0] += position.getX(id); packed[1] += position.getY(id); packed[2] += position.getZ(id)
+      morphs.forEach((morph, m) => {
+        packed[3 + m * 3] += morph.getX(id); packed[4 + m * 3] += morph.getY(id); packed[5 + m * 3] += morph.getZ(id)
+      })
+    }
+    for (let k = 0; k < packed.length; k += 1) packed[k] /= ids.length
+    out[site] = packed
+  }
+  out.between = out.indexMid.map((value, k) => (value + out.middleMid[k]!) / 2)
+  return out
+}
+
 /** The shape `realisticHandShapes` are measured from: the drawn relaxed thumb, and no fan (the body's own bind fan). */
 export function realisticShapeReference(shapes: readonly HandPoseSpec[]): HandPoseSpec {
   return { ...shapes[0]!, spreads: [0, 0, 0, 0] }

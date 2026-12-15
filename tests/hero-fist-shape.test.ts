@@ -6,8 +6,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   buildRealisticHandGeometry,
   createRealisticHandSource,
+  measureRealisticHandSites,
   realisticFlipShapes,
   realisticHandShapes,
+  realisticPropShapes,
   realisticShapeReference,
   type RealisticHandSource,
 } from '@/components/three/firstPersonHandRealistic'
@@ -130,6 +132,32 @@ describe('hero fist and middle finger, on every hero body', () => {
       // (Morphs blend in straight lines, so the thumb grazes the index for a moment as the fist closes:
       // measured at most 6 vertices, 1.5 mm in, around 0.6 to 0.7 closed. The old thumb ended 32 deep.)
       for (const weights of path) expect(measure(person, weights).buried, `blend ${weights.join(',')}`).toBeLessThanOrEqual(8)
+    })
+  }
+})
+
+describe('the smoke\'s hand shapes and the prop sites, on every hero body', () => {
+  /** A site's place with the morph `slot` fully on (the packed sites: base, then each morph's change). */
+  const at = (packed: Float32Array, slot: number) => new THREE.Vector3(packed[0]! + packed[3 + slot * 3]!, packed[1]! + packed[4 + slot * 3]!, packed[2]! + packed[5 + slot * 3]!)
+  for (const person of PEOPLE) {
+    it(`${person}: a cigarette fits between index and middle, the lighter thumb sits on the index`, () => {
+      const body = bodies.get(person)!
+      const shapes = getHandShapePoses()
+      const [smoke, lighter] = realisticPropShapes(shapes, person)
+      const rest = realisticHandShapes(shapes, person)[0]!
+      const geometry = buildRealisticHandGeometry(body.source, [rest, smoke, lighter], realisticShapeReference(shapes), new Float32Array(body.source.position.length / 3).fill(1))
+      const sites = measureRealisticHandSites(body.source, geometry)!
+      expect(sites).not.toBeNull()
+      // Middle joints a cigarette's width (8 mm) and a bit apart, not splayed.
+      const gap = at(sites.indexMid, 0).distanceTo(at(sites.middleMid, 0))
+      expect(gap).toBeGreaterThan(0.015)
+      expect(gap).toBeLessThan(0.035)
+      // 'between' is their middle; the palm is behind the knuckles (+Z, toward the wrist).
+      expect(at(sites.between, 0).distanceTo(at(sites.indexMid, 0).add(at(sites.middleMid, 0)).multiplyScalar(0.5))).toBeLessThan(1e-4)
+      expect(at(sites.palm, 0).z).toBeGreaterThan(at(sites.indexMid, 0).z)
+      // The lighter: a loose fist, the thumb tip near the index finger's middle joint.
+      expect(at(sites.thumbTip, 1).distanceTo(at(sites.indexMid, 1))).toBeLessThan(0.045)
+      geometry.dispose()
     })
   }
 })

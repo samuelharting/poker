@@ -30,6 +30,7 @@ import {
   RECEIVE_SECONDS,
   FLIP_POSE,
   getRestY,
+  getRestX,
 } from './firstPersonHandPose'
 import {
   buildHandGeometry,
@@ -61,6 +62,9 @@ import {
   REAL_HOLD,
   REAL_REST,
   realisticFlipShapes,
+  realisticPropShapes,
+  measureRealisticHandSites,
+  type HandSite,
   realisticHandShapes,
   realisticHoldShape,
   realisticShapeReference,
@@ -302,6 +306,14 @@ export interface FirstPersonHands {
   /** The hands were hidden last frame (they ease back in). */
   wasHidden: boolean
   winnerSince: number
+  /**
+   * Another module's hold on a hand (the first-person smoke): each given pose field is eased toward
+   * by `weight` on the drawn pose, and `shape` takes over the fingers by it. Null or weight 0: the
+   * hand is this rig's alone. Set it every frame before updateHeroHands.
+   */
+  override: { right: HandOverride | null; left: HandOverride | null }
+  /** Whether each hand is busy with something of the game's (see getHeroHandsBusy). */
+  busy: { right: boolean; left: boolean }
   /** Pots won and hands lost so far (the reaction styles take turns, so two in a row never match). */
   wins: number
   /** When the hero's latest played-out loss showed (scene s; -1 when none). */
@@ -496,6 +508,8 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     layoutTarget: { dealRightX: DEAL_RIGHT_X, dealLeftX: DEAL_LEFT_X, restRightX: REST_X, restLeftX: -REST_X },
     wasHidden: true,
     winnerSince: -1,
+    override: { right: null, left: null },
+    busy: { right: true, left: true },
     wins: 0,
     loserSince: -1,
     punchElbow: new THREE.Vector4(0.3, -0.4, -0.3, 0),
@@ -552,8 +566,9 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
       }
       const shapes = getHandShapePoses()
       // The same gestures, with a real hand's resting fan, curl and thumb.
-      const geometry = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes, person), realisticHoldShape(shapes), ...realisticFlipShapes(shapes, person)], realisticShapeReference(shapes))
+      const geometry = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes, person), realisticHoldShape(shapes), ...realisticFlipShapes(shapes, person), ...realisticPropShapes(shapes, person)], realisticShapeReference(shapes))
       setHandMorphSlots(geometry, REALISTIC_SLOTS)
+      geometry.userData.handSites = measureRealisticHandSites(source, geometry)
       setSleeveOutfit(source, person)
       const material = createRealisticHandMaterial(source)
       setAvatarSkinTone(material, ROCKETBOX_BODY_SKIN_TONE[person])
@@ -580,8 +595,9 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
         hands.realisticReady = true
         // Dev: re-pose the hand shapes in place (tune REAL_HOLD from the console, then call this).
         if (DEV_HOOKS && hands.dev) hands.dev.rebuild = () => {
-          const next = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes, person), realisticHoldShape(shapes), ...realisticFlipShapes(shapes, person)], realisticShapeReference(shapes), geometry.userData.occlusion as Float32Array | undefined)
+          const next = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes, person), realisticHoldShape(shapes), ...realisticFlipShapes(shapes, person), ...realisticPropShapes(shapes, person)], realisticShapeReference(shapes), geometry.userData.occlusion as Float32Array | undefined)
           setHandMorphSlots(next, REALISTIC_SLOTS)
+          next.userData.handSites = measureRealisticHandSites(source, next)
           for (const mesh of [hands.right, hands.left, ...hands.hulls, ...hands.casts]) {
             mesh.geometry = next
             mesh.updateMorphTargets()
@@ -612,8 +628,8 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
     })
 }
 
-/** The realistic hand's extra shapes: the card hold after the four of HAND_MORPH, then the raised middle finger (half, up). */
-const REALISTIC_SLOTS = { hold: HAND_HOLD_MORPH, flipHalf: HAND_HOLD_MORPH + 1, flip: HAND_HOLD_MORPH + 2 }
+/** The realistic hand's extra shapes: the card hold after the four of HAND_MORPH, then the raised middle finger (half, up), then the smoke's cigarette and lighter holds. */
+const REALISTIC_SLOTS = { hold: HAND_HOLD_MORPH, flipHalf: HAND_HOLD_MORPH + 1, flip: HAND_HOLD_MORPH + 2, smoke: HAND_HOLD_MORPH + 3, lighter: HAND_HOLD_MORPH + 4 }
 
 export interface BendableCard {
   geometries: THREE.BufferGeometry[]
@@ -1027,7 +1043,7 @@ const VIEW_AXIS = new THREE.Vector3(0, 0, 1)
 const tiltQuat = new THREE.Quaternion()
 const clamp = (value: number, min: number, max: number) => (value < min ? min : value > max ? max : value)
 
-function applyHand(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, tanHalf: number, aspect: number, visible: boolean, grip = 0) {
+function applyHand(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, tanHalf: number, aspect: number, visible: boolean, grip = 0, prop: HandOverride | null = null) {
   const shown = visible && pose.show > 0.02
   mesh.visible = shown
   if (!shown) return
@@ -1059,6 +1075,13 @@ function applyHand(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, tanHalf: numb
     if (flips) {
       influences[slots.flipHalf] = half
       influences[slots.flip] = up
+    }
+    // A prop held for another module (the smoke): its shape takes over the fingers by its weight.
+    const propSlot = prop?.shape === 'smoke' ? slots.smoke : prop?.shape === 'lighter' ? slots.lighter : -1
+    if (slots.smoke >= 0 && influences.length > slots.lighter) {
+      const held = propSlot >= 0 ? clamp(prop!.weight, 0, 1) : 0
+      for (let index = 0; index < influences.length; index += 1) influences[index] = influences[index]! * (1 - held)
+      if (propSlot >= 0) influences[propSlot] = held
     }
   }
   const ink = mesh.children[0] as THREE.Mesh | undefined
@@ -2198,6 +2221,8 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   evaluateHeroHands(input, hands.target)
   // (A style with no guard: the free hand stays where it rests.)
   if (!peekSpec.guard) (peekSpec.side === 1 ? hands.target.left : hands.target.right).hold = 0
+  hands.busy.right = isHandBusy(hands.target.right, 1, anchors) || hands.peek.t > 0 || hands.target.dealHand === 1
+  hands.busy.left = isHandBusy(hands.target.left, -1, anchors) || hands.peek.guardT > 0 || hands.target.dealHand === -1
 
   // Drunk hands wander a little.
   const wobble = frame.reducedMotion ? 0 : Math.min(1, heroSeat.drunkLevel / 8)
@@ -2229,6 +2254,8 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
       hands.velocity.right[channel] *= 1 - direct
     }
   }
+  applyOverride(shown.right, hands.velocity.right, hands.override.right)
+  applyOverride(shown.left, hands.velocity.left, hands.override.left)
   // The look runs on its own clock (see PEEK_TIMING): up while the hand is at the cards, down when it lets go.
   const peek = hands.peek
   const timing = peekSpec.timing
@@ -2260,8 +2287,8 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   const renderPx = frame.height * (typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 1.35))
   hands.hull.width.value = getHullWidth(1.5, renderPx, HAND_DEPTH_FOR_INK, tanHalf)
   setRailFrame(camera, anchors, tanHalf, aspect, peekSpec)
-  applyHand(hands.right, shown.right, 1, tanHalf, aspect, true, peekSpec.side === 1 ? peek.reach : 0)
-  applyHand(hands.left, shown.left, -1, tanHalf, aspect, true, peekSpec.side === -1 ? peek.reach : 0)
+  applyHand(hands.right, shown.right, 1, tanHalf, aspect, true, peekSpec.side === 1 ? peek.reach : 0, hands.override.right)
+  applyHand(hands.left, shown.left, -1, tanHalf, aspect, true, peekSpec.side === -1 ? peek.reach : 0, hands.override.left)
   seatOnRail(hands.right, shown.right, 1)
   seatOnRail(hands.left, shown.left, -1)
   applyGrip(hands, frame.time)
@@ -2404,6 +2431,98 @@ function getHeroFlipOff(scene: HeroHandsSceneLike, heroSeat: HeroHandsSeatLike, 
   return setFlipInput(seconds, clamp(flipAim.x, -1, 1), clamp(flipAim.y, -1, 1))
 }
 const holeShow: [boolean, boolean] = [false, false]
+
+/** Another module's hold on one hand (see FirstPersonHands.override). Pose fields as in HandPose: x, y NDC, depth metres, angles rad. */
+export interface HandOverride {
+  /** 0..1 (the caller eases it). */
+  weight: number
+  pose: Partial<HandPose>
+  /** A held prop's own finger shape (a realistic hand only). */
+  shape?: 'smoke' | 'lighter'
+}
+
+/** Eases the drawn pose toward an override's fields by its weight (and calms the spring, so letting go glides home). */
+function applyOverride(shown: HandPose, velocity: HandVelocity, override: HandOverride | null) {
+  const weight = override ? clamp(override.weight, 0, 1) : 0
+  if (!override || weight <= 0) return
+  for (const key of Object.keys(override.pose) as Array<keyof HandPose>) {
+    const value = override.pose[key]
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue
+    shown[key] += (value - shown[key]) * weight
+    if (key in velocity) (velocity as unknown as Record<string, number>)[key]! *= 1 - weight
+  }
+}
+
+/** The game has this hand doing something (any move off its rest, a look, a gesture), so a prop should wait or be put down. */
+function isHandBusy(pose: HandPose, side: 1 | -1, anchors: HeroHandsAnchors) {
+  return pose.show < 0.9 || pose.hold > 0.05 || pose.punch > 0.01 || pose.flip > 0.01 || pose.bird > 0.01
+    || Math.abs(pose.x - getRestX(side, anchors)) > 0.04 || Math.abs(pose.y - getRestY(side)) > 0.04
+    || Math.abs(pose.depth - HAND_DEPTH) > 0.05
+}
+
+/**
+ * Whether each hand is busy with the game right now (from the pose this frame wants, before any
+ * override): a look at the cards, dealing, a bet, call, fold, rake, punch, flip-off, flinch, the
+ * win or loss reaction. Hidden hands are busy. Valid after updateHeroHands.
+ */
+export function getHeroHandsBusy(hands: FirstPersonHands): { right: boolean; left: boolean } {
+  return hands.root.visible ? hands.busy : { right: true, left: true }
+}
+
+const siteLocal = new THREE.Vector3()
+const siteOther = new THREE.Vector3()
+const siteX = new THREE.Vector3()
+const siteY = new THREE.Vector3()
+const siteZ = new THREE.Vector3()
+
+/** A site's place in the hand mesh's own space as drawn this frame (its morph blend), or false. */
+function getSiteLocal(mesh: THREE.Mesh, site: HandSite, out: THREE.Vector3): boolean {
+  const sites = mesh.geometry.userData.handSites as Record<HandSite, Float32Array> | null | undefined
+  const packed = sites?.[site]
+  if (!packed) return false
+  out.set(packed[0]!, packed[1]!, packed[2]!)
+  const influences = mesh.morphTargetInfluences ?? []
+  for (let m = 0; m < influences.length && 5 + m * 3 < packed.length; m += 1) {
+    const w = influences[m]!
+    if (w) out.set(out.x + w * packed[3 + m * 3]!, out.y + w * packed[4 + m * 3]!, out.z + w * packed[5 + m * 3]!)
+  }
+  return true
+}
+
+/**
+ * Where a point on a hero hand is in the world as drawn this frame (morphs included): the palm,
+ * the index or middle finger's middle joint, the gap between those two, the index tip, the thumb
+ * tip. False when that hand is hidden or is not a realistic hand. Call after updateHeroHands.
+ */
+export function getHeroHandSite(hands: FirstPersonHands, side: 1 | -1, site: HandSite, out: THREE.Vector3): boolean {
+  const mesh = side === 1 ? hands.right : hands.left
+  if (!hands.root.visible || !mesh.visible || !getSiteLocal(mesh, site, out)) return false
+  mesh.updateWorldMatrix(true, false)
+  out.applyMatrix4(mesh.matrixWorld)
+  return Number.isFinite(out.x + out.y + out.z)
+}
+
+/**
+ * The same, as a world matrix (unit scale, right-handed, never mirrored): at the site, its axes the
+ * hand's own (Z back along the fingers toward the wrist, Y out of the back of the hand), except
+ * 'between', whose Z runs across the fingers from the index to the middle finger (the way a
+ * cigarette held there lies) and Y out of the back of the hand.
+ */
+export function getHeroHandSiteFrame(hands: FirstPersonHands, side: 1 | -1, site: HandSite, out: THREE.Matrix4): boolean {
+  const mesh = side === 1 ? hands.right : hands.left
+  if (!getHeroHandSite(hands, side, site, siteLocal)) return false
+  const e = mesh.matrixWorld.elements
+  siteY.set(e[4]!, e[5]!, e[6]!).normalize()
+  if (site === 'between' && getSiteLocal(mesh, 'indexMid', siteZ) && getSiteLocal(mesh, 'middleMid', siteOther)) {
+    siteZ.applyMatrix4(mesh.matrixWorld)
+    siteOther.applyMatrix4(mesh.matrixWorld)
+    siteZ.subVectors(siteOther, siteZ).normalize()
+  } else siteZ.set(e[8]!, e[9]!, e[10]!).normalize()
+  siteY.addScaledVector(siteZ, -siteY.dot(siteZ)).normalize()
+  siteX.crossVectors(siteY, siteZ)
+  out.makeBasis(siteX, siteY, siteZ).setPosition(siteLocal)
+  return true
+}
 
 /** Wrist to fingertip along the drawn hand (metres, at HAND_SCALE). */
 const HAND_REACH = 0.12 * (HAND_SCALE / 0.66)

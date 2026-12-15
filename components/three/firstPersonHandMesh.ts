@@ -476,7 +476,7 @@ export function buildHandGeometry(): THREE.BufferGeometry {
   base.morphTargetsRelative = true
   for (let index = 1; index < shapes.length; index += 1) shapes[index]!.dispose()
   base.computeBoundingSphere()
-  setHandMorphSlots(base, { hold: -1, flipHalf: HAND_FLIP_MORPH.half, flip: HAND_FLIP_MORPH.up })
+  setHandMorphSlots(base, { hold: -1, flipHalf: HAND_FLIP_MORPH.half, flip: HAND_FLIP_MORPH.up, smoke: -1, lighter: -1 })
   return base
 }
 
@@ -485,9 +485,12 @@ export interface HandMorphSlots {
   hold: number
   flipHalf: number
   flip: number
+  /** Holding the first-person smoke's cigarette and lighter (a realistic hand only). */
+  smoke: number
+  lighter: number
 }
 
-const NO_SLOTS: HandMorphSlots = { hold: -1, flipHalf: -1, flip: -1 }
+const NO_SLOTS: HandMorphSlots = { hold: -1, flipHalf: -1, flip: -1, smoke: -1, lighter: -1 }
 
 export function setHandMorphSlots(geometry: THREE.BufferGeometry, slots: HandMorphSlots) {
   geometry.userData.handMorphSlots = slots

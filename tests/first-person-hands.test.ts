@@ -731,7 +731,7 @@ describe('first-person hands: mesh', () => {
     expect(geometry.morphAttributes.position).toHaveLength(6)
     expect(geometry.morphAttributes.normal).toHaveLength(6)
     expect(HAND_FLIP_MORPH).toEqual({ half: 4, up: 5 })
-    expect(getHandMorphSlots(geometry)).toEqual({ hold: -1, flipHalf: 4, flip: 5 })
+    expect(getHandMorphSlots(geometry)).toEqual({ hold: -1, flipHalf: 4, flip: 5, smoke: -1, lighter: -1 })
     for (const target of geometry.morphAttributes.position!) expect(target.count).toBe(position.count)
     expect(geometry.morphTargetsRelative).toBe(true)
     expect(HAND_MORPH).toEqual({ fist: 0, open: 1, pinch: 2, flutter: 3 })
