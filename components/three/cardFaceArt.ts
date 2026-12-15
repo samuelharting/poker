@@ -39,15 +39,19 @@ export interface CardFaceLayout {
   aceSize: number
   /** The suit stands beside the rank, not under it (a "peek" index: all of it shows in a lifted corner). */
   suitBeside?: boolean
+  /** The index ink is spread this much all round (card widths): a heavier rank and suit, still crisp. */
+  bold?: number
 }
 
 export const CARD_FACE_LAYOUTS = {
   /**
    * The hero's own hole cards: only the end he bends up off the rail is ever read, so the
-   * suit stands beside the rank and the whole index shows in that strip. Drawn large (about a
-   * quarter bigger than the other players' cards) so a quick look reads it at once.
+   * suit stands beside the rank and the whole index shows in that strip. Drawn very large (the
+   * rank about 40% taller than the other players' cards, the suit as tall as the rank) and
+   * heavy, so a quick look tells a spade from a club and a heart from a diamond at once. The
+   * pips are drawn smaller and lower, clear of it.
    */
-  hole: { capHeight: 0.27, indexLeft: 0.05, indexTop: 0.05, indexWidth: 0.25, suitSize: 0.22, suitGap: 0.03, pipSpread: 0.125, pipSize: 0.15, pipTop: 0.285, aceSize: 0.4, suitBeside: true },
+  hole: { capHeight: 0.34, indexLeft: 0.045, indexTop: 0.045, indexWidth: 0.3, suitSize: 0.3, suitGap: 0.03, pipSpread: 0.16, pipSize: 0.13, pipTop: 0.345, aceSize: 0.4, suitBeside: true, bold: 0.012 },
   /** Other players' hole cards: a jumbo index, rank over suit. */
   standard: { capHeight: 0.24, indexLeft: 0.05, indexTop: 0.058, indexWidth: 0.235, suitSize: 0.165, suitGap: 0.034, pipSpread: 0.125, pipSize: 0.158, pipTop: 0.2, aceSize: 0.46 },
   /** Community cards, read across the table: the larger "magnum" index, pips drawn in closer. */
@@ -115,12 +119,22 @@ const INDEX_FONT = "Arial, 'Helvetica Neue', Helvetica, 'Liberation Sans', sans-
 const INDEX_CAP = 0.716
 
 /** A suit pip centred on (x, y), `size` tall. */
-export function drawSuitShape(context: Ctx, suit: CardArtSuit, x: number, y: number, size: number, color: string, flipped = false) {
+export function drawSuitShape(context: Ctx, suit: CardArtSuit, x: number, y: number, size: number, color: string, flipped = false, weight = 0) {
   const s = size / 2
   context.save()
   context.translate(x, y)
   if (flipped) context.rotate(Math.PI)
   context.fillStyle = color
+  // (A heavier print: the outline is stroked in the same ink, round-jointed, so the shape only swells.)
+  if (weight > 0) {
+    context.strokeStyle = color
+    context.lineWidth = weight
+    context.lineJoin = 'round'
+  }
+  const ink = () => {
+    context.fill()
+    if (weight > 0) context.stroke()
+  }
   context.beginPath()
   switch (suit) {
     case 'hearts':
@@ -156,7 +170,7 @@ export function drawSuitShape(context: Ctx, suit: CardArtSuit, x: number, y: num
       context.arc(s * 0.48, s * 0.1, r, 0, Math.PI * 2)
       context.moveTo(s * 0.3, -s * 0.04)
       context.arc(0, -s * 0.04, s * 0.3, 0, Math.PI * 2)
-      context.fill()
+      ink()
       context.beginPath()
       context.moveTo(-s * 0.1, -s * 0.05)
       context.quadraticCurveTo(-s * 0.06, s * 0.72, -s * 0.4, s)
@@ -166,7 +180,7 @@ export function drawSuitShape(context: Ctx, suit: CardArtSuit, x: number, y: num
     }
   }
   context.closePath()
-  context.fill()
+  ink()
   context.restore()
 }
 
@@ -223,14 +237,21 @@ function drawIndex(context: Ctx, u: number, rank: string, suit: CardArtSuit, ink
   context.translate(centre - (natural * scaleX) / 2, (layout.indexTop + layout.capHeight) * u)
   context.scale(scaleX, scaleY)
   context.fillStyle = ink
+  const weight = (layout.bold ?? 0) * u
+  if (weight > 0) {
+    context.strokeStyle = ink
+    context.lineJoin = 'round'
+    context.lineWidth = weight / Math.max(scaleX, scaleY)
+  }
   let x = 0
   for (const glyph of glyphs) {
     context.fillText(glyph.text, x + glyph.left, 0)
+    if (weight > 0) context.strokeText(glyph.text, x + glyph.left, 0)
     x += glyph.width + gap
   }
   context.restore()
-  if (layout.suitBeside) drawSuitShape(context, suit, (layout.indexLeft + layout.indexWidth + layout.suitGap + layout.suitSize / 2) * u, (layout.indexTop + layout.capHeight / 2) * u, layout.suitSize * u, ink)
-  else drawSuitShape(context, suit, centre, (layout.indexTop + layout.capHeight + layout.suitGap + layout.suitSize / 2) * u, layout.suitSize * u, ink)
+  if (layout.suitBeside) drawSuitShape(context, suit, (layout.indexLeft + layout.indexWidth + layout.suitGap + layout.suitSize / 2) * u, (layout.indexTop + layout.capHeight / 2) * u, layout.suitSize * u, ink, false, weight)
+  else drawSuitShape(context, suit, centre, (layout.indexTop + layout.capHeight + layout.suitGap + layout.suitSize / 2) * u, layout.suitSize * u, ink, false, weight)
 }
 
 /** Bottom edge of the index block (card widths). */

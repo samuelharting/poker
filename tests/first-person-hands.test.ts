@@ -31,7 +31,8 @@ import {
   type HeroHandsInput,
   type HeroHandsPose,
 } from '@/components/three/firstPersonHandPose'
-import { bendCard, getDealRightX, getPileOffset, PEEK_CARDS } from '@/components/three/firstPersonHands'
+import { bendCard, getDealRightX, getPileOffset, PEEK_CARDS, PEEK_STYLE_SPECS } from '@/components/three/firstPersonHands'
+import { CARD_FACE_LAYOUTS } from '@/components/three/cardFaceArt'
 import {
   buildHandGeometry,
   createCelMaterial,
@@ -1043,6 +1044,24 @@ describe('first-person hands: the looked-at cards are really bent', () => {
   }
   const read = (card: ReturnType<typeof strip>) => Array.from(card.geometries[0]!.getAttribute('position').array as Float32Array)
 
+  it('every bent look lifts the whole printed index of the hole cards, rank and suit', () => {
+    // The index corner, in the card's own space (face down: +x is the card's left, +z its near end).
+    const hole = CARD_FACE_LAYOUTS.hole
+    const across = hole.indexLeft + hole.indexWidth + hole.suitGap + hole.suitSize + 0.01
+    const down = hole.indexTop + Math.max(hole.capHeight, hole.suitSize) + 0.01
+    for (const style of ['lift', 'corner'] as const) {
+      const corners = [[0.5 - across, DEPTH / 2 - down], [0.5 - across, DEPTH / 2], [0.5, DEPTH / 2 - down]]
+      const points = corners.flatMap(([x, z]) => [x!, 0, z!])
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+      const card = { geometries: [geometry], base: [Float32Array.from(points)] }
+      bendCard(card, 1, 1, PEEK_STYLE_SPECS[style].cards)
+      const p = read(card)
+      // Each corner of the index has left the rail ("up" is -Y face down).
+      for (let at = 0; at < corners.length; at += 1) expect(p[at * 3 + 1], `${style} corner ${at}`).toBeLessThan(-0.01)
+    }
+  })
+
   it('the far part stays flat, the near end curves up past the fold line, and the card keeps its length', () => {
     const card = strip()
     bendCard(card, 1, 1)
@@ -1072,13 +1091,14 @@ describe('first-person hands: the looked-at cards are really bent', () => {
     }
     expect(turns).toBeGreaterThanOrEqual(5)
     expect(length).toBeCloseTo(DEPTH, 1)
-    // The near edge stands up (face down, "up" is -Y in the card's own space), turned to the eye
-    // that looks down on the rail: well raised, short of upright.
+    // The near edge stands up (face down, "up" is -Y in the card's own space) and leans a little back
+    // past upright, so the strip's face is square to the eye that looks down on the rail (the index
+    // is read without being foreshortened), never folded flat back over the card.
     const last = 40 * 3
     expect(p[last + 1]).toBeLessThan(-0.2)
     const edge = Math.atan2(-(p[last + 1]! - p[last - 2]!), p[last + 2]! - p[last - 1]!)
-    expect(edge).toBeGreaterThan(0.8)
-    expect(edge).toBeLessThan(1.5)
+    expect(edge).toBeGreaterThan(Math.PI / 2)
+    expect(edge).toBeLessThan(2.3)
   })
 
   it('lies flat again when the look ends', () => {

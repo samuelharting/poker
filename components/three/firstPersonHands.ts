@@ -80,7 +80,7 @@ import type { ThreeActionCue } from './tableViewModel'
 /** A tossed card is drawn this much larger than one lying on the rail (it is seen from further off, and has to read as it flies). */
 const TOSS_CARD_SCALE = 1.15
 /** The hero's own hole cards as drawn in the hands and on the rail (metres across: a touch over a real card, for the indices). */
-const HOLE_CARD_WIDTH = 0.066
+const HOLE_CARD_WIDTH = 0.074
 const CARD_ASPECT = 88 / 63
 /** The hole cards' own stock: thick enough that its cut edge is seen (card widths). */
 const HOLE_CARD_THICKNESS = 0.018
@@ -90,13 +90,14 @@ const HOLE_CARD_RADIUS = 0.06
  * toward the player (`depth` from the lens, along the rail's own plane: they never leave it), and
  * their near end is bent up by the thumb: a real curve in the cards' own geometry.
  * `curl`: the share of the card's length that bends (the corner index, rank over suit, stands in it);
- * `angle`: how far its near edge turns up (rad; the eye looks down on the rail at about 27 degrees,
- * and the cards lie low in the view, so a strip stood nearly upright faces it best); `arc`: the share of the bent part that is
+ * `angle`: how far its near edge turns up (rad; the eye looks down on the cards from above and behind,
+ * so the strip leans a little back past upright to face it square: the index is not foreshortened); `arc`: the share of the bent part that is
  * the curve itself (the rest stands straight); `twist`: how much more the thumb's corner lifts than
  * the other; `shift` and `skew`: the overlap of the two cards (card widths) and how far they are
- * askew; `under`: the lower card bends a little less, so the two never read as one sheet.
+ * askew (none while looked at: leaning back, two askew strips would cut through each other); `under`:
+ * the lower card bends less, so the two never read as one sheet and its strip stays in front.
  */
-export const PEEK_CARDS: PeekCardsSpec = { curl: HOLE_PRINT_STRIP, angle: 1.45, arc: 0.36, twist: 0.16, shift: 0.76, skew: 0.05, under: 0.95, depth: 0.62, corner: 0, top: 0, rise: 0, tilt: 0, fan: 0, pull: 0 }
+export const PEEK_CARDS: PeekCardsSpec = { curl: HOLE_PRINT_STRIP, angle: 2.0, arc: 0.36, twist: 0.16, shift: 0.76, skew: 0, under: 0.85, depth: 0.62, corner: 0, top: 0, rise: 0, tilt: 0, fan: 0, pull: 0 }
 
 /**
  * How one peek style lays the cards out while they are looked at (see PEEK_CARDS for the first eight).
@@ -121,6 +122,10 @@ export interface PeekCardsSpec {
   tilt: number
   fan: number
   pull: number
+  /** A corner lift's fold: how far its line turns from straight across the card (rad; a quarter turn halved, the true diagonal, if unset). */
+  slant?: number
+  /** The pair turned on the rail as it is looked at (rad, toward the right): a slanted corner fold then runs square to the eye and its index stands upright. */
+  turn?: number
 }
 /**
  * The gripping hand on the looked-at cards, set in the pair's own frame (metres from the middle of
@@ -170,14 +175,14 @@ export const PEEK_STYLE_SPECS: Record<PeekStyle3D, PeekStyleSpec> = {
   lift: { side: 1, cards: PEEK_CARDS, grip: GRIP, guard: GUARD, timing: PEEK_TIMING },
   corner: {
     side: -1,
-    cards: { curl: 0.3, angle: 2.75, arc: 0.45, twist: 0, shift: 0.34, skew: 0.04, under: 0.92, depth: 0.66, corner: 0.5, top: 1, rise: 0, tilt: 0, fan: 0, pull: 0 },
-    grip: { right: 0.19, forward: 0, up: 0.036, turn: 0.4, lean: 0, dip: 0, lift: 0.04 },
+    cards: { curl: 0.3, angle: 2.2, arc: 0.4, twist: 0, shift: 0.78, skew: 0.04, under: 0.92, depth: 0.66, corner: 0.68, top: 1, rise: 0, tilt: 0, fan: 0, pull: 0, slant: 0.35, turn: 0.35 },
+    grip: { right: 0.175, forward: 0.015, up: 0.036, turn: 0.4, lean: 0, dip: 0, lift: 0.04 },
     guard: { right: -0.07, forward: 0.075, up: 0.05, turn: 0.9, lean: 0.45, dip: 0, fist: 0.5, lift: 0.05 },
     timing: { up: 0.85, down: 0.5, reach: [0, 0.5], slide: [0.2, 0.5], bend: [0.5, 1], guard: [0.5, 1] },
   },
   pickup: {
     side: 1,
-    cards: { curl: HOLE_PRINT_STRIP, angle: 0, arc: 0.36, twist: 0, shift: 0.6, skew: 0.02, under: 1, depth: 0.7, corner: 0, top: 0, rise: 0, tilt: 1.75, fan: 0.34, pull: 0.17 },
+    cards: { curl: HOLE_PRINT_STRIP, angle: 0, arc: 0.36, twist: 0, shift: 0.75, skew: 0.02, under: 1, depth: 0.7, corner: 0, top: 0, rise: 0, tilt: 1.75, fan: 0.3, pull: 0.17 },
     grip: { right: 0.1, forward: 0.02, up: 0.075, turn: 0.5, lean: -0.2, dip: 0, lift: 0.035 },
     guard: null,
     timing: { up: 1.05, down: 0.6, reach: [0, 0.4], slide: [0.3, 0.85], bend: [0.55, 1], guard: [0.6, 1] },
@@ -701,8 +706,9 @@ export function bendCard(card: BendableCard, amount: number, share: number, tune
   // from a right thumb, the left, once the card is face down; +z its near end.) `along` is measured
   // from the fold line toward the edge that lifts, along the fold's normal (nx, nz).
   const diagonal = tune.corner > 0
-  const nx = diagonal ? Math.SQRT1_2 : 0
-  const nz = diagonal ? Math.SQRT1_2 : 1
+  const slant = diagonal ? tune.slant ?? Math.PI / 4 : 0
+  const nx = Math.sin(slant)
+  const nz = Math.cos(slant)
   const length = diagonal ? tune.corner : CARD_ASPECT * tune.curl
   const start = diagonal ? (0.5 * nx + (CARD_ASPECT / 2) * nz) - length : CARD_ASPECT / 2 - length
   const full = Math.max(0.05, tune.angle)
@@ -1102,6 +1108,9 @@ function applyGrip(hands: FirstPersonHands, time: number) {
   basisX.copy(gripSide)
   basisY.copy(gripPalm).negate()
   basisZ.copy(gripFingers).negate()
+  // The hand turns with the pair when the look turns it (see PeekCardsSpec.turn; before the mirror, the other way round).
+  const turn = (spec.cards.turn ?? 0) * hands.peek.slide * side
+  if (turn !== 0) for (const v of [gripOffset, basisX, basisY, basisZ]) v.applyAxisAngle(railUp, turn)
   // A left-handed look is the right-handed one seen in a mirror across the rail.
   setHandFrame(mesh, gripOrigin, side === -1, reach)
 }
@@ -1153,7 +1162,7 @@ function applyPickupGrip(hands: FirstPersonHands, mesh: THREE.Mesh, spec: PeekSt
 }
 
 /** Pick up: the hand over the cards before it lifts them (as GRIP, from the pair's middle). */
-export const PICKUP_FLAT = { right: 0.15, forward: 0.01, up: 0.036, turn: 0.12, lift: 0.04 }
+export const PICKUP_FLAT = { right: 0.17, forward: 0.01, up: 0.036, turn: 0.12, lift: 0.04 }
 const flatQuat = new THREE.Quaternion()
 const flatOffset = new THREE.Vector3()
 
@@ -1466,16 +1475,20 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
     } else if (held > 0.001) {
       // Looked at: still face down on the rail, drawn in toward the player so the index reads; the
       // fold line of the bend sits on the peek spot, the lower card's strip nearer the eye.
-      const skew = dir * 0.5 * tune.skew
+      const turn = tune.turn ?? 0
+      const skew = dir * 0.5 * tune.skew + turn
       cardX.copy(railRight).multiplyScalar(Math.cos(skew)).addScaledVector(railForward, Math.sin(skew))
       cardZ.crossVectors(cardX, railUp)
       cardBasis.makeBasis(cardY.copy(cardX).negate(), heldScale.copy(railUp).negate(), cardZ)
       heldQuat.setFromRotationMatrix(cardBasis)
       // (The upper card sits one thickness up and one back: two sheets bent together, never through each other.)
       const upper = index === spec.cards.top ? 1 : 0
+      // (The pair's own across and along: turned with it.)
+      pairX.copy(railRight).multiplyScalar(Math.cos(turn)).addScaledVector(railForward, Math.sin(turn))
+      pairU.crossVectors(pairX, railUp)
       heldPos.copy(peekSpot)
-        .addScaledVector(railRight, dir * 0.5 * tune.shift * width)
-        .addScaledVector(railForward, FOLD_FROM_MIDDLE(spec) + upper * stack * (spec.cards.corner > 0 ? 0 : 1))
+        .addScaledVector(pairX, dir * 0.5 * tune.shift * width)
+        .addScaledVector(pairU, -(FOLD_FROM_MIDDLE(spec) + upper * stack * (spec.cards.corner > 0 ? 0 : 1)))
         .addScaledVector(railUp, thick * 0.5 + upper * stack)
       group.position.lerp(heldPos, held)
       group.quaternion.slerp(heldQuat, held)
@@ -2012,7 +2025,9 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     hole.row = host.querySelector('.own-card-row') as HTMLElement | null
   }
   const row = host && hole.row && hole.row.isConnected ? hole.row : null
-  const faces = frame.cards ?? NO_CARDS
+  // Dev: stand-in faces (`dev.cards`) to check hard cases (same-colour suits, a ten, a pair).
+  const devCards = DEV_HOOKS ? (hands.dev?.cards as ReadonlyArray<CardFace> | undefined) : undefined
+  const faces = (frame.cards && frame.cards.length >= 2 && devCards ? devCards : frame.cards) ?? NO_CARDS
   const holeKey = faces.length >= 2 ? `${faces[0]!.rank}${faces[0]!.suit}${faces[1]!.rank}${faces[1]!.suit}` : ''
   if (holeKey && holeKey !== hole.key) {
     hole.key = holeKey

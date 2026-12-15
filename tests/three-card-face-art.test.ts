@@ -9,6 +9,7 @@ import {
   paintCardBack,
   paintCardFace,
 } from '@/components/three/cardFaceArt'
+import { HOLE_PRINT_STRIP } from '@/components/three/sceneTextures'
 
 const NUMBER_RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', 'T'] as const
 
@@ -68,10 +69,12 @@ describe('the printed deck', () => {
 
   it('keeps the pips clear of the corner index', () => {
     for (const layout of Object.values(CARD_FACE_LAYOUTS)) {
-      const indexRight = layout.indexLeft + layout.indexWidth * 0.9
-      const indexBottom = layout.indexTop + layout.capHeight + layout.suitGap + layout.suitSize
+      const beside = 'suitBeside' in layout && layout.suitBeside
+      // (A peek index has the suit beside the rank: wider, and only as deep as the taller of the two.)
+      const indexRight = beside ? layout.indexLeft + layout.indexWidth + layout.suitGap + layout.suitSize : layout.indexLeft + layout.indexWidth * 0.9
+      const indexBottom = beside ? layout.indexTop + Math.max(layout.capHeight, layout.suitSize) : layout.indexTop + layout.capHeight + layout.suitGap + layout.suitSize
       for (const pip of getPipPlacements('T', layout)) {
-        if (pip.y - layout.pipSize / 2 < indexBottom && pip.x < 0.5) expect(pip.x - layout.pipSize / 2).toBeGreaterThan(indexRight - 0.005)
+        if (pip.y - layout.pipSize / 2 < indexBottom + 0.02 && pip.x - layout.pipSize / 2 < indexRight) throw new Error(`pip at ${pip.x}, ${pip.y} under the index`)
       }
     }
   })
@@ -80,8 +83,15 @@ describe('the printed deck', () => {
     expect(CARD_FACE_LAYOUTS.board.capHeight).toBeGreaterThan(CARD_FACE_LAYOUTS.standard.capHeight)
     for (const layout of Object.values(CARD_FACE_LAYOUTS)) {
       expect(layout.indexLeft + layout.indexWidth).toBeLessThan(0.4)
-      expect(layout.indexTop + layout.capHeight + layout.suitGap + layout.suitSize).toBeLessThan(CARD_ART_ASPECT / 2)
+      if ('suitBeside' in layout && layout.suitBeside) {
+        // The peek index lies across the top of the card, all of it inside the strip that is bent up.
+        expect(layout.indexLeft + layout.indexWidth + layout.suitGap + layout.suitSize).toBeLessThan(0.72)
+        expect(layout.indexTop + Math.max(layout.capHeight, layout.suitSize)).toBeLessThan(HOLE_PRINT_STRIP * CARD_ART_ASPECT - 0.06)
+      } else expect(layout.indexTop + layout.capHeight + layout.suitGap + layout.suitSize).toBeLessThan(CARD_ART_ASPECT / 2)
     }
+    // The hero's own cards carry the biggest, heaviest index of the deck but the board's.
+    expect(CARD_FACE_LAYOUTS.hole.capHeight).toBeGreaterThan(CARD_FACE_LAYOUTS.standard.capHeight * 1.3)
+    expect(CARD_FACE_LAYOUTS.hole.suitSize).toBeGreaterThan(CARD_FACE_LAYOUTS.standard.suitSize * 1.6)
   })
 
   it('knows the court cards and the faces printed in more than one ink', () => {
