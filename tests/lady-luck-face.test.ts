@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { FACE_FEATURES, FACE_PATCH, faceShape } from '../scripts/lady-luck-head-swap.mjs'
 
 type Shape = (a: number, b: number) => number[]
-const ZERO = { smile: [0, 0], cheekLift: 0, cheekFill: 0, noseTip: 0, noseNarrow: 0, eyeOpen: [0, 0], browInner: 0, upperLip: 0, browDrop: 0, browFlatten: 0 }
+const ZERO = { smile: [0, 0], cheekLift: 0, cheekFill: 0, noseTip: 0, noseNarrow: 0, eyeOpen: [0, 0], browInner: 0, upperLip: 0, browDrop: 0, browFlatten: 0, chinForward: 0, chinTuck: 0 }
 const near = (v: number[], eps = 1e-6) => v.every(x => Math.abs(x) < eps)
 
 describe("Evelyn's fixed face: static likeness corrections", () => {

@@ -17,8 +17,10 @@
 //      python scripts/blender/lady-luck-face-delight.py <dir>/face_color.png <out> --no-eyes
 //      python scripts/blender/lady-luck-face-maps.py <out>
 //      python scripts/blender/lady-luck-face-eyepass.py <out>/face_color_delit.png <out>/face_color_eyes.png
-//      then face_color_eyes.png -> evelyn-face-color.webp (q90), face_normal.png -> evelyn-face-normal.webp (q90),
-//      face_orm.png at 1024 -> evelyn-face-orm.webp (lossless). --face-finish <prefix> uses other files,
+//      python scripts/blender/lady-luck-face-skin.py <out>/face_color_eyes.png <out>/face_orm.png \
+//        <out>/face_color_skin.png <out>/face_orm_skin.png
+//      then face_color_skin.png -> evelyn-face-color.webp (q90), face_normal.png -> evelyn-face-normal.webp (q90),
+//      face_orm_skin.png at 1024 -> evelyn-face-orm.webp (lossless). --face-finish <prefix> uses other files,
 //      --no-face-finish ships the composed texture. These face assets come from the owner's private photo:
 //      they are gitignored (local only), and the build stops if they are missing.
 //    Her face has no morph targets (one fixed smile; no expressions, owner 2026-12-15).

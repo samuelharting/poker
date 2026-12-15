@@ -311,14 +311,17 @@ export function faceShape(s = FACE_PATCH.shape, ft = FACE_FEATURES) {
   const m = ft.mouth
   return (a, b) => {
     const side = Math.sign(a) || 1
-    // Wider smile: each mouth corner slides out and up, the cheek above it lifts and fills a little.
+    // Wider smile: each mouth corner slides out and up. Cheek apples: high, round and full (a smiling cheek).
     const corner = g(Math.abs(a) - m.corner, b - m.cornerB, 5, 5)
-    const cheek = g(Math.abs(a) - 19, b + 9, 8, 7)
+    const cheek = g(Math.abs(a) - 17, b + 7, 6.5, 5.5)
     let da = side * s.smile[0] * corner, db = s.smile[1] * corner + s.cheekLift * cheek, dr = s.cheekFill * cheek
     // Nose: the tip sits back a little (shorter in profile), the tip and wings draw in toward the middle.
     const tip = g(a, b + 8.5, 4, 3.2)
     dr += s.noseTip * tip
     da -= a * s.noseNarrow * g(a, b + 9.5, 9, 3.5)
+    // Chin (profile): the chin front comes forward, its underside tucks back toward the head centre
+    // (a shorter, rounder chin; along the view ray, so up and back under the jaw).
+    dr += s.chinForward * g(a, b + 34, 7, 3.5) - s.chinTuck * g(a, b + 41, 9, 3.5)
     // Eyes: the eye and its lids scale up about the pupil (a more open, larger eye; the painted eye scales with it).
     for (const eye of Object.values(ft.eyes)) {
       const w = g(a - eye.a, b - 5.9, 6.5, 3.6)
@@ -375,8 +378,9 @@ export const FACE_PATCH = {
   teeth: { step: 0.5, side: 3.2, above: 3.2, below: 6.2, inset: 0.2, seal: [1.2, 3], sealBelow: [3.4, 5.6], under: 0.0012, shade: 0.42, lip: 0.0055, rollIn: 1.2, roll: 0.0012, behind: 0.003 },
   /** Likeness corrections (see faceShape): mouth-corner slide [out, up] (deg), cheek lift (deg) and fill (m),
    *  nose tip push (m), nose narrowing (share of a), eye scale-up [wide, tall] (share), inner brow lift (deg),
-   *  upper lip thinning / nose bottom drop (deg), brow drop and extra drop at the arch (deg, minus = down). */
-  shape: { smile: [0, 0], cheekLift: 0, cheekFill: 0, noseTip: -0.0015, noseNarrow: 0, eyeOpen: [0.16, 0.03], browInner: 0.8, upperLip: 1.5, browDrop: 0, browFlatten: -0.3 },
+   *  upper lip thinning (deg), brow drop and extra drop at the arch (deg, minus = down), chin front
+   *  forward and chin underside tuck (m). */
+  shape: { smile: [0, 0], cheekLift: 0, cheekFill: 0.0025, noseTip: -0.003, noseNarrow: 0, eyeOpen: [0.16, 0.03], browInner: 0.8, upperLip: 1.5, browDrop: 0, browFlatten: -0.3, chinForward: 0.003, chinTuck: 0.004 },
   /** Colour of the dark inside of the mouth (sRGB). */
   mouthDark: [70, 30, 30],
   textureSize: 2048,
