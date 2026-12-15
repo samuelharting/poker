@@ -102,7 +102,7 @@ const THUMB: Record<Shape, ThumbSpec> = {
   // Rests alongside the index finger, a little out from the hand and slightly curled in.
   relaxed: { yaw: [0.3, -0.16, -0.04], curl: [0.14, 0.22, 0.36] },
   // Wraps over the first two fingers.
-  fist: { yaw: [0.2, -0.62, -0.42], curl: [0.28, 0.72, 0.9] },
+  fist: { yaw: [1.0, -1.4, -0.8], curl: [0.7, 1.0, 1.0] },
   open: { yaw: [0.72, -0.06, 0], curl: [0.06, 0.04, 0.06] },
   // The tip meets the index fingertip.
   pinch: { yaw: [0.24, -0.18, -0.02], curl: [0.38, 0.3, 0.3] },

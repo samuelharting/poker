@@ -176,7 +176,8 @@ describe('hero win pose', () => {
       if (Math.abs(p.right.y - p.left.y) > 0.04) asymmetric += 1
       ysRight.add(Math.round(p.right.y * 100))
     }
-    expect(asymmetric).toBeGreaterThan(20)
+    // (Most of the 44 frames: the two resting hands now sit at nearly the same height, the rail seats them.)
+    expect(asymmetric).toBeGreaterThan(16)
     // It pumps (the hand keeps travelling), it does not hold still.
     expect(ysRight.size).toBeGreaterThan(6)
   })

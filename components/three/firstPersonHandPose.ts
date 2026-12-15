@@ -140,14 +140,14 @@ export const REST_YAW_LEFT = 0.62
  * the hand rolled onto its outer edge with the fingers loosely curled.
  */
 export const REST_LEFT_OUT = 0.03
-export const REST_LEFT_DROP = 0.04
+export const REST_LEFT_DROP = 0.006
 export const REST_PITCH_LEFT = 0.55
 export const REST_ROLL_RIGHT = 0.34
 export const REST_ROLL_LEFT = 0.4
 /** The left hand lies beside the hole cards, fingers loosely curled (it never lies on them: see CARDS_ON_RAIL.restLeftPx). */
-export const REST_FIST_LEFT = 0.2
+export const REST_FIST_LEFT = 0.1
 /** The working hand lies loose by the chips: rolled a little onto its outer edge, fingers softly curled, never spread flat and stiff. */
-export const REST_FIST_RIGHT = 0.24
+export const REST_FIST_RIGHT = 0.12
 /** It rests a touch nearer the player than the top of the rail (it lies on the padding, it does not hover over the felt). */
 export const REST_RIGHT_DROP = 0.005
 /**

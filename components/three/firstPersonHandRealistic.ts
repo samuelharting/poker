@@ -636,14 +636,16 @@ export const REAL_REST = {
   thumbYaw: [0, 0, 0] as [number, number, number],
   thumbCurl: [-0.45, 0, 0] as [number, number, number],
 }
+
 /**
- * A real fist's thumb: swung in at its base so it lies against the curled index finger (angles
- * as HandPoseSpec.thumb), not standing off the hand. The drawn hand's fist thumb, put on this
- * arm's bones, stuck out like a hitch-hiker's; curling this thumb at its base points it down.
+ * A real fist's thumb: its base swung in across the palm and its two joints bent so it lies across
+ * the curled index and middle fingers (angles as HandPoseSpec.thumb, against the relaxed thumb;
+ * on these bones a negative yaw swings it in and a negative joint curl folds the tip down onto the
+ * fingers). The old [1.2, 0, 0] stood the thumb straight up, a thumbs-up, in the punch.
  */
 export const REAL_FIST = {
-  thumbYaw: [1.2, 0, 0] as [number, number, number],
-  thumbCurl: [0, 0, 0] as [number, number, number],
+  thumbYaw: [-0.8, -0.6, -0.3] as [number, number, number],
+  thumbCurl: [0.6, -0.5, -0.8] as [number, number, number],
 }
 
 /**
@@ -993,7 +995,7 @@ export function measureHandSkin(source: RealisticHandSource): [number, number, n
  */
 export interface SleeveHem { hemZ: number; cloth: Float32Array }
 const sleeveCache = new WeakMap<RealisticHandSource, SleeveHem | null>()
-/** Dev: the last measured arm's cloth share per 5 mm along the forearm (from 3 cm before the wrist). */
+/** Dev: the last measured arm's cloth share per 5 mm along the forearm (from 5 cm before the wrist). */
 export const sleeveDebug: { bins: string } = { bins: '' }
 /** The sleeve's rolled edge (m): how far the cloth at the hem stands out from the wrist, and over how much of the sleeve it eases back. */
 export const SLEEVE_LIP = { out: 0.0022, width: 0.012, tuck: 0.0012, tuckWidth: 0.008 }
@@ -1025,28 +1027,42 @@ export function measureSleeve(source: RealisticHandSource): SleeveHem | null {
       if (context) {
         context.drawImage(image, 0, 0, size, size)
         const data = context.getImageData(0, 0, size, size).data
-        const ref = measureHandSkin(source)
-        const refMax = Math.max(ref[0], ref[1], ref[2], 0.05)
         const linear = (value: number) => (value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4))
         const count = source.position.length / 3
         const cloth = new Float32Array(count)
         const z = new Float32Array(count)
         const p = new THREE.Vector3()
-        const bins = new Array(48).fill(0).map(() => [0, 0])
-        for (let vertex = 0; vertex < count; vertex += 1) {
-          p.fromArray(source.position, vertex * 3).applyMatrix4(source.toHand)
-          z[vertex] = p.z
-          if (p.z < -0.03 || p.z > 0.21) continue
-          const u = source.uv[vertex * 2]!
-          const v = source.uv[vertex * 2 + 1]!
+        const bins = new Array(52).fill(0).map(() => [0, 0])
+        // Each vertex's colour as hue (red and green shares) and log brightness.
+        const colourAt = (vertex: number): [number, number, number] => {
+          const u = source.uv![vertex * 2]!
+          const v = source.uv![vertex * 2 + 1]!
           const x = Math.min(size - 1, Math.floor((u - Math.floor(u)) * size))
           const row = map.flipY ? 1 - (v - Math.floor(v)) : v - Math.floor(v)
           const y = Math.min(size - 1, Math.floor(row * size))
           const at = (y * size + x) * 4
-          const d = Math.hypot(linear(data[at]! / 255) - ref[0], linear(data[at + 1]! / 255) - ref[1], linear(data[at + 2]! / 255) - ref[2]) / refMax
-          const k = Math.min(1, Math.max(0, (d - 0.16) / 0.18))
+          const r = linear(data[at]! / 255)
+          const g = linear(data[at + 1]! / 255)
+          const b = linear(data[at + 2]! / 255)
+          const sum = Math.max(r + g + b, 0.003)
+          return [r / sum, g / sum, Math.log(sum)]
+        }
+        // This hand's own skin, back and palm (a dark hand's palm is much lighter than its back).
+        const skin: Array<[number, number, number]> = []
+        for (let vertex = 0; vertex < count; vertex += 1) {
+          p.fromArray(source.position, vertex * 3).applyMatrix4(source.toHand)
+          z[vertex] = p.z
+          if (p.z > -0.085 && p.z < -0.045 && vertex % 2 === 0) skin.push(colourAt(vertex))
+        }
+        for (let vertex = 0; vertex < count; vertex += 1) {
+          if (z[vertex]! < -0.05 || z[vertex]! > 0.21) continue
+          const [cr, cg, cl] = colourAt(vertex)
+          // Cloth: far from every skin colour on the hand, by hue and by brightness ratio.
+          let d = Infinity
+          for (const [sr, sg, sl] of skin) d = Math.min(d, Math.hypot(cr - sr, cg - sg) * 6 + Math.abs(cl - sl) * 0.5)
+          const k = Math.min(1, Math.max(0, (d - 0.12) / 0.18))
           cloth[vertex] = k * k * (3 - 2 * k)
-          const bin = Math.floor((p.z + 0.03) / 0.005)
+          const bin = Math.floor((z[vertex]! + 0.05) / 0.005)
           if (bin >= 0 && bin < bins.length) {
             bins[bin]![0] += cloth[vertex]! > 0.5 ? 1 : 0
             bins[bin]![1] += 1
@@ -1059,8 +1075,8 @@ export function measureSleeve(source: RealisticHandSource): SleeveHem | null {
         for (let k = 0; k + 2 < known.length; k += 1) {
           if (known[k]!.share > 0.5 && known[k + 1]!.share > 0.5 && known[k + 2]!.share > 0.5) {
             // From where the cloth takes over in that bin (its share of it).
-            const hemZ = known[k]!.at * 0.005 - 0.03 + 0.005 * (1 - known[k]!.share)
-            if (hemZ > -0.025 && hemZ < 0.16) result = { hemZ, cloth }
+            const hemZ = known[k]!.at * 0.005 - 0.05 + 0.005 * (1 - known[k]!.share)
+            if (hemZ > -0.045 && hemZ < 0.16) result = { hemZ, cloth }
             break
           }
         }
@@ -1079,7 +1095,8 @@ function applyHandDetail(material: THREE.MeshStandardMaterial, source: Realistic
   const skinRef = { value: new THREE.Vector3().fromArray(measureHandSkin(source)) }
   material.userData.handSkinRef = skinRef.value
   const sleeve = measureSleeve(source)
-  const hemZ = { value: sleeve && SHIRT_UNDER.has(outfitOf.get(source) ?? '') ? sleeve.hemZ : -1 }
+  // (A sleeve that reaches over the back of the hand leaves no room for a shirt cuff.)
+  const hemZ = { value: sleeve && sleeve.hemZ > -0.014 && SHIRT_UNDER.has(outfitOf.get(source) ?? '') ? sleeve.hemZ : -1 }
   const shirt = { value: new THREE.Vector3().fromArray(SHIRT_CUFF.color) }
   material.userData.hemZ = hemZ
   material.onBeforeCompile = (shader, renderer) => {
