@@ -3,6 +3,26 @@
 //
 // usage: node scripts/build-lady-luck.mjs [--src public/models/avatars/rocketbox/female-party-01.glb]
 //                                         [--out public/models/avatars/rocketbox/lady-luck.glb]
+//                                         [--no-head] [--no-tattoo]
+//
+// Evelyn (the character's name since 2026-12-15) also gets, by default:
+//  - her face from the owner's reference: scripts/lady-luck-head-swap.mjs with
+//    scripts/assets/evelyn-head.glb (generated head) and scripts/assets/evelyn-face-photo.webp
+//    (the reference photo baked to the face layout). To redo that bake after the face mesh changes:
+//      node scripts/build-lady-luck.mjs --out tmp.glb --head-bake-out face-bake.glb
+//      blender -b -P scripts/lady-luck-photo-bake.py -- face-bake.glb <owner's reference photo, kept outside the repo> face-photo.png 2048
+//      then store face-photo.png as scripts/assets/evelyn-face-photo.webp (or pass --head-photo face-photo.png)
+//    and finished face maps scripts/assets/evelyn-face-{color,normal,orm}.webp, made offline from the composed
+//    face texture (dumped by --debug <dir> as face_color.png):
+//      python scripts/blender/lady-luck-face-delight.py <dir>/face_color.png <out> --no-eyes
+//      python scripts/blender/lady-luck-face-maps.py <out>
+//      then face_color_delit.png -> evelyn-face-color.webp (q90), face_normal.png -> evelyn-face-normal.webp (q90),
+//      face_orm.png at 1024 -> evelyn-face-orm.webp (lossless). --face-finish <prefix> uses other files,
+//      --no-face-finish ships the composed texture. These face assets come from the owner's private photo:
+//      they are gitignored (local only), and the build stops if they are missing.
+//    Her face has no morph targets (one fixed smile; no expressions, owner 2026-12-15).
+//    --no-head keeps the old Rocketbox face; --head / --head-photo use other files; --debug <dir> dumps the face texture.
+//  - an "Evelyn" lower-back tattoo in the body colour texture: scripts/lady-luck-tattoo.mjs (--no-tattoo skips it).
 //
 // Keeps the exact same skeleton, bone hierarchy, crown height (1.7531m), Head/Hair meshes
 // and ARKit morph targets as female-party-01.glb, while upgrading:
@@ -30,7 +50,7 @@
 //    * glossy ruby-red lips (G~0.20 in head_roughness), bronze-gold smoky lid shimmer,
 //      sharp winged cat-eye liner, warm sun-kissed blush, real metallic gold hoops & chain;
 //  - hair: warm, luminous sun-kissed honey blonde with rich caramel depth & champagne gleam.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
@@ -98,6 +118,63 @@ function writeUint8Buffer(arr) {
   const buf = Buffer.allocUnsafe(arr.length)
   for (let i = 0; i < arr.length; i += 1) buf.writeUInt8(arr[i], i)
   return buf
+}
+
+/**
+ * Leaves out accessors and bufferViews nothing references any more (e.g. the morph targets the head
+ * swap drops), renumbering the rest; `replaced` (bufferView -> bytes) is renumbered in place.
+ */
+function dropUnused(glb, replaced) {
+  const json = glb.json
+  const usedAccessors = new Set()
+  const useAccessor = index => { if (index !== undefined) usedAccessors.add(index) }
+  for (const mesh of json.meshes ?? []) for (const prim of mesh.primitives) {
+    Object.values(prim.attributes).forEach(useAccessor)
+    useAccessor(prim.indices)
+    for (const target of prim.targets ?? []) Object.values(target).forEach(useAccessor)
+  }
+  for (const skin of json.skins ?? []) useAccessor(skin.inverseBindMatrices)
+  for (const animation of json.animations ?? []) for (const sampler of animation.samplers) { useAccessor(sampler.input); useAccessor(sampler.output) }
+  const usedViews = new Set()
+  for (const index of usedAccessors) {
+    const accessor = json.accessors[index]
+    if (accessor.bufferView !== undefined) usedViews.add(accessor.bufferView)
+    if (accessor.sparse) { usedViews.add(accessor.sparse.indices.bufferView); usedViews.add(accessor.sparse.values.bufferView) }
+  }
+  for (const image of json.images ?? []) if (image.bufferView !== undefined) usedViews.add(image.bufferView)
+  const viewMap = new Map(), accessorMap = new Map()
+  const views = [], accessors = [], bytes = new Map()
+  json.bufferViews.forEach((view, index) => {
+    if (!usedViews.has(index)) return
+    viewMap.set(index, views.length)
+    bytes.set(views.length, replaced.get(index) ?? viewBytes(glb, index))
+    views.push(view)
+  })
+  json.accessors.forEach((accessor, index) => {
+    if (!usedAccessors.has(index)) return
+    accessorMap.set(index, accessors.length)
+    if (accessor.bufferView !== undefined) accessor.bufferView = viewMap.get(accessor.bufferView)
+    if (accessor.sparse) {
+      accessor.sparse.indices.bufferView = viewMap.get(accessor.sparse.indices.bufferView)
+      accessor.sparse.values.bufferView = viewMap.get(accessor.sparse.values.bufferView)
+    }
+    accessors.push(accessor)
+  })
+  const remap = index => (index === undefined ? undefined : accessorMap.get(index))
+  for (const mesh of json.meshes ?? []) for (const prim of mesh.primitives) {
+    for (const key of Object.keys(prim.attributes)) prim.attributes[key] = remap(prim.attributes[key])
+    if (prim.indices !== undefined) prim.indices = remap(prim.indices)
+    for (const target of prim.targets ?? []) for (const key of Object.keys(target)) target[key] = remap(target[key])
+  }
+  for (const skin of json.skins ?? []) if (skin.inverseBindMatrices !== undefined) skin.inverseBindMatrices = remap(skin.inverseBindMatrices)
+  for (const animation of json.animations ?? []) for (const sampler of animation.samplers) { sampler.input = remap(sampler.input); sampler.output = remap(sampler.output) }
+  for (const image of json.images ?? []) if (image.bufferView !== undefined) image.bufferView = viewMap.get(image.bufferView)
+  const dropped = { accessors: json.accessors.length - accessors.length, bufferViews: json.bufferViews.length - views.length }
+  json.bufferViews = views
+  json.accessors = accessors
+  replaced.clear()
+  for (const [index, data] of bytes) replaced.set(index, data)
+  return dropped
 }
 
 function writeGlb(glb, replaced) {
@@ -1202,6 +1279,7 @@ function sculptBodyMesh(glb, replaced) {
   replaced.set(jointsMeta.bufferView, writeUint8Buffer(mesh.joints))
   replaced.set(weightsMeta.bufferView, writeFloat32Buffer(mesh.weights))
   replaced.set(idxMeta.bufferView, writeUint16Buffer(mesh.indices))
+  return { position: mesh.pos, uv: mesh.uv, index: mesh.indices }
 }
 
 // --- skin sampling helpers -----------------------------------------------------
@@ -2182,6 +2260,630 @@ function paintHair(image) {
   return image
 }
 
+// =============================================================================
+// FACE STAGE (2026-12-14, owner: "make lady lucks face look like this ... just
+// change the face"). Matches her face to the owner's reference head: a natural,
+// realistic adult woman with an oval face, soft full cheeks, a rounder chin,
+// a straight medium nose, hazel-green eyes, soft natural brows, natural rose lips
+// and warm skin with no glam makeup.
+//
+// Runs AFTER the body / outfit / hair stages above and touches only:
+//  - Head mesh vertices in the face (the Hair mesh's lashes get the same field so
+//    they stay on the lids), every sparse ARKit morph delta carried through the
+//    same deformation (delta' = F(p + delta) - F(p)), normals by the field's
+//    inverse-transpose Jacobian. No vertex added, UVs / skin weights unchanged.
+//    Eyeballs move rigidly, lips / teeth / ears / hoops / neck / collar not at all.
+//  - the face, eyeball and teeth islands of head_color / head_roughness /
+//    head_normal. Neck, collar, ears, scalp, hoops, chain and pendant pixels are
+//    left exactly as the stages above made them, so the skin still meets the body.
+// =============================================================================
+
+/** Compact smooth kernel: 1 at d = 0, 0 (with zero slope) at d >= r. */
+const faceLum = (r, g, b) => 0.3 * r + 0.59 * g + 0.11 * b
+const faceKernel = (d, r) => (d >= r ? 0 : (1 - (d / r) * (d / r)) ** 3)
+
+/**
+ * Bind-pose (metres, +Y up, +Z forward, her left = +X) shape edits, fitted to the reference's
+ * profile and front silhouettes (measured relative to nose tip / subnasale / menton):
+ *  - bumps:  [cx, cy, cz, radius, dx, dy, dz, amplitude] (3D kernel); `mirrored` ones act at +-cx;
+ *  - slabs:  [cx, cy, radiusXY, zFrom, dx, dy, dz, amplitude]: a kernel in x/y only applied to
+ *            everything in front of zFrom, so lips, teeth, tongue and chin move as one block;
+ *  - widths: [cy, radiusY, zFrom, scale]: smooth lateral scale (x *= 1 + scale) of a face band,
+ *            which keeps the jaw line clean (no bumps).
+ */
+const FACE_SHAPE = {
+  mirrored: [
+    // Round apple cheeks (forward fullness, kept below the lower lid so the lids still seal).
+    [0.034, 1.581, 0.050, 0.026, 0.25, 0.15, 1.00, 0.0030],
+    // Soft fill under the cheekbone (less flat between cheek and jaw).
+    [0.046, 1.560, 0.036, 0.024, 0.45, 0.00, 1.00, 0.0016],
+    // Slightly hooded upper orbit: a little fullness under the brow, over the lid crease.
+    [0.032, 1.629, 0.047, 0.014, 0.00, -0.35, 1.00, 0.0008],
+    // Narrower nose: bridge sides and nostril wings in a touch.
+    [0.010, 1.602, 0.056, 0.011, -1.00, 0.00, 0.00, 0.0007],
+    [0.016, 1.575, 0.057, 0.010, -1.00, 0.00, 0.20, 0.0006],
+  ],
+  center: [
+    // Nose tip forward and a little up: longer projection, softly upturned (reference profile).
+    [0, 1.581, 0.075, 0.016, 0.00, 0.45, 1.00, 0.0026],
+    // Straighter, slightly higher nasal bridge (reference dorsum).
+    [0, 1.601, 0.063, 0.015, 0.00, 0.00, 1.00, 0.0010],
+  ],
+  slabs: [
+    // Chin back under the lips (reference profile: lips only slightly ahead of the chin).
+    [0, 1.513, 0.032, -0.01, 0.00, 0.00, -1.00, 0.0030],
+    // Mouth lower (longer upper lip, like the reference).
+    [0, 1.547, 0.026, 0.0, 0.00, -1.00, 0.00, 0.0022],
+    // Lower lip pout eased (the lip only, its front surface).
+    [0, 1.544, 0.018, 0.052, 0.00, 0.00, -1.00, 0.0012],
+  ],
+  /** Longer lower face: everything below the mouth corners slides down, up to `amp` at the chin. */
+  stretch: { from: 1.556, to: 1.503, amp: 0.0068 },
+  widths: [
+    // Soft oval: rounder lower face and jaw (a smooth scale, not bumps).
+    [1.533, 0.030, -0.01, 0.045],
+    // Slightly fuller chin width.
+    [1.512, 0.016, 0.0, 0.05],
+  ],
+}
+
+function faceDisplacement(x, y, z) {
+  // Masks: front of the face only, no ears / temples / hoops, nothing below the chin.
+  const mask = smooth(-0.03, -0.005, z) * (1 - smooth(0.060, 0.074, Math.abs(x))) * smooth(1.478, 1.495, y) * (1 - smooth(1.655, 1.685, y))
+  if (mask <= 0) return [0, -faceStretch(x, y, z), 0]
+  let dx = 0, dy = 0, dz = 0
+  const push = (k, vx, vy, vz, amp) => {
+    if (k <= 0) return
+    const len = Math.hypot(vx, vy, vz) || 1
+    dx += (vx / len) * amp * k
+    dy += (vy / len) * amp * k
+    dz += (vz / len) * amp * k
+  }
+  const add = (cx, cy, cz, r, vx, vy, vz, amp) => push(faceKernel(Math.hypot(x - cx, y - cy, z - cz), r), vx, vy, vz, amp)
+  for (const [cx, cy, cz, r, vx, vy, vz, amp] of FACE_SHAPE.mirrored) {
+    add(cx, cy, cz, r, vx, vy, vz, amp)
+    add(-cx, cy, cz, r, -vx, vy, vz, amp)
+  }
+  for (const b of FACE_SHAPE.center) add(...b)
+  for (const [cx, cy, r, zFrom, vx, vy, vz, amp] of FACE_SHAPE.slabs) {
+    push(faceKernel(Math.hypot(x - cx, y - cy), r) * smooth(zFrom - 0.006, zFrom, z), vx, vy, vz, amp)
+  }
+  for (const [cy, ry, zFrom, scale] of FACE_SHAPE.widths) {
+    dx += x * scale * faceKernel(Math.abs(y - cy), ry) * smooth(zFrom - 0.01, zFrom, z)
+  }
+  return [dx * mask, dy * mask - faceStretch(x, y, z), dz * mask]
+}
+
+/** Lower-face stretch, with its own masks: it carries the under-chin down too (a cleaner, more
+ *  level jaw / neck line), fading out toward the jaw angles and the neck behind the chin. */
+function faceStretch(x, y, z) {
+  const st = FACE_SHAPE.stretch
+  return st.amp * smooth(st.from, st.to, y) * (1 - smooth(0.03, 0.072, Math.abs(x))) * smooth(-0.045, 0.012, z) * smooth(1.462, 1.49, y + 0.5 * Math.max(0, z))
+}
+
+/** Reads a sparse (or empty) morph target accessor as a list of [vertex, dx, dy, dz] plus where its values live. */
+function readSparseTarget(glb, accIdx) {
+  const acc = glb.json.accessors[accIdx]
+  if (!acc.sparse) return null
+  if (acc.bufferView !== undefined) throw new Error(`morph accessor ${accIdx} has a dense base; face stage expects sparse-only targets`)
+  const { count, indices, values } = acc.sparse
+  const iView = glb.json.bufferViews[indices.bufferView]
+  const vView = glb.json.bufferViews[values.bufferView]
+  const iBase = (iView.byteOffset ?? 0) + (indices.byteOffset ?? 0)
+  const vBase = (vView.byteOffset ?? 0) + (values.byteOffset ?? 0)
+  const size = { 5121: 1, 5123: 2, 5125: 4 }[indices.componentType]
+  const list = []
+  for (let k = 0; k < count; k += 1) {
+    const p = iBase + k * size
+    const vertex = size === 1 ? glb.bin.readUInt8(p) : size === 2 ? glb.bin.readUInt16LE(p) : glb.bin.readUInt32LE(p)
+    const q = vBase + k * 12
+    list.push([vertex, glb.bin.readFloatLE(q), glb.bin.readFloatLE(q + 4), glb.bin.readFloatLE(q + 8)])
+  }
+  return { acc, list, valuesView: values.bufferView, valuesOffset: values.byteOffset ?? 0 }
+}
+
+/** Reshapes the face (Head mesh + the Hair mesh's lashes) and carries every morph target through the same field. */
+function reshapeFace(glb, replaced) {
+  const nodeOf = name => glb.json.nodes.find(n => n.mesh !== undefined && glb.json.meshes[n.mesh].name === name)
+  const headNode = nodeOf('Head')
+  const skin = glb.json.skins[headNode.skin]
+  const jointNames = skin.joints.map(idx => glb.json.nodes[idx].name)
+  const report = []
+
+  for (const meshName of ['Head', 'Hair']) {
+    const node = nodeOf(meshName)
+    const prim = glb.json.meshes[node.mesh].primitives[0]
+    const posAcc = readAccessor(glb, prim.attributes.POSITION)
+    const normAcc = readAccessor(glb, prim.attributes.NORMAL)
+    const uvAcc = readAccessor(glb, prim.attributes.TEXCOORD_0)
+    const jointsAcc = readAccessor(glb, prim.attributes.JOINTS_0)
+    const weightsAcc = readAccessor(glb, prim.attributes.WEIGHTS_0)
+    const nV = posAcc.count
+    const P = posAcc.data
+
+    // Rigid parts: eyeballs translate with the field at their centre; hoops never move.
+    const rigid = new Int8Array(nV) // 0 = field, 1 = left eye, 2 = right eye, 3 = fixed
+    const eyeSum = [[0, 0, 0, 0], [0, 0, 0, 0]]
+    if (meshName === 'Head') {
+      for (let i = 0; i < nV; i += 1) {
+        let best = 0
+        for (let k = 1; k < 4; k += 1) if (weightsAcc.data[i * 4 + k] > weightsAcc.data[i * 4 + best]) best = k
+        const jn = jointNames[jointsAcc.data[i * 4 + best]] || ''
+        const u = uvAcc.data[i * 2] * 1024, v = uvAcc.data[i * 2 + 1] * 1024
+        if (inAny(u, v, HOOPS)) rigid[i] = 3
+        else if (/LEye$/.test(jn) || /REye$/.test(jn)) {
+          const side = /LEye$/.test(jn) ? 0 : 1
+          rigid[i] = side + 1
+          eyeSum[side][0] += P[i * 3]; eyeSum[side][1] += P[i * 3 + 1]; eyeSum[side][2] += P[i * 3 + 2]; eyeSum[side][3] += 1
+        }
+      }
+    }
+    const eyeShift = eyeSum.map(([x, y, z, n]) => (n ? faceDisplacement(x / n, y / n, z / n) : [0, 0, 0]))
+    const field = (i, x, y, z) => {
+      const r = rigid[i]
+      if (r === 3) return [0, 0, 0]
+      if (r === 1 || r === 2) return eyeShift[r - 1]
+      return faceDisplacement(x, y, z)
+    }
+    const F = (i, x, y, z) => {
+      const d = field(i, x, y, z)
+      return [x + d[0], y + d[1], z + d[2]]
+    }
+
+    const newPos = new Float32Array(P)
+    const newNorm = new Float32Array(normAcc.data)
+    let moved = 0
+    let maxMove = 0
+    const h = 1e-4
+    for (let i = 0; i < nV; i += 1) {
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]
+      const d = field(i, x, y, z)
+      const m = Math.hypot(d[0], d[1], d[2])
+      if (m < 1e-7) continue
+      moved += 1
+      maxMove = Math.max(maxMove, m)
+      newPos[i * 3] = x + d[0]; newPos[i * 3 + 1] = y + d[1]; newPos[i * 3 + 2] = z + d[2]
+      if (rigid[i]) continue // pure translation: normal unchanged
+      // Jacobian columns by central differences; normal' = J^-T n.
+      const cols = [0, 1, 2].map(a => {
+        const e = [0, 0, 0]; e[a] = h
+        const p1 = F(i, x + e[0], y + e[1], z + e[2])
+        const p0 = F(i, x - e[0], y - e[1], z - e[2])
+        return [(p1[0] - p0[0]) / (2 * h), (p1[1] - p0[1]) / (2 * h), (p1[2] - p0[2]) / (2 * h)]
+      })
+      // J = [c0 c1 c2]; J^-T = cofactor(J) / det.
+      const [a, b, c] = cols
+      const cof = [
+        [b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]],
+        [c[1] * a[2] - c[2] * a[1], c[2] * a[0] - c[0] * a[2], c[0] * a[1] - c[1] * a[0]],
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+      ] // rows = (b x c), (c x a), (a x b): J^-T n = sum_k n_k * row_k / det
+      const n0 = normAcc.data[i * 3], n1 = normAcc.data[i * 3 + 1], n2 = normAcc.data[i * 3 + 2]
+      let nx = n0 * cof[0][0] + n1 * cof[1][0] + n2 * cof[2][0]
+      let ny = n0 * cof[0][1] + n1 * cof[1][1] + n2 * cof[2][1]
+      let nz = n0 * cof[0][2] + n1 * cof[1][2] + n2 * cof[2][2]
+      const len = Math.hypot(nx, ny, nz) || 1
+      newNorm[i * 3] = nx / len; newNorm[i * 3 + 1] = ny / len; newNorm[i * 3 + 2] = nz / len
+    }
+
+    // Morph targets: same field, so every expression keeps its shape on the new face.
+    const valueViews = new Map()
+    let deltas = 0
+    for (const target of prim.targets ?? []) {
+      const sparse = readSparseTarget(glb, target.POSITION)
+      if (!sparse) continue
+      if (!valueViews.has(sparse.valuesView)) valueViews.set(sparse.valuesView, Buffer.from(viewBytes(glb, sparse.valuesView)))
+      const out = valueViews.get(sparse.valuesView)
+      const mn = [0, 0, 0], mx = [0, 0, 0]
+      sparse.list.forEach(([vertex, ddx, ddy, ddz], k) => {
+        const x = P[vertex * 3], y = P[vertex * 3 + 1], z = P[vertex * 3 + 2]
+        const a = F(vertex, x, y, z)
+        const b = F(vertex, x + ddx, y + ddy, z + ddz)
+        const nd = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+        if (Math.abs(nd[0] - ddx) + Math.abs(nd[1] - ddy) + Math.abs(nd[2] - ddz) > 1e-9) deltas += 1
+        for (let c = 0; c < 3; c += 1) {
+          out.writeFloatLE(nd[c], sparse.valuesOffset + k * 12 + c * 4)
+          mn[c] = Math.min(mn[c], nd[c]); mx[c] = Math.max(mx[c], nd[c])
+        }
+      })
+      sparse.acc.min = mn
+      sparse.acc.max = mx
+    }
+    for (const [view, bytes] of valueViews) replaced.set(view, bytes)
+
+    const pa = glb.json.accessors[prim.attributes.POSITION]
+    const na = glb.json.accessors[prim.attributes.NORMAL]
+    if (glb.json.accessors.filter(a => a.bufferView === pa.bufferView || a.bufferView === na.bufferView).length !== 2) {
+      throw new Error(`${meshName} POSITION/NORMAL bufferViews are shared; face stage aborts`)
+    }
+    replaced.set(pa.bufferView, writeFloat32Buffer(newPos))
+    replaced.set(na.bufferView, writeFloat32Buffer(newNorm))
+    const pmin = [Infinity, Infinity, Infinity], pmax = [-Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < nV; i += 1) for (let c = 0; c < 3; c += 1) {
+      pmin[c] = Math.min(pmin[c], newPos[i * 3 + c]); pmax[c] = Math.max(pmax[c], newPos[i * 3 + c])
+    }
+    pa.min = pmin
+    pa.max = pmax
+    report.push(`${meshName}: ${moved} verts moved (max ${(maxMove * 1000).toFixed(2)} mm), ${deltas} morph deltas re-mapped`)
+  }
+  console.log(`  face reshape: ${report.join('; ')}`)
+}
+
+// --- face texture ----------------------------------------------------------------
+/** All face texture coordinates are in the 2048 head_color atlas. */
+const FACE_UV = {
+  /** Gemini's face makeup (liner, lids, blush, ruby lips) lived only inside this box. */
+  restore: [640, 360, 1420, 990],
+  midX: 1023,
+  eyes: [[878, 580], [1168, 580]],
+  cheeks: [[846, 716], [1200, 716]],
+  noseTip: [1023, 712],
+  chin: [1023, 930],
+  lips: [905, 778, 1142, 888],
+  /** One eyeball island serves both eyes. */
+  iris: { x: 538, y: 1914, pupil: 9.5, iris: 29, ring: 31.5, ball: 126 },
+  teeth: [8, 1500, 292, 1835],
+}
+
+function faceRng(seed) {
+  let s = seed >>> 0
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0
+    let t = Math.imul(s ^ (s >>> 15), s | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** Rasterises white-on-black SVG content (with its own filters) to a 0..1 float mask. */
+async function faceMask(width, height, content, defs = '') {
+  const svg = Buffer.from(`<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg"><defs>${defs}</defs><rect width="100%" height="100%" fill="black"/>${content}</svg>`)
+  const { data } = await sharp(svg).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  const out = new Float32Array(width * height)
+  for (let i = 0; i < out.length; i += 1) out[i] = data[i * 3] / 255
+  return out
+}
+
+/** Keeps a face skin pixel inside the runtime skin mask (R >= G >= B, never neon). */
+const faceSkinSafe = (r, g, b) => {
+  const R = clamp(r, 40, 250)
+  const G = clamp(g, 20, R - 2)
+  const B = clamp(b, 10, G - 2)
+  return [R, G, B]
+}
+
+/** Centre line of one brow (her right brow in the atlas' left half), inner head -> tail, plus thickness. */
+function browCurve(s) {
+  // Quadratic Bezier: head (988, 516) -> control (904, 476) -> tail (808, 508)
+  const a = [988, 516], c = [904, 476], b = [808, 508]
+  const u = 1 - s
+  const x = u * u * a[0] + 2 * u * s * c[0] + s * s * b[0]
+  const y = u * u * a[1] + 2 * u * s * c[1] + s * s * b[1]
+  const tx = 2 * u * (c[0] - a[0]) + 2 * s * (b[0] - c[0])
+  const ty = 2 * u * (c[1] - a[1]) + 2 * s * (b[1] - c[1])
+  const tl = Math.hypot(tx, ty) || 1
+  const thick = lerp(27, 11, Math.pow(s, 1.1))
+  return { x, y, tx: tx / tl, ty: ty / tl, thick }
+}
+
+/** Natural brow: soft base plus individual hairs (inner hairs rise, body hairs run to the tail). */
+function browSvg(mirror, rng) {
+  const mx = x => (mirror ? 2 * FACE_UV.midX - x : x)
+  const top = [], bottom = []
+  for (let k = 0; k <= 24; k += 1) {
+    const s = k / 24
+    const { x, y, tx, ty, thick } = browCurve(s)
+    const nx = ty, ny = -tx // points up (toward the forehead) for this direction
+    top.push(`${mx(x + nx * thick * 0.5).toFixed(1)},${(y + ny * thick * 0.5).toFixed(1)}`)
+    bottom.push(`${mx(x - nx * thick * 0.5).toFixed(1)},${(y - ny * thick * 0.5).toFixed(1)}`)
+  }
+  const base = `<polygon points="${[...top, ...bottom.reverse()].join(' ')}" fill="white" opacity="0.62" filter="url(#browSoft)"/>`
+  let hairs = ''
+  for (let k = 0; k < 560; k += 1) {
+    const s = Math.pow(rng(), 0.85)
+    const v = (rng() - 0.5) * 0.95
+    const { x, y, tx, ty, thick } = browCurve(s)
+    const nx = ty, ny = -tx
+    const px = x + nx * thick * v, py = y + ny * thick * v
+    // Inner head: hairs point up and slightly out; body: along the brow, converging toward the centre line.
+    const rise = s < 0.18 ? lerp(1.25, 0.45, s / 0.18) : 0.18 - v * 0.55
+    let dx = tx + nx * rise, dy = ty + ny * rise
+    const dl = Math.hypot(dx, dy) || 1
+    const len = lerp(11, 7, s) * (0.75 + 0.5 * rng())
+    dx = (dx / dl) * len; dy = (dy / dl) * len
+    const op = (0.22 + 0.4 * rng()) * (s > 0.85 ? lerp(1, 0.45, (s - 0.85) / 0.15) : 1)
+    hairs += `<line x1="${mx(px).toFixed(1)}" y1="${py.toFixed(1)}" x2="${mx(px + dx).toFixed(1)}" y2="${(py + dy).toFixed(1)}" stroke="white" stroke-width="${(0.9 + 0.5 * rng()).toFixed(2)}" stroke-linecap="round" opacity="${op.toFixed(2)}"/>`
+  }
+  return base + `<g filter="url(#browHair)">${hairs}</g>`
+}
+
+async function paintFace(image, source, headRough) {
+  const { width, height } = image
+  if (width !== 2048 || height !== 2048) throw new Error('face stage expects the 2048 head atlas')
+  const data = Buffer.from(image.data)
+  const srcData = source.data
+  const idx = (x, y) => (y * width + x) * 4
+  const rng = faceRng(20261214)
+
+  // 1. Back to the natural source face inside the makeup box (feathered 24 px), removing
+  //    the winged liner, lid shimmer, heavy blush, glow and ruby gloss lips.
+  const [rx0, ry0, rx1, ry1] = FACE_UV.restore
+  for (let y = ry0 - 24; y < ry1 + 24; y += 1) {
+    for (let x = rx0 - 24; x < rx1 + 24; x += 1) {
+      const edge = Math.min(x - rx0, rx1 - x, y - ry0, ry1 - y)
+      const w = smooth(-24, 0, edge)
+      if (w <= 0) continue
+      const i = idx(x, y)
+      for (let c = 0; c < 3; c += 1) data[i + c] = Math.round(lerp(data[i + c], srcData[i + c], w))
+    }
+  }
+
+  // 1b. Even skin: halve the mid-frequency blotches of the source scan (darker patches round the
+  //     mouth and chin, mottled cheeks) while keeping its fine pores; soften the nostril shadows.
+  {
+    const fine = await sharp(data, { raw: { width, height, channels: 4 } }).blur(5).raw().toBuffer()
+    const broad = await sharp(data, { raw: { width, height, channels: 4 } }).blur(36).raw().toBuffer()
+    const keepOut = await faceMask(width, height, `
+      <ellipse cx="${FACE_UV.eyes[0][0]}" cy="${FACE_UV.eyes[0][1]}" rx="92" ry="52" fill="white" filter="url(#b10)"/>
+      <ellipse cx="${FACE_UV.eyes[1][0]}" cy="${FACE_UV.eyes[1][1]}" rx="92" ry="52" fill="white" filter="url(#b10)"/>
+      <rect x="${FACE_UV.lips[0] + 6}" y="${FACE_UV.lips[1] + 4}" width="${FACE_UV.lips[2] - FACE_UV.lips[0] - 12}" height="${FACE_UV.lips[3] - FACE_UV.lips[1] - 8}" rx="40" fill="white" filter="url(#b10)"/>
+      <ellipse cx="987" cy="727" rx="20" ry="13" fill="white" opacity="0.6" filter="url(#b4)"/>
+      <ellipse cx="1057" cy="727" rx="20" ry="13" fill="white" opacity="0.6" filter="url(#b4)"/>`, `<filter id="b4"><feGaussianBlur stdDeviation="4"/></filter><filter id="b10"><feGaussianBlur stdDeviation="10"/></filter>`)
+    const zone = await faceMask(width, height, `<ellipse cx="${FACE_UV.midX}" cy="700" rx="350" ry="290" fill="white" filter="url(#b40)"/>`, `<filter id="b40"><feGaussianBlur stdDeviation="40"/></filter>`)
+    const L = (buf, i) => 0.3 * buf[i] + 0.59 * buf[i + 1] + 0.11 * buf[i + 2] + 1
+    for (let y = ry0; y < ry1; y += 1) {
+      for (let x = rx0; x < rx1; x += 1) {
+        const p = y * width + x
+        const w = zone[p] * (1 - keepOut[p])
+        if (w <= 0.001) continue
+        const i = p * 4
+        const f = Math.pow(L(broad, i) / L(fine, i), 0.55 * w)
+        const k = clamp(f, 0.8, 1.35)
+        for (let c = 0; c < 3; c += 1) data[i + c] = clamp(Math.round(data[i + c] * k))
+      }
+    }
+    for (const [nx, ny] of [[987, 727], [1057, 727]]) {
+      for (let y = ny - 22; y <= ny + 22; y += 1) {
+        for (let x = nx - 30; x <= nx + 30; x += 1) {
+          const t = faceKernel(Math.hypot((x - nx) / 30, (y - ny) / 22), 1) * 0.35
+          const i = idx(x, y)
+          const dark = smooth(110, 40, faceLum(data[i], data[i + 1], data[i + 2]))
+          const target = [128, 80, 66]
+          for (let c = 0; c < 3; c += 1) data[i + c] = Math.round(lerp(data[i + c], Math.max(data[i + c], target[c]), t * dark))
+        }
+      }
+    }
+  }
+
+  // Masks (blurred vector shapes).
+  const defs = `
+    <filter id="b4"><feGaussianBlur stdDeviation="4"/></filter>
+    <filter id="b10"><feGaussianBlur stdDeviation="10"/></filter>
+    <filter id="b28"><feGaussianBlur stdDeviation="28"/></filter>
+    <filter id="b60"><feGaussianBlur stdDeviation="60"/></filter>
+    <filter id="browSoft"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="browHair"><feGaussianBlur stdDeviation="0.45"/></filter>`
+  const [eL, eR] = FACE_UV.eyes
+  const [cL, cR] = FACE_UV.cheeks
+  const warmMask = await faceMask(width, height, `<ellipse cx="${FACE_UV.midX}" cy="700" rx="330" ry="300" fill="white" filter="url(#b60)"/>`, defs)
+  const blushMask = await faceMask(width, height, `
+    <ellipse cx="${cL[0]}" cy="${cL[1]}" rx="78" ry="50" fill="white" filter="url(#b28)"/>
+    <ellipse cx="${cR[0]}" cy="${cR[1]}" rx="78" ry="50" fill="white" filter="url(#b28)"/>
+    <ellipse cx="${FACE_UV.noseTip[0]}" cy="${FACE_UV.noseTip[1]}" rx="48" ry="30" fill="white" opacity="0.55" filter="url(#b10)"/>
+    <ellipse cx="${FACE_UV.chin[0]}" cy="${FACE_UV.chin[1]}" rx="70" ry="34" fill="white" opacity="0.3" filter="url(#b28)"/>
+    <ellipse cx="${FACE_UV.midX}" cy="440" rx="150" ry="50" fill="white" opacity="0.18" filter="url(#b28)"/>`, defs)
+  const browOld = await faceMask(width, height, `
+    <ellipse cx="897" cy="503" rx="112" ry="30" fill="white" filter="url(#b4)"/>
+    <ellipse cx="${2 * FACE_UV.midX - 897}" cy="503" rx="112" ry="30" fill="white" filter="url(#b4)"/>`, defs)
+  const browNew = await faceMask(width, height, browSvg(false, rng) + browSvg(true, rng), defs)
+  const eyeKeep = await faceMask(width, height, `
+    <ellipse cx="${eL[0]}" cy="${eL[1]}" rx="80" ry="46" fill="white" filter="url(#b4)"/>
+    <ellipse cx="${eR[0]}" cy="${eR[1]}" rx="80" ry="46" fill="white" filter="url(#b4)"/>`, defs)
+  const freckleZone = await faceMask(width, height, `
+    <ellipse cx="${FACE_UV.midX}" cy="688" rx="270" ry="92" fill="white" filter="url(#b28)"/>
+    <ellipse cx="${FACE_UV.midX}" cy="650" rx="40" ry="70" fill="white" filter="url(#b10)"/>`, defs)
+  let dots = ''
+  for (let k = 0; k < 520; k += 1) {
+    const x = FACE_UV.midX + (rng() - 0.5) * 560
+    const y = 600 + rng() * 190
+    const r = 0.9 + rng() * rng() * 2.2
+    dots += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="white" opacity="${(0.25 + 0.55 * rng()).toFixed(2)}"/>`
+  }
+  const freckles = await faceMask(width, height, `<g filter="url(#browHair)">${dots}</g>`, defs)
+
+  // Local skin reference (heavy blur) for lifting the old pencil-thin brows back to skin.
+  const blurred = await sharp(data, { raw: { width, height, channels: 4 } }).blur(9).raw().toBuffer()
+  const BROW = [132, 102, 78] // soft light brown for a honey blonde
+
+  const [lx0, ly0, lx1, ly1] = FACE_UV.lips
+  for (let y = ry0 - 24; y < ry1 + 24; y += 1) {
+    for (let x = rx0 - 24; x < rx1 + 24; x += 1) {
+      const p = y * width + x
+      const i = p * 4
+      let r = data[i], g = data[i + 1], b = data[i + 2]
+      // 2. Old brows: lift dark pencil strokes back toward the local skin tone.
+      const ob = browOld[p]
+      if (ob > 0.01) {
+        const br = blurred[i], bg = blurred[i + 1], bb = blurred[i + 2]
+        const dark = smooth(2, 22, faceLum(br, bg, bb) - faceLum(r, g, b))
+        const t = ob * dark * 0.85
+        r = lerp(r, br + (r - br) * 0.25, t); g = lerp(g, bg + (g - bg) * 0.25, t); b = lerp(b, bb + (b - bb) * 0.25, t)
+      }
+      // 3. Gentle living warmth over the face (fades out well above the jaw / neck seam).
+      const wm = warmMask[p] * (1 - eyeKeep[p])
+      r *= 1 + 0.015 * wm; g *= 1 - 0.012 * wm; b *= 1 - 0.006 * wm
+      // 4. Soft rose blush on the cheek apples, nose tip, chin and a whisper on the brow.
+      const bl = blushMask[p] * (1 - eyeKeep[p])
+      if (bl > 0.001) { g *= 1 - 0.028 * bl; b *= 1 - 0.016 * bl }
+      // 5. Faint freckles across the nose and cheek tops.
+      const fr = freckles[p] * freckleZone[p] * (1 - eyeKeep[p])
+      if (fr > 0.001) { const f = 0.2 * fr; r *= 1 - 0.85 * f * 0.55; g *= 1 - f * 0.75; b *= 1 - f * 0.9 }
+      // 6. Natural lips: deepen the source's pale lips toward a soft rose, no outline, no gloss paint.
+      if (x >= lx0 && x < lx1 && y >= ly0 && y < ly1) {
+        const edge = Math.min(x - lx0, lx1 - x, y - ly0, ly1 - y)
+        const ratio = srcData[i + 1] / Math.max(1, srcData[i])
+        const lip = smooth(0.705, 0.64, ratio) * smooth(0, 14, edge)
+        if (lip > 0) {
+          const L = faceLum(r, g, b) / 255
+          const target = [lerp(138, 218, L), lerp(70, 124, L), lerp(66, 116, L)]
+          r = lerp(r, target[0], 0.62 * lip); g = lerp(g, target[1], 0.62 * lip); b = lerp(b, target[2], 0.62 * lip)
+        }
+      }
+      // 7. New soft natural brows (hair strokes over a light base), multiplied into the skin.
+      const nb = browNew[p]
+      if (nb > 0.001) {
+        const t = Math.min(1, nb) * 0.55
+        r = lerp(r, r * BROW[0] / 205, t); g = lerp(g, g * BROW[1] / 148, t); b = lerp(b, b * BROW[2] / 110, t)
+      }
+      const safe = faceSkinSafe(r, g, b)
+      data[i] = Math.round(safe[0]); data[i + 1] = Math.round(safe[1]); data[i + 2] = Math.round(safe[2])
+    }
+  }
+
+  // 8. Hazel-green irises (one shared eyeball island): amber-brown around the pupil, olive-green
+  //    outer iris with radial fibres and flecks, soft darker limbal ring, no baked catchlight
+  //    (the low-roughness cornea in head_roughness picks up the room's lights instead).
+  const ir = FACE_UV.iris
+  for (let y = Math.floor(ir.y - ir.ring - 4); y <= Math.ceil(ir.y + ir.ring + 4); y += 1) {
+    for (let x = Math.floor(ir.x - ir.ring - 4); x <= Math.ceil(ir.x + ir.ring + 4); x += 1) {
+      const dx = x - ir.x, dy = y - ir.y
+      const d = Math.hypot(dx, dy)
+      if (d > ir.ring + 3) continue
+      const a = Math.atan2(dy, dx)
+      const i = idx(x, y)
+      const fibre = 0.55 * smoothNoise(a * 26, d * 0.35) + 0.3 * smoothNoise(a * 61 + 7, d * 0.9) + 0.15 * smoothNoise(a * 9 + 3, d * 0.2)
+      const t = clamp((d - ir.pupil) / (ir.iris - ir.pupil), 0, 1)
+      const amber = [118, 84, 48], olive = [98, 104, 74], deep = [70, 76, 58]
+      let c = t < 0.38 ? mixRgb(amber, olive, smooth(0.12, 0.38, t)) : mixRgb(olive, deep, smooth(0.62, 1, t))
+      const shade = 1 + 0.28 * fibre
+      c = [c[0] * shade, c[1] * shade, c[2] * shade]
+      // Collarette ring and a few gold flecks.
+      c = mixRgb(c, [138, 104, 60], 0.3 * Math.exp(-((t - 0.34) ** 2) / 0.004))
+      if (smoothNoise(a * 14 + 40, d * 0.5) > 0.66) c = mixRgb(c, [146, 116, 66], 0.3)
+      if (smoothNoise(a * 33 + 9, d * 0.7) < -0.6) c = mixRgb(c, [52, 50, 38], 0.35)
+      // Limbal ring.
+      c = mixRgb(c, [48, 52, 38], smooth(ir.iris - 4, ir.ring, d) * 0.85)
+      // Pupil (slightly soft edge).
+      c = mixRgb(c, [10, 9, 9], 1 - smooth(ir.pupil - 0.8, ir.pupil + 0.8, d))
+      const outer = 1 - smooth(ir.ring - 0.5, ir.ring + 2.5, d) // blend into the existing sclera
+      for (let k = 0; k < 3; k += 1) data[i + k] = clamp(Math.round(lerp(data[i + k], c[k], outer)))
+    }
+  }
+  // Softer, slightly warmer sclera right round the iris (no blue-grey cast).
+  for (let y = ir.y - 70; y <= ir.y + 70; y += 1) {
+    for (let x = ir.x - 70; x <= ir.x + 70; x += 1) {
+      const d = Math.hypot(x - ir.x, y - ir.y)
+      if (d <= ir.ring + 1.5 || d > 70) continue
+      const i = idx(x, y)
+      const r = data[i], g = data[i + 1], b = data[i + 2]
+      if (b > r) {
+        const t = smooth(70, 50, d) * 0.6
+        const m = (r + g + b) / 3
+        data[i] = Math.round(lerp(r, m * 1.03, t)); data[i + 1] = Math.round(lerp(g, m * 1.0, t)); data[i + 2] = Math.round(lerp(b, m * 0.96, t))
+      }
+    }
+  }
+
+  // 9. Teeth: clean natural ivory (they show in her open smile), gums untouched.
+  const [tx0, ty0, tx1, ty1] = FACE_UV.teeth
+  for (let y = ty0; y < ty1; y += 1) {
+    for (let x = tx0; x < tx1; x += 1) {
+      const i = idx(x, y)
+      const r = data[i], g = data[i + 1], b = data[i + 2]
+      const { s, v } = hsv(r, g, b)
+      const tooth = smooth(0.42, 0.6, v) * (1 - smooth(0.3, 0.45, s))
+      if (tooth <= 0) continue
+      const L = faceLum(r, g, b) / 255
+      const ivory = [lerp(150, 246, L), lerp(140, 238, L), lerp(124, 222, L)]
+      data[i] = Math.round(lerp(r, ivory[0], 0.75 * tooth)); data[i + 1] = Math.round(lerp(g, ivory[1], 0.75 * tooth)); data[i + 2] = Math.round(lerp(b, ivory[2], 0.75 * tooth))
+    }
+  }
+
+  // 10. Roughness (head_roughness G; B stays 0 = no metal on skin): soft satin skin in the
+  //     face (no plastic forehead shine), a little more sheen on the T-zone, natural moist
+  //     lips, glossy wet eyes (the catchlight comes from the lights), slightly glossy teeth.
+  if (headRough) {
+    const sx = headRough.width / width, sy = headRough.height / height
+    const sourceRough = FACE_ROUGH_SOURCE
+    for (let y = 0; y < headRough.height; y += 1) {
+      for (let x = 0; x < headRough.width; x += 1) {
+        const ax = x / sx, ay = y / sy
+        const i = (y * headRough.width + x) * 4
+        const edge = Math.min(ax - rx0, rx1 - ax, ay - ry0, ry1 - ay)
+        const inFace = smooth(-24, 0, edge)
+        if (inFace > 0) {
+          const p = Math.round(ay) * width + Math.round(ax)
+          const tzone = Math.max(Math.exp(-(((ax - FACE_UV.midX) / 60) ** 2) - (((ay - 600) / 170) ** 2)), Math.exp(-(((ax - FACE_UV.midX) / 210) ** 2) - (((ay - 430) / 70) ** 2)))
+          let g = lerp(0.88, 0.8, tzone)
+          if (ax >= lx0 && ax < lx1 && ay >= ly0 && ay < ly1) {
+            const ratio = srcData[p * 4 + 1] / Math.max(1, srcData[p * 4])
+            g = lerp(g, 0.46, smooth(0.705, 0.64, ratio))
+          }
+          const orig = sourceRough ? sourceRough.data[i + 1] / 255 : g
+          const target = lerp(orig, g, inFace)
+          headRough.data[i + 1] = clamp(Math.round(target * 255))
+          headRough.data[i + 2] = 0
+        }
+        const de = Math.hypot(ax - ir.x, ay - ir.y)
+        if (de < ir.ball) headRough.data[i + 1] = clamp(Math.round(lerp(0.07, headRough.data[i + 1] / 255, smooth(ir.ball - 12, ir.ball, de)) * 255))
+        if (inRect(ax, ay, FACE_UV.teeth)) {
+          const p = (Math.round(ay) * width + Math.round(ax)) * 4
+          const { s, v } = hsv(data[p], data[p + 1], data[p + 2])
+          const tooth = smooth(0.42, 0.6, v) * (1 - smooth(0.3, 0.45, s))
+          if (tooth > 0) headRough.data[i + 1] = clamp(Math.round(lerp(headRough.data[i + 1] / 255, 0.32, tooth) * 255))
+        }
+      }
+    }
+  }
+  return { data, width, height }
+}
+
+/** Set by main before paintFace: the untouched source head_roughness (Gemini's stage glossed the lips). */
+let FACE_ROUGH_SOURCE = null
+
+/** Fine skin pores in the face (tangent-space normal map, 1024), on top of the sculpted detail. */
+function paintFaceNormal(normal) {
+  const { data, width } = normal
+  const s = width / 2048
+  const [rx0, ry0, rx1, ry1] = FACE_UV.restore
+  const [lx0, ly0, lx1, ly1] = FACE_UV.lips
+  for (let y = Math.floor(ry0 * s); y < Math.ceil(ry1 * s); y += 1) {
+    for (let x = Math.floor(rx0 * s); x < Math.ceil(rx1 * s); x += 1) {
+      const ax = x / s, ay = y / s
+      const edge = Math.min(ax - rx0, rx1 - ax, ay - ry0, ry1 - ay)
+      let w = smooth(0, 40, edge)
+      if (inRect(ax, ay, [lx0 + 10, ly0 + 6, lx1 - 10, ly1 - 6])) w *= 0.25
+      if (w <= 0) continue
+      const i = (y * width + x) * 4
+      // Pores: small pits from a high-frequency noise gradient, denser on the nose and cheeks.
+      const e = 0.5
+      const n = (px, py) => smoothNoise(px * 0.9, py * 0.9) + 0.5 * smoothNoise(px * 2.1 + 13, py * 2.1 + 5)
+      const gx = (n(x + e, y) - n(x - e, y)) / (2 * e)
+      const gy = (n(x, y + e) - n(x, y - e)) / (2 * e)
+      const amp = 7 * w
+      setNormalPixel(data, i, 0, [-gx * amp, -gy * amp])
+    }
+  }
+  return normal
+}
+
+/** The lashes share the hair atlas: put their own dark brown back after the blonde hair recolour. */
+const LASH_UV = [[958, 320, 1024, 530], [368, 928, 572, 1012]]
+function restoreLashes(hair, source) {
+  const { data, width } = hair
+  const s = width / 1024
+  for (const [x0, y0, x1, y1] of LASH_UV) {
+    for (let y = Math.floor(y0 * s); y < Math.ceil(y1 * s); y += 1) {
+      for (let x = Math.floor(x0 * s); x < Math.ceil(x1 * s); x += 1) {
+        const i = (y * width + x) * 4
+        const soft = [104, 78, 60] // natural soft brown, not mascara black
+        for (let c = 0; c < 3; c += 1) data[i + c] = Math.round(lerp(source.data[i + c], soft[c], 0.3))
+      }
+    }
+  }
+  return hair
+}
+
 // --- main ----------------------------------------------------------------------
 const glb = readGlb(readFileSync(src))
 const imageIndex = name => glb.json.images.findIndex(image => image.name === name)
@@ -2193,7 +2895,7 @@ const store = async (name, image, lossless = false) => {
 }
 
 // 1. 3D Hourglass Body Sculpt + Watertight Chest Subdivision + Welded Smooth Normals
-sculptBodyMesh(glb, replaced)
+const bodyMesh = sculptBodyMesh(glb, replaced)
 
 // 2. Enable metallicFactor=1 on body & head so metallicRoughnessTexture B channel drives real 18k gold!
 for (const mat of glb.json.materials) {
@@ -2206,6 +2908,11 @@ for (const mat of glb.json.materials) {
 const bodyRough = await load('body_roughness', 2048)
 const bodyNormal = await load('body_normal', 2048)
 const body = await paintBody(await load('body_color', 2048), bodyRough, bodyNormal)
+// 3b. Evelyn's lower-back tattoo (texture only, skin texels only; see scripts/lady-luck-tattoo.mjs).
+if (!args.includes('--no-tattoo')) {
+  const { applyTattoo, loadTattooDecal } = await import('./lady-luck-tattoo.mjs')
+  console.log('tattoo', JSON.stringify(applyTattoo({ image: body, ...bodyMesh, decal: await loadTattooDecal(decode) })))
+}
 // Lossless body_color keeps razor-sharp gold piping with ZERO chroma bleeding into ladyLuckSkin!
 await store('body_color', body, true)
 await store('body_roughness', bodyRough, true)
@@ -2213,10 +2920,58 @@ await store('body_normal', bodyNormal, false)
 
 const headRough = await load('head_roughness')
 const head = await paintHead(await load('head_color'), headRough)
-await store('head_color', head, false)
-await store('head_roughness', headRough, true)
 
-await store('hair_opacity_color', paintHair(await load('hair_opacity_color')), false)
+// 4. FACE STAGE (experimental, OFF unless --face): reshapes / repaints the Rocketbox face toward the
+//    owner's reference. Not shipped (the owner chose the head swap below instead).
+if (args.includes('--face')) {
+  reshapeFace(glb, replaced)
+  FACE_ROUGH_SOURCE = await load('head_roughness')
+  const face = await paintFace(head, await load('head_color'), headRough)
+  await store('head_color', face, false)
+  await store('head_roughness', headRough, true)
+  await store('head_normal', paintFaceNormal(await load('head_normal')), false)
+  await store('hair_opacity_color', restoreLashes(paintHair(await load('hair_opacity_color')), await load('hair_opacity_color')), false)
+} else {
+  await store('head_color', head, false)
+  await store('head_roughness', headRough, true)
+  await store('hair_opacity_color', paintHair(await load('hair_opacity_color')), false)
+}
+
+// 5. HEAD SWAP (--head <generated head .glb>): her face becomes the generated head made from the
+//    owner's reference; hair, ears, hoops, neck, collar, body and outfit stay as built above.
+//    See scripts/lady-luck-head-swap.mjs. --no-head keeps the old face.
+const headFile = args.includes('--no-head') ? null : flag('head', 'scripts/assets/evelyn-head.glb')
+/** Stops the build when a local-only face asset (made from the owner's private photo, gitignored) is missing. */
+function requireLocalAsset(file, what) {
+  if (existsSync(path.resolve(repo, file))) return file
+  console.error(`build-lady-luck: missing ${file} (${what}).
+  Evelyn's face maps are made from the owner's private reference photo and are kept out of git, so a fresh
+  checkout does not have them. Copy them in from the machine that has them (see the header of this file),
+  or build with --no-head (old Rocketbox face). Refusing to build a wrong face.`)
+  process.exit(1)
+}
+/** Finished face maps `<prefix>-color.webp` (required) and `-normal.webp` / `-orm.webp` (optional). */
+function faceFinish(prefix) {
+  const read = name => { const file = path.resolve(repo, `${prefix}-${name}.webp`); return existsSync(file) ? readFileSync(file) : null }
+  requireLocalAsset(`${prefix}-color.webp`, 'finished face colour map')
+  return { color: read('color'), normal: read('normal'), orm: read('orm') }
+}
+if (headFile) {
+  const headPhoto = flag('head-photo', flag('head-bake-out', null) ? null : requireLocalAsset('scripts/assets/evelyn-face-photo.webp', 'reference photo baked to the face layout'))
+  const { applyHeadSwap } = await import('./lady-luck-head-swap.mjs')
+  const debugDir = flag('debug', null)
+  const stats = await applyHeadSwap({
+    glb, replaced, headFile: path.resolve(repo, headFile), headColor: args.includes('--face') ? await load('head_color') : head, decode, encode,
+    photo: {
+      width: 2576, height: 1449,
+      bake: headPhoto ? await decode(readFileSync(path.resolve(repo, headPhoto))) : null,
+      exportGlb: flag('head-bake-out', null) ? bytes => writeFileSync(path.resolve(flag('head-bake-out', null)), bytes) : null,
+    },
+    finish: args.includes('--no-face-finish') ? null : faceFinish(flag('face-finish', 'scripts/assets/evelyn-face')),
+    debug: debugDir ? (name, image) => sharp(image.data, { raw: { width: image.width, height: image.height, channels: 4 } }).png().toFile(path.join(debugDir, name + '.png')) : null,
+  })
+  console.log('head swap', JSON.stringify(stats))
+}
 
 glb.json.asset = {
   ...glb.json.asset,
@@ -2225,6 +2980,7 @@ glb.json.asset = {
     ladyLuck: 'Sculpted hourglass Vegas swimsuit variant of Female_Party_01 (scripts/build-lady-luck.mjs)',
   },
 }
+console.log('dropped unused', JSON.stringify(dropUnused(glb, replaced)))
 const bytes = writeGlb(glb, replaced)
 writeFileSync(out, bytes)
 console.log(`wrote ${path.relative(repo, out)} (${bytes.length} bytes)`)
