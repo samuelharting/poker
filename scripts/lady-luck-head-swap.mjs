@@ -319,6 +319,8 @@ export function faceShape(s = FACE_PATCH.shape, ft = FACE_FEATURES) {
     const tip = g(a, b + 8.5, 4, 3.2)
     dr += s.noseTip * tip
     da -= a * s.noseNarrow * g(a, b + 9.5, 9, 3.5)
+    // Upper lip forward (profile: a fuller lip line under the nose) and lighter nostril wings (set back).
+    dr += s.lipForward * g(a, b + 18.8, 8, 2.2) + s.philtrumForward * g(a, b + 14.8, 5, 2) - s.wingsBack * (g(a - 6.5, b + 10.5, 2.5, 2) + g(a + 6.5, b + 10.5, 2.5, 2))
     // Chin (profile): the chin front comes forward, its underside tucks back toward the head centre
     // (a shorter, rounder chin; along the view ray, so up and back under the jaw).
     dr += s.chinForward * g(a, b + 34, 7, 3.5) - s.chinTuck * g(a, b + 41, 9, 3.5)
@@ -379,8 +381,8 @@ export const FACE_PATCH = {
   /** Likeness corrections (see faceShape): mouth-corner slide [out, up] (deg), cheek lift (deg) and fill (m),
    *  nose tip push (m), nose narrowing (share of a), eye scale-up [wide, tall] (share), inner brow lift (deg),
    *  upper lip thinning (deg), brow drop and extra drop at the arch (deg, minus = down), chin front
-   *  forward and chin underside tuck (m). */
-  shape: { smile: [0, 0], cheekLift: 0, cheekFill: 0.0025, noseTip: -0.003, noseNarrow: 0, eyeOpen: [0.16, 0.03], browInner: 0.8, upperLip: 1.5, browDrop: 0, browFlatten: -0.3, chinForward: 0.003, chinTuck: 0.004 },
+   *  forward and chin underside tuck, upper lip and philtrum forward, nostril wings back (m). */
+  shape: { smile: [0, 0], cheekLift: 0, cheekFill: 0.0025, noseTip: -0.003, noseNarrow: 0, eyeOpen: [0.16, 0.03], browInner: 0.8, upperLip: 1.5, browDrop: 0, browFlatten: -0.3, chinForward: 0.003, chinTuck: 0.004, lipForward: 0.002, philtrumForward: 0.003, wingsBack: 0.001 },
   /** Colour of the dark inside of the mouth (sRGB). */
   mouthDark: [70, 30, 30],
   textureSize: 2048,
