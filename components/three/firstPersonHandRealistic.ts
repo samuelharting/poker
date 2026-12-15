@@ -793,9 +793,9 @@ export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: 
   return geometry
 }
 
-const HAND_DETAIL_VERTEX_PARS = 'attribute vec3 handFx;\nattribute vec2 handCrease;\nvarying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec2 vHandCrease;'
-const HAND_DETAIL_VERTEX = 'vHandFx = handFx;\nvHandP = position;\nvHandCrease = handCrease;'
-const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec2 vHandCrease;\nuniform vec3 uHandSkinRef;\nuniform float uHemZ;\nuniform vec3 uShirtCuff;'
+const HAND_DETAIL_VERTEX_PARS = 'attribute vec3 handFx;\nattribute vec2 handCrease;\nvarying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec3 vHandN;\nvarying vec2 vHandCrease;'
+const HAND_DETAIL_VERTEX = 'vHandFx = handFx;\nvHandP = position;\nvHandN = normal;\nvHandCrease = handCrease;'
+const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec3 vHandN;\nvarying vec2 vHandCrease;\nuniform vec3 uHandSkinRef;\nuniform vec3 uHandBackRef;\nuniform float uPaleFix;\nuniform float uHemZ;\nuniform vec3 uShirtCuff;'
 
 /**
  * What a hand seen from a forearm's length needs on top of the avatars' body
@@ -824,6 +824,21 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
       avatarSkinMask *= 1.0 - hUnlike * smoothstep(-0.02, 0.012, vHandP.z);
     #endif
     float hNail = clamp(vHandFx.y, 0.0, 1.0) * step(vHandP.z, -0.05);
+    // A dark hand's light palm colour runs round onto the back of the fingers and knuckles in some
+    // bodies' textures: pale streaks over the back of the hand (which the nail rule below then took
+    // for nails missed by the bake). On the back (the hand frame's +Y), skin far lighter than this
+    // person's own back of the hand is brought down to it, keeping its hue, and is not a nail.
+    float hPale = 0.0;
+    {
+      vec3 hLumW = vec3(0.2126, 0.7152, 0.0722);
+      float hRefLum = max(dot(uHandBackRef * uAvatarSkinTone, hLumW), 0.002);
+      float hLum = max(dot(diffuseColor.rgb, hLumW), 0.0001);
+      float hBack = smoothstep(-0.5, 0.1, normalize(vHandN).y);
+      hPale = uPaleFix * smoothstep(1.08, 1.45, hLum / hRefLum) * hBack * (1.0 - smoothstep(0.3, 0.55, hNail)) * (1.0 - smoothstep(-0.045, -0.03, vHandP.z));
+      // To the back of the hand's own colour (its texture detail kept as a little of its brightness).
+      vec3 hBackTone = uHandBackRef * uAvatarSkinTone * (0.9 + 0.2 * clamp(hLum / hRefLum - 1.0, 0.0, 1.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, hBackTone, hPale);
+    }
     // Past the heel of the hand there is no cloth: whatever the body look does not take for skin
     // there is a nail the baked mask missed (the thumb's, seen from the side), not sleeve. Without
     // this it was shaded as cloth and drew as a grey-blue cap on the thumb.
@@ -831,7 +846,7 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     // crease lines, and as "nail" they drew as glossy white specks across each joint.
     float hU = vHandCrease.x;
     float hMid = clamp(vHandCrease.y, 0.0, 1.0) * smoothstep(0.2, 0.4, hU) * (1.0 - smoothstep(2.2, 2.5, hU));
-    float hMissed = (1.0 - avatarSkinMask) * (1.0 - smoothstep(-0.05, -0.034, vHandP.z));
+    float hMissed = (1.0 - avatarSkinMask) * (1.0 - smoothstep(-0.05, -0.034, vHandP.z)) * (1.0 - hPale);
     hNail = max(hNail, hMissed * (1.0 - hMid));
     // The baked mask is per vertex and soft: give the nail an edge, and keep the soft part for the fold of skin around it.
     float hNailSoft = hNail;
@@ -840,7 +855,7 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     // The seam where the cuff ends and the wrist begins: a soft shadow line under the hem, so
     // the sleeve reads as cloth lying over the wrist and not as paint on the arm.
     float hHem = 4.0 * avatarSkinMask * (1.0 - avatarSkinMask) * (1.0 - hNail);
-    float hSkin = max(max(avatarSkinMask, smoothstep(0.1, 0.5, hNail)), hMissed * hMid);
+    float hSkin = max(max(max(avatarSkinMask, smoothstep(0.1, 0.5, hNail)), hMissed * hMid), hPale);
     // A strip of shirt cuff between the sleeve's hem and the wrist (uHemZ < -0.5: none). It is cloth.
     float hShirt = 0.0;
     float hShirtEdge = 0.0;
@@ -947,7 +962,18 @@ const HAND_SKIN_FALLBACK: [number, number, number] = [0.58, 0.34, 0.25]
  * the nail colour from it and tells sleeve from wrist by it. A plain default where there is no
  * canvas to read the picture with.
  */
-export function measureHandSkin(source: RealisticHandSource): [number, number, number] {
+/**
+ * How much of the pale-palm fix a hand needs (0..1): by how much its whole-hand skin (back and palm)
+ * is lighter than the back alone. Even-toned hands (palm about as light as the back) get none.
+ */
+export function getPalePalmFix(skin: THREE.Vector3, back: THREE.Vector3): number {
+  const lum = (v: THREE.Vector3) => v.x * 0.2126 + v.y * 0.7152 + v.z * 0.0722
+  const ratio = lum(skin) / Math.max(lum(back), 1e-4)
+  const k = Math.min(1, Math.max(0, (ratio - 1.4) / 0.4))
+  return k * k * (3 - 2 * k)
+}
+
+export function measureHandSkin(source: RealisticHandSource, backOnly = false): [number, number, number] {
   const map = (source.material as THREE.MeshStandardMaterial).map
   const image = map?.image as CanvasImageSource | undefined
   if (!map || !image || !source.uv || typeof document === 'undefined') return HAND_SKIN_FALLBACK
@@ -962,10 +988,14 @@ export function measureHandSkin(source: RealisticHandSource): [number, number, n
     const data = context.getImageData(0, 0, size, size).data
     const samples: Array<[number, number, number]> = []
     const p = new THREE.Vector3()
+    const n = new THREE.Vector3()
+    const turn = new THREE.Matrix3().setFromMatrix4(source.toHand)
     for (let vertex = 0; vertex < source.position.length / 3; vertex += 1) {
       if (source.crease[vertex * 2 + 1]! > 0.5) continue
       p.fromArray(source.position, vertex * 3).applyMatrix4(source.toHand)
       if (p.z < -0.085 || p.z > -0.025) continue
+      // The back of the hand only (the hand frame's +Y): a dark hand's palm is much lighter.
+      if (backOnly && n.fromArray(source.normal, vertex * 3).applyMatrix3(turn).normalize().y < 0.4) continue
       const u = source.uv[vertex * 2]!
       const v = source.uv[vertex * 2 + 1]!
       const x = Math.min(size - 1, Math.floor((u - Math.floor(u)) * size))
@@ -996,7 +1026,7 @@ export function measureHandSkin(source: RealisticHandSource): [number, number, n
 export interface SleeveHem { hemZ: number; cloth: Float32Array }
 const sleeveCache = new WeakMap<RealisticHandSource, SleeveHem | null>()
 /** Dev: the last measured arm's cloth share per 5 mm along the forearm (from 5 cm before the wrist). */
-export const sleeveDebug: { bins: string } = { bins: '' }
+export const sleeveDebug: { bins: string; pale?: string } = { bins: '' }
 /** The sleeve's rolled edge (m): how far the cloth at the hem stands out from the wrist, and over how much of the sleeve it eases back. */
 export const SLEEVE_LIP = { out: 0.0022, width: 0.012, tuck: 0.0012, tuckWidth: 0.008 }
 /** The strip of shirt cuff showing under the sleeve: its width (m) and colour (linear RGB). */
@@ -1093,6 +1123,10 @@ export function measureSleeve(source: RealisticHandSource): SleeveHem | null {
 function applyHandDetail(material: THREE.MeshStandardMaterial, source: RealisticHandSource) {
   const avatarLook = material.onBeforeCompile
   const skinRef = { value: new THREE.Vector3().fromArray(measureHandSkin(source)) }
+  const backRef = { value: new THREE.Vector3().fromArray(measureHandSkin(source, true)) }
+  // Only a hand whose palm is much lighter than its back has the palm's colour running onto the back.
+  const paleFix = { value: getPalePalmFix(skinRef.value, backRef.value) }
+  sleeveDebug.pale = `${paleFix.value.toFixed(2)} skin ${skinRef.value.toArray().map(v => v.toFixed(3))} back ${backRef.value.toArray().map(v => v.toFixed(3))}`
   material.userData.handSkinRef = skinRef.value
   const sleeve = measureSleeve(source)
   // (A sleeve that reaches over the back of the hand leaves no room for a shirt cuff.)
@@ -1102,6 +1136,8 @@ function applyHandDetail(material: THREE.MeshStandardMaterial, source: Realistic
   material.onBeforeCompile = (shader, renderer) => {
     avatarLook.call(material, shader, renderer)
     shader.uniforms.uHandSkinRef = skinRef
+    shader.uniforms.uHandBackRef = backRef
+    shader.uniforms.uPaleFix = paleFix
     shader.uniforms.uHemZ = hemZ
     shader.uniforms.uShirtCuff = shirt
     shader.vertexShader = shader.vertexShader
@@ -1114,7 +1150,7 @@ function applyHandDetail(material: THREE.MeshStandardMaterial, source: Realistic
       // Light bleeding through thin skin: a warm red edge where the hand turns away from the eye.
       .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.62, 0.19, 0.08) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2) * handSkin * handOpen * 0.7;\n#include <opaque_fragment>')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-realistic-v13'
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v20'
   material.needsUpdate = true
 }
 

@@ -1395,7 +1395,10 @@ export function computeAvatarTargetPose(
         const tap = Math.max(0, Math.sin(clamp01((t - 0.2) / 0.14) * Math.PI), Math.sin(clamp01((t - 0.42) / 0.14) * Math.PI))
         const cock = smoothStep(t / 0.18) * (1 - smoothStep((t - 0.2) / 0.08))
         const lift = smoothStep((t - 0.58) / 0.2) * (1 - smoothStep((t - 0.8) / 0.2))
-        blendTo(pose.handR, offset(anchors.tap, 0, 0.12 + 0.05 * cock - 0.105 * tap + 0.06 * lift, 0.2 + 0.02 * lift), reach)
+        // (Round 11, probed on every seat: the fingers tap the near half of the card backs. The old
+        // spot was the cards' front edge with the wrist over the rail cushion, so by a few cm of
+        // seat layout it either hovered 10 cm up or sank into the cards' edge.)
+        blendTo(pose.handR, offset(anchors.cards, 0.06, 0.215 + 0.05 * cock - 0.105 * tap + 0.06 * lift, 0.24 + 0.02 * lift), reach)
         add(bones.WristR, 0.5 * tap - 0.35 * cock - 0.2 * lift, 0, 0, reach)
         pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + reach
         // Knuckle rap (a fist) or a two-finger tap, by the player's style; the
@@ -1455,7 +1458,8 @@ export function computeAvatarTargetPose(
         blendTo(pose.handR, path, hold)
         if (isCall) {
           // Flat hand behind the stack, palm down, fingers together.
-          add(bones.WristR, -0.28, 0, 0, hold)
+          // (Round 11b: less wrist extension; the fingers lie on the top chips instead of 9 cm over them.)
+          add(bones.WristR, -0.12, 0, 0, hold)
           pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + 0.1 * reach
           handShape(pose, 'R', 'flat', hold)
           handFrame(pose, 'R', hold, 0.04, -0.04 + 0.08 * push, 0)
@@ -1522,10 +1526,13 @@ export function computeAvatarTargetPose(
         // columns, down at the felt, and drive it a reachable half metre; the old sweep
         // converged into the chips and reached for the bet line, so the arms ran out of
         // length and the hands hung in the air.)
-        const drive = shove * 0.42
+        const drive = shove * 0.34
         const sweepY = 0.01 + 0.08 * gather + 0.03 * Math.sin(shove * Math.PI)
-        blendTo(pose.handR, offset(anchors.stack, 0.5 - 0.08 * shove + toX * drive, sweepY, 0.2 + toZ * drive), grip * (1 - settle))
-        blendTo(pose.handL, offset(anchors.stack, -0.33 + 0.05 * shove + toX * drive, sweepY, 0.2 + toZ * drive), grip * (1 - settle))
+        // (Probed on every seat: where the rail sits close to the chips the hands' start was over
+        // the rail cushion and the arm solver held them up at its crown. Start just inside it.)
+        const behind = Math.min(0.2, anchors.railR[2] - 0.43 - anchors.stack[2])
+        blendTo(pose.handR, offset(anchors.stack, 0.5 - 0.08 * shove + toX * drive, sweepY, behind + toZ * drive), grip * (1 - settle))
+        blendTo(pose.handL, offset(anchors.stack, -0.33 + 0.05 * shove + toX * drive, sweepY, behind + toZ * drive), grip * (1 - settle))
         add(bones.WristR, -0.25 * shove, 0, 0, 1 - settle)
         add(bones.WristL, -0.25 * shove, 0, 0, 1 - settle)
         pose.fingerCurlR = pose.fingerCurlR * (1 - grip) + 0.35 * grip * (1 - settle)
@@ -1558,7 +1565,8 @@ export function computeAvatarTargetPose(
         const back = smoothStep((t - 0.55) / 0.35)
         const toward: Vec3 = [
           anchors.cards[0] + (anchors.board[0] - anchors.cards[0]) * 0.2,
-          anchors.cards[1] + 0.14 + 0.05 * follow,
+          // (Round 11: a low muck skimming the felt, not a lob.)
+          anchors.cards[1] + 0.08 + 0.04 * follow,
           anchors.cards[2] + (anchors.board[2] - anchors.cards[2]) * 0.2,
         ]
         blendTo(pose.handR, offset(anchors.cards, 0.06, 0.05 + 0.1 * cock, 0.1 + 0.1 * cock), reach * (1 - back))
@@ -1566,7 +1574,9 @@ export function computeAvatarTargetPose(
         add(bones.WristR, 0.5 * cock - 0.75 * flick - 0.3 * follow, 0, 0.3 * flick, 1 - back)
         pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + (0.75 - 0.65 * flick) * reach
         // Fingers pinch the cards' edge, then spring open on the toss.
-        handShape(pose, 'R', 'card', reach * (1 - flick) * (1 - back))
+        // (Round 11: thumb on top, fingers under the near edge: a real pinch of the two cards.)
+        handShape(pose, 'R', 'card', 0.45 * reach * (1 - flick) * (1 - back))
+        handShape(pose, 'R', 'pinch', 0.55 * reach * (1 - flick) * (1 - back))
         // (Round 10: the release opens the whole hand. The old flick shape left the index out
         // straight with the rest curled, which read as pointing at the pot.)
         handShape(pose, 'R', 'open', flick * (1 - back) * 0.6)

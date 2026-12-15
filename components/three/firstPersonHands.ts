@@ -23,6 +23,8 @@ import {
   type HeroHandsPose,
   HERO_FLIP_OFF_SECONDS,
   HERO_FLINCH_SECONDS,
+  HERO_RAKE,
+  RECEIVE_SECONDS,
   FLIP_POSE,
   getRestY,
 } from './firstPersonHandPose'
@@ -229,6 +231,9 @@ export interface FirstPersonHands {
    */
   hole: {
     key: string
+    /** How many of the hero's cards had landed from the deal last frame, and when the latest one landed (scene s). */
+    landedCount: number
+    landedAt: number
     /** The cards of this key have been folded away. */
     foldedKey: string
     foldSeenAt: number
@@ -310,7 +315,7 @@ export interface FirstPersonHands {
    * Development builds only (never read in production): a gesture forced on a fixed clock for
    * capture scripts. It cannot look at the cards: a peek is only ever the real one.
    */
-  debugForce: { cue: ThreeActionCue; elapsedMs: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number } | null
+  debugForce: { cue: ThreeActionCue; elapsedMs: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number; received?: { seconds: number; count: number } } | null
   /** Development builds only (not created in production): live tuning tables and a rebuild of the hand shapes. */
   dev?: Record<string, unknown>
 }
@@ -325,7 +330,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   const colors: HandColors = {
     skin: new THREE.Color('#d9a27c'),
     sleeve: new THREE.Color('#2b2f3a'),
-    cuff: new THREE.Color('#f4efe6'),
+    cuff: new THREE.Color('#d6d0c4'), // off-white: a near-white cuff bloomed into a glow under the lamps
   }
   const geometry = buildHandGeometry()
   const material = createHandMaterial(colors)
@@ -444,7 +449,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     cards,
     bendable,
     hole: {
-      key: '', foldedKey: '', foldSeenAt: -1, row: null, rowAt: -1, host: null, up: 0, faces: [], facesOn: false, bend: -1,
+      key: '', landedCount: 0, landedAt: -1, foldedKey: '', foldSeenAt: -1, row: null, rowAt: -1, host: null, up: 0, faces: [], facesOn: false, bend: -1,
       muckAt: -1, muckKey: '', muckSeed: 0,
       muckFrom: [0, 1].map(() => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() })),
       muckLand: new THREE.Vector3(),
@@ -1637,6 +1642,10 @@ export interface HeroWagerLike {
   yaw?: number
   layoutCount?: number
   chipBasePositions?: ReadonlyArray<{ x: number; z: number }>
+  /** The hero's hands push this pile (the room sets it when it slides the hero's chips out). */
+  handPushed?: boolean
+  /** When the pile's slide began (scene s; it leaves the stack WAGER_DEPART_SECONDS later). */
+  startedAt?: number
 }
 
 export interface HeroHandsSceneLike {
@@ -1650,6 +1659,8 @@ export interface HeroHandsSceneLike {
     /** Punches under way (one thrown at the hero makes the hands flinch as it lands). */
     punches?: ReadonlyMap<string, { fromHero: boolean; toHero: boolean; startedAt: number; walk?: { seconds: number } | null }>
   }
+  /** The pot (a won pot's chips are raked in by the hero's hands: see HERO_RAKE). */
+  pot?: { group: THREE.Object3D; payoutTargets: ReadonlyArray<THREE.Vector3>; payoutRaked: ReadonlyArray<boolean> }
   /** The dealer's deal in progress (its seat id says who is dealing). */
   dealer: { seatId: string } | null
   firstPersonHands: FirstPersonHands
@@ -1805,6 +1816,8 @@ function projectToNdc(point: THREE.Vector3, camera: THREE.Camera, out: { x: numb
 
 const ndc = { x: 0, y: 0 }
 const scratchPile = new THREE.Vector3()
+const rakeFrom = new THREE.Vector3()
+const rakeMeet = new THREE.Vector3()
 const pileOffset = new THREE.Vector3()
 
 /** Where the middle of a wager's chips sits relative to its origin (world, metres), the columns' yaw applied. */
@@ -1908,6 +1921,22 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     anchors.betX = ndc.x
     anchors.betY = ndc.y
   }
+  // A won pot: where its chips stop in front of the hero (the hands cup them there) and where they go.
+  const pot = scene.pot
+  if (pot) {
+    const raked = pot.payoutRaked.indexOf(true)
+    const home = raked >= 0 ? pot.payoutTargets[raked] : wager?.start
+    if (home) {
+      pot.group.getWorldPosition(rakeFrom)
+      rakeMeet.lerpVectors(rakeFrom, home, HERO_RAKE.meet)
+      projectToNdc(rakeMeet, camera, ndc)
+      anchors.rakeMeetX = ndc.x
+      anchors.rakeMeetY = ndc.y
+      projectToNdc(rakeMeet.copy(home), camera, ndc)
+      anchors.rakeHomeX = ndc.x
+      anchors.rakeHomeY = ndc.y
+    }
+  }
 
   const input = hands.input
   const nowMs = frame.time * 1000
@@ -1922,6 +1951,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     const snapshot = getActionPlaybackSnapshot(heroSeat.playback, nowMs)
     input.cue = snapshot.cue
     input.elapsedMs = snapshot.elapsedMs
+    input.pileless = isPileless(input.cue, input.elapsedMs / 1000, frame.time, wager)
     input.peeking = heroSeat.peeking
     if (heroSeat.winner) {
       if (hands.winnerSince < 0) hands.winnerSince = frame.time
@@ -2031,6 +2061,13 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   holeShow[0] = hasCards && landed > 0
   holeShow[1] = hasCards && landed > 1
   input.hasCards = hasCards && landed > 1
+  // A card landing in front of the hero: the left hand settles them (see `received`).
+  const shownCount = hasCards ? (gate === 'pending' ? landed : 2) : 0
+  if (shownCount > hands.hole.landedCount && gate === 'pending') hands.hole.landedAt = frame.time
+  hands.hole.landedCount = shownCount
+  input.received = forced?.received ?? (hands.hole.landedAt >= 0 && frame.time - hands.hole.landedAt < RECEIVE_SECONDS
+    ? setReceived(frame.time - hands.hole.landedAt, shownCount)
+    : null)
   input.cardsUp = revealed
   input.leftAway = scene.firstPersonDrink.root.visible || scene.pranks.firstPerson.root.visible
   input.hitSeconds = forced?.hitSeconds ?? getHeroHitSeconds(scene, frame.time)
@@ -2146,6 +2183,25 @@ function setFlipInput(seconds: number, x: number, y: number) {
   flipInput.x = x
   flipInput.y = y
   return flipInput
+}
+
+const receivedScratch = { seconds: 0, count: 0 }
+function setReceived(seconds: number, count: number) {
+  receivedScratch.seconds = seconds
+  receivedScratch.count = count
+  return receivedScratch
+}
+
+/**
+ * A wager whose chips never slide out from the hero's stack: a call that closes the street is swept
+ * straight into the pot by the room, so there is no pile for the hand to push. Decided once the
+ * reach is under way (a pile started with the gesture shows up within a frame or two of it).
+ */
+export function isPileless(cue: ThreeActionCue, seconds: number, time: number, wager: HeroWagerLike | undefined): boolean {
+  if (cue !== 'call' && cue !== 'bet' && cue !== 'raise' && cue !== 'all_in') return false
+  if (seconds < 0.12) return false
+  const cueStart = time - seconds
+  return !(wager?.handPushed && wager.startedAt !== undefined && Math.abs(wager.startedAt - cueStart) < 0.6)
 }
 
 /** Seconds since a punch thrown at the hero landed (the latest one), or -1: none lately. */

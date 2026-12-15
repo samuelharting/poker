@@ -94,7 +94,7 @@ import {
   updateHeroHands,
   type FirstPersonHands,
 } from './firstPersonHands'
-import { getHeroPushStyle } from './firstPersonHandPose'
+import { getHeroPushStyle, getHeroRakePull, HERO_RAKE } from './firstPersonHandPose'
 import { CHILL_BLOOM_SCALE, applySceneMode, type SceneMode } from './sceneMode'
 import { applyTableTheme, disposeTableTheme, getThemeBloomScale, setThemeQuality, type ThemeState } from './themeApply'
 import { readStoredTableTheme } from './tableThemes'
@@ -522,6 +522,8 @@ interface PotRuntime {
   payoutSeed: number
   /** 0 none, 1 the first chips have landed, 2 all landed: which landing glints have fired. */
   payoutSparked: number
+  /** Per payout target: the hero's own hands rake these chips in (they move with the hands, see HERO_RAKE). */
+  payoutRaked: boolean[]
 }
 
 interface SceneRuntime {
@@ -1890,8 +1892,10 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     // can arrive a beat after the payout started).
     const landing = POT_PAYOUT_STAGGER_SECONDS * 0.4 + CHIP_FLIGHT_SECONDS
     const paying = runtime.pot.payoutKey.split(',').includes(player.id)
+    // Raked in by the hero's hands, the chips reach the stack at the end of the draw.
+    const raked = paying && runtime.pot.payoutRaked[runtime.pot.payoutKey.split(',').indexOf(player.id)] === true
     const delay = !grew ? 0 : paying
-      ? Math.max(0, runtime.pot.payoutStartedAt + landing - now)
+      ? Math.max(0, runtime.pot.payoutStartedAt + (raked ? HERO_RAKE.pullFrom + HERO_RAKE.pullSeconds : landing) - now)
       : player.isWinner ? landing : 0
     seat.stackFx.sync(player.stack, startingStack, now, {
       delay,
@@ -2717,6 +2721,18 @@ function animateWagerSweep(wager: WagerRuntime, potPosition: THREE.Vector3, elap
   wager.group.visible = true
 }
 
+/** How far along the betting line an opponent's pushed pile is: carried by the hand for its reach (to 0.6 of the push), then let go to slide on and slow down. */
+function getOpponentPushAlong(progress: number, length: number) {
+  const share = THREE.MathUtils.clamp(0.5 / Math.max(length, 0.01), 0.2, 0.6)
+  if (progress < 0.6) {
+    const x = progress / 0.6
+    // (Eases in and leaves the hand still moving, so the let-go reads as a shove, not a stop and a jump.)
+    return share * x * x * (2 - x)
+  }
+  const x = Math.min(1, (progress - 0.6) / 0.4)
+  return share + (1 - share) * (1 - (1 - x) * (1 - x))
+}
+
 function animateWagers(runtime: SceneRuntime, time: number, reducedMotion: boolean) {
   const calm = runtime.chill ? WAGER_CHILL_CALM : 1
   for (const wager of runtime.wagers.values()) {
@@ -2755,7 +2771,11 @@ function animateWagers(runtime: SceneRuntime, time: number, reducedMotion: boole
     wagerArcEnd[0] = wager.target.x
     wagerArcEnd[1] = wager.target.y
     wagerArcEnd[2] = wager.target.z
-    interpolateWagerArc(wagerArcStart, wagerArcEnd, THREE.MathUtils.clamp(progress * 1.04, 0, 1), carryLift, wagerArcPoint)
+    // (Round 11, measured in real play: an opponent's arm only reaches about half a metre, but the
+    // pile used to race the whole way to the betting line while the hand was still at the stack.
+    // Now the pile rides under the pushing hand for its reach, then slides on alone and slows.)
+    const along = wager.handPushed ? progress : getOpponentPushAlong(progress, Math.hypot(wager.target.x - wager.start.x, wager.target.z - wager.start.z))
+    interpolateWagerArc(wagerArcStart, wagerArcEnd, THREE.MathUtils.clamp(along * 1.04, 0, 1), carryLift, wagerArcPoint)
     // Offsets are worked out in world space; the group is turned to face along the betting line.
     const yawCos = Math.cos(wager.yaw)
     const yawSin = Math.sin(wager.yaw)
@@ -2916,6 +2936,7 @@ function createPotRuntime(scene: THREE.Scene): PotRuntime {
     payoutHops: [],
     payoutSeed: 0,
     payoutSparked: 0,
+    payoutRaked: [],
   }
 }
 
@@ -2973,6 +2994,7 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
       return target
     })
     pot.payoutHops = []
+    pot.payoutRaked = winners.map(winner => winner.isHero && runtime.firstPersonHands.root.visible && !runtime.reducedMotion)
     for (const target of pot.payoutTargets) {
       const span: [number, number] = [1, 0]
       getSegmentRectSpan(pot.group.position.x, pot.group.position.z, target.x, target.z, BOARD_KEEP_OUT, span)
@@ -3062,7 +3084,11 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
       }
       // Top of the mound leaves first so the pile visibly shrinks.
       const order = count - 1 - index
-      const progress = THREE.MathUtils.clamp((elapsed - getPayoutChipDelay(order, count)) / CHIP_FLIGHT_SECONDS, 0, 1)
+      const raked = pot.payoutRaked[index % pot.payoutTargets.length] === true
+      // Raked in by the hero's hands: a short spread start, then every chip comes home with the hands.
+      const progress = raked
+        ? (getHeroRakePull(elapsed - (order / Math.max(1, count - 1)) * 0.06) >= 1 ? 1 : THREE.MathUtils.clamp(elapsed / CHIP_FLIGHT_SECONDS, 0.001, 0.999))
+        : THREE.MathUtils.clamp((elapsed - getPayoutChipDelay(order, count)) / CHIP_FLIGHT_SECONDS, 0, 1)
       if (progress >= 1) {
         landed += 1
         chip.visible = false
@@ -3085,8 +3111,12 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
       const angle = motionUnit(seed, 1) * Math.PI * 2
       const radius = PAYOUT_SPREAD * Math.sqrt(motionUnit(seed, 2))
       payoutEnd.set(target.x + Math.cos(angle) * radius, target.y, target.z + Math.sin(angle) * radius)
-      // Shoved off, then dragged to a stop by the felt.
-      const eased = 1 - Math.pow(1 - progress, PAYOUT_FRICTION)
+      // Shoved off, then dragged to a stop by the felt. Raked: shoved out to where the hands cup
+      // round them (spread a little in time so the pile slides as a heap), then drawn in with them.
+      const eased = raked
+        ? HERO_RAKE.meet * (1 - Math.pow(1 - THREE.MathUtils.clamp((elapsed - (order / Math.max(1, count - 1)) * 0.12) / HERO_RAKE.meetAt, 0, 1), PAYOUT_FRICTION))
+          + (1 - HERO_RAKE.meet) * getHeroRakePull(elapsed - (order / Math.max(1, count - 1)) * 0.06)
+        : 1 - Math.pow(1 - progress, PAYOUT_FRICTION)
       payoutPoint.lerpVectors(payoutStart, payoutEnd, eased)
       // Flat on the felt all the way, except over the propped board cards.
       const hopIn = pot.payoutHops[targetIndex * 2] ?? 1

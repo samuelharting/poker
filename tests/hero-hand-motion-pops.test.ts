@@ -70,10 +70,12 @@ describe('hero hand motions: no finger pops at a steady 60 fps', () => {
     }
   }
 
-  it('flip-off, start to finish', () => {
-    const worst = run((_f, t) => (t < 0.5 || t > 3.7 ? {} : { flipOff: { seconds: t - 0.5, x: 0.4, y: 0.25 } }), 5)
-    expect(worst.d, JSON.stringify(worst)).toBeLessThan(LIMIT)
-  })
+  for (const x of [0.4, -0.4]) {
+    it(`flip-off, start to finish (target ${x > 0 ? 'right' : 'left'})`, () => {
+      const worst = run((_f, t) => (t < 0.5 || t > 3.7 ? {} : { flipOff: { seconds: t - 0.5, x, y: 0.25 } }), 5)
+      expect(worst.d, JSON.stringify(worst)).toBeLessThan(LIMIT)
+    })
+  }
 
   it('a look at the cards, start to finish', () => {
     const worst = run((_f, t) => ({ peeking: t > 0.5 && t < 2.5 }), 4)
@@ -85,6 +87,16 @@ describe('hero hand motions: no finger pops at a steady 60 fps', () => {
     expect(worst.d, JSON.stringify(worst)).toBeLessThan(LIMIT)
   })
 
+  it('the two hole cards landing: the left hand squares them up', () => {
+    const worst = run((_f, t) => {
+      if (t < 0.5) return { hasCards: false }
+      const second = t >= 0.85
+      const since = second ? t - 0.85 : t - 0.5
+      return { hasCards: second, received: since < 1.15 ? { seconds: since, count: second ? 2 : 1 } : null }
+    }, 3)
+    expect(worst.d, JSON.stringify(worst)).toBeLessThan(LIMIT)
+  })
+
   it('punched: the flinch, at rest and while looking at the cards', () => {
     for (const peeking of [false, true]) {
       const worst = run((_f, t) => ({ peeking, hitSeconds: t < 0.8 ? -1 : t - 0.8 }), 3)
@@ -93,7 +105,7 @@ describe('hero hand motions: no finger pops at a steady 60 fps', () => {
   })
 })
 
-describe('hero hands when punched', () => {
+describe('hero hands: punched, and cards dealt', () => {
   const at = (hitSeconds: number, extra: Partial<HeroHandsInput> = {}) => {
     const out = createHeroHandsPose()
     evaluateHeroHands({
@@ -114,6 +126,20 @@ describe('hero hands when punched', () => {
     expect(end.right.y).toBeCloseTo(rest.right.y, 5)
     expect(end.right.open).toBeCloseTo(rest.right.open, 5)
   })
+  it('a dealt card: the left hand goes to the cards\' left edge with flat fingers, then home', () => {
+    const anchors = createHeroHandsAnchors()
+    const rest = at(-1)
+    const touch = at(-1, { received: { seconds: 0.3, count: 2 } })
+    expect(touch.left.x).toBeGreaterThan(rest.left.x + 0.012)
+    expect(touch.left.x).toBeLessThan(anchors.cardsX - anchors.cardsHalfW * 0.5)
+    expect(touch.left.fist).toBeLessThan(rest.left.fist + 1e-6)
+    expect(at(-1, { received: { seconds: 0.3, count: 1 } }).left.x).toBeLessThan(touch.left.x)
+    const after = at(-1, { received: { seconds: 1.14, count: 2 } })
+    expect(Math.abs(after.left.x - rest.left.x)).toBeLessThan(0.01)
+    // Never while looking at the cards.
+    expect(at(-1, { peeking: true, received: { seconds: 0.3, count: 2 } }).left.x).toBeCloseTo(at(-1, { peeking: true }).left.x, 5)
+  })
+
   it('reduced motion: no flinch', () => {
     const rest = at(-1, { reducedMotion: true })
     expect(at(0.12, { reducedMotion: true }).right.y).toBe(rest.right.y)

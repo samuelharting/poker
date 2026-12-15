@@ -441,22 +441,26 @@ describe('first-person hands: peek, win, flick, deal', () => {
     expect(after.right.hold).toBe(1)
   })
 
-  it('a win gathers the pot first: both hands go out to the stack, open, and draw the chips in', () => {
+  it('a win rakes the pot in: both hands go out open, cup either side of the chips, and draw them home', () => {
+    const anchors = createHeroHandsAnchors()
     const rest = pose('ready', 99)
-    const meet = pose('ready', 99, { winnerSeconds: 0.5 })
+    const out = pose('ready', 99, { winnerSeconds: 0.3 })
+    const cupped = pose('ready', 99, { winnerSeconds: 0.5 })
     const drawn = pose('ready', 99, { winnerSeconds: 1.0 })
-    // Out over the felt toward the stack (up the screen and to the right), hands open, no fists yet.
-    expect(meet.right.y).toBeGreaterThan(rest.right.y + 0.05)
-    expect(meet.left.y).toBeGreaterThan(rest.left.y + 0.05)
-    expect(meet.left.x).toBeGreaterThan(rest.left.x + 0.1)
-    expect(meet.left.x).toBeLessThan(meet.right.x - 0.25)
-    expect(meet.right.open).toBeGreaterThan(0.3)
-    expect(meet.right.fist).toBeLessThan(0.3)
-    // Then drawn back toward the player with the fingers closing on the chips.
-    expect(drawn.right.y).toBeLessThan(meet.right.y - 0.05)
-    expect(drawn.right.fist).toBeGreaterThan(meet.right.fist)
+    // Out over the felt, hands open on the way.
+    expect(out.right.y).toBeGreaterThan(rest.right.y + 0.05)
+    expect(out.right.open).toBeGreaterThan(0.2)
+    // Round the heap: one either side of where the chips stop, fingers curled into a scoop.
+    expect(cupped.left.y).toBeGreaterThan(rest.left.y + 0.05)
+    expect(cupped.left.x).toBeLessThan(anchors.rakeMeetX)
+    expect(cupped.right.x).toBeGreaterThan(anchors.rakeMeetX)
+    expect(cupped.right.fist).toBeGreaterThan(0.3)
+    expect(cupped.left.fist).toBeGreaterThan(0.25)
+    // Then drawn home (toward the stack and the player) with the chips.
+    expect(drawn.right.y).toBeLessThan(cupped.right.y - 0.03)
+    expect(drawn.right.x).toBeGreaterThan(cupped.right.x)
     // The cards stay down on the rail the whole time (never lifted, never shown).
-    expect(meet.cards.held).toBe(0)
+    expect(cupped.cards.held).toBe(0)
     expect(drawn.cards.held).toBe(0)
   })
 

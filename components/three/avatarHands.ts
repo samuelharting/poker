@@ -73,7 +73,9 @@ function shape(thumb: FingerDof, index: FingerDof, middle: FingerDof, ring: Fing
 
 const SHAPE_TABLE: Record<HandShapeId, Float32Array> = {
   // A resting hand: gently curled, curl growing from index to pinky, thumb alongside.
-  relaxed: shape(F(20, 8, -24, 14, 16), F(0, 18, 28, 12, 4), F(0, 23, 36, 15, 1), F(2, 28, 42, 18, 3), F(4, 34, 46, 20, 7)),
+  // (Round 11b: deeper middle-joint bends, a real cascade to the pinky and the thumb turned in
+  // toward the index; the old set read as straight, stiff fingers at table distance.)
+  relaxed: shape(F(26, 14, -18, 20, 22), F(0, 24, 38, 18, 4), F(0, 30, 46, 22, 1), F(2, 36, 52, 25, 3), F(4, 42, 56, 28, 7)),
   // (Round 11: a hand flat on the felt is never dead straight: a few degrees at each finger
   // joint, a little more toward the pinky, so it lies like a hand and not a board.)
   flat: shape(F(6, 0, -18, 4, 4), F(0, -3, 6, 3, 0), F(0, -3, 7, 3, 0), F(0, -2, 8, 4, 0), F(0, -1, 9, 5, 1)),
@@ -84,10 +86,11 @@ const SHAPE_TABLE: Record<HandShapeId, Float32Array> = {
   // Chip pinch: thumb tip meets index tip, the rest curled out of the way.
   pinch: shape(F(22, 28, -28, 10, 1), F(0, 51, 25, 19, 0), F(0, 55, 65, 30, 0), F(2, 62, 72, 35, 0), F(4, 68, 78, 38, 0)),
   // Claw round a stack of chips.
-  grab: shape(F(30, 10, -22, 20, 20), F(0, 38, 44, 20, 3), F(0, 42, 50, 24, 1), F(2, 46, 54, 26, 3), F(4, 50, 58, 28, 5)),
+  // (Round 11b: fingers wrap the chips' edge, the thumb opposes from the near side.)
+  grab: shape(F(40, 18, -12, 26, 26), F(0, 44, 62, 30, 2), F(0, 48, 68, 34, 0), F(2, 54, 72, 36, 2), F(4, 60, 76, 38, 4)),
   // Holding a card edge: thumb under, fingers curved over the top.
-  card: shape(F(26, 14, -22, 18, 18), F(0, 30, 28, 12, 3), F(0, 36, 38, 16, 0), F(2, 46, 52, 24, 2), F(4, 52, 56, 26, 4)),
-  peek: shape(F(30, 16, -20, 20, 18), F(0, 20, 24, 10, 4), F(0, 26, 34, 14, 1), F(2, 38, 46, 20, 3), F(4, 46, 52, 24, 5)),
+  card: shape(F(30, 18, -18, 22, 22), F(0, 30, 36, 16, 3), F(0, 36, 44, 20, 0), F(2, 46, 56, 26, 2), F(4, 54, 62, 30, 4)),
+  peek: shape(F(32, 18, -16, 22, 20), F(0, 22, 30, 14, 4), F(0, 28, 38, 18, 1), F(2, 38, 46, 20, 3), F(4, 46, 52, 24, 5)),
   // Two-finger tap on the felt: index and middle out, the rest tucked.
   tap: shape(F(30, 16, -26, 24, 26), F(0, 24, 20, 8, 2), F(0, 26, 24, 10, 0), F(2, 84, 98, 55, 0), F(4, 84, 95, 52, 0)),
   point: shape(F(15, 10, 4, 10, 6), F(0, 2, 0, 0, 4), F(0, 86, 106, 60, 0), F(4, 88, 106, 60, 0), F(8, 86, 100, 55, 0)),
@@ -101,7 +104,7 @@ const SHAPE_TABLE: Record<HandShapeId, Float32Array> = {
   rub: shape(F(10, 6, -18, 8, 8), F(0, 14, 16, 6, 8), F(0, 16, 20, 8, 3), F(0, 22, 26, 10, 6), F(0, 28, 30, 12, 10)),
   clap: shape(F(4, 0, -14, 4, 4), F(0, 8, 8, 4, 0), F(0, 8, 8, 4, 0), F(0, 10, 10, 5, 0), F(0, 12, 12, 6, 1)),
   // Fingers draped over a chip stack: relaxed but a little more spread.
-  chipRest: shape(F(22, 10, -20, 16, 18), F(0, 30, 38, 18, 4), F(0, 34, 46, 22, 1), F(2, 40, 52, 26, 3), F(4, 46, 56, 28, 6)),
+  chipRest: shape(F(26, 12, -18, 20, 22), F(0, 32, 46, 22, 4), F(0, 38, 54, 26, 1), F(2, 44, 60, 28, 3), F(4, 50, 64, 30, 6)),
 }
 
 /** Legacy 0..1 curl: 0 = the relaxed hand, ~0.55 = a loose fist, 1 = a tight fist. */
