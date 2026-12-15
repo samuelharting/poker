@@ -44,9 +44,10 @@ export interface CardFaceLayout {
 export const CARD_FACE_LAYOUTS = {
   /**
    * The hero's own hole cards: only the end he bends up off the rail is ever read, so the
-   * suit stands beside the rank and the whole index shows in that strip.
+   * suit stands beside the rank and the whole index shows in that strip. Drawn large (about a
+   * quarter bigger than the other players' cards) so a quick look reads it at once.
    */
-  hole: { capHeight: 0.215, indexLeft: 0.05, indexTop: 0.05, indexWidth: 0.2, suitSize: 0.175, suitGap: 0.025, pipSpread: 0.125, pipSize: 0.15, pipTop: 0.285, aceSize: 0.4, suitBeside: true },
+  hole: { capHeight: 0.27, indexLeft: 0.05, indexTop: 0.05, indexWidth: 0.25, suitSize: 0.22, suitGap: 0.03, pipSpread: 0.125, pipSize: 0.15, pipTop: 0.285, aceSize: 0.4, suitBeside: true },
   /** Other players' hole cards: a jumbo index, rank over suit. */
   standard: { capHeight: 0.24, indexLeft: 0.05, indexTop: 0.058, indexWidth: 0.235, suitSize: 0.165, suitGap: 0.034, pipSpread: 0.125, pipSize: 0.158, pipTop: 0.2, aceSize: 0.46 },
   /** Community cards, read across the table: the larger "magnum" index, pips drawn in closer. */

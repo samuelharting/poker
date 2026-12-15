@@ -145,9 +145,9 @@ export const REST_PITCH_LEFT = 0.55
 export const REST_ROLL_RIGHT = 0.34
 export const REST_ROLL_LEFT = 0.4
 /** The left hand lies beside the hole cards, fingers loosely curled (it never lies on them: see CARDS_ON_RAIL.restLeftPx). */
-export const REST_FIST_LEFT = 0.1
+export const REST_FIST_LEFT = 0.04
 /** The working hand lies loose by the chips: rolled a little onto its outer edge, fingers softly curled, never spread flat and stiff. */
-export const REST_FIST_RIGHT = 0.12
+export const REST_FIST_RIGHT = 0.05
 /** It rests a touch nearer the player than the top of the rail (it lies on the padding, it does not hover over the felt). */
 export const REST_RIGHT_DROP = 0.005
 /**
@@ -1118,10 +1118,11 @@ const SMOOTH_TIME: Record<(typeof CHANNELS)[number], number> = {
   pitch: 0.09,
   yaw: 0.09,
   roll: 0.09,
-  fist: 0.06,
-  open: 0.05,
-  pinch: 0.06,
-  flutter: 0.07,
+  // Fingers settle a touch behind the hand (quicker read as a snap, a pop between shapes).
+  fist: 0.085,
+  open: 0.08,
+  pinch: 0.085,
+  flutter: 0.09,
   hold: 0.085,
   tilt: 0.1,
   show: 0.16,

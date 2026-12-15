@@ -174,7 +174,7 @@ export const PEEK_STYLE_SPECS: Record<PeekStyle3D, PeekStyleSpec> = {
   pickup: {
     side: 1,
     cards: { curl: HOLE_PRINT_STRIP, angle: 0, arc: 0.36, twist: 0, shift: 0.6, skew: 0.02, under: 1, depth: 0.7, corner: 0, top: 0, rise: 0, tilt: 1.75, fan: 0.34, pull: 0.17 },
-    grip: { right: 0.045, forward: 0.02, up: 0.075, turn: 0.5, lean: -0.2, dip: 0, lift: 0.035 },
+    grip: { right: 0.1, forward: 0.02, up: 0.075, turn: 0.5, lean: -0.2, dip: 0, lift: 0.035 },
     guard: null,
     timing: { up: 1.05, down: 0.6, reach: [0, 0.4], slide: [0.3, 0.85], bend: [0.55, 1], guard: [0.6, 1] },
   },
@@ -1564,6 +1564,26 @@ function startMuck(hands: FirstPersonHands, camera: THREE.PerspectiveCamera, tim
  * they are (the row itself stays, for its size and for the click and key that look at the cards).
  * The rule that hides them lives in app/styles/card-peek.css (`.table-scene[data-hero-cards3d]`).
  */
+/**
+ * Picked up, the cards stand up into the hand-strength pill above the card row (it hid the back
+ * card's corner): the pill rises out of their way while they are up, by `PILL_LIFT` of the view's
+ * height at most (the cards stand taller in a taller view). (CSS `translate`, so the layout's own
+ * transform is left alone.)
+ */
+export const PILL_LIFT = 0.115
+let pillLifted = 0
+function liftStrengthPill(host: HTMLElement | null, amount: number) {
+  const view = host?.ownerDocument.defaultView?.innerHeight ?? 720
+  const value = Math.round(clamp(amount, 0, 1) * PILL_LIFT * view)
+  if (value === pillLifted) return
+  const pill = host?.parentElement?.querySelector<HTMLElement>('.own-hand-strength')
+  if (!pill) return
+  pillLifted = value
+  // (Important: the pill's own pop-in animation also sets `translate`.)
+  if (value) pill.style.setProperty('translate', `0 ${-value}px`, 'important')
+  else pill.style.removeProperty('translate')
+}
+
 function setDomCardsHidden(hands: FirstPersonHands, host: HTMLElement | null, hidden: boolean) {
   const hole = hands.hole
   if (hole.host && hole.host !== host) delete hole.host.dataset.heroCards3d
@@ -2054,6 +2074,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   peek.slide = part(peek.t, timing.slide)
   peek.bend = part(peek.t, timing.bend)
   peek.guard = part(peek.guardT, timing.guard)
+  liftStrengthPill(hole.host, hands.peek.style === 'pickup' ? peek.bend : 0)
   const cardsTarget = hands.target.cards
   Object.assign(shown.cards, cardsTarget)
   const upTarget = revealed ? 1 : 0

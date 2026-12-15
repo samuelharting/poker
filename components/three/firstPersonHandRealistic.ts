@@ -618,21 +618,21 @@ function shapeOf(source: RealisticHandSource, spec: HandPoseSpec, relaxed: HandP
  * `fan`: the sideways turn of each finger (rad about the back-of-hand axis, index to little finger)
  * on top of the body's own bind pose, whose fingers are spread: these draw them in toward the
  * middle finger, so a resting hand's fingers lie nearly together.
- * `curls`: per finger (knuckle, middle, tip joints): bent mostly at the knuckle, the tips nearly
- * straight (a hand lying loose, draped over the padding; bent at the middle joints it read as a
- * claw), each finger a little different, the little finger curling most.
+ * `curls`: per finger (knuckle, middle, tip joints): long fingers, gently curved along their length
+ * and lying on the padding (more curl read as a claw or a half-clenched fist, knuckles up), each
+ * finger a little different, the little finger curling most.
  * `thumbOut`, `thumbYaw`, `thumbCurl`: the thumb against the drawn hand's relaxed thumb: swung out
  * from the index finger and lifted so it lies beside the hand on the rail, not hanging under it.
  */
 export const REAL_REST = {
-  fan: [-0.06, -0.015, 0.03, 0.08] as [number, number, number, number],
+  fan: [-0.035, -0.01, 0.02, 0.055] as [number, number, number, number],
   curls: [
-    [0.38, 0.28, 0.12],
-    [0.5, 0.36, 0.15],
-    [0.55, 0.4, 0.18],
-    [0.68, 0.46, 0.2],
+    [0.14, 0.22, 0.1],
+    [0.2, 0.26, 0.12],
+    [0.26, 0.3, 0.15],
+    [0.34, 0.34, 0.18],
   ] as Array<[number, number, number]>,
-  thumbOut: 0.05,
+  thumbOut: 0.1,
   thumbYaw: [0, 0, 0] as [number, number, number],
   thumbCurl: [-0.45, 0, 0] as [number, number, number],
 }

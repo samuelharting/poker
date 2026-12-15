@@ -83,7 +83,7 @@ describe('first-person hands: resting', () => {
       expect(hand.depth).toBeGreaterThanOrEqual(MIN_HAND_DEPTH)
       // Loosely curled (never flat and stiff), and nowhere near a fist.
       // (The resting curl lives in the real hand's own finger curls now; only a little fist is mixed in.)
-      expect(hand.fist).toBeGreaterThan(0.06)
+      expect(hand.fist).toBeGreaterThan(0.02)
       expect(hand.fist).toBeLessThan(0.36)
     }
     expect(rest.right.x).toBeGreaterThan(0)
