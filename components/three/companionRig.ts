@@ -83,6 +83,12 @@ export const COMPANION_BODY_TUNING = {
   kneePole: { support: [0.15, 0, 1] as const, relaxed: [0.45, 0, 1] as const },
   /** Re-step when a planted foot is this far (metres / rad) from its stance spot. */
   step: { distance: 0.07, yaw: 0.35, duration: 0.3, lift: 0.05, snap: 0.6 },
+  /**
+   * Turning on the spot (her entrance twirl): steps get quicker with the turn rate (never under
+   * `minDuration` s, about `arc` rad of turn per step) and each one lands `lead` of a step ahead
+   * of her hips, so her feet pivot round under her in small steps instead of trailing behind.
+   */
+  turnStep: { arc: 0.55, minDuration: 0.13, lead: 0.6, from: 0.6 },
   /** Wrist response to the brain's hand angles (gain and limit, rad). */
   wrist: { flexGain: 0.7, flexLimit: 1.0, deviationGain: 0.3, deviationLimit: 0.35 },
   /** Head look-at: limits (rad), glance spacing and hold (s). */
@@ -111,6 +117,15 @@ export const COMPANION_MORPHS = [
   'AA_VI_07_SS', 'AA_VI_08_nn', 'AA_VI_09_RR', 'AA_VI_10_aa', 'AA_VI_11_E', 'AA_VI_12_I', 'AA_VI_13_O', 'AA_VI_14_U',
 ] as const
 type MorphName = (typeof COMPANION_MORPHS)[number]
+
+/**
+ * Her generated face (the "Face" mesh from scripts/lady-luck-head-swap.mjs) is one skin with the
+ * eyes and teeth painted on, built from a photo of a natural smile. It keeps that one face: the
+ * owner decided she needs no expressions (2026-12-15), so no face morph is ever driven on a model
+ * that carries it (not on the Face, nor on what is left of the old Head, whose rim would part from
+ * it). Her body gestures stay. The stock Rocketbox heads keep their full expressions.
+ */
+export const GENERATED_FACE_MESH = 'Face'
 
 const BONE = {
   root: 'Bip01',
@@ -176,6 +191,8 @@ export interface CompanionBodyFrame {
     browUp: number
     browAngry: number
     squint: number
+    /** 0..1 "oh!": eyes wide, brows up, lips part (optional; older callers leave it out). */
+    surprise?: number
     /** -1..1, + = toward her left / up. */
     gazeX: number
     gazeY: number
@@ -333,6 +350,8 @@ export interface CompanionBody {
   legs: [Limb, Limb]
   fingers: [THREE.Bone[][], THREE.Bone[][]]
   morphs: MorphBinding[]
+  /** True when the model carries the generated "Face" mesh: then her face is fixed (see GENERATED_FACE_MESH). */
+  generatedFace: boolean
   materials: THREE.Material[]
   /** Geometry this instance owns (the gold accessories); the GLB's stays with the cache. */
   geometries: THREE.BufferGeometry[]
@@ -358,6 +377,13 @@ export interface CompanionBody {
     reachAxis: THREE.Vector3
     /** Diagnostics (metres): ankle miss vs its plant, per leg, last frame. */
     footGap: [number, number]
+    /** Body yaw last frame (null before the first) and its smoothed rate (rad/s), for turning steps. */
+    bodyYaw: number | null
+    yawRate: number
+    /** frame.time of the last drive: after a gap (she was hidden) her feet start fresh under her. */
+    lastTime: number
+    /** Diagnostics (rad): how far each planted foot is turned from her hips, last frame. */
+    footTwist: [number, number]
     disposed: boolean
   }
 }
@@ -415,11 +441,13 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
   const morphs: MorphBinding[] = []
   const skeletons = new Set<THREE.Skeleton>()
   const fringes: THREE.SkinnedMesh[] = []
+  let generatedFace = false
   let crown = new THREE.Vector3(0, template.sourceHeight, 0)
   let hairGeometry: THREE.BufferGeometry | null = null
   scene.traverse(object => {
     const mesh = object as THREE.SkinnedMesh
     if (!mesh.isMesh || Array.isArray(mesh.material)) return
+    if (mesh.name === GENERATED_FACE_MESH) generatedFace = true
     mesh.castShadow = true
     mesh.receiveShadow = AVATAR_RECEIVE_SHADOWS
     mesh.frustumCulled = false
@@ -455,6 +483,8 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
   scene.traverse(object => {
     const mesh = object as THREE.Mesh
     if (!mesh.isMesh || !mesh.morphTargetDictionary || !mesh.morphTargetInfluences) return
+    // A fixed generated face: every morph stays at rest (and is never bound, so never driven).
+    if (generatedFace) { mesh.morphTargetInfluences.fill(0); return }
     const indices: Partial<Record<MorphName, number>> = {}
     for (const name of COMPANION_MORPHS) {
       const index = mesh.morphTargetDictionary[name]
@@ -542,6 +572,7 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
     legs,
     fingers,
     morphs,
+    generatedFace,
     materials,
     geometries: accessoryGeometries,
     skeletons: [...skeletons],
@@ -557,6 +588,10 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
       reachBend: 0,
       reachAxis: new THREE.Vector3(1, 0, 0),
       footGap: [0, 0],
+      bodyYaw: null,
+      yawRate: 0,
+      lastTime: -Infinity,
+      footTwist: [0, 0],
       disposed: false,
     },
   }
@@ -851,14 +886,28 @@ export function driveCompanionBody(body: CompanionBody, frame: CompanionBodyFram
 
   // --- Legs: planted feet, two-bone IK, feet flat (or heel up) in the world.
   const bodyYaw = yawOf(sceneQuaternion)
+  if (frame.time - body.state.lastTime > 0.25) {
+    for (const plant of body.state.plants) { plant.ready = false; plant.step = null }
+    body.state.bodyYaw = null
+    body.state.yawRate = 0
+  }
+  body.state.lastTime = frame.time
+  const rawRate = body.state.bodyYaw === null || !frame.planted || frame.dt <= 0 ? 0 : angleDelta(body.state.bodyYaw, bodyYaw) / frame.dt
+  body.state.yawRate = frame.planted ? body.state.yawRate + (rawRate - body.state.yawRate) * Math.min(1, frame.dt * 18) : 0
+  body.state.bodyYaw = bodyYaw
+  const turn = turnStepFor(body.state.yawRate)
+  const sceneOrigin = new THREE.Vector3().setFromMatrixPosition(scene.matrixWorld)
   const lift = Math.max(0, frame.bob * metres - 0.012) * worldScale
   body.legs.forEach((leg, index) => {
     const stance = index === 0 ? tuning.stance.support : tuning.stance.relaxed
     const desired = stanceAnkle(body, leg, stance, _v4).applyMatrix4(scene.matrixWorld)
+    // While she turns, a foot aims a little ahead of her hips (round her own axis).
+    if (turn.lead !== 0) desired.sub(sceneOrigin).applyAxisAngle(Y_AXIS, turn.lead).add(sceneOrigin)
     const plant = body.state.plants[index]!
     const hip = new THREE.Vector3().setFromMatrixPosition(leg.upper.matrixWorld)
     const legReach = (leg.upperLength + leg.lowerLength) * worldScale
-    const ankle = updatePlant(body, plant, index, desired, bodyYaw + stance.yaw, frame, worldScale, hip, legReach)
+    const ankle = updatePlant(body, plant, index, desired, bodyYaw + stance.yaw + turn.lead, frame, worldScale, hip, legReach, turn.duration)
+    body.state.footTwist[index] = angleDelta(bodyYaw + stance.yaw, plant.yaw)
     ankle.y += lift
     const poleModel = index === 0 ? tuning.kneePole.support : tuning.kneePole.relaxed
     const pole = new THREE.Vector3(poleModel[0], poleModel[1], poleModel[2]).applyQuaternion(_q2.copy(sceneQuaternion).multiply(hips)).normalize()
@@ -957,6 +1006,20 @@ function angleDelta(a: number, b: number) {
   return delta
 }
 
+/**
+ * Step timing for a turn on the spot at `yawRate` rad/s: the step duration (s) and how far ahead
+ * of her hips (rad, signed like the turn) a stepping foot lands. Slow turns keep the normal step.
+ */
+export function turnStepFor(yawRate: number): { duration: number; lead: number } {
+  const { step, turnStep } = COMPANION_BODY_TUNING
+  const speed = Math.abs(yawRate)
+  if (!(speed > turnStep.from)) return { duration: step.duration, lead: 0 }
+  const duration = THREE.MathUtils.clamp(turnStep.arc / speed, turnStep.minDuration, step.duration)
+  // Eased in from `from`, so a slow glance round does not make her feet jump ahead.
+  const ease = THREE.MathUtils.smoothstep(speed, turnStep.from, turnStep.from * 2.5)
+  return { duration, lead: yawRate * duration * turnStep.lead * ease }
+}
+
 /** Stance ankle in skeleton-model metres (heel lifted so the toe stays on the floor). */
 function stanceAnkle(body: CompanionBody, leg: Limb, stance: { x: number; z: number; yaw: number; pitch: number }, out: THREE.Vector3) {
   const ankle = body.rest.get(leg.end)!.modelPosition
@@ -975,7 +1038,8 @@ function updatePlant(
   frame: CompanionBodyFrame,
   worldScale: number,
   hip: THREE.Vector3,
-  legReach: number
+  legReach: number,
+  stepDuration: number = COMPANION_BODY_TUNING.step.duration
 ): THREE.Vector3 {
   const { step } = COMPANION_BODY_TUNING
   const other = body.state.plants[index === 0 ? 1 : 0]!
@@ -991,7 +1055,7 @@ function updatePlant(
     plant.step.toYaw = desiredYaw
     // An overstretched leg hurries its step.
     const hurry = plant.position.distanceTo(hip) > legReach ? 1.8 : 1
-    plant.step.t = Math.min(1, plant.step.t + (frame.dt * hurry) / step.duration)
+    plant.step.t = Math.min(1, plant.step.t + (frame.dt * hurry) / stepDuration)
     const t = THREE.MathUtils.smoothstep(plant.step.t, 0, 1)
     plant.position.copy(plant.step.from).lerp(plant.step.to, t)
     plant.yaw = plant.step.fromYaw + angleDelta(plant.step.fromYaw, plant.step.toYaw) * t
@@ -1107,6 +1171,8 @@ const VISEMES: Record<string, MorphName> = {
 }
 
 function driveFace(body: CompanionBody, frame: CompanionBodyFrame) {
+  // Her generated face is one fixed smile: nothing to drive (see GENERATED_FACE_MESH).
+  if (body.generatedFace) return
   const face = frame.face
   const goal: Partial<Record<MorphName, number>> = {}
   const add = (name: MorphName, value: number) => { goal[name] = (goal[name] ?? 0) + value }
@@ -1116,7 +1182,8 @@ function driveFace(body: CompanionBody, frame: CompanionBodyFrame) {
   const pout = clamp01(face.pout)
   const browUp = clamp01(face.browUp)
   const browAngry = clamp01(face.browAngry)
-  const squint = clamp01(face.squint)
+  const surprise = clamp01(face.surprise ?? 0)
+  const squint = clamp01(face.squint) * (1 - surprise)
 
   // Smile with a slow, one-sided smirk toward her player.
   const smirk = frame.gesture ? 0 : (0.5 + 0.5 * Math.sin(frame.time * 0.31)) * smile
@@ -1133,7 +1200,8 @@ function driveFace(body: CompanionBody, frame: CompanionBodyFrame) {
   add('AK_29_MouthDimpleRight', smile * 0.15)
   // Excited: lips part on the cheer and when flustered.
   const open = frame.gesture === 'cheer' ? 0.22 : frame.gesture === 'fan' ? 0.16 : frame.gesture === 'chaChing' ? 0.12 : 0
-  add('AK_25_JawOpen', open * smile)
+  add('AK_25_JawOpen', open * smile + surprise * 0.2)
+  add('AK_32_MouthFunnel', surprise * 0.12)
   // Kiss and pout.
   add('AK_38_MouthPucker', kiss * 0.9 + pout * 0.35)
   add('AK_32_MouthFunnel', kiss * 0.3)
@@ -1141,23 +1209,26 @@ function driveFace(body: CompanionBody, frame: CompanionBodyFrame) {
   add('AK_30_MouthFrownLeft', pout * 0.45)
   add('AK_31_MouthFrownRight', pout * 0.45)
   // Brows (smirk side lifts a touch more).
-  add('AK_03_BrowInnerUp', browUp * 0.55 * (1 - browAngry))
-  add('AK_04_BrowOuterUpLeft', browUp * 0.6 + (near === 'Left' ? smirk * 0.2 : 0))
-  add('AK_05_BrowOuterUpRight', browUp * 0.6 + (near === 'Right' ? smirk * 0.2 : 0))
+  add('AK_03_BrowInnerUp', Math.max(browUp * 0.55, surprise * 0.6) * (1 - browAngry))
+  add('AK_04_BrowOuterUpLeft', Math.max(browUp * 0.6, surprise * 0.55) + (near === 'Left' ? smirk * 0.2 : 0))
+  add('AK_05_BrowOuterUpRight', Math.max(browUp * 0.6, surprise * 0.55) + (near === 'Right' ? smirk * 0.2 : 0))
   add('AK_01_BrowDownLeft', browAngry * 0.75)
   add('AK_02_BrowDownRight', browAngry * 0.75)
   // Eyes: blink (index 0 = her left), squint, lids follow a downward look, wide on the cheer.
   const glanceEyes = body.state.glance.weight
   const gazeX = THREE.MathUtils.clamp(face.gazeX + (body.state.yaw / 0.6) * glanceEyes * 0.5, -1, 1)
   const gazeY = THREE.MathUtils.clamp(face.gazeY - (body.state.pitch / 0.4) * glanceEyes * 0.5, -1, 1)
-  add('AK_09_EyeBlinkLeft', Math.max(clamp01(face.blink[0]), squint * 0.25 + Math.max(0, -gazeY) * 0.2))
-  add('AK_10_EyeBlinkRight', Math.max(clamp01(face.blink[1]), squint * 0.25 + Math.max(0, -gazeY) * 0.2))
-  add('AK_19_EyeSquintLeft', squint * 0.7 + smile * 0.2)
-  add('AK_20_EyeSquintRight', squint * 0.7 + smile * 0.2)
-  if (frame.gesture === 'cheer') {
-    add('AK_21_EyeWideLeft', 0.3)
-    add('AK_22_EyeWideRight', 0.3)
-  }
+  // A closing lid takes the squint and the wide-eye off with it: on her own face those are lid
+  // moves too, and stacked on a full blink or wink they would push the lid past shut.
+  const wide = Math.max(frame.gesture === 'cheer' ? 0.3 : 0, surprise * 0.6)
+  const lids = [0, 1].map(index => Math.max(clamp01(face.blink[index]!), squint * 0.25 + Math.max(0, -gazeY) * 0.2))
+  const eyes = [['AK_09_EyeBlinkLeft', 'AK_19_EyeSquintLeft', 'AK_21_EyeWideLeft'], ['AK_10_EyeBlinkRight', 'AK_20_EyeSquintRight', 'AK_22_EyeWideRight']] as const
+  eyes.forEach(([blinkName, squintName, wideName], index) => {
+    const open = 1 - lids[index]!
+    add(blinkName, lids[index]!)
+    add(squintName, (squint * 0.7 + smile * 0.2) * open)
+    add(wideName, wide * open)
+  })
   // Gaze: + x toward her left = left eye out, right eye in.
   add('AK_15_EyeLookOutLeft', Math.max(0, gazeX))
   add('AK_14_EyeLookInRight', Math.max(0, gazeX))
@@ -1173,7 +1244,8 @@ function driveFace(body: CompanionBody, frame: CompanionBodyFrame) {
     const at = frame.time * 13
     const letter = letters[Math.floor(at) % Math.max(1, letters.length)] ?? ' '
     const viseme = VISEMES[letter] ?? 'AA_VI_00_Sil'
-    const pulse = 0.55 + 0.25 * Math.sin(at * Math.PI)
+    // Softer under a kiss or a pout (those already shape the lips; both at full would fold them).
+    const pulse = (0.55 + 0.25 * Math.sin(at * Math.PI)) * (1 - 0.6 * Math.max(kiss, pout))
     add(viseme, pulse)
     if (viseme !== 'AA_VI_00_Sil') add('AK_25_JawOpen', 0.08)
   }
@@ -1182,8 +1254,9 @@ function driveFace(body: CompanionBody, frame: CompanionBodyFrame) {
   const current = body.state.morph
   for (const name of COMPANION_MORPHS) {
     const target = clamp01(goal[name] ?? 0)
-    const fast = name.includes('Blink') || name.startsWith('AA_VI')
-    const rate = Math.min(1, frame.dt * (fast ? 40 : 14))
+    // Lids follow the brain's blink curve as it is (it already eases), so a blink shuts fully
+    // on any frame rate; visemes are quick; everything else a touch softer.
+    const rate = Math.min(1, frame.dt * (name.includes('Blink') ? 90 : name.startsWith('AA_VI') ? 40 : 14))
     const value = (current[name] ?? 0) + (target - (current[name] ?? 0)) * rate
     current[name] = value
     for (const binding of body.morphs) {

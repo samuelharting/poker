@@ -1941,7 +1941,7 @@ function buildRig(): CompanionRig {
 const BODY_CHANNELS = [
   'bob', 'hipX', 'hipRz', 'hipRy', 'hipRx', 'torRx', 'torRz', 'torRy',
   'headRx', 'headRy', 'headRz', 'hairFlip',
-  'smile', 'pout', 'kiss', 'browUp', 'browAngry', 'gazeX', 'gazeY', 'squint',
+  'smile', 'pout', 'kiss', 'browUp', 'browAngry', 'gazeX', 'gazeY', 'squint', 'surprise',
 ] as const
 type BodyChannel = (typeof BODY_CHANNELS)[number]
 type BodyPose = Record<BodyChannel, number>
@@ -2031,6 +2031,10 @@ interface CompanionAnimState {
   nextChatAt: number
   lastOwnerActionKey: string | null
   lastAllInKey: string | null
+  /** A short "oh!" (eyes wide, brows up, lips part) started at this time; -10 = none. */
+  surpriseStart: number
+  /** A second blink queued right behind the last one (people often blink twice), or -1. */
+  blinkAgainAt: number
   otherNames: readonly string[]
   heroCache: {
     seat: THREE.Object3D | null
@@ -2361,6 +2365,8 @@ export function createCompanion(scene: THREE.Scene, options: CompanionOptions = 
     nextChatAt: 0,
     lastOwnerActionKey: null,
     lastAllInKey: null,
+    surpriseStart: -10,
+    blinkAgainAt: -1,
     otherNames: [],
     heroCache: null,
   }
@@ -2603,6 +2609,7 @@ function buildBodyFrame(runtime: CompanionRuntime, input: CompanionUpdateInput, 
       browUp: b.browUp,
       browAngry: b.browAngry,
       squint: b.squint,
+      surprise: b.surprise,
       gazeX: b.gazeX,
       gazeY: b.gazeY,
       blink: anim.blink,
@@ -2706,6 +2713,7 @@ function beginEntrance(runtime: CompanionRuntime, state: NonNullable<CompanionSt
   anim.nextChatAt = time + 5 + anim.random() * 3
   anim.lastOwnerActionKey = null
   anim.lastAllInKey = null
+  anim.surpriseStart = -10
   anim.standBehindTarget = 0
   anim.stepInTarget = 0
   anim.trayOnHeadTarget = 0
@@ -2810,6 +2818,7 @@ function handleState(runtime: CompanionRuntime, input: CompanionUpdateInput) {
   const allIn = table?.allIn ?? null
   if (present && allIn && allIn.actionKey !== anim.lastAllInKey && anim.lastAllInKey !== null && allIn.playerId !== state.ownerId) {
     say(anim, 'other_all_in', 2.6, allIn.nickname)
+    anim.surpriseStart = time
   }
   anim.lastAllInKey = allIn?.actionKey ?? anim.lastAllInKey ?? ''
   anim.otherNames = table?.otherPlayerNames ?? anim.otherNames
@@ -2913,16 +2922,26 @@ function buildTargets(runtime: CompanionRuntime, input: CompanionUpdateInput): P
   setArm(arms[TRAY_ARM], 0.34, 0.1, 0.2, 1, -0.8, -0.3, 0, 0)
   setArm(arms[GESTURE_ARM], -0.215, -0.03, -0.03, -1, 0.1, -0.35, 0.2, 1.1)
 
-  // --- Blink (natural, every 2.5-5 s).
-  if (t >= anim.nextBlinkAt) {
+  // --- Blink: uneven gaps (2 to 6 s), now and then a quick second blink, lids shut fast,
+  // stay shut a moment (fully closed on any frame rate) and open a little slower.
+  if (anim.blinkAgainAt >= 0 && t >= anim.blinkAgainAt) {
     anim.blinkStart = t
-    anim.nextBlinkAt = t + 2.4 + anim.random() * 2.8
+    anim.blinkAgainAt = -1
+  } else if (t >= anim.nextBlinkAt) {
+    anim.blinkStart = t
+    anim.nextBlinkAt = t + getNextBlinkGap(anim.random())
+    anim.blinkAgainAt = anim.random() < BLINK.doubleChance ? t + BLINK.doubleGap : -1
   }
-  const blinkU = (t - anim.blinkStart) / 0.16
-  if (blinkU >= 0 && blinkU <= 1) {
-    const closed = Math.sin(blinkU * Math.PI)
-    blink[0] = closed
-    blink[1] = closed
+  const closed = getBlinkClosure(t - anim.blinkStart)
+  blink[0] = closed
+  blink[1] = closed
+
+  // --- Surprise (someone else shoves all in): a small "oh!", eyes wide, brows up, lips part.
+  const surprise = getSurpriseAmount(t - anim.surpriseStart)
+  if (surprise > 0) {
+    body.surprise = surprise
+    blendBody(body, 'smile', 0.35, surprise)
+    blendBody(body, 'headRx', body.headRx - 0.05, surprise * motion)
   }
 
   // --- Entrance: she walks in from beside the seat, tray steady, then settles
@@ -2940,6 +2959,11 @@ function buildTargets(runtime: CompanionRuntime, input: CompanionUpdateInput): P
     blendBody(body, 'headRx', body.headRx - 0.06 * settle, 1)
     blendBody(body, 'smile', 1, settle)
     blendBody(body, 'browUp', 0.5, settle)
+    // Twirl: her head and shoulders lead the turn a little, then come back round with her.
+    const twirl = getEntranceSpin(t - anim.phaseStart, reduced) / (Math.PI * 2)
+    const lead = Math.sin(Math.PI * twirl) * side
+    blendBody(body, 'headRy', body.headRy + 0.22 * lead, 1)
+    blendBody(body, 'torRy', body.torRy + 0.1 * lead, 1)
   }
 
   // --- Sulky exit: hand on hip, chin up, head turned away, pout, stomp.
@@ -3324,7 +3348,50 @@ function applyGesture(
   }
 }
 
+/** Blink shape (seconds) and rhythm. */
+export const BLINK = { close: 0.075, hold: 0.05, open: 0.15, gap: [2.1, 5.8] as const, doubleChance: 0.16, doubleGap: 0.36 } as const
+
+/** Eyelid closure (0 open .. 1 shut) `elapsed` seconds after a blink starts: quick down, a held close, slower up. */
+export function getBlinkClosure(elapsed: number): number {
+  if (!(elapsed >= 0)) return 0
+  if (elapsed < BLINK.close) return THREE.MathUtils.smoothstep(elapsed / BLINK.close, 0, 1)
+  if (elapsed <= BLINK.close + BLINK.hold) return 1
+  const u = (elapsed - BLINK.close - BLINK.hold) / BLINK.open
+  return u >= 1 ? 0 : 1 - THREE.MathUtils.smoothstep(u, 0, 1)
+}
+
+/** Seconds to the next blink for a random roll (0..1); skewed so short gaps are more common than long stares. */
+export function getNextBlinkGap(roll: number): number {
+  const r = THREE.MathUtils.clamp(roll, 0, 1)
+  return BLINK.gap[0] + (BLINK.gap[1] - BLINK.gap[0]) * r * r
+}
+
+/** Surprise (0..1) `elapsed` seconds after it starts: up in a fifth of a second, held briefly, eased away by 1.5 s. */
+export function getSurpriseAmount(elapsed: number): number {
+  if (!(elapsed >= 0) || elapsed >= 1.5) return 0
+  return keyframe(elapsed, [[0, 0], [0.18, 1], [0.75, 1], [1.5, 0]])
+}
+
+/** Walk-in part of the entrance (seconds). */
 const ENTRANCE_DURATION = 1.9
+/**
+ * Entrance twirl (owner: "slowly spin once when she appears"): once she has walked in and
+ * squared up, one slow full turn in place, eased in and out, ending facing the same way.
+ * Her feet stay planted and re-step under her (companionRig). The camera never moves.
+ */
+export const ENTRANCE_SPIN = { start: 1.5, seconds: 2.3 } as const
+
+/** Whole entrance (walk-in plus twirl); reduced motion skips the twirl. */
+export function getEntranceDuration(reducedMotion: boolean): number {
+  return reducedMotion ? ENTRANCE_DURATION : Math.max(ENTRANCE_DURATION, ENTRANCE_SPIN.start + ENTRANCE_SPIN.seconds)
+}
+
+/** Twirl angle (rad, 0 to a full turn) `elapsed` seconds into the entrance. Always 0 with reduced motion. */
+export function getEntranceSpin(elapsed: number, reducedMotion: boolean): number {
+  if (reducedMotion) return 0
+  const u = THREE.MathUtils.clamp((elapsed - ENTRANCE_SPIN.start) / ENTRANCE_SPIN.seconds, 0, 1)
+  return Math.PI * 2 * (0.5 - 0.5 * Math.cos(Math.PI * u))
+}
 const EXIT_DURATION = 1.8
 const FAST_EXIT_DURATION = 0.6
 
@@ -3332,7 +3399,7 @@ function applyPose(runtime: CompanionRuntime, targets: PoseTargets, dt: number) 
   const { anim, rig } = runtime
   // Springs for the body channels (lively, slightly under-damped).
   for (const channel of BODY_CHANNELS) {
-    const fast = channel === 'smile' || channel === 'pout' || channel === 'kiss' || channel === 'browUp' || channel === 'browAngry' || channel === 'gazeX' || channel === 'gazeY' || channel === 'squint'
+    const fast = channel === 'smile' || channel === 'pout' || channel === 'kiss' || channel === 'browUp' || channel === 'browAngry' || channel === 'gazeX' || channel === 'gazeY' || channel === 'squint' || channel === 'surprise'
     const [value, velocity] = springStep(
       anim.body[channel],
       anim.bodyVelocity[channel],
@@ -3492,6 +3559,8 @@ function updateRootTransform(runtime: CompanionRuntime, input: CompanionUpdateIn
       const travel = keyframe(u, [[0, 1], [0.7, 0]])
       offsetSide = travel * 0.9
       spin = -anim.side * 0.5 * keyframe(u, [[0, 1], [0.55, 1], [0.8, 0]])
+      // Then the slow twirl, on round in the direction she squared up in.
+      spin += anim.side * getEntranceSpin(t - anim.phaseStart, false)
       scale = keyframe(u, [[0, 0.92], [0.15, 1]])
     }
   } else if (anim.phase === 'leaving') {
@@ -3660,8 +3729,10 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
   handleState(runtime, input)
 
   // Phase transitions driven by time.
-  if (anim.phase === 'entering' && anim.time - anim.phaseStart >= ENTRANCE_DURATION) {
+  if (anim.phase === 'entering' && anim.time - anim.phaseStart >= getEntranceDuration(input.reducedMotion)) {
     setPhase(anim, 'present', anim.time)
+    // She settles for a moment after the twirl before her first gesture.
+    anim.nextGestureAt = Math.max(anim.nextGestureAt, anim.time + 2.1)
   }
   if (anim.phase === 'leaving') {
     const duration = anim.exitFast ? FAST_EXIT_DURATION : EXIT_DURATION

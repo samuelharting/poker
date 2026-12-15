@@ -43,3 +43,9 @@ Thumbs.db
 
 # wrangler local state
 .wrangler/
+
+# Owner's private reference photo for Evelyn's face and every map baked from it (local only, never
+# commit; the built public lady-luck.glb is the shipped artifact). scripts/build-lady-luck.mjs stops with
+# a clear message when they are missing.
+scripts/assets/evelyn-reference.*
+scripts/assets/evelyn-face-*.webp

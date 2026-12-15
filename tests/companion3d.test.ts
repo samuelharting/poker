@@ -10,6 +10,13 @@ import {
   createCompanion,
   createCompanionRandom,
   disposeCompanion,
+  ENTRANCE_SPIN,
+  BLINK,
+  getBlinkClosure,
+  getNextBlinkGap,
+  getSurpriseAmount,
+  getEntranceDuration,
+  getEntranceSpin,
   gestureEnvelope,
   getCompanionBubbleAnchor,
   getCompanionLine,
@@ -277,6 +284,96 @@ describe('companion3D runtime', () => {
 
     disposeCompanion(runtime)
     expect(runtime.group.parent).toBeNull()
+  })
+
+  it('blinks like a person: quick down, held shut, slower up, at uneven gaps', () => {
+    const total = BLINK.close + BLINK.hold + BLINK.open
+    expect(getBlinkClosure(-1)).toBe(0)
+    expect(getBlinkClosure(0)).toBe(0)
+    expect(getBlinkClosure(total + 0.01)).toBe(0)
+    // Fully shut for at least two 60 fps frames (and one 30 fps frame), so no frame rate skips the close.
+    expect(BLINK.hold).toBeGreaterThanOrEqual(1 / 30)
+    expect(getBlinkClosure(BLINK.close)).toBe(1)
+    expect(getBlinkClosure(BLINK.close + BLINK.hold)).toBe(1)
+    // Closing is faster than opening, the whole blink stays under a third of a second.
+    expect(BLINK.close).toBeLessThan(BLINK.open)
+    expect(total).toBeLessThan(0.33)
+    for (let step = 0; step <= 60; step += 1) {
+      const value = getBlinkClosure((step / 60) * total)
+      expect(value).toBeGreaterThanOrEqual(0)
+      expect(value).toBeLessThanOrEqual(1)
+    }
+    // Gaps of about 2 to 6 s, never a fixed beat.
+    expect(getNextBlinkGap(0)).toBeCloseTo(BLINK.gap[0])
+    expect(getNextBlinkGap(1)).toBeCloseTo(BLINK.gap[1])
+    expect(getNextBlinkGap(0.5)).toBeLessThan((BLINK.gap[0] + BLINK.gap[1]) / 2)
+    expect(BLINK.doubleGap).toBeGreaterThan(total)
+  })
+
+  it('keeps her surprise short and small', () => {
+    expect(getSurpriseAmount(-1)).toBe(0)
+    expect(getSurpriseAmount(0)).toBe(0)
+    expect(getSurpriseAmount(0.4)).toBe(1)
+    expect(getSurpriseAmount(1.5)).toBe(0)
+    expect(getSurpriseAmount(9)).toBe(0)
+  })
+
+  it('twirls once, slowly, on her entrance and ends facing the same way (not with reduced motion)', () => {
+    // One eased full turn of 1.5 to 2.5 s, after the walk-in.
+    expect(ENTRANCE_SPIN.seconds).toBeGreaterThanOrEqual(1.5)
+    expect(ENTRANCE_SPIN.seconds).toBeLessThanOrEqual(2.5)
+    expect(getEntranceSpin(0, false)).toBe(0)
+    expect(getEntranceSpin(ENTRANCE_SPIN.start, false)).toBe(0)
+    expect(getEntranceSpin(ENTRANCE_SPIN.start + ENTRANCE_SPIN.seconds / 2, false)).toBeCloseTo(Math.PI)
+    expect(getEntranceSpin(getEntranceDuration(false), false)).toBeCloseTo(Math.PI * 2)
+    let previous = 0
+    let fastest = 0
+    for (let step = 1; step <= 240; step += 1) {
+      const angle = getEntranceSpin((step / 240) * getEntranceDuration(false), false)
+      expect(angle).toBeGreaterThanOrEqual(previous)
+      fastest = Math.max(fastest, (angle - previous) / (getEntranceDuration(false) / 240))
+      previous = angle
+    }
+    // Slow: never faster than about three quarters of a turn a second, and it starts and stops gently.
+    expect(fastest).toBeLessThan(Math.PI * 1.5)
+    expect(getEntranceSpin(ENTRANCE_SPIN.start + 0.05, false)).toBeLessThan(0.02)
+    // Reduced motion: no twirl, and the entrance is not held open for one.
+    expect(getEntranceSpin(ENTRANCE_SPIN.start + 1, true)).toBe(0)
+    expect(getEntranceDuration(true)).toBeLessThan(getEntranceDuration(false))
+
+    const drive = (reducedMotion: boolean) => {
+      const scene = new THREE.Scene()
+      const camera = makeCamera()
+      const before = camera.matrixWorld.clone()
+      const seat = makeSeat(4)
+      scene.add(seat)
+      const runtime = createCompanion(scene)
+      const state = baseState()
+      let time = 0
+      let turned = 0
+      let last: number | null = null
+      const yaws: number[] = []
+      for (let frame = 0; frame < 6 * 60; frame += 1) {
+        time += 1 / 60
+        updateCompanion(runtime, { time, delta: 1 / 60, reducedMotion, state, ownerSeat: seat, ownerIsHero: false, camera })
+        const yaw = runtime.group.rotation.y
+        if (last !== null && time > ENTRANCE_SPIN.start) turned += angleDelta(last, yaw)
+        last = yaw
+        yaws.push(yaw)
+      }
+      const moved = !camera.matrixWorld.equals(before)
+      disposeCompanion(runtime)
+      return { turned, end: yaws[yaws.length - 1]!, moved }
+    }
+    const full = drive(false)
+    const calm = drive(true)
+    expect(Math.abs(full.turned)).toBeGreaterThan(Math.PI * 1.9)
+    expect(Math.abs(full.turned)).toBeLessThan(Math.PI * 2.2)
+    expect(Math.abs(calm.turned)).toBeLessThan(0.3)
+    // Same facing as without the twirl once she has settled, and the camera never moved.
+    expect(Math.abs(angleDelta(full.end, calm.end))).toBeLessThan(0.15)
+    expect(full.moved).toBe(false)
+    expect(calm.moved).toBe(false)
   })
 
   it('hides when the owner seat is unknown and supports the hero placement', () => {
