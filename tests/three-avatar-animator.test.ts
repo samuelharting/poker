@@ -362,7 +362,10 @@ describe('flick-off, pass-out and reactions', () => {
     const cueInput = (cue: 'bet' | 'call' | 'raise' | 'all_in', ms: number, wagerIntensity = 0) =>
       computeAvatarTargetPose(createAvatarAnimatorState('p1'), input({ cue, cueActive: true, cueElapsedMs: ms, wagerIntensity }))
     const atGrab = cueInput('bet', 250)
-    expect(Math.hypot(atGrab.handR[0] - anchors.stack[0], atGrab.handR[2] - anchors.stack[2])).toBeLessThan(0.15)
+    // (Round 11, measured in the room: the wrist sits just behind the block's front face and
+    // over its top, so the fingers hook over the front column instead of sinking into it.)
+    expect(Math.hypot(atGrab.handR[0] - anchors.stack[0], atGrab.handR[2] - anchors.stack[2])).toBeLessThan(0.4)
+    expect(atGrab.handR[2]).toBeGreaterThan(anchors.stack[2] + 0.16)
     const atLand = cueInput('bet', 780)
     expect(atLand.handR[2]).toBeLessThan(anchors.stack[2] - 0.3)
     // A big raise brings the second hand in and leans further.

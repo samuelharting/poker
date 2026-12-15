@@ -1448,6 +1448,15 @@ function restoreAvatarBoneOffsets(seat: SeatRuntime) {
   seat.avatarBoneOffsets.clear()
 }
 
+/** Height of the tallest standing chip column above the felt (stack group space, world units). */
+function getVisibleStackTop(seat: SeatRuntime): number {
+  let top = 0
+  for (const mesh of seat.stack.chipMeshes) {
+    if (mesh.visible) top = Math.max(top, mesh.position.y + CHIP_HEIGHT / 2)
+  }
+  return top
+}
+
 function applyAvatarBoneOffset(
   seat: SeatRuntime,
   bone: THREE.Bone | undefined,
@@ -3452,7 +3461,9 @@ function animateSeat(
     realistic: isRealisticAvatarRig(seat.avatar?.root),
     headwear: seat.avatarProfile.hat !== 'none' || seat.requestedAvatarKey === 'worker' ? 'hat' : seat.avatarProfile.glasses !== 'none' ? 'glasses' : 'none',
     // Only needed while a cue is reaching for the chips.
-    stackHeight: playback.isActive ? seat.stackFx.tallestLevels * (CHIP_HEIGHT + 0.002) / seat.root.scale.x : 0,
+    // (Round 11: measured from the chips actually standing, at all times, so the hands land on
+    // top of the stack instead of inside it, in a bet or an idle alike.)
+    stackHeight: Math.max(seat.stackFx.tallestLevels * (CHIP_HEIGHT + 0.002), getVisibleStackTop(seat)) / seat.root.scale.x,
     anchors: seat.anchors,
     drinkElapsed: time - seat.drinkStartedAt < DRINK_DURATION ? time - seat.drinkStartedAt : null,
     drunkLevel: seat.drunkLevel,

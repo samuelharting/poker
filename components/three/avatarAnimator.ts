@@ -302,6 +302,8 @@ export interface AvatarAnimatorState {
   hands: AvatarHandsState
   /** Breath cycle (0..1), and the slow stance / posture drifts that come and go. */
   breathPhase: number
+  /** -1 sat back (folded) .. +1 leaning in (in a hot pot), eased. */
+  involve: number
   stance: number
   stanceTarget: number
   nextShiftAt: number
@@ -420,6 +422,7 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
     handTargetL: createHandTarget(),
     hands: createAvatarHandsState((hash >>> 0) / 0x100000000),
     breathPhase: random(),
+    involve: 0,
     stance: 0,
     stanceTarget: 0,
     nextShiftAt: 2 + random() * 5,
@@ -1001,6 +1004,16 @@ export function computeAvatarTargetPose(
   add(bones.Torso, 0.035 * posture, 0, 0)
   add(bones.Head, -0.045 * posture, 0, 0)
   pose.bodyPosition[2] -= 0.025 * posture
+  // (Round 11) In a pot they drift in over the rail as the betting heats up; folded, they
+  // sit back in the chair. Slow (a couple of seconds) and seat-paced, so the table never
+  // moves as one; actions and cues add their own lean on top.
+  const involveGoal = input.folded ? -0.7 : input.hasCards ? clamp01(0.25 + 0.9 * input.tableHeat) : 0
+  state.involve += (involveGoal - state.involve) * (1 - Math.exp(-dt / (1.6 + 1.2 * seed)))
+  const involve = state.involve * idleMotion
+  add(bones.Chest, 0.05 * involve, 0, 0)
+  add(bones.Torso, 0.025 * involve, 0, 0)
+  add(bones.Head, -0.03 * involve, 0, 0)
+  pose.bodyPosition[2] -= 0.03 * involve
   // Resting hands are never frozen: a slow, small drift of each wrist on the
   // padding (out of step with each other), like thumbs idly moving.
   const drift = idleMotion * 0.012
@@ -1382,14 +1395,16 @@ export function computeAvatarTargetPose(
         const tap = Math.max(0, Math.sin(clamp01((t - 0.2) / 0.14) * Math.PI), Math.sin(clamp01((t - 0.42) / 0.14) * Math.PI))
         const cock = smoothStep(t / 0.18) * (1 - smoothStep((t - 0.2) / 0.08))
         const lift = smoothStep((t - 0.58) / 0.2) * (1 - smoothStep((t - 0.8) / 0.2))
-        blendTo(pose.handR, offset(anchors.tap, 0, 0.12 + 0.05 * cock - 0.12 * tap + 0.06 * lift, 0.2 + 0.02 * lift), reach)
-        add(bones.WristR, 0.55 * tap - 0.35 * cock - 0.2 * lift, 0, 0, reach)
+        blendTo(pose.handR, offset(anchors.tap, 0, 0.12 + 0.05 * cock - 0.105 * tap + 0.06 * lift, 0.2 + 0.02 * lift), reach)
+        add(bones.WristR, 0.5 * tap - 0.35 * cock - 0.2 * lift, 0, 0, reach)
         pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + reach
         // Knuckle rap (a fist) or a two-finger tap, by the player's style; the
         // hand dips toward the felt on each tap and cocks back between them.
         const knuckles = getPokerActionMotionProfile('check', actionPoseOptions).checkStyle === 'knuckle'
         handShape(pose, 'R', knuckles ? 'fist' : 'tap', reach)
-        handFrame(pose, 'R', reach, 0.05, -0.12 - 0.22 * tap + 0.16 * cock, 0)
+        // (Round 11, measured: rolled a touch so both tapping fingertips meet the felt together;
+        // the middle used to dip 3 cm into it while the index hovered.)
+        handFrame(pose, 'R', reach, 0.05, -0.12 - 0.22 * tap + 0.16 * cock, knuckles ? 0 : -0.22 * reach)
         add(bones.Head, 0.1 * reach + 0.07 * tap, 0, 0)
         add(bones.Chest, 0.05 * tap, 0, 0)
         break
@@ -1418,17 +1433,23 @@ export function computeAvatarTargetPose(
         // The wrist rides just above the top chips (the fingers curl over the
         // front of the stack) instead of at the felt inside a tall stack.
         const lift = stackLift(input)
-        const grabbed = offset(anchors.stack, 0, 0.04 + lift + 0.08 * antic, 0.04 + 0.3 * lift)
+        // (Round 11, measured: the hand takes the front-left column, wrist behind its front
+        // face and just over its top, so the fingers hook over the chips instead of sinking
+        // into the block; the block's front face is ~0.16 in front of the anchor.)
+        const grabbed = offset(anchors.stack, -0.11, 0.04 + lift + 0.08 * antic, 0.31)
         // Push a hand-length or two toward the bet line; the chips fly on.
         const toBetX = anchors.betSpot[0] - grabbed[0]
         const toBetZ = anchors.betSpot[2] - grabbed[2]
         const toBetLength = Math.hypot(toBetX, toBetZ) || 1
-        const pushDistance = Math.min(toBetLength * 0.85, isCall ? 0.32 : 0.4 + 0.2 * big)
+        // (+0.25: the grab now starts behind the block's front face.)
+        const pushDistance = Math.min(toBetLength * 0.85, (isCall ? 0.32 : 0.4 + 0.2 * big) + 0.25)
         const travel = pushDistance / toBetLength
         const path: Vec3 = [
-          grabbed[0] + toBetX * travel * push,
+          // (A little left as it goes, so the little-finger side clears the block's left columns.)
+          grabbed[0] + toBetX * travel * push - 0.08 * push,
           // Once clear of the stack, down toward the felt as the chips slide out.
-          grabbed[1] - lift * smoothStep((push - 0.45) / 0.45) + (isCall ? 0 : Math.sin(push * Math.PI) * (0.05 + 0.05 * big)) + 0.07 * release,
+          // (Only once clear of the block: the push path crosses its front-left corner.)
+          grabbed[1] - lift * smoothStep((push - 0.6) / 0.4) + (isCall ? 0 : Math.sin(push * Math.PI) * (0.05 + 0.05 * big)) + 0.07 * release,
           grabbed[2] + toBetZ * travel * push + 0.05 * release,
         ]
         blendTo(pose.handR, path, hold)
@@ -1437,7 +1458,7 @@ export function computeAvatarTargetPose(
           add(bones.WristR, -0.28, 0, 0, hold)
           pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + 0.1 * reach
           handShape(pose, 'R', 'flat', hold)
-          handFrame(pose, 'R', hold, 0.04, 0.05 + 0.1 * push, 0)
+          handFrame(pose, 'R', hold, 0.04, -0.04 + 0.08 * push, 0)
         } else {
           add(bones.WristR, -0.2 * push - 0.45 * flick, 0, 0, hold)
           pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + (0.9 - 0.75 * release) * reach
@@ -1451,7 +1472,8 @@ export function computeAvatarTargetPose(
           const fromL = offset(anchors.stack, -0.26, 0.04 + 0.5 * lift + 0.06 * antic, 0.06)
           const pathL: Vec3 = [
             fromL[0] + (anchors.betSpot[0] - 0.12 - fromL[0]) * travel * push,
-            path[1],
+            // Low, cupping the side of the block (not floating at the height of its top).
+            anchors.stack[1] + 0.02 + 0.05 * antic + 0.07 * release,
             fromL[2] + (anchors.betSpot[2] - fromL[2]) * travel * push + 0.05 * release,
           ]
           blendTo(pose.handL, pathL, hold * twoHands)
@@ -1496,13 +1518,14 @@ export function computeAvatarTargetPose(
         // Hands start wide around the stack and converge as they sweep in.
         const toX = anchors.betSpot[0] - anchors.stack[0]
         const toZ = anchors.betSpot[2] - anchors.stack[2]
-        const drive = shove * 0.88
-        // Wide enough to start outside the block's right-hand columns.
-        const spread = 0.38 - 0.24 * shove
-        // (Round 11: the stack is heavy: the arms rise a little over it and drive down and out.)
-        const sweepY = 0.04 + 0.06 * gather + 0.06 * Math.sin(shove * Math.PI)
-        blendTo(pose.handR, offset(anchors.stack, spread + toX * drive, sweepY, 0.06 + toZ * drive), grip * (1 - settle))
-        blendTo(pose.handL, offset(anchors.stack, -spread - 0.08 + toX * drive, sweepY, 0.06 + toZ * drive), grip * (1 - settle))
+        // (Round 11, measured: the hands stay at the block's back corners, outside its
+        // columns, down at the felt, and drive it a reachable half metre; the old sweep
+        // converged into the chips and reached for the bet line, so the arms ran out of
+        // length and the hands hung in the air.)
+        const drive = shove * 0.42
+        const sweepY = 0.01 + 0.08 * gather + 0.03 * Math.sin(shove * Math.PI)
+        blendTo(pose.handR, offset(anchors.stack, 0.5 - 0.08 * shove + toX * drive, sweepY, 0.2 + toZ * drive), grip * (1 - settle))
+        blendTo(pose.handL, offset(anchors.stack, -0.33 + 0.05 * shove + toX * drive, sweepY, 0.2 + toZ * drive), grip * (1 - settle))
         add(bones.WristR, -0.25 * shove, 0, 0, 1 - settle)
         add(bones.WristL, -0.25 * shove, 0, 0, 1 - settle)
         pose.fingerCurlR = pose.fingerCurlR * (1 - grip) + 0.35 * grip * (1 - settle)
@@ -1813,8 +1836,10 @@ export function computeAvatarTargetPose(
         // edge, the glasses' hinge at the temple, or the side of the crown.
         // Carried with the live head; the elbow hangs, the arm swings wide on the way.
         const spot: Vec3 = input.realistic
-          // Realistic: a slow scratch of the jaw, hand low and in front, elbow down.
-          ? offset(anchors.chin, 0.08 + Math.cos(circle * 0.6) * 0.008 * motion, -0.05 + Math.sin(circle * 0.6) * 0.008 * motion, -0.17)
+          // Realistic: a slow scratch of the jaw, hand low and in front, elbow down. (Round 11:
+          // the wrist sits well below the chin so the fingertips land on the jawline; it used
+          // to sit at chin height and the fingers covered the cheek and eye.)
+          ? offset(anchors.chin, 0.1 + Math.cos(circle * 0.6) * 0.008 * motion, -0.2 + Math.sin(circle * 0.6) * 0.008 * motion, -0.15)
           : wear === 'hat'
           ? offset(anchors.chin, 0.24, 0.3 - 0.03 * tug, 0.1)
           : wear === 'glasses'
@@ -1826,7 +1851,7 @@ export function computeAvatarTargetPose(
         pose.fingerCurlR = pose.fingerCurlR * (1 - w) + 0.35 * w
         handShape(pose, 'R', wear === 'none' ? 'rub' : 'pinch', w)
         // Fingers up and in toward the head, palm to the temple.
-        handFrame(pose, 'R', w, 0.7, 1.1, 1.3)
+        handFrame(pose, 'R', w, 0.7, input.realistic ? 0.85 : 1.1, 1.3)
         add(bones.Head, wear === 'hat' ? 0.06 : 0.1, -0.06, -0.06, w)
         break
       }
@@ -2022,11 +2047,16 @@ export function computeAvatarTargetPose(
     // Every loss: a breath in, a long exhale, the shoulders dropping into a slump that stays.
     const sigh = envelope(e - 0.15, 1.6, 0.5, 0.9) * motion
     const slump = smoothStep((e - 1.0) / 1.4) * motion
-    add(bones.Chest, -0.05 * sigh + 0.11 * slump, 0, 0)
-    add(bones.ShoulderR, 0, 0, 0.06 * sigh - 0.05 * slump)
-    add(bones.ShoulderL, 0, 0, -0.06 * sigh + 0.05 * slump)
-    add(bones.Head, 0.1 * slump, 0, 0)
-    pose.bodyPosition[1] -= 0.02 * slump
+    // (Round 11: a slump that reads from across the table: the chest caves, the shoulders
+    // round and drop, the head hangs, and they sink back into the chair.)
+    add(bones.Torso, 0.04 * slump, 0, 0)
+    add(bones.Chest, -0.05 * sigh + 0.16 * slump, 0, 0)
+    add(bones.ShoulderR, 0, 0, 0.06 * sigh - 0.09 * slump)
+    add(bones.ShoulderL, 0, 0, -0.06 * sigh + 0.09 * slump)
+    add(bones.Neck, 0.06 * slump, 0, 0)
+    add(bones.Head, 0.14 * slump, 0, 0)
+    pose.bodyPosition[1] -= 0.04 * slump
+    pose.bodyPosition[2] += 0.04 * slump
     const side: 1 | -1 = seed < 0.5 ? 1 : -1
     const letter: Side = side === 1 ? 'R' : 'L'
     const hand = side === 1 ? pose.handR : pose.handL

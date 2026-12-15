@@ -74,7 +74,9 @@ function shape(thumb: FingerDof, index: FingerDof, middle: FingerDof, ring: Fing
 const SHAPE_TABLE: Record<HandShapeId, Float32Array> = {
   // A resting hand: gently curled, curl growing from index to pinky, thumb alongside.
   relaxed: shape(F(20, 8, -24, 14, 16), F(0, 18, 28, 12, 4), F(0, 23, 36, 15, 1), F(2, 28, 42, 18, 3), F(4, 34, 46, 20, 7)),
-  flat: shape(F(6, 0, -18, 4, 4), F(0, -2, 0, 0, 0), F(0, -2, 0, 0, 0), F(0, -2, 0, 0, 0), F(0, -2, 0, 0, 1)),
+  // (Round 11: a hand flat on the felt is never dead straight: a few degrees at each finger
+  // joint, a little more toward the pinky, so it lies like a hand and not a board.)
+  flat: shape(F(6, 0, -18, 4, 4), F(0, -3, 6, 3, 0), F(0, -3, 7, 3, 0), F(0, -2, 8, 4, 0), F(0, -1, 9, 5, 1)),
   open: shape(F(0, 0, 10, 0, -4), F(0, -6, -2, 0, 7), F(0, -6, -2, 0, 2), F(0, -6, -2, 0, 5), F(0, -6, -2, 0, 10)),
   // (Round 11: the thumb wraps across the outside of the index and middle fingers, not beside them.)
   fist: shape(F(24, 2, -52, 60, 48), F(0, 86, 106, 62, 0), F(0, 86, 108, 62, 0), F(4, 88, 106, 60, 0), F(8, 86, 100, 55, 0)),
