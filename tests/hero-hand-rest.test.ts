@@ -51,10 +51,9 @@ describe('hero hands resting on the rail', () => {
 })
 
 describe('hero fist and sleeve', () => {
-  it('the real fist folds the thumb in over the fingers, not up like a thumbs-up', () => {
-    expect(REAL_FIST.thumbYaw[0]).toBeLessThan(0)
-    expect(REAL_FIST.thumbCurl[1]).toBeLessThan(0)
-    expect(REAL_FIST.thumbCurl[2]).toBeLessThan(0)
+  it('the real fist has its own thumb for men and for women (their thumbs are built differently)', () => {
+    expect(REAL_FIST.female.thumbYaw).not.toEqual(REAL_FIST.thumbYaw)
+    expect(REAL_FIST.curls).toHaveLength(4)
   })
 
   it('finds no sleeve hem when the arm has no readable texture', () => {

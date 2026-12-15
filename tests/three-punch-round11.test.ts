@@ -7,7 +7,10 @@ import {
 import { HAND_SHAPES } from '@/components/three/avatarHands'
 import {
   PUNCH_CHAIR_IN_END,
+  PUNCH_CHEEK_DROP,
+  PUNCH_CHEEK_IN,
   PUNCH_CONTACT_LAG,
+  PUNCH_FIST_LENGTH,
   PUNCH_FOLLOW_END,
   PUNCH_GESTURE_SECONDS,
   PUNCH_IMPACT_AT,
@@ -61,7 +64,8 @@ const jawOf = (t: V): V => {
   const dx = t[0] - anchors.shoulderR[0]
   const dz = t[2] - anchors.shoulderR[2]
   const h = Math.hypot(dx, dz)
-  return [t[0] - (dx / h) * 0.08, t[1] - 0.11, t[2] - (dz / h) * 0.08]
+  // (Round 13: the contact point is the near cheek, sized to the real rig.)
+  return [t[0] - (dx / h) * PUNCH_CHEEK_IN, t[1] - PUNCH_CHEEK_DROP, t[2] - (dz / h) * PUNCH_CHEEK_IN]
 }
 
 describe('punch timeline', () => {
@@ -100,10 +104,10 @@ describe('puncher', () => {
     }
     const jaw = jawOf(neighbour)
     const gap = Math.hypot(pose.handR[0] - jaw[0], pose.handR[1] - jaw[1], pose.handR[2] - jaw[2])
-    expect(gap).toBeGreaterThan(0.05)
-    expect(gap).toBeLessThan(0.1)
-    // The shoulder (body) moved in toward the target with a side step, hips behind the rail.
-    expect(pose.bodyPosition[0]).toBeGreaterThan(0.6)
+    // The wrist stops one fist length short, so the knuckles are on the cheek.
+    expect(Math.abs(gap - PUNCH_FIST_LENGTH)).toBeLessThan(0.03)
+    // The body moved toward the target with a side step (a long arm away), hips behind the rail.
+    expect(pose.bodyPosition[0]).toBeGreaterThan(0.3)
     expect(pose.bodyPosition[2]).toBeGreaterThanOrEqual(-0.36)
     // Not over-reached: the wrist is within a bent arm of where the shoulder stands.
     expect(Math.hypot(neighbour[0] - anchors.shoulderR[0], neighbour[2] - anchors.shoulderR[2])).toBeLessThan(PUNCH_LAND_REACH)

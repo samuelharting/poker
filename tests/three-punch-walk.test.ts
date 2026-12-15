@@ -7,6 +7,10 @@ import {
   getPunchWalkProgress,
   getPunchWalkSecondsForLength,
   planPunchWalkWorld,
+  PUNCH_ARM_REACH,
+  PUNCH_CHEEK_DROP,
+  PUNCH_CHEEK_IN,
+  PUNCH_FIST_LENGTH,
   PUNCH_IMPACT_AT,
   PUNCH_IMPACT_HOLD_END,
   PUNCH_SIT_START,
@@ -166,14 +170,17 @@ describe('far-seat punch lands (round 11)', () => {
       for (let t = 0.5; t <= getPunchImpactAt(walk.seconds) + 0.001; t += 1 / 30) {
         pose = computeAvatarTargetPose(state, input({ time: 10 + t, punch: { elapsed: t, target: head, walk } }))
       }
-      const hit = computeAvatarTargetPose(state, input({ time: 12, punch: { elapsed: getPunchImpactAt(walk.seconds) + (PUNCH_IMPACT_HOLD_END - PUNCH_IMPACT_AT) / 2, target: head, walk } }))
-      const jaw: V = [head[0], head[1] - 0.11, head[2]]
-      const gap = Math.hypot(hit.handR[0] - jaw[0], hit.handR[1] - jaw[1], hit.handR[2] - jaw[2])
-      // The wrist stops a fist's length short of the jaw (the knuckles touch it).
-      expect(gap, from + '->' + to).toBeLessThan(0.16)
-      // And the arm is not stretched: the wrist stays within an arm of the body.
+      const hit = computeAvatarTargetPose(state, input({ time: 12, punch: { elapsed: getPunchImpactAt(walk.seconds), target: head, walk } }))
+      // (Round 13 geometry: the contact point is the near cheek, PUNCH_CHEEK_IN in from the head
+      // point toward the fist and PUNCH_CHEEK_DROP below it; the wrist stops a fist's length short.)
+      const cheekLevel: V = [head[0], head[1] - PUNCH_CHEEK_DROP, head[2]]
+      const gap = Math.hypot(hit.handR[0] - cheekLevel[0], hit.handR[1] - cheekLevel[1], hit.handR[2] - cheekLevel[2])
+      expect(gap, from + '->' + to).toBeGreaterThan(PUNCH_FIST_LENGTH)
+      expect(gap, from + '->' + to).toBeLessThan(PUNCH_FIST_LENGTH + PUNCH_CHEEK_IN + 0.04)
+      // And the arm is not over-stretched: the wrist stays within a long arm of the hips.
       const body = Math.hypot(hit.handR[0] - hit.bodyPosition[0], hit.handR[2] - hit.bodyPosition[2])
-      expect(body, from + '->' + to).toBeLessThan(0.95)
+      // (Hips to the right shoulder is up to about 0.4 on the rig.)
+      expect(body, from + '->' + to).toBeLessThan(PUNCH_ARM_REACH + 0.42)
       void pose
     }
   })

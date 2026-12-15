@@ -1,11 +1,20 @@
 import * as THREE from 'three'
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { TABLE_FELT_SEMI_AXIS_X, TABLE_FELT_SEMI_AXIS_Z } from './tableWagerLayout'
 
 /**
- * The table under its top: a short apron that tucks back under the rail (so the
- * top overhangs and throws a shadow line), a dark underside, and two turned
- * pedestals on round feet joined by a low stretcher. It replaces the old deep
- * wooden skirt that ran nearly to the floor and read as a solid drum.
+ * The table under its top: a plain wooden apron band beneath the padded rail,
+ * a dark underside board and a trestle base (two sled feet, four posts, a
+ * through stretcher). A home-game table on legs, with air under it.
+ *
+ * The real model is made in Blender (scripts/blender/build_poker_table.py ->
+ * public/models/room/poker-table.glb, with baked ambient occlusion). What this
+ * file builds straight away is a plain stand-in with the same outline, so the
+ * room can draw before the model arrives and still looks right if it never
+ * does. When the model lands, only geometry and two textures are swapped on the
+ * same meshes and materials: no new shader, no new draw call.
  *
  * Nothing here touches the felt plane, the rail top or its inner edge: hands,
  * chips, cards and the walk paths all line up exactly as before.
@@ -13,203 +22,276 @@ import { TABLE_FELT_SEMI_AXIS_X, TABLE_FELT_SEMI_AXIS_Z } from './tableWagerLayo
 
 /** Floor height in table space (the chairs' feet stand here). */
 export const TABLE_FLOOR_Y = -2.0
-/** Apron depth below the felt: cap band, short face, then the undercut. */
-export const APRON_FACE_DROP = 0.2
-/**
- * The skirt: a dark panel set back under the overhang, in the top's shadow. It
- * hangs below the seated players' knees and feet (their legs go under the top),
- * so the gap under the table never shows legs ending in mid air or empty
- * space that makes the players look sat on the floor.
- */
-export const APRON_SKIRT_OFFSET = 0.04
-/** Skirt foot and underside, below the felt. Seated shoes reach about 0.85 under the felt. */
-export const APRON_UNDERSIDE_DROP = 0.92
-/** Pedestal centres along the long axis (table-local X). */
-export const PEDESTAL_XS = [-2.35, 2.35] as const
+/** Underside board, below the felt. */
+export const TABLE_UNDERSIDE_DROP = 0.3
+/** Bottom edge of the apron band, below the felt: the top reads about a hand deep. */
+export const APRON_BOTTOM_DROP = 0.4
+/** Trestle centres along the long axis (table-local X). */
+export const TRESTLE_XS = [-3.05, 3.05] as const
+/** Half length of each trestle's sled foot, across the table (Z). */
+export const TRESTLE_FOOT_HALF_LENGTH = 1.5
+/** Half size (X, Z) of the floor rectangle the baked table shadow covers. */
+export const FLOOR_SHADOW_HALF_SIZE = [7.4, 5.8] as const
+
+export const TABLE_MODEL_URL = '/models/room/poker-table.glb'
+export const TABLE_AO_URL = '/models/room/poker-table-ao.jpg'
+export const TABLE_FLOOR_SHADOW_URL = '/models/room/poker-table-floor.jpg'
+/** Draco decoder (copied from three's examples/jsm/libs/draco/gltf). */
+export const DRACO_DECODER_PATH = '/draco/'
 
 export type Profile = ReadonlyArray<readonly [number, number]>
 
 /**
- * Apron cross-section as (outward offset from the felt edge, height), outer
- * face first. `railWidth` is the padded rail's outer offset, `feltY` the cloth.
+ * Apron cross-section as (outward offset from the felt edge, height), listed
+ * from under the cushion down the outer face and back up to the underside
+ * board. The Blender model uses the same outline.
  */
 export function getApronProfile(railWidth: number, feltY: number): Profile {
   const r = railWidth
-  return [
-    [r - 0.07, feltY - 0.05],
+  const bottom = feltY - APRON_BOTTOM_DROP
+  const points: Array<readonly [number, number]> = [
+    [r - 0.075, feltY - 0.05],
     // Cap band just under the cushion.
-    [r - 0.005, feltY - 0.05],
-    [r - 0.005, feltY - 0.1],
-    // Small cove, then the apron face.
-    [r - 0.022, feltY - 0.115],
-    [r - 0.02, feltY - 0.13],
-    [r - 0.012, feltY - 0.14],
-    [r - 0.012, feltY - APRON_FACE_DROP],
-    // Lower lip, then the undercut sweeping back under the top.
-    [r - 0.04, feltY - APRON_FACE_DROP - 0.03],
-    [r - 0.2, feltY - 0.29],
-    [r - 0.42, feltY - 0.32],
-    // Tucks in behind the skirt's top edge.
-    [APRON_SKIRT_OFFSET - 0.03, feltY - 0.33],
+    [r - 0.004, feltY - 0.05],
+    [r - 0.004, feltY - 0.1],
+    [r - 0.02, feltY - 0.112],
   ]
+  // Half-round bead standing out of the cove: it catches the light and draws the top line.
+  for (let step = 0; step < 7; step += 1) {
+    const angle = Math.PI / 2 - (step / 6) * Math.PI
+    points.push([r - 0.016 + Math.cos(angle) * 0.013, feltY - 0.126 + Math.sin(angle) * 0.013])
+  }
+  points.push(
+    [r - 0.024, feltY - 0.142],
+    [r - 0.014, feltY - 0.152],
+    // The plain face.
+    [r - 0.014, bottom + 0.03]
+  )
+  for (let step = 1; step <= 4; step += 1) {
+    const angle = (step / 4) * (Math.PI / 2)
+    points.push([r - 0.014 - 0.03 * (1 - Math.cos(angle)), bottom + 0.03 - 0.03 * Math.sin(angle)])
+  }
+  points.push(
+    [r - 0.13, bottom],
+    [r - 0.14, bottom + 0.01],
+    // Short return up to the underside board.
+    [r - 0.14, feltY - TABLE_UNDERSIDE_DROP + 0.002]
+  )
+  return points
 }
 
-/** The skirt panel under the apron, outer face first, closing under the top. */
-export function getSkirtProfile(feltY: number): Profile {
-  return [
-    [APRON_SKIRT_OFFSET, feltY - 0.3],
-    [APRON_SKIRT_OFFSET, feltY - APRON_UNDERSIDE_DROP + 0.02],
-    [APRON_SKIRT_OFFSET - 0.02, feltY - APRON_UNDERSIDE_DROP],
-    [-0.4, feltY - APRON_UNDERSIDE_DROP],
-  ]
+/** Boxes of the stand-in trestle base: [centre, size], table-local. */
+export function getTrestleBoxes(feltY: number): Array<{ center: [number, number, number]; size: [number, number, number] }> {
+  const underside = feltY - TABLE_UNDERSIDE_DROP
+  const footTop = TABLE_FLOOR_Y + 0.36
+  const cleatBottom = underside - 0.26
+  const railY = TABLE_FLOOR_Y + 0.82
+  const boxes: Array<{ center: [number, number, number]; size: [number, number, number] }> = []
+  for (const x of TRESTLE_XS) {
+    boxes.push({ center: [x, (TABLE_FLOOR_Y + 0.05 + footTop) / 2, 0], size: [0.46, footTop - TABLE_FLOOR_Y - 0.05, TRESTLE_FOOT_HALF_LENGTH * 2] })
+    boxes.push({ center: [x, (cleatBottom + underside) / 2, 0], size: [0.4, underside - cleatBottom, 2.84] })
+    for (const z of [-0.82, 0.82]) {
+      boxes.push({ center: [x, (footTop + cleatBottom) / 2, z], size: [0.42, cleatBottom - footTop, 0.5] })
+    }
+    boxes.push({ center: [x, railY, 0], size: [0.26, 0.4, 1.16] })
+  }
+  boxes.push({ center: [0, railY, 0], size: [TRESTLE_XS[1] - TRESTLE_XS[0] + 0.7, 0.24, 0.16] })
+  return boxes
 }
 
-/** Lathe profile of one pedestal, (radius, height) from the floor up to the underside. */
-export function getPedestalProfile(feltY: number): THREE.Vector2[] {
-  const top = feltY - APRON_UNDERSIDE_DROP
-  const floor = TABLE_FLOOR_Y
-  const h = top - floor
-  const at = (fraction: number) => floor + fraction * h
-  const points: Array<[number, number]> = [
-    [0.0, floor + 0.001],
-    [1.02, floor + 0.001],
-    [1.06, floor + 0.04],
-    [1.02, floor + 0.09],
-    // Domed foot rising into the column.
-    [0.86, at(0.08)],
-    [0.6, at(0.15)],
-    [0.42, at(0.21)],
-    // Collar ring.
-    [0.46, at(0.24)],
-    [0.46, at(0.27)],
-    [0.34, at(0.3)],
-    // Swelling turned column, narrowest just under the cap.
-    [0.38, at(0.45)],
-    [0.36, at(0.62)],
-    [0.28, at(0.78)],
-    [0.26, at(0.84)],
-    // Upper collar and the spreading cap plate.
-    [0.34, at(0.87)],
-    [0.34, at(0.9)],
-    [0.52, at(0.95)],
-    [0.8, at(0.985)],
-    [0.82, top],
-    [0.0, top],
-  ]
-  return points.map(([radius, y]) => new THREE.Vector2(radius, y))
-}
-
-/** Runs the wood grain up a lathe (grain follows U in the maps). */
-function grainUp(geometry: THREE.BufferGeometry, around: number, up: number) {
-  const uvs = geometry.getAttribute('uv')
-  for (let index = 0; index < uvs.count; index += 1) uvs.setXY(index, uvs.getY(index) * up, uvs.getX(index) * around)
-  return geometry
-}
+type Sweep = (profile: Profile, options?: { uTile?: number; vTile?: number; closeProfile?: boolean; segments?: number }) => THREE.BufferGeometry
 
 export interface TableBase {
+  /** Apron and trestle base, one mesh in the table's wood material (themes recolour it). */
   apron: THREE.Mesh
+  /** Underside board, metal fittings and the floor shadow. */
   parts: THREE.Object3D[]
 }
 
+let whitePixel: THREE.DataTexture | null = null
 /**
- * Builds the apron (sharing the wood material, so themes recolour it), the dark
- * underside and the pedestal base. `sweep` is the felt-ellipse sweeper from
- * tableArt (passed in so both stay one implementation).
+ * A 1x1 white occlusion map on the second UV set. Materials carry it from the
+ * start so the baked map can replace it later without a shader recompile.
+ */
+export function getPlaceholderOcclusionMap() {
+  if (!whitePixel) {
+    whitePixel = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+    whitePixel.channel = 1
+    whitePixel.needsUpdate = true
+  }
+  return whitePixel
+}
+
+function createStandInShadowTexture() {
+  if (typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 64
+  const context = canvas.getContext('2d')
+  if (!context) return null
+  // White is shadow: the texture is used as the plane's alpha.
+  const gradient = context.createRadialGradient(32, 32, 3, 32, 32, 32)
+  gradient.addColorStop(0, 'rgb(150,150,150)')
+  gradient.addColorStop(0.5, 'rgb(96,96,96)')
+  gradient.addColorStop(1, 'rgb(0,0,0)')
+  context.fillStyle = gradient
+  context.fillRect(0, 0, 64, 64)
+  return new THREE.CanvasTexture(canvas)
+}
+
+/**
+ * Builds the stand-in base and asks for the Blender model. `sweep` is the
+ * felt-ellipse sweeper from tableArt (passed in so both stay one implementation).
  */
 export function createTableBase(
   woodMaterial: THREE.MeshPhysicalMaterial,
   railWidth: number,
   feltY: number,
-  sweep: (profile: Profile, options?: { uTile?: number; vTile?: number; closeProfile?: boolean; segments?: number }) => THREE.BufferGeometry
+  sweep: Sweep
 ): TableBase {
   const parts: THREE.Object3D[] = []
+  const underY = feltY - TABLE_UNDERSIDE_DROP
 
-  const apron = new THREE.Mesh(sweep(getApronProfile(railWidth, feltY), { uTile: 3.2, vTile: 1.6 }), woodMaterial)
+  const woodParts: THREE.BufferGeometry[] = [sweep(getApronProfile(railWidth, feltY), { uTile: 3.2, vTile: 1.6 })]
+  for (const { center, size } of getTrestleBoxes(feltY)) {
+    woodParts.push(new THREE.BoxGeometry(...size).translate(...center))
+  }
+  const woodGeometry = mergeGeometries(woodParts, false) ?? woodParts[0]!
+  if (woodGeometry !== woodParts[0]) woodParts.forEach(part => part.dispose())
+  const apron = new THREE.Mesh(woodGeometry, woodMaterial)
   apron.name = 'wood-apron'
-  apron.castShadow = true
   apron.receiveShadow = true
 
-  // A slim rounded bead in the cove: catches the key light and draws the apron's top line.
-  const bead: Array<readonly [number, number]> = []
-  for (let step = 0; step < 10; step += 1) {
-    const angle = Math.PI - (step / 10) * Math.PI * 2
-    bead.push([railWidth - 0.012 + Math.cos(angle) * 0.011, feltY - 0.122 + Math.sin(angle) * 0.011])
-  }
-  // Wood, not brass: a plain home-game table, nothing casino about it.
-  const railBead = new THREE.Mesh(sweep(bead, { closeProfile: true }), woodMaterial)
-  railBead.name = 'brass-rail-bead'
-  parts.push(railBead)
-
-  // The skirt: dark stained board in the top's shadow, so it reads as depth, not a second band.
-  const skirt = new THREE.Mesh(
-    sweep(getSkirtProfile(feltY), { uTile: 3.2, vTile: 1 }),
-    new THREE.MeshStandardMaterial({ color: '#2a1a10', roughness: 0.9, metalness: 0, envMapIntensity: 0.15 })
-  )
-  skirt.name = 'table-skirt'
-  skirt.receiveShadow = true
-  parts.push(skirt)
-
-  // Underside: near-black, a touch of roughness so it never shines.
+  // Underside board: near-black and matt. It is the one part of the base that
+  // casts: its shadow keeps the lamp off the legs and the floor under the top.
   const underside = new THREE.Mesh(
-    new THREE.CircleGeometry(1, 64),
-    new THREE.MeshStandardMaterial({ color: '#120b07', roughness: 0.95, metalness: 0, envMapIntensity: 0.1 })
+    new THREE.CircleGeometry(1, 96).rotateX(Math.PI / 2).scale(TABLE_FELT_SEMI_AXIS_X + railWidth - 0.14, 1, TABLE_FELT_SEMI_AXIS_Z + railWidth - 0.14).translate(0, underY, 0),
+    new THREE.MeshStandardMaterial({
+      color: '#241a12',
+      roughness: 0.92,
+      metalness: 0,
+      envMapIntensity: 0.25,
+      aoMap: getPlaceholderOcclusionMap(),
+    })
   )
   underside.name = 'table-underside'
-  underside.rotation.x = Math.PI / 2
-  underside.scale.set(TABLE_FELT_SEMI_AXIS_X + 0.2, TABLE_FELT_SEMI_AXIS_Z + 0.2, 1)
-  underside.position.y = feltY - APRON_UNDERSIDE_DROP - 0.002
+  underside.castShadow = true
   parts.push(underside)
 
-  // Pedestals share the apron's wood material, so every theme recolours the whole table at once.
-  const baseMaterial = woodMaterial
-  const pedestalGeometry = grainUp(new THREE.LatheGeometry(getPedestalProfile(feltY), 40), 4, 1.2)
-  for (const x of PEDESTAL_XS) {
-    const pedestal = new THREE.Mesh(pedestalGeometry, baseMaterial)
-    pedestal.name = 'table-pedestal'
-    pedestal.position.x = x
-    // Oval in plan: wider along the table, so the feet read under a long top.
-    pedestal.scale.set(1.15, 1, 0.9)
-    pedestal.receiveShadow = true
-    parts.push(pedestal)
-  }
-
-  // Low stretcher joining the two columns: a rounded wooden beam.
-  const span = PEDESTAL_XS[1] - PEDESTAL_XS[0]
-  const stretcher = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, span, 6, 14), baseMaterial)
-  stretcher.name = 'table-stretcher'
-  stretcher.rotation.z = Math.PI / 2
-  stretcher.scale.set(1, 1, 0.8)
-  stretcher.position.set(0, TABLE_FLOOR_Y + 0.42, 0)
-  stretcher.receiveShadow = true
-  parts.push(stretcher)
-
-  // Soft dark pool on the floor under the top: cheap ambient occlusion.
-  const shadowCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null
-  if (shadowCanvas) {
-    shadowCanvas.width = 64
-    shadowCanvas.height = 64
-    const context = shadowCanvas.getContext('2d')
-    if (context) {
-      const gradient = context.createRadialGradient(32, 32, 4, 32, 32, 32)
-      gradient.addColorStop(0, 'rgba(0,0,0,0.62)')
-      gradient.addColorStop(0.62, 'rgba(0,0,0,0.42)')
-      gradient.addColorStop(1, 'rgba(0,0,0,0)')
-      context.fillStyle = gradient
-      context.fillRect(0, 0, 64, 64)
-      const texture = new THREE.CanvasTexture(shadowCanvas)
-      texture.colorSpace = THREE.SRGBColorSpace
-      const pool = new THREE.Mesh(
-        new THREE.PlaneGeometry(2, 2),
-        new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, toneMapped: false })
-      )
-      pool.name = 'table-floor-shadow'
-      pool.rotation.x = -Math.PI / 2
-      pool.scale.set(TABLE_FELT_SEMI_AXIS_X + 0.9, TABLE_FELT_SEMI_AXIS_Z + 0.9, 1)
-      pool.position.y = TABLE_FLOOR_Y + 0.022
-      pool.renderOrder = -1
-      parts.push(pool)
+  // Floor pads under the sled feet (the model adds bolt heads to the same mesh).
+  const pads: THREE.BufferGeometry[] = []
+  for (const x of TRESTLE_XS) {
+    for (const z of [-TRESTLE_FOOT_HALF_LENGTH + 0.22, TRESTLE_FOOT_HALF_LENGTH - 0.22]) {
+      pads.push(new THREE.CylinderGeometry(0.09, 0.11, 0.06, 16).translate(x, TABLE_FLOOR_Y + 0.03, z))
     }
   }
+  const padGeometry = mergeGeometries(pads, false) ?? pads[0]!
+  if (padGeometry !== pads[0]) pads.forEach(part => part.dispose())
+  const metal = new THREE.Mesh(
+    padGeometry,
+    new THREE.MeshStandardMaterial({
+      color: '#3a3936',
+      roughness: 0.5,
+      metalness: 0.85,
+      envMapIntensity: 0.6,
+      aoMap: getPlaceholderOcclusionMap(),
+    })
+  )
+  metal.name = 'table-metal'
+  metal.receiveShadow = true
+  parts.push(metal)
+
+  // The shadow the table lays on the floor. Starts as a soft oval; the baked one
+  // (posts and feet drawn in) replaces it with the model.
+  const shadowTexture = createStandInShadowTexture()
+  let pool: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null
+  if (shadowTexture) {
+    pool = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      new THREE.MeshBasicMaterial({ color: '#000000', alphaMap: shadowTexture, transparent: true, depthWrite: false, toneMapped: false })
+    )
+    pool.name = 'table-floor-shadow'
+    pool.rotation.x = -Math.PI / 2
+    pool.scale.set(TABLE_FELT_SEMI_AXIS_X + 1.1, TABLE_FELT_SEMI_AXIS_Z + 1.1, 1)
+    pool.position.y = TABLE_FLOOR_Y + 0.022
+    pool.renderOrder = -1
+    parts.push(pool)
+  }
+
+  void loadTableModel().then(model => {
+    if (!model) return
+    const swap = (mesh: THREE.Mesh, geometry: THREE.BufferGeometry) => {
+      mesh.geometry.dispose()
+      mesh.geometry = geometry
+    }
+    swap(apron, model.wood)
+    swap(underside, model.underside)
+    swap(metal, model.metal)
+    woodMaterial.aoMap = model.occlusion
+    underside.material.aoMap = model.occlusion
+    metal.material.aoMap = model.occlusion
+    if (pool) {
+      pool.material.alphaMap?.dispose()
+      pool.material.alphaMap = model.floorShadow
+      pool.scale.set(FLOOR_SHADOW_HALF_SIZE[0], FLOOR_SHADOW_HALF_SIZE[1], 1)
+      // The table group is static (its matrices are baked once): bake this one again.
+      pool.updateMatrix()
+      pool.updateWorldMatrix(true, false)
+    }
+  })
 
   return { apron, parts }
+}
+
+export interface TableModel {
+  wood: THREE.BufferGeometry
+  underside: THREE.BufferGeometry
+  metal: THREE.BufferGeometry
+  /** Baked ambient occlusion for all three meshes (second UV set). */
+  occlusion: THREE.Texture
+  /** The table's shadow on the floor, white where it is darkest. */
+  floorShadow: THREE.Texture
+}
+
+let tableModel: Promise<TableModel | null> | null = null
+
+function loadTexture(url: string) {
+  return new Promise<THREE.Texture>((resolve, reject) => {
+    new THREE.TextureLoader().load(url, resolve, undefined, () => reject(new Error(`Could not load ${url}`)))
+  })
+}
+
+/** Loads the Blender table once per page; null if it cannot be had (the stand-in stays). */
+export function loadTableModel(): Promise<TableModel | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return Promise.resolve(null)
+  tableModel ??= (async () => {
+    const draco = new DRACOLoader()
+    draco.setDecoderPath(DRACO_DECODER_PATH)
+    try {
+      const loader = new GLTFLoader()
+      loader.setDRACOLoader(draco)
+      const [gltf, occlusion, floorShadow] = await Promise.all([
+        loader.loadAsync(TABLE_MODEL_URL),
+        loadTexture(TABLE_AO_URL),
+        loadTexture(TABLE_FLOOR_SHADOW_URL),
+      ])
+      const find = (name: string) => {
+        const mesh = gltf.scene.getObjectByName(name) as THREE.Mesh | undefined
+        if (!mesh?.isMesh) throw new Error(`poker-table.glb has no mesh named ${name}`)
+        return mesh.geometry
+      }
+      // glTF texture space: no vertical flip. The bake uses the second UV set.
+      occlusion.flipY = false
+      occlusion.channel = 1
+      occlusion.colorSpace = THREE.NoColorSpace
+      floorShadow.colorSpace = THREE.NoColorSpace
+      return { wood: find('table-wood'), underside: find('table-underside'), metal: find('table-metal'), occlusion, floorShadow }
+    } catch (error) {
+      console.warn('The table model could not be loaded; keeping the stand-in base.', error)
+      return null
+    } finally {
+      draco.dispose()
+    }
+  })()
+  return tableModel
 }

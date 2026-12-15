@@ -23,6 +23,9 @@ import {
   type HeroHandsPose,
   HERO_FLIP_OFF_SECONDS,
   HERO_FLINCH_SECONDS,
+  HERO_PUNCH,
+  PUNCH_GUARD,
+  HERO_PUNCH_SECONDS,
   HERO_RAKE,
   RECEIVE_SECONDS,
   FLIP_POSE,
@@ -303,6 +306,8 @@ export interface FirstPersonHands {
   wins: number
   /** When the hero's latest played-out loss showed (scene s; -1 when none). */
   loserSince: number
+  /** The hero's own punch: its elbow (x, y, z: metres in the lens's space) and the fist's turn (w), as last posed. */
+  punchElbow: THREE.Vector4
   losses: number
   lastTime: number
   measureAt: number
@@ -331,7 +336,7 @@ export interface FirstPersonHands {
    * Development builds only (never read in production): a gesture forced on a fixed clock for
    * capture scripts. It cannot look at the cards: a peek is only ever the real one.
    */
-  debugForce: { cue: ThreeActionCue; elapsedMs: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number; received?: { seconds: number; count: number }; winStyle?: number; loseSeconds?: number; loseStyle?: number } | null
+  debugForce: { cue: ThreeActionCue; elapsedMs: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number; punch?: { seconds: number; x: number; y: number }; received?: { seconds: number; count: number }; winStyle?: number; loseSeconds?: number; loseStyle?: number } | null
   /** Development builds only (not created in production): live tuning tables and a rebuild of the hand shapes. */
   dev?: Record<string, unknown>
 }
@@ -493,6 +498,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     winnerSince: -1,
     wins: 0,
     loserSince: -1,
+    punchElbow: new THREE.Vector4(0.3, -0.4, -0.3, 0),
     losses: 0,
     lastTime: 0,
     measureAt: 0,
@@ -504,7 +510,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     disposed: false,
     debugForce: null,
   }
-  if (DEV_HOOKS) hands.dev = { flipPose: FLIP_POSE, flipShape: REAL_FLIP, peek: PEEK_CARDS, grip: GRIP, guard: GUARD, timing: PEEK_TIMING, styles: PEEK_STYLE_SPECS, pickupFlat: PICKUP_FLAT, shown: CARDS_SHOWN, rail: CARDS_ON_RAIL, shape: REAL_HOLD, rest: REAL_REST, fist: REAL_FIST, muck: MUCK, seat: SEAT, frame: { origin: peekSpot, rest: restSpot, right: railRight, forward: railForward, up: railUp } }
+  if (DEV_HOOKS) hands.dev = { punch: HERO_PUNCH, punchGuard: PUNCH_GUARD, punchKnuckles: PUNCH_KNUCKLES, flipPose: FLIP_POSE, flipShape: REAL_FLIP, peek: PEEK_CARDS, grip: GRIP, guard: GUARD, timing: PEEK_TIMING, styles: PEEK_STYLE_SPECS, pickupFlat: PICKUP_FLAT, shown: CARDS_SHOWN, rail: CARDS_ON_RAIL, shape: REAL_HOLD, rest: REAL_REST, fist: REAL_FIST, muck: MUCK, seat: SEAT, frame: { origin: peekSpot, rest: restSpot, right: railRight, forward: railForward, up: railUp } }
   if (DEV_HOOKS && hands.dev) hands.dev.sleeve = sleeveDebug
   // Dev: put the drawn (fallback) hands back, to look at them with every shape.
   if (DEV_HOOKS && hands.dev) hands.dev.useProcedural = () => {
@@ -546,7 +552,7 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
       }
       const shapes = getHandShapePoses()
       // The same gestures, with a real hand's resting fan, curl and thumb.
-      const geometry = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes), realisticHoldShape(shapes), ...realisticFlipShapes(shapes)], realisticShapeReference(shapes))
+      const geometry = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes, person), realisticHoldShape(shapes), ...realisticFlipShapes(shapes, person)], realisticShapeReference(shapes))
       setHandMorphSlots(geometry, REALISTIC_SLOTS)
       setSleeveOutfit(source, person)
       const material = createRealisticHandMaterial(source)
@@ -574,7 +580,7 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
         hands.realisticReady = true
         // Dev: re-pose the hand shapes in place (tune REAL_HOLD from the console, then call this).
         if (DEV_HOOKS && hands.dev) hands.dev.rebuild = () => {
-          const next = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes), realisticHoldShape(shapes), ...realisticFlipShapes(shapes)], realisticShapeReference(shapes), geometry.userData.occlusion as Float32Array | undefined)
+          const next = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes, person), realisticHoldShape(shapes), ...realisticFlipShapes(shapes, person)], realisticShapeReference(shapes), geometry.userData.occlusion as Float32Array | undefined)
           setHandMorphSlots(next, REALISTIC_SLOTS)
           for (const mesh of [hands.right, hands.left, ...hands.hulls, ...hands.casts]) {
             mesh.geometry = next
@@ -851,7 +857,7 @@ function getShadowPlane(mesh: THREE.Mesh, look: number) {
 /** 1 for a hand lying on the rail, falling to 0 as it rises off it (fists in the air on a win). */
 function getGrounded(pose: HandPose) {
   const lifted = (pose.y - MAX_REACH_Y) / 0.08
-  return (1 - (lifted <= 0 ? 0 : lifted >= 1 ? 1 : lifted * lifted * (3 - 2 * lifted))) * (pose.show < 1 ? Math.max(0, pose.show) : 1)
+  return (1 - (lifted <= 0 ? 0 : lifted >= 1 ? 1 : lifted * lifted * (3 - 2 * lifted))) * (pose.show < 1 ? Math.max(0, pose.show) : 1) * (1 - clamp(pose.punch, 0, 1))
 }
 
 /**
@@ -1324,6 +1330,54 @@ function applyFlip(hands: FirstPersonHands, pose: HeroHandsPose) {
 /** How far the raised fingers lean away from the lens (rad): the forearm comes up toward the player from below. */
 const FLIP_TILT = 0.32
 
+/** The pose channels the drawn fist takes straight from the target while it drives (see PunchPose.direct). */
+const PUNCH_DIRECT = ['x', 'y', 'depth', 'punch'] as const
+/**
+ * The middle of a closed fist's knuckle row, in the hand's own space (measured on the fist shape, the
+ * knuckle face at z -0.102 since the 2026-12-15 fist): the point a punch is aimed with.
+ */
+export const PUNCH_KNUCKLES = new THREE.Vector3(0, -0.014, -0.095)
+const punchKnuckles = new THREE.Vector3()
+const punchDir = new THREE.Vector3()
+const punchBack = new THREE.Vector3()
+const punchSide = new THREE.Vector3()
+const punchQuat = new THREE.Quaternion()
+const punchOffset = new THREE.Vector3()
+
+/**
+ * The hero's own punch: turns the right arm so its forearm runs from the pose's elbow to the
+ * knuckles, the fist turned over by `roll`, and sets the hand so the knuckles (not the wrist) are
+ * at the pose's point. Weighted by the drawn `punch`, so the arm swings into it from the rail and
+ * back out of it.
+ */
+function applyPunch(hands: FirstPersonHands, pose: HeroHandsPose, tanHalf: number, aspect: number) {
+  const mesh = hands.right
+  const shown = hands.shown.right
+  const weight = mesh.visible ? smoothstep01(shown.punch) : 0
+  if (weight <= 0.001) return
+  const punch = pose.punch
+  const depth = Math.max(MIN_FORWARD, shown.depth)
+  punchKnuckles.set(shown.x * depth * tanHalf * aspect, shown.y * depth * tanHalf, -depth)
+  // (Still easing home after the pose let go: keep the last elbow, the weight is nearly out.)
+  if (punch.side === 1) hands.punchElbow.set(punch.elbowX, punch.elbowY, punch.elbowZ, punch.roll)
+  const elbow = hands.punchElbow
+  punchDir.set(punchKnuckles.x - elbow.x, punchKnuckles.y - elbow.y, punchKnuckles.z - elbow.z)
+  if (punchDir.lengthSq() < 1e-8) return
+  punchDir.normalize()
+  // The back of the hand: out to the right with the thumb up, turning up as the fist turns palm down.
+  punchBack.set(Math.cos(elbow.w), Math.sin(elbow.w), 0)
+  punchBack.addScaledVector(punchDir, -punchDir.dot(punchBack)).normalize()
+  punchSide.crossVectors(punchBack, punchOffset.copy(punchDir).negate()).normalize()
+  gripBasis.makeBasis(punchSide, punchBack, punchOffset.copy(punchDir).negate())
+  punchQuat.setFromRotationMatrix(gripBasis)
+  mesh.quaternion.slerp(punchQuat, weight)
+  // The knuckles go where the pose says: the wrist sits behind them along the forearm.
+  punchOffset.copy(PUNCH_KNUCKLES).multiplyScalar(HAND_SCALE).applyQuaternion(mesh.quaternion)
+  mesh.position.x += (punchKnuckles.x - punchOffset.x - mesh.position.x) * weight
+  mesh.position.y += (punchKnuckles.y - punchOffset.y - mesh.position.y) * weight
+  mesh.position.z += (punchKnuckles.z - punchOffset.z - mesh.position.z) * weight
+}
+
 const railUp = new THREE.Vector3()
 const railForward = new THREE.Vector3()
 const railRight = new THREE.Vector3()
@@ -1685,7 +1739,9 @@ export interface HeroHandsSceneLike {
     firstPerson: { root: { visible: boolean } }
     flicks: ReadonlyMap<string, { fromHero: boolean; startedAt: number }>
     /** Punches under way (one thrown at the hero makes the hands flinch as it lands). */
-    punches?: ReadonlyMap<string, { fromHero: boolean; toHero: boolean; startedAt: number; walk?: { seconds: number } | null }>
+    punches?: ReadonlyMap<string, { fromHero: boolean; toHero: boolean; startedAt: number; targetId?: string; walk?: { seconds: number } | null }>
+    /** Set by the hands each frame they are drawn: the hero's own punch is thrown by this rig's right arm (no stand-in fist). */
+    heroHandsPunch?: boolean
   }
   /** The pot (a won pot's chips are raked in by the hero's hands: see HERO_RAKE). */
   pot?: { group: THREE.Object3D; payoutTargets: ReadonlyArray<THREE.Vector3>; payoutRaked: ReadonlyArray<boolean> }
@@ -1884,6 +1940,7 @@ function wobbleHand(hand: HandPose, t: number, wobble: number) {
  * and the betting spot through the camera). Cheap when there is no hero.
  */
 export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame) {
+  scene.pranks.heroHandsPunch = false
   const hands = scene.firstPersonHands
   const heroSeat = frame.hero ? scene.seats.get(frame.hero.id) : undefined
   const dt = Math.min(0.1, Math.max(0, frame.time - hands.lastTime))
@@ -2122,6 +2179,12 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   input.leftAway = scene.firstPersonDrink.root.visible || scene.pranks.firstPerson.root.visible
   input.hitSeconds = forced?.hitSeconds ?? getHeroHitSeconds(scene, frame.time)
   input.flipOff = forced?.flipOff ? setFlipInput(forced.flipOff.seconds, forced.flipOff.x, forced.flipOff.y) : getHeroFlipOff(scene, heroSeat, frame.time, camera)
+  // (Dev: `hands.dev.standInPunch = true` hands the punch back to the old stand-in fist, for before/after captures.)
+  const ownPunch = !(DEV_HOOKS && hands.dev?.standInPunch)
+  anchors.tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+  input.punch = forced?.punch ? setPunchInput(forced.punch.seconds, forced.punch.x, forced.punch.y) : ownPunch ? getHeroPunch(scene, frame.time, camera) : null
+  // (The hero's punch is this rig's own right arm; with reduced motion no punch is drawn at all.)
+  scene.pranks.heroHandsPunch = !frame.reducedMotion && ownPunch
   if (!frame.reducedMotion && (input.deal || (input.cue !== 'ready' && input.elapsedMs < 3000))) trackPotLabel(hands, frame)
   // The peek style is the player's (lib/peekStyle.ts), read when no look is under way: it never
   // changes in the middle of one. A left-handed look waits for the left hand: with the drink in it, the
@@ -2158,6 +2221,14 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   const shown = hands.shown
   followHandPose(shown.right, hands.target.right, dt, snap, hands.velocity.right)
   followHandPose(shown.left, hands.target.left, dt, snap, hands.velocity.left)
+  // The punch's drive is faster than the spring carries: the drawn fist takes the pose straight.
+  const direct = hands.target.punch.side === 1 ? clamp(hands.target.punch.direct, 0, 1) : 0
+  if (direct > 0) {
+    for (const channel of PUNCH_DIRECT) {
+      shown.right[channel] += (hands.target.right[channel] - shown.right[channel]) * direct
+      hands.velocity.right[channel] *= 1 - direct
+    }
+  }
   // The look runs on its own clock (see PEEK_TIMING): up while the hand is at the cards, down when it lets go.
   const peek = hands.peek
   const timing = peekSpec.timing
@@ -2196,6 +2267,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   applyGrip(hands, frame.time)
   applyGuard(hands, frame.time)
   applyFlip(hands, hands.target)
+  applyPunch(hands, hands.target, tanHalf, aspect)
   // (Each hand's shadows fall on the level it is on: the rail, or the look's as it comes over to the cards.)
   const lookRight = peekSpec.side === 1 ? peek.slide : peek.guard
   const lookLeft = peekSpec.side === 1 ? peek.guard : peek.slide
@@ -2268,6 +2340,44 @@ export function getHeroHitSeconds(scene: Pick<HeroHandsSceneLike, 'pranks'>, tim
     if (since >= 0 && since < HERO_FLINCH_SECONDS && (best < 0 || since < best)) best = since
   })
   return best
+}
+
+const punchInput = { seconds: 0, x: 0, y: 0 }
+function setPunchInput(seconds: number, x: number, y: number) {
+  punchInput.seconds = seconds
+  punchInput.x = x
+  punchInput.y = y
+  return punchInput
+}
+
+/**
+ * The hero's own punch under way (the latest one): how long ago it began and where the target's
+ * face is on screen (their head bone, or a head's height over their seat while the body loads; a
+ * target out of view is aimed at where they are, the pose keeps the fist on screen). Null: none.
+ */
+export function getHeroPunch(scene: HeroHandsSceneLike, time: number, camera: THREE.PerspectiveCamera) {
+  let latest: { startedAt: number; targetId?: string } | null = null
+  scene.pranks.punches?.forEach(punch => {
+    if (!punch.fromHero || punch.toHero) return
+    const seconds = time - punch.startedAt
+    if (!(seconds >= 0) || seconds >= HERO_PUNCH_SECONDS) return
+    if (!latest || punch.startedAt > latest.startedAt) latest = punch
+  })
+  const punch = latest as { startedAt: number; targetId?: string } | null
+  if (!punch) return null
+  const target = punch.targetId ? scene.seats.get(punch.targetId) : undefined
+  const head = target?.avatar?.bones.get('Head')
+  if (head) {
+    // (About the eye line: the pose lands the fist just under it.)
+    head.getWorldPosition(flipAim)
+    flipAim.y += 0.09
+  } else if (target) {
+    target.root.getWorldPosition(flipAim)
+    flipAim.y += 1.38
+  } else return setPunchInput(time - punch.startedAt, 0, 0.14)
+  flipAim.project(camera)
+  if (!Number.isFinite(flipAim.x + flipAim.y) || flipAim.z > 1) return setPunchInput(time - punch.startedAt, 0, 0.14)
+  return setPunchInput(time - punch.startedAt, clamp(flipAim.x, -1, 1), clamp(flipAim.y, -1, 1))
 }
 
 /**

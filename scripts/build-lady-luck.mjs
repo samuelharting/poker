@@ -16,7 +16,8 @@
 //    face texture (dumped by --debug <dir> as face_color.png):
 //      python scripts/blender/lady-luck-face-delight.py <dir>/face_color.png <out> --no-eyes
 //      python scripts/blender/lady-luck-face-maps.py <out>
-//      then face_color_delit.png -> evelyn-face-color.webp (q90), face_normal.png -> evelyn-face-normal.webp (q90),
+//      python scripts/blender/lady-luck-face-eyepass.py <out>/face_color_delit.png <out>/face_color_eyes.png
+//      then face_color_eyes.png -> evelyn-face-color.webp (q90), face_normal.png -> evelyn-face-normal.webp (q90),
 //      face_orm.png at 1024 -> evelyn-face-orm.webp (lossless). --face-finish <prefix> uses other files,
 //      --no-face-finish ships the composed texture. These face assets come from the owner's private photo:
 //      they are gitignored (local only), and the build stops if they are missing.
@@ -2940,12 +2941,12 @@ if (args.includes('--face')) {
 // 5. HEAD SWAP (--head <generated head .glb>): her face becomes the generated head made from the
 //    owner's reference; hair, ears, hoops, neck, collar, body and outfit stay as built above.
 //    See scripts/lady-luck-head-swap.mjs. --no-head keeps the old face.
-const headFile = args.includes('--no-head') ? null : flag('head', 'scripts/assets/evelyn-head.glb')
+const headFile = args.includes('--no-head') ? null : flag('head', null) ?? requireLocalAsset('scripts/assets/evelyn-head.glb', 'generated head made from the reference photo')
 /** Stops the build when a local-only face asset (made from the owner's private photo, gitignored) is missing. */
 function requireLocalAsset(file, what) {
   if (existsSync(path.resolve(repo, file))) return file
   console.error(`build-lady-luck: missing ${file} (${what}).
-  Evelyn's face maps are made from the owner's private reference photo and are kept out of git, so a fresh
+  Evelyn's head and face maps are made from the owner's private reference photo and are kept out of git, so a fresh
   checkout does not have them. Copy them in from the machine that has them (see the header of this file),
   or build with --no-head (old Rocketbox face). Refusing to build a wrong face.`)
   process.exit(1)

@@ -49,3 +49,4 @@ Thumbs.db
 # a clear message when they are missing.
 scripts/assets/evelyn-reference.*
 scripts/assets/evelyn-face-*.webp
+scripts/assets/evelyn-head.glb

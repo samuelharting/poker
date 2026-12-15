@@ -31,6 +31,7 @@ import {
 import {
   ANIMATED_BONES,
   createAvatarAnimatorState,
+  getRealWinHandsFreeAt,
   FLIP_OFF_SECONDS,
   getFlipOffHand,
   PEEK_CARD_TILT,
@@ -82,6 +83,22 @@ import type { TableChat } from './tableTalk'
 import { getSeatTableChat } from './tableTalkSeats'
 import { animateSconceFlames, neonBuzz } from './roomLifeMotion'
 import { createDrinkProp, disposeDrinkProp, DRINK_DURATION, type DrinkProp } from './drinkProps'
+import {
+  applySmokePose,
+  createSeatSmokeRig,
+  createSeatSmokeState,
+  createSmokeTable,
+  disposeSeatSmokeRig,
+  disposeSmokeTable,
+  SMOKE_ENABLED,
+  stepSeatSmoke,
+  stepSmokeSprings,
+  updateSeatSmoke,
+  updateSmokeTable,
+  type SeatSmokeRig,
+  type SeatSmokeState,
+  type SmokeTable,
+} from './avatarSmoke'
 import {
   createFirstPersonDrink,
   disposeFirstPersonDrink,
@@ -285,6 +302,7 @@ import { EmojiGlyph } from '@/components/ui/EmojiGlyph'
 import { StickyNoteChip } from '@/components/table/StickyNoteChip'
 import { OddsPill } from '@/components/table/HandOdds'
 import { estimateBetLabelBox, getBetLabelFontPx, getBetMarker, getBetTagForCue, resolveBetLabelOverlaps, type BetLabelBox } from './tableBetMarkers'
+import { getSeatedLegStyle, hasSeatedLegRig, solveSeatedLegs, type SeatedLegContext } from './avatarLegs'
 import { createRunItTwice3D, disposeRunItTwice3D, getRunItTwiceMainBoardCards, getRunItTwicePotLabelZ, syncRunItTwice3D, updateRunItTwice3D, type RunItTwice3D } from './runItTwice3D'
 
 type Vec3 = [number, number, number]
@@ -359,6 +377,9 @@ interface SeatRuntime {
   stickyText: string
   sticky: StickyNoteFx | null
   drinkProp: DrinkProp | null
+  /** Smoke break (avatarSmoke.ts): the seat's own clock, and its ashtray, pack, lighter and cigarette. */
+  smoke: SeatSmokeState
+  smokeRig: SeatSmokeRig | null
   drinkId: string
   isHero: boolean
   drinkStartedAt: number
@@ -578,6 +599,8 @@ interface SceneRuntime {
   chipInstancer: ChipInstancer
   /** Glints on personal stacks as chips land (one draw for the whole table). */
   stackSparkles: StackSparkles
+  /** The smokers' shared props and smoke pool (avatarSmoke.ts). */
+  smoke: SmokeTable
   /** Development-only camera override used by scripts/snap-3d.mjs close-ups. */
   debugCamera: { position: Vec3; lookAt: Vec3; fov?: number } | null
   /** Development-only per-seat avatar profile overrides (scripts/snap-avatar-sheet.mjs). */
@@ -1396,6 +1419,8 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
     stickyText: '',
     sticky: null,
     drinkProp: null,
+    smoke: createSeatSmokeState(player.id),
+    smokeRig: null,
     drinkId: player.drinks?.lastDrink?.id ?? '',
     isHero: player.isHero,
     drinkStartedAt: Number.NEGATIVE_INFINITY,
@@ -1468,6 +1493,17 @@ function getVisibleStackTop(seat: SeatRuntime): number {
   return top
 }
 
+const seatedLegContexts = new WeakMap<SeatRuntime, SeatedLegContext>()
+function getSeatedLegContext(seat: SeatRuntime): SeatedLegContext {
+  let context = seatedLegContexts.get(seat)
+  if (!context) {
+    context = { root: seat.root, chair: seat.chair, bones: seat.avatar!.bones, applyOffset: (bone, x, y, z) => applyAvatarBoneOffset(seat, bone, x, y, z) }
+    seatedLegContexts.set(seat, context)
+  }
+  context.bones = seat.avatar!.bones
+  return context
+}
+
 function applyAvatarBoneOffset(
   seat: SeatRuntime,
   bone: THREE.Bone | undefined,
@@ -1517,6 +1553,8 @@ function detachRiggedAvatar(seat: SeatRuntime) {
   seat.face = null
   disposeDrinkProp(seat.drinkProp)
   seat.drinkProp = null
+  disposeSeatSmokeRig(seat.smokeRig)
+  seat.smokeRig = null
   seat.avatar = null
   seat.avatarStyle = null
   seat.avatarMixer = null
@@ -3266,6 +3304,7 @@ function solveSeatArms(seat: SeatRuntime, pose: AvatarPose, flipTarget: Vec3 | n
       bones: avatar.bones,
       anchors: seat.anchors,
       model: avatar.model,
+      body: seat.body,
       applyOffset: (bone, x, y, z) => applyAvatarBoneOffset(seat, bone, x, y, z),
     }
     armContexts.set(seat, context)
@@ -3436,6 +3475,70 @@ const DRUNK_FLUSH = new THREE.Color('#ff6b6b')
 const tableSocialFrame = createTableSocialFrame()
 
 
+/**
+ * One seat's smoke break for this frame: who may smoke, what interrupts it, and the pose overlay.
+ * Returns true when the seat has its props (so they can be seated after the arm solve).
+ */
+function stepSeatSmokeBreak(
+  seat: SeatRuntime,
+  table: SmokeTable,
+  pose: AvatarPose,
+  time: number,
+  delta: number,
+  reducedMotion: boolean,
+  winner: boolean,
+  cueActive: boolean,
+  prank: SeatPrankInput | null,
+  flipping: boolean,
+  dealing: boolean
+) {
+  const bones = seat.avatar?.bones
+  if (!bones || !seat.avatarMixer) return false
+  if (!seat.smokeRig) {
+    seat.smokeRig = createSeatSmokeRig(table)
+    seat.root.add(seat.smokeRig.group)
+  }
+  const fun = seat.funPose
+  const pranked = Boolean(prank && (prank.shotElapsed !== null || prank.bonkElapsed !== null || prank.chipFlick || prank.punch || prank.punchedElapsed !== null || prank.cheersRaise > 0.01))
+  const drinking = time - seat.drinkStartedAt < DRINK_DURATION + 0.3
+  let urgent = cueActive || seat.peeking || pranked || flipping || dealing || drinking || seat.passedOut
+  let busy = seat.acting || seat.loser
+  let force: string | null = null
+  let quiet = false
+  let freeze: number | null = null
+  if (process.env.NODE_ENV !== 'production') {
+    // Dev review: window.__smokeForce = { [visualSeat]: 'win' | 'break' | 'big' | 'drag' | 'stub' | 'park' } (used once);
+    // window.__smokeQuiet = true stops the random breaks.
+    const forces = (globalThis as { __smokeForce?: Record<number, string | undefined> }).__smokeForce
+    force = forces?.[seat.visualSeat] ?? null
+    if (force && forces) delete forces[seat.visualSeat]
+    quiet = Boolean((globalThis as { __smokeQuiet?: boolean }).__smokeQuiet)
+    // window.__smokeFree = true: nothing interrupts (for filming one clean sequence).
+    freeze = (globalThis as { __smokeFreeze?: number | null }).__smokeFreeze ?? null
+    if ((globalThis as { __smokeFree?: boolean }).__smokeFree) {
+      urgent = false
+      busy = false
+    }
+  }
+  stepSeatSmoke(seat.smoke, table.roster, {
+    id: seat.playerId,
+    time,
+    delta,
+    reducedMotion,
+    eligible: seat.root.visible && !seat.passedOut && !fun?.tripping && fun?.blackoutElapsed == null && fun?.dazedElapsed == null,
+    winner,
+    winHandsFree: getRealWinHandsFreeAt(seat.animator),
+    busy,
+    urgent,
+    force,
+    quiet,
+    freeze,
+  })
+  stepSmokeSprings(seat.smoke, delta, reducedMotion)
+  if (!reducedMotion) applySmokePose(seat.smoke, pose, seat.anchors)
+  return true
+}
+
 interface SeatForce {
   peeking?: boolean
   cue?: ThreeActionCue
@@ -3459,7 +3562,8 @@ function animateSeat(
   anyWinner = false,
   prank: SeatPrankInput | null = null,
   dealer: DealerRuntime | null = null,
-  socialFrame: TableSocialFrame | null = null
+  socialFrame: TableSocialFrame | null = null,
+  smokeTable: SmokeTable | null = null
 ) {
   // Furniture and table props stay grounded. Only the player breathes, shifts,
   // and reacts to action playback.
@@ -3555,6 +3659,8 @@ function animateSeat(
     social: socialFrame && !reducedMotion ? fillSeatSocial(seat, socialFrame, time) : undefined,
     ...seat.funPose,
   })
+  // Smoke break: lays the cigarette and lighter arms over the animator's pose (avatarSmoke.ts).
+  const smoking = smokeTable && !seat.isHero ? stepSeatSmokeBreak(seat, smokeTable, pose, time, delta, reducedMotion, forcedWinner, playback.isActive, prank, flipOff !== null, dealing !== null) : false
   seat.lastPose = pose
   seat.chat = tableChat && seat.animator.chatOn ? tableChat : null
   seat.yawn = seat.animator.yawn
@@ -3603,9 +3709,16 @@ function animateSeat(
     // into a natural planted athletic stance with slight knee bend when standing to punch).
     const stand = Math.min(1, Math.max(0, pose.stand))
     const sit = 1 - stand
-    for (const side of ['R', 'L'] as const) {
-      applyAvatarBoneOffset(seat, bones.get(`UpperLeg${side}`), -1.45 * sit - 0.06 * stand, 0, (side === 'R' ? 0.06 : -0.06) * sit + (side === 'R' ? 0.04 : -0.04) * stand)
-      applyAvatarBoneOffset(seat, bones.get(`LowerLeg${side}`), 1.5 * sit + 0.12 * stand, 0, 0)
+    if (hasSeatedLegRig(bones)) {
+      // (Players round 2) Realistic rigs: the legs are aimed (avatarLegs.ts), feet on the stool's
+      // front bar. The fixed offsets below twisted the Biped shins out sideways.
+      seat.body.updateMatrixWorld(true)
+      solveSeatedLegs(getSeatedLegContext(seat), getSeatedLegStyle(seat.animator.seed), sit)
+    } else {
+      for (const side of ['R', 'L'] as const) {
+        applyAvatarBoneOffset(seat, bones.get(`UpperLeg${side}`), -1.45 * sit - 0.06 * stand, 0, (side === 'R' ? 0.06 : -0.06) * sit + (side === 'R' ? 0.04 : -0.04) * stand)
+        applyAvatarBoneOffset(seat, bones.get(`LowerLeg${side}`), 1.5 * sit + 0.12 * stand, 0, 0)
+      }
     }
     // Round 11 far-seat punch: a simple step cycle while walking round the table (the animator
     // matches the phase to the distance covered). Thighs swing opposite; the knee bends as the
@@ -3667,6 +3780,12 @@ function animateSeat(
       reducedMotion,
       seed: seat.animator.seed,
     })
+    // After the fingers are posed: the cigarette sits on the live finger bones, the filter on the lips.
+    if (smoking && smokeTable && seat.smokeRig) {
+      updateSeatSmoke(seat.smoke, seat.smokeRig, smokeTable, {
+        root: seat.root, bones, anchors: seat.anchors, mouthInHead: seat.mouthInHead, time, delta, reducedMotion,
+      })
+    }
     updateHatSecondary(seat.riggedAccessories, bones.get('Head'), delta, reducedMotion)
     if (seat.bling) {
       let jawOpen = 0
@@ -3686,7 +3805,7 @@ function animateSeat(
         }
         jawOpen = inf[seat.blingJawIdx] ?? 0
       }
-      updateAvatarBling(seat.bling, jawOpen, time)
+      updateAvatarBling(seat.bling, jawOpen, time, reducedMotion)
       updateHatSecondary(seat.bling.hatSet, bones.get('Head'), delta, reducedMotion)
     }
 
@@ -4385,7 +4504,10 @@ function animateEffects(runtime: SceneRuntime, time: number, delta: number, redu
   const effects = runtime.effects
   const winners = [...runtime.seats.values()].filter(seat => seat.winner)
   const winnerKey = winners.map(seat => seat.playerId).join(',')
-  if (winnerKey && winnerKey !== effects.winnerKey && !reducedMotion && !runtime.chill) {
+  // Owner (2026-12-15): no confetti on a win ("the confetti when you win is
+  // stupid"). The burst is kept behind this flag so it is easy to restore.
+  const WINNER_CONFETTI = false
+  if (WINNER_CONFETTI && winnerKey && winnerKey !== effects.winnerKey && !reducedMotion && !runtime.chill) {
     for (const seat of winners) {
       // The hero's burst rains over the table rather than into the camera.
       if (seat.root.visible) seat.root.getWorldPosition(effectPoint)
@@ -4923,6 +5045,7 @@ function createSceneRuntime(
     anyWinner: false,
     chipInstancer: createChipInstancer(scene),
     stackSparkles: new StackSparkles(scene),
+    smoke: createSmokeTable(),
     debugCamera: null as SceneRuntime['debugCamera'],
     feltMaterial,
     startTime: performance.now(),
@@ -4948,6 +5071,7 @@ function createSceneRuntime(
   }
 
   // Blackout bonks, hangovers and the pill trip (see funFx.ts).
+  scene.add(runtime.smoke.group)
   const funFx = new FunFx({
     scene,
     camera,
@@ -5212,10 +5336,11 @@ function createSceneRuntime(
         seat, time, delta, actingSeat, reducedMotion, seat.playerId === sourceId ? 0 : heat, runtime.seats,
         time - runtime.boardRevealAt, runtime.anyWinner,
         reducedMotion ? null : getSeatPrankInput(runtime.pranks, seat, time, runtime.seats),
-        runtime.dealer, tableSocialFrame
+        runtime.dealer, tableSocialFrame, SMOKE_ENABLED ? runtime.smoke : null
       )
       if (seat.winner && seat.root.visible && !winnerSeat) winnerSeat = seat
     }
+    updateSmokeTable(runtime.smoke, delta, reducedMotion)
     funFx.afterSeats(viewRef.current, runtime.seats, time, delta)
     animateWagers(runtime, time, reducedMotion)
     animatePot(runtime, time, reducedMotion, host)
@@ -5452,7 +5577,7 @@ function createSceneRuntime(
 
     // Per-theme environment map, exposure and grade (uniforms and a texture
     // swap only, so a theme switch never recompiles). Every quality tier.
-    const themeId = runtime.theme?.applied ?? 'lounge'
+    const themeId = runtime.theme?.applied ?? 'basement'
     if (themeId !== profileTheme) {
       profileTheme = themeId
       applyRenderProfile(themeId, renderer, environment, runtime.postFx, lights)
@@ -5659,6 +5784,7 @@ function createSceneRuntime(
     runtime.board.disposables.forEach(item => item.dispose())
     disposeRunItTwice3D(runtime.rit)
     funFx.dispose()
+    disposeSmokeTable(runtime.smoke)
     if (runtime.companion) disposeCompanion(runtime.companion)
     disposeFirstPersonDrink(runtime.firstPersonDrink)
     setHeroDealTipProvider(null, heroDealTip)

@@ -19,7 +19,7 @@ import {
   getTuftedLeatherMaps,
   type FeltLayout,
 } from './sceneTextures'
-import { createTableBase } from './tableStructure'
+import { createTableBase, getPlaceholderOcclusionMap } from './tableStructure'
 
 /** Top of the felt surface. Chips, wagers and board cards rest on this plane. */
 export const FELT_TOP_Y = 0.4
@@ -552,8 +552,10 @@ export function createStylizedTable(): TableArt {
     // Varnish over the veneer: the coat stays smooth while the grain underneath keeps its relief.
     clearcoat: 0.45,
     clearcoatRoughness: 0.2,
+    // Baked occlusion (second UV set) arrives with the table model; white until then.
+    aoMap: getPlaceholderOcclusionMap(),
   })
-  // Short apron tucked under the top, dark underside and a two-pedestal base (tableStructure.ts).
+  // Apron band, underside board and trestle base (tableStructure.ts).
   const base = createTableBase(woodMaterial, RAIL_WIDTH, FELT_TOP_Y, sweepAroundEllipse)
   group.add(base.apron, ...base.parts)
 

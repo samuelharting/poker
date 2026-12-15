@@ -32,6 +32,8 @@ export interface ArmSolveContext {
   bones: ReadonlyMap<string, THREE.Bone>
   anchors: AvatarAnchors
   model: THREE.Object3D
+  /** The seat's body group (a child of root, re-placed from the pose every frame). */
+  body?: THREE.Object3D
   /** False when the hole cards are not on the felt (folded, not dealt): no card clearance. */
   cardsVisible?: boolean
   /** Adds an Euler offset to a bone (the seat restores these each frame). */
@@ -285,6 +287,12 @@ function profileAdd(name: string, since: number) {
   if (profile) profile[name] = (profile[name] ?? 0) + performance.now() - since
 }
 
+/** The most a standing puncher's body slides after the fist (seat units). */
+const PUNCH_LUNGE_MAX = 0.4
+const lungeDir = new THREE.Vector3()
+const lungeFrom = new THREE.Vector3()
+const lungeTo = new THREE.Vector3()
+
 export interface ArmSolveOptions {
   flipTarget?: Vec3 | null
   delta: number
@@ -328,6 +336,25 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     shoulderWorld.setFromMatrixPosition(sideRig.chain.upper.matrixWorld)
     // How far past a comfortable reach the target is (soft elbow: 90% extension).
     overshoot = Math.max(overshoot, shoulderWorld.distanceTo(ikTarget) - st.length * ARM_MAX_EXTENSION)
+  }
+  // A standing punch: when the arm alone cannot reach the fist's target, the body goes
+  // with it (a short lunge into the punch) instead of the fist stopping short of the face.
+  if (pose.lunge > 0.001 && ctx.body && rig.R) {
+    ikTarget.set(pose.handR[0], pose.handR[1], pose.handR[2]).applyMatrix4(root.matrixWorld)
+    shoulderWorld.setFromMatrixPosition(rig.R.chain.upper.matrixWorld)
+    const gap = shoulderWorld.distanceTo(ikTarget)
+    const over = gap - state.R.length * ARM_MAX_EXTENSION
+    if (over > 0.001) {
+      const slide = (Math.min(PUNCH_LUNGE_MAX, over) * pose.lunge) / gap
+      // Along the floor only, in seat space (the body group's parent).
+      lungeDir.copy(ikTarget).sub(shoulderWorld).setY(0).multiplyScalar(slide)
+      lungeFrom.copy(shoulderWorld).applyMatrix4(rootInverse)
+      lungeTo.copy(shoulderWorld).add(lungeDir).applyMatrix4(rootInverse)
+      ctx.body.position.x += lungeTo.x - lungeFrom.x
+      ctx.body.position.z += lungeTo.z - lungeFrom.z
+      ctx.body.updateMatrixWorld(true)
+      overshoot = 0
+    }
   }
   const standDamp = 1 - clamp(pose.stand, 0, 1)
   if (overshoot > 0.001 && standDamp > 0.001) {

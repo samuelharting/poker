@@ -91,7 +91,19 @@ export const PUNCH_TARGET_GLARE_START = 2.35
 /** Full target reaction (snap + dazed + jaw rub + glare + recovery, seconds after impact). */
 export const PUNCH_TARGET_REACT_SECONDS = 3.6
 /** The target reacts this long after PUNCH_IMPACT_AT: the rendered fist trails the pose by a frame or two. */
-export const PUNCH_CONTACT_LAG = 0.03
+export const PUNCH_CONTACT_LAG = 0.02
+/**
+ * Round 13 (measured on the rig: upper arm 0.70, forearm 0.66, wrist to knuckles 0.23 seat
+ * units). The old stand-off (0.5 from shoulder to jaw) was sized for a body half this big, so
+ * the punch landed with the elbow folded to 40 degrees and the knuckles inside the head.
+ */
+/** Wrist to the face of the knuckles: the wrist stops this far short of the cheek. */
+export const PUNCH_FIST_LENGTH = 0.27
+/** Shoulder to wrist at contact: a long arm just short of the solver's full stretch (1.22). */
+export const PUNCH_ARM_REACH = 1.16
+/** The contact point is on the near cheek: this far in from the head anchor toward the fist, and this far below it. */
+export const PUNCH_CHEEK_IN = 0.12
+export const PUNCH_CHEEK_DROP = 0.03
 export const PUNCH_TOTAL_SECONDS = PUNCH_IMPACT_AT + PUNCH_CONTACT_LAG + PUNCH_TARGET_REACT_SECONDS + 0.2
 
 /** 0..1 how far the puncher's chair is pushed back at `elapsed` seconds. */
@@ -168,13 +180,27 @@ const RING_OUT = 1.15
 const SPOT_ALONG = 1.08
 /** And a little further out than the seats (beside the chair backs, not on the target's chair). */
 const SPOT_OUT = 0.12
+/**
+ * (Round 13) The punching spot itself is a step further out than the chairs: from level with
+ * the chairs there was no room for the arm to extend (the fist landed with a folded elbow).
+ */
+const SPOT_PUNCH_OUT = 0.4
+/** Punching the hero they stand in level with the chairs instead: further out is behind the camera. */
+/**
+ * (Players round 2) Punching the hero they stand a step in from the chairs and further along,
+ * turned to face the hero: right beside the hero's chair they filled a third of the view in
+ * profile and the fist left the frame. From here the whole upper body is in view, facing the
+ * camera, and the fist drives straight at the lens.
+ */
+export const SPOT_PUNCH_OUT_HERO = -0.45
+export const SPOT_ALONG_HERO = 1.5
 
 /**
  * The walk round the outside of the table in world xz (the table centre at the origin),
  * or null when the seats are close enough for the side step. The caller maps it into the
  * puncher's seat space.
  */
-export function planPunchWalkWorld(from: [number, number], to: [number, number], others: ReadonlyArray<[number, number]> = []): {
+export function planPunchWalkWorld(from: [number, number], to: [number, number], others: ReadonlyArray<[number, number]> = [], spotOut = SPOT_PUNCH_OUT, spotAlong = SPOT_ALONG): {
   path: Array<[number, number]>
   spot: [number, number]
   /** World facing at the spot (toward the table centre), as an angle in xz: atan2(dz, dx). */
@@ -193,17 +219,17 @@ export function planPunchWalkWorld(from: [number, number], to: [number, number],
   const speed = kT * Math.hypot(RING_A * Math.sin(phiT), RING_B * Math.cos(phiT)) || 1
   // Stop in the middle of the gap between the target and the next chair on this side
   // (or a chair's width along when nobody sits there).
-  let along = SPOT_ALONG
+  let along = spotAlong
   for (const seat of others) {
     const gap = Math.hypot(seat[0] - to[0], seat[1] - to[1])
-    if (gap < 0.3 || gap > 2 * SPOT_ALONG + 0.4) continue
+    if (gap < 0.3 || gap > 2 * spotAlong + 0.4) continue
     let side = param(seat) - phiT
     while (side > Math.PI) side -= 2 * Math.PI
     while (side < -Math.PI) side += 2 * Math.PI
     if (Math.sign(side) === -Math.sign(d)) along = Math.min(along, gap / 2)
   }
   const phiV = phiT - Math.sign(d) * (along / speed)
-  const spot: [number, number] = [(kT * RING_A + SPOT_OUT) * Math.cos(phiV), (kT * RING_B + SPOT_OUT) * Math.sin(phiV)]
+  const spot: [number, number] = [(kT * RING_A + spotOut) * Math.cos(phiV), (kT * RING_B + spotOut) * Math.sin(phiV)]
   const outer = (phi: number): [number, number] => [(RING_A + RING_OUT) * Math.cos(phi), (RING_B + RING_OUT) * Math.sin(phi)]
   // Out of the chair sideways first (the chair is pushed back behind them), into the gap
   // beside it, then out behind the chairs.

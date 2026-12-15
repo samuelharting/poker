@@ -2628,7 +2628,8 @@ export function createAvatarBling(
 export function updateAvatarBling(
   bling: AvatarBling | null,
   jawOpenWeight: number,
-  time: number
+  time: number,
+  reducedMotion = false
 ): void {
   if (!bling) return
   if (bling.lowerGrill) {
@@ -2641,7 +2642,22 @@ export function updateAvatarBling(
   for (let i = 0; i < bling.diamondMaterials.length; i += 1) {
     bling.diamondMaterials[i]!.emissiveIntensity = glint
   }
-  if (bling.pendant) updatePendantSwing(bling.pendant, time)
+  if (bling.pendant) {
+    if (reducedMotion) {
+      // Reduced motion: the pendant lies still on the chest.
+      const swing = bling.pendant
+      if (swing.primed || swing.out !== 0 || swing.side !== 0) {
+        swing.pivot.quaternion.identity()
+        swing.out = 0
+        swing.outV = 0
+        swing.side = 0
+        swing.sideV = 0
+        swing.primed = false
+      }
+    } else {
+      updatePendantSwing(bling.pendant, time)
+    }
+  }
 }
 
 const swingPos = new THREE.Vector3()

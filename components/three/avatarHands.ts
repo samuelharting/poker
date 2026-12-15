@@ -43,6 +43,10 @@ export const HAND_SHAPES = [
   'clap',
   'chipRest',
   'foldPinch',
+  'cig',
+  'lighter',
+  'lighterStrike',
+  'cupFlame',
 ] as const
 
 export type HandShapeId = (typeof HAND_SHAPES)[number]
@@ -109,6 +113,15 @@ const SHAPE_TABLE: Record<HandShapeId, Float32Array> = {
   // (Round 12) Picking up the two cards to fold: index and middle lie almost flat on top of the
   // cards, the thumb opposed and tucked under the near edge, ring and pinky curled out of the way.
   foldPinch: shape(F(46, 26, 8, 14, 6), F(0, 26, 18, 8, 2), F(0, 30, 24, 12, 0), F(2, 52, 62, 30, 2), F(4, 60, 70, 34, 4)),
+  // (Smoke, avatarSmoke.ts) A cigarette pinched between the index and middle fingers: those two lie
+  // nearly straight and pressed together, ring and pinky curl loosely out of the way, thumb easy.
+  cig: shape(F(30, 14, -18, 22, 20), F(0, 12, 20, 10, -3), F(0, 15, 24, 12, 0), F(2, 46, 60, 30, 2), F(4, 56, 66, 34, 4)),
+  // A lighter in the fist, lid side up: the fingers wrap the case, the thumb stands over the wheel...
+  lighter: shape(F(16, 8, -8, 8, 4), F(0, 60, 76, 40, 0), F(0, 68, 84, 42, 0), F(3, 74, 88, 44, 0), F(6, 76, 90, 44, 0)),
+  // ...and rolls down across it to strike.
+  lighterStrike: shape(F(30, 10, -34, 44, 38), F(0, 60, 76, 40, 0), F(0, 68, 84, 42, 0), F(3, 74, 88, 44, 0), F(6, 76, 90, 44, 0)),
+  // The other hand cupped round the flame: fingers together in one shallow curve.
+  cupFlame: shape(F(24, 12, -16, 18, 14), F(0, 26, 34, 18, -3), F(0, 30, 38, 20, 0), F(1, 34, 40, 21, -2), F(2, 38, 44, 22, -3)),
 }
 
 /** Legacy 0..1 curl: 0 = the relaxed hand, ~0.55 = a loose fist, 1 = a tight fist. */

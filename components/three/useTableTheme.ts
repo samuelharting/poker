@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import {
   INITIAL_TABLE_THEME,
   TABLE_THEME_STORAGE_KEY,
@@ -68,10 +68,4 @@ if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
 
 export function useTableThemeId(): TableThemeId {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
-}
-
-export function useTableTheme(): readonly [TableThemeId, (id: TableThemeId) => void] {
-  const id = useTableThemeId()
-  const set = useCallback((next: TableThemeId) => setTableTheme(next), [])
-  return [id, set] as const
 }

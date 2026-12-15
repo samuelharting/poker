@@ -46,6 +46,10 @@ import {
   PUNCH_WINDUP_END,
   PUNCH_TARGET_REACT_SECONDS,
   PUNCH_CONTACT_LAG,
+  PUNCH_CHEEK_DROP,
+  PUNCH_CHEEK_IN,
+  SPOT_ALONG_HERO,
+  SPOT_PUNCH_OUT_HERO,
   PUNCH_TOTAL_SECONDS,
   SHOT_ARRIVE_AT,
   SHOT_DOWN_AT,
@@ -173,8 +177,12 @@ function ensurePunchWalk(punch: PunchPrank, seats: ReadonlyMap<string, PrankSeat
     other.root.getWorldPosition(walkC)
     others.push([walkC.x, walkC.z])
   }
-  const plan = planPunchWalkWorld([walkA.x, walkA.z], [walkB.x, walkB.z], others)
+  const atHero = target.isHero && !target.avatar
+  const plan = planPunchWalkWorld([walkA.x, walkA.z], [walkB.x, walkB.z], others, atHero ? SPOT_PUNCH_OUT_HERO : undefined, atHero ? SPOT_ALONG_HERO : undefined)
   if (!plan) return null
+  // (Players round 2) At the hero they turn to face the hero's seat (the camera is just behind it),
+  // not the table: facing the table the camera was behind their shoulder, past the turn limit.
+  if (atHero) plan.facing = Math.atan2(walkB.z - plan.spot[1], walkB.x - plan.spot[0])
   const y = walkA.y
   const toLocal = (x: number, z: number): [number, number] => {
     const v = sender.root.worldToLocal(walkB.set(x, y, z))
@@ -227,6 +235,8 @@ export interface PrankRuntime {
   seen: Set<string>
   heroShot: HeroShot | null
   heroPunch: { startedAt: number; targetId: string } | null
+  /** The hero's own arm throws the punch (firstPersonHands sets this while its hands are drawn): no stand-in fist. */
+  heroHandsPunch?: boolean
   firstPerson: FirstPersonShot
   firstPersonPunch: FirstPersonPunch
   /** The puncher's fist flying at the hero's view when the hero is the target. */
@@ -293,6 +303,7 @@ function createGlow(color: string, size: number) {
 }
 const scratchB = new THREE.Vector3()
 const scratchC = new THREE.Vector3()
+const scratchQ = new THREE.Quaternion()
 
 // ---------------------------------------------------------------------------
 // Props
@@ -686,7 +697,7 @@ function updateFirstPersonPunch(runtime: PrankRuntime, frame: PrankFrame, render
       return
     }
   }
-  if (!heroPunch || frame.reducedMotion) {
+  if (!heroPunch || frame.reducedMotion || runtime.heroHandsPunch) {
     fp.root.visible = false
     if (heroPunch && frame.time - heroPunch.startedAt > FP_PUNCH_DURATION) runtime.heroPunch = null
     return
@@ -1164,13 +1175,25 @@ export function getSeatPrankInput(runtime: PrankRuntime, seat: PrankSeat, time: 
       if (targetSeat?.isHero && !targetSeat.avatar) {
         // (Round 12: the hero has no body in their own view. Aim at the eye, a fist short of
         // the lens, so the swing comes straight at the viewer instead of past them.)
+        // (Round 13: the knuckles stop in the middle of the view, an arm's width in front of the
+        // lens; the old point sat toward the puncher's seat, so the fist ended low at the edge of
+        // the screen. The animator lands the fist PUNCH_CHEEK_IN short of this point on the
+        // puncher's side and PUNCH_CHEEK_DROP below it, so both are added back here.)
         runtime.camera.getWorldPosition(scratch)
-        seat.root.getWorldPosition(scratchB)
+        headWorld(seat, scratchB)
         scratchB.sub(scratch).setY(0)
-        if (scratchB.lengthSq() > 1e-6) scratch.addScaledVector(scratchB.normalize(), 0.3)
-        scratch.y -= 0.06
+        if (scratchB.lengthSq() > 1e-6) scratchB.normalize()
+        // The fist comes AT the lens down the line from the puncher, as far round toward them
+        // as still sits inside the view (they stand beside the hero, at the edge of the screen).
+        runtime.camera.getWorldDirection(scratchC).setY(0)
+        scratchC.multiplyScalar(0.8).addScaledVector(scratchB, 0.42).normalize()
+        scratch.addScaledVector(scratchC, 0.46).addScaledVector(scratchB, -PUNCH_CHEEK_IN)
+        scratch.y += PUNCH_CHEEK_DROP - 0.04
       } else {
+        // (Round 13: aimed a little toward the front of the face, so a fist from beside or
+        // behind the shoulder lands on the cheek, not on the ear or the back of the head.)
         headWorld(targetSeat, scratch)
+        if (targetSeat) scratch.add(scratchC.set(0, 0, -0.07).applyQuaternion(targetSeat.root.getWorldQuaternion(scratchQ)))
       }
       const local = seat.root.worldToLocal(scratch.clone())
       const entry = ensure()

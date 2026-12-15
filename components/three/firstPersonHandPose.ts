@@ -1,7 +1,7 @@
 import { ACTION_ANIMATION_DURATION_MS } from './pokerActionPose'
 import type { PokerActionMotionProfile } from './pokerActionPose'
 import type { ThreeActionCue } from './tableViewModel'
-import { CHIP_FLICK_GESTURE_SECONDS, CHIP_LAUNCH_AT } from './prankTimeline'
+import { CHIP_FLICK_GESTURE_SECONDS, CHIP_LAUNCH_AT, PUNCH_IMPACT_AT, PUNCH_IMPACT_HOLD_END } from './prankTimeline'
 
 /**
  * The hero's own hands, seen first-person: a pure, allocation-free timeline.
@@ -48,6 +48,28 @@ export interface HandPose {
    */
   flip: number
   bird: number
+  /**
+   * 0..1: the hand is thrown as a punch. At 1 the pose's x / y / depth are where the fist's knuckles
+   * are (not the wrist) and the rig turns the forearm to run from the elbow to them (see PunchPose).
+   */
+  punch: number
+}
+
+/**
+ * The hero's own punch this frame: which hand throws it (0: none), where its elbow is (metres in
+ * the lens's space: x right, y up, z toward the viewer; the forearm runs from there to the knuckles),
+ * how far the fist is turned over (rad: 0 = thumb up, a quarter turn = palm down), and how much of
+ * the pose the drawn hand takes straight (0..1: the drive is faster than the pose spring can carry).
+ */
+export interface PunchPose {
+  side: 1 | 0
+  elbowX: number
+  elbowY: number
+  elbowZ: number
+  roll: number
+  direct: number
+  /** 0..1: the other (left) hand is over on the cards, guarding them (see applyOwnPunch). */
+  guard: number
 }
 
 /** The flip-off this frame: which hand gives it (0: none) and where on screen the target's face is (NDC). */
@@ -88,6 +110,7 @@ export interface HeroHandsPose {
   left: HandPose
   cards: CardTossPose
   flipOff: FlipOffPose
+  punch: PunchPose
   /**
    * Which hand is pitching the dealt cards right now (the room launches them from its fingertips):
    * 1 = right (the normal deal), -1 = left (the right hand is busy with a fold or a check while the
@@ -97,7 +120,7 @@ export interface HeroHandsPose {
 }
 
 export function createHandPose(): HandPose {
-  return { x: 0, y: -0.8, depth: HAND_DEPTH, pitch: REST_PITCH, yaw: 0, roll: 0, fist: 0, open: 0, pinch: 0, flutter: 0, hold: 0, tilt: 0, show: 1, flip: 0, bird: 0 }
+  return { x: 0, y: -0.8, depth: HAND_DEPTH, pitch: REST_PITCH, yaw: 0, roll: 0, fist: 0, open: 0, pinch: 0, flutter: 0, hold: 0, tilt: 0, show: 1, flip: 0, bird: 0, punch: 0 }
 }
 
 export function createHeroHandsPose(): HeroHandsPose {
@@ -106,6 +129,7 @@ export function createHeroHandsPose(): HeroHandsPose {
     left: createHandPose(),
     cards: { visible: false, x: 0, y: 0, depth: HAND_DEPTH, roll: 0, yaw: 0, scale: 1, spread: 0, toss: 0, flight: 0, held: 0, released: -1 },
     flipOff: { side: 0, aimX: 0, aimY: 0, lean: 0 },
+    punch: { side: 0, elbowX: 0, elbowY: 0, elbowZ: 0, roll: 0, direct: 0, guard: 0 },
     dealHand: 0,
   }
 }
@@ -257,12 +281,14 @@ export interface HeroHandsAnchors {
   rakeMeetY: number
   rakeHomeX: number
   rakeHomeY: number
+  /** Half the lens's vertical angle, as a tangent (the room widens or narrows the lens with the window's shape): turns NDC into metres at a depth. */
+  tanHalf: number
   /** The view's width over its height: lets a sideways offset be the same size on screen whatever the window's shape. */
   aspect: number
 }
 
 export function createHeroHandsAnchors(): HeroHandsAnchors {
-  return { restRightX: REST_X, restLeftX: -REST_X, stackX: 0.2, stackY: -0.4, betX: 0.05, betY: -0.3, cardsX: 0, cardsY: -0.7, cardsHalfW: 0.15, cardsTopY: -0.5, dealRightX: DEAL_RIGHT_X, dealRightY: DEAL_RIGHT_Y, dealLeftX: DEAL_LEFT_X, dealLeftY: DEAL_LEFT_Y, potX: 0, potHalfW: 0, potBottomY: 1, potTopY: 1, trayLeftX: 2, aspect: 1.65, rakeMeetX: 0.05, rakeMeetY: -0.35, rakeHomeX: 0.2, rakeHomeY: -0.42 }
+  return { restRightX: REST_X, restLeftX: -REST_X, stackX: 0.2, stackY: -0.4, betX: 0.05, betY: -0.3, cardsX: 0, cardsY: -0.7, cardsHalfW: 0.15, cardsTopY: -0.5, dealRightX: DEAL_RIGHT_X, dealRightY: DEAL_RIGHT_Y, dealLeftX: DEAL_LEFT_X, dealLeftY: DEAL_LEFT_Y, potX: 0, potHalfW: 0, potBottomY: 1, potTopY: 1, trayLeftX: 2, aspect: 1.65, tanHalf: Math.tan((60 * Math.PI) / 360), rakeMeetX: 0.05, rakeMeetY: -0.35, rakeHomeX: 0.2, rakeHomeY: -0.42 }
 }
 
 /** Half the width of the column a hand must keep out of to stay clear of the hole-card tray (NDC). */
@@ -352,6 +378,11 @@ export interface HeroHandsInput {
   pileless?: boolean
   /** Seconds since a punch thrown at the hero landed (unset or below 0: none): the hands flinch. */
   hitSeconds?: number
+  /**
+   * The hero is punching someone: seconds since it began (the fist lands at PUNCH_IMPACT_AT) and
+   * where the target's face is on screen (NDC). Null or unset: not.
+   */
+  punch?: { seconds: number; x: number; y: number } | null
   /** Which hand grips the cards in the look (the peek style decides; the right by default). */
   gripHand?: 1 | -1
   anchors: HeroHandsAnchors
@@ -415,6 +446,7 @@ function setRest(hand: HandPose, side: 1 | -1, anchors: HeroHandsAnchors) {
   hand.show = 1
   hand.flip = 0
   hand.bird = 0
+  hand.punch = 0
 }
 
 function blendTo(hand: HandPose, x: number, y: number, t: number) {
@@ -440,6 +472,9 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
   out.cards.released = -1
   out.dealHand = 0
   out.flipOff.side = 0
+  out.punch.side = 0
+  out.punch.direct = 0
+  out.punch.guard = 0
 
   // Looking at the cards: the right hand grips them where they lie and bends their near edge up
   // (see GRIP_HAND), the left stands guard beside them. Cards that are simply face up need no hand.
@@ -497,9 +532,11 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
   }
   if (dealing && actionGesture && !flicking) yieldToDeal(e, input, out)
   // Anything that needs the gripping hand (the deal, any action, a chip flick, the win) has the cards set down first.
+  const punching = Boolean(input.punch && input.punch.seconds >= 0 && input.punch.seconds < HERO_PUNCH_SECONDS)
   const gripBusy = dealing
     || actionGesture
     || flicking
+    || punching
     || (input.winnerSeconds >= 0 && input.winnerSeconds < WIN_HOLD_SECONDS + 0.6)
   if (looking && !gripBusy) {
     out.cards.held = 1
@@ -508,8 +545,177 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
     gripOf(out, gripSide).flutter = 0
   } else guardOf(out, gripSide).hold = 0
   applyFlipOff(input, out, looking && !gripBusy, gripSide)
+  applyOwnPunch(input, out)
   applyFlinch(input.hitSeconds ?? -1, out)
   return out
+}
+
+/** How long the hero's own punch lasts, rail to rail (s). The fist lands at PUNCH_IMPACT_AT, as the avatars' does. */
+export const HERO_PUNCH_SECONDS = 2.3
+
+/**
+ * The hero's own punch, tunable. Times in seconds from the start. Each stance is where the
+ * knuckles are (`x`, `y`: NDC, `depth`: metres from the lens), where the elbow is (metres in the
+ * lens's space) and how far the fist is turned over (`roll`, rad).
+ *  - `guard`: the fist comes up off the rail, closed, thumb up;
+ *  - `cock`: it is drawn back toward the shoulder, nearer the eye and so bigger, the elbow out;
+ *  - `hit`: the arm is straight, the fist out on the target's jaw, turned palm down. `x` (NDC) is how
+ *    far toward the middle of the view from the target's face it lands, `drop` (m, at the fist) how far
+ *    the middle of the knuckles is under the target's eye line: the fist covers the jaw and the top of
+ *    the head stays in sight over it, however small the target is on screen. The drawn arm is `reach` long (knuckles to the end of the
+ *    sleeve) and that end must stay out of sight: it is held at `tail` (below the view, moved
+ *    `tailLean` toward a target off to one side, the shoulder turning into the punch), so how far
+ *    out the fist goes follows from where the target is (see getPunchDepth).
+ */
+export const HERO_PUNCH = {
+  raiseEnd: 0.42,
+  cockEnd: 1.04,
+  driveStart: 1.12,
+  // (The knuckles are on the jaw exactly at PUNCH_IMPACT_AT: the target's head goes a frame or two later.)
+  driveEnd: PUNCH_IMPACT_AT,
+  holdEnd: PUNCH_IMPACT_HOLD_END,
+  recoilEnd: 1.62,
+  guard: { x: 0.26, y: -0.22, depth: 0.66, elbow: [0.36, -0.44, -0.3] as [number, number, number], roll: 0.2 },
+  cock: { x: 0.5, y: -0.24, depth: 0.48, elbow: [0.66, -0.4, -0.16] as [number, number, number], roll: 0 },
+  hit: { x: 0.012, drop: 0.036, roll: 1.25 },
+  reach: 0.56,
+  tail: [0.2, -0.3, -0.34] as [number, number, number],
+  tailLean: 0.25,
+  /** The fist pushes on this much further (m) while it is on the jaw. */
+  through: 0.03,
+  /** The target's face is aimed at no further out than this (NDC): a neighbour at the edge of the view is still hit on screen. */
+  edgeX: 0.8,
+  lowY: -0.2,
+  highY: 0.6,
+}
+
+const punchAim = { x: 0, y: 0 }
+
+/**
+ * Where the fist's knuckles land (NDC) for a target whose eye line is at (aimX, aimY): a touch
+ * toward the middle of the view, and under the eye line by the fist's own half height at the depth
+ * it lands at. Exported for the tests.
+ */
+export function getPunchContact(aimX: number, aimY: number, anchors: Pick<HeroHandsAnchors, 'aspect' | 'tanHalf'>, out: { x: number; y: number }) {
+  const tune = HERO_PUNCH
+  out.x = Math.max(-tune.edgeX, Math.min(tune.edgeX, aimX + (aimX > 0 ? -1 : 1) * tune.hit.x))
+  const depth = getPunchDepth(out.x, aimY, anchors, tune.tail[0] + tune.tailLean * out.x)
+  out.y = Math.max(tune.lowY, Math.min(tune.highY, aimY - tune.hit.drop / (depth * anchors.tanHalf)))
+  return out
+}
+
+/**
+ * The hero punches someone (the right hand; the view never moves): the hand closes into a fist as
+ * it comes up off the rail, draws back toward the shoulder with the elbow out (the wind-up), drives
+ * straight at the target's jaw turning palm down, stays on it for a beat, recoils and goes home.
+ * The left hand settles onto the rail by the cards and braces. Written over whatever the right hand
+ * was doing (the spring carries it in and out; the drive itself is taken straight, see PunchPose.direct).
+ */
+function applyOwnPunch(input: HeroHandsInput, out: HeroHandsPose) {
+  const punch = input.punch
+  if (!punch || !(punch.seconds >= 0) || punch.seconds >= HERO_PUNCH_SECONDS) return
+  const e = punch.seconds
+  const tune = HERO_PUNCH
+  const hand = out.right
+  getPunchContact(punch.x, punch.y, input.anchors, punchAim)
+  // The four beats, each 0..1.
+  const raise = smooth(e / tune.raiseEnd)
+  const cock = smooth((e - tune.raiseEnd) / (tune.cockEnd - tune.raiseEnd))
+  // (The last of the wind-up: a small extra pull, the coil before it goes.)
+  const coil = smooth((e - tune.cockEnd) / (tune.driveStart - tune.cockEnd)) * (1 - clamp01((e - tune.driveStart) / 0.04))
+  const d = clamp01((e - tune.driveStart) / (tune.driveEnd - tune.driveStart))
+  // Accelerates all the way: fastest as it lands.
+  const drive = d * d * (1.6 - 0.6 * d)
+  const on = e >= tune.driveEnd ? smooth((e - tune.driveEnd) / 0.05) * (1 - smooth((e - tune.holdEnd) / 0.12)) : 0
+  const recoil = smooth((e - tune.holdEnd) / (tune.recoilEnd - tune.holdEnd))
+  const home = smooth((e - tune.recoilEnd + 0.05) / (HERO_PUNCH_SECONDS - tune.recoilEnd - 0.1))
+  // Where the knuckles are.
+  let x = lerp(tune.guard.x, tune.cock.x, cock) + 0.03 * coil
+  let y = lerp(tune.guard.y, tune.cock.y, cock) - 0.02 * coil + 0.004 * Math.sin(e * 9) * cock * (1 - d)
+  let depth = lerp(tune.guard.depth, tune.cock.depth, cock) - 0.02 * coil
+  // (On the jaw it carries on a little along its own line: the follow-through.)
+  const follow = 0.03 * on
+  x = lerp(x, punchAim.x + (punchAim.x - tune.cock.x) * follow, drive)
+  y = lerp(y, punchAim.y + (punchAim.y - tune.cock.y) * follow, drive)
+  const tailX = tune.tail[0] + tune.tailLean * punchAim.x
+  depth = lerp(depth, getPunchDepth(punchAim.x, punchAim.y, input.anchors, tailX), drive) + tune.through * on
+  // Recoil: half way back to the guard, the arm bending again.
+  const back = 0.55 * recoil
+  x = lerp(x, tune.guard.x, back)
+  y = lerp(y, tune.guard.y - 0.04, back)
+  depth = lerp(depth, tune.guard.depth + 0.04, back)
+  // The elbow: under the fist in the guard, out and back in the wind-up, on the line from the shoulder at full reach.
+  const reach = drive * (1 - back)
+  let ex = lerp(tune.guard.elbow[0], tune.cock.elbow[0], cock) + 0.02 * coil
+  let ey = lerp(tune.guard.elbow[1], tune.cock.elbow[1], cock)
+  let ez = lerp(tune.guard.elbow[2], tune.cock.elbow[2], cock) + 0.02 * coil
+  ex = lerp(ex, tailX, reach)
+  ey = lerp(ey, tune.tail[1], reach)
+  ez = lerp(ez, tune.tail[2], reach)
+  const roll = lerp(lerp(lerp(tune.guard.roll, tune.cock.roll, cock), tune.hit.roll, smooth(d * 1.15)), tune.guard.roll, recoil)
+  // In and out: the spring carries the hand up off the rail and back down onto it.
+  const w = raise * (1 - home)
+  hand.x = lerp(hand.x, x, w)
+  hand.y = lerp(hand.y, y, w)
+  hand.depth = lerp(hand.depth, depth, w)
+  hand.punch = smooth(e / (tune.raiseEnd * 0.8)) * (1 - smooth((e - tune.recoilEnd) / (HERO_PUNCH_SECONDS - tune.recoilEnd - 0.2)))
+  // The fist is shut before the hand is up, clenches hard through the hit, and only opens once it is nearly home.
+  hand.fist = lerp(hand.fist, 1, smooth(e / 0.26) * (1 - smooth((e - (HERO_PUNCH_SECONDS - 0.5)) / 0.4)))
+  hand.open = hand.open * (1 - w)
+  hand.pinch = hand.pinch * (1 - w)
+  hand.flutter = hand.flutter * (1 - w)
+  hand.hold = 0
+  hand.flip = 0
+  hand.bird = 0
+  out.punch.side = 1
+  out.punch.elbowX = ex
+  out.punch.elbowY = ey
+  out.punch.elbowZ = ez
+  out.punch.roll = roll
+  out.punch.direct = smooth((e - tune.raiseEnd - 0.2) / 0.3) * (1 - smooth((e - tune.holdEnd - 0.05) / 0.25))
+  // The other hand looks after the cards: as the fist comes up it slides over onto them (the
+  // dealt-card squaring's reach, the one move known to meet them without going through), fingers
+  // spread a little over their edge, holds them down through the swing, presses at the hit, and
+  // goes back to rest once the fist is on its way home.
+  if (!input.leftAway && out.left.hold < 0.5 && out.left.show > 0.5 && input.hasCards !== false) {
+    const guard = smooth((e - 0.05) / 0.35) * (1 - smooth((e - tune.recoilEnd - 0.05) / 0.5))
+    const press = accent(e, tune.driveEnd + 0.03, 0.06, 0.35)
+    const left = out.left
+    const onCards = input.anchors.cardsX > left.x ? 1 : 0
+    out.punch.guard = guard
+    left.x += PUNCH_GUARD.reach * guard * onCards
+    left.y += PUNCH_GUARD.up * guard - PUNCH_GUARD.press * press
+    left.yaw += PUNCH_GUARD.yaw * guard
+    left.pitch -= PUNCH_GUARD.pitch * press
+    left.fist = lerp(left.fist, REST_FIST_LEFT * 0.5, guard)
+    left.open = Math.max(left.open, PUNCH_GUARD.spread * guard)
+    left.flutter *= 1 - guard
+  }
+}
+
+/**
+ * The other hand guarding the cards in the hero's own punch: how far its wrist slides over toward
+ * them (NDC; at rest the fingertips lie just short of the cards' left edge, so this puts them on it:
+ * the dealt-card squaring goes 0.024), how much it lifts to clear them (NDC), turns in (rad), how far
+ * the fingers spread over them (`open`), and the press down at the hit (NDC drop, wrist pitch).
+ */
+export const PUNCH_GUARD = { reach: 0.03, up: 0.005, yaw: 0.04, spread: 0.12, press: 0.006, pitch: 0.07 }
+
+/**
+ * How far from the lens (m) the knuckles are at full reach for a contact point at (x, y) NDC: the
+ * depth along that line of sight at which they are HERO_PUNCH.reach from the sleeve's end at
+ * `tailX` (and HERO_PUNCH.tail's y and z). Never nearer than the hands may come. Exported for the tests.
+ */
+export function getPunchDepth(x: number, y: number, anchors: Pick<HeroHandsAnchors, 'aspect' | 'tanHalf'>, tailX: number): number {
+  const tune = HERO_PUNCH
+  const ax = x * anchors.tanHalf * anchors.aspect
+  const ay = y * anchors.tanHalf
+  const a = ax * ax + ay * ay + 1
+  const b = ax * tailX + ay * tune.tail[1] - tune.tail[2]
+  const c = tailX * tailX + tune.tail[1] * tune.tail[1] + tune.tail[2] * tune.tail[2] - tune.reach * tune.reach
+  const root = b * b - a * c
+  const depth = root > 0 ? (b + Math.sqrt(root)) / a : b / a
+  return Math.max(MIN_HAND_DEPTH + 0.03, Math.min(0.95, depth))
 }
 
 /** How long the left hand's settling of a just-dealt hole card lasts (s). */
@@ -1313,30 +1519,28 @@ function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors, style
     poseWinPalms(w, out)
     return
   }
-  // Both fists up and pumping, then they come back down. The hands are not mirror
-  // images: the right is the lead (higher, tighter, quicker), the left follows a
-  // beat behind and a little looser, each punching up and easing back down with
-  // its own sway and wrist roll instead of bobbing in lockstep.
-  const raise = smooth(w / 0.4) * (1 - smooth((w - (WIN_HOLD_SECONDS - WIN_GATHER_SECONDS + 0.15)) / 0.55))
+  // One controlled "yes": both fists come up a little off the rail, give one firm pull down and in
+  // toward the body, hold it a beat and go back down (a row of pumps read as cartoonish, and the
+  // owner wants the reactions subtle). The right leads; the left is a beat behind and a little looser.
+  const raise = smooth(w / 0.35) * (1 - smooth((w - (WIN_HOLD_SECONDS - WIN_GATHER_SECONDS + 0.05)) / 0.55))
   for (let index = 0; index < 2; index += 1) {
     const sign: 1 | -1 = index === 0 ? 1 : -1
     const hand = sign === 1 ? out.right : out.left
     const lead = sign === 1
-    const cycle = w * (lead ? 2.3 : 2.0) - (lead ? 0 : 0.28)
-    const phase = cycle - Math.floor(cycle)
-    // A quick punch up, a slower pull down.
-    const punch = phase < 0.28 ? smooth(phase / 0.28) : 1 - smooth((phase - 0.28) / 0.72)
-    const sway = Math.sin(w * (lead ? 3.1 : 2.6) + (lead ? 0 : 1.3))
+    const t = w - (lead ? 0 : 0.1)
+    const up = smooth(t / 0.3)
+    const pull = accent(t, 0.55, 0.14, 0.55)
+    const sway = Math.sin(w * 2.2 + (lead ? 0 : 1.3))
     // (Life-size fists stay in the lower part of the view, off the board and the pot.)
-    hand.x = lerp(hand.x, 0.5 * sign + 0.035 * sway * sign, raise)
-    hand.y = lerp(hand.y, (lead ? -0.3 : -0.37) + 0.08 * punch, raise)
-    hand.pitch = lerp(hand.pitch, 0.85 + 0.2 * punch, raise)
-    hand.yaw = lerp(hand.yaw, 0.1 + 0.08 * sway, raise)
+    hand.x = lerp(hand.x, (lead ? 0.42 : 0.46) * sign + 0.012 * sway * sign, raise)
+    hand.y = lerp(hand.y, (lead ? -0.36 : -0.42) + 0.03 * up - 0.06 * pull, raise)
+    hand.pitch = lerp(hand.pitch, 0.78 + 0.22 * pull, raise)
+    hand.yaw = lerp(hand.yaw, 0.1 + 0.03 * sway, raise)
     // Turned thumb-up (the pinky side toward the felt) so the curled fingers and the thumb read as a fist.
-    hand.roll = lerp(hand.roll, -(lead ? 0.95 : 0.85) + 0.14 * sway - 0.1 * punch, raise)
-    hand.fist = lerp(hand.fist, (lead ? 0.95 : 0.8) * (0.9 + 0.1 * punch), raise)
-    hand.open = lerp(hand.open, (lead ? 0 : 0.12) * (1 - punch), raise)
-    hand.depth = HAND_DEPTH + (0.06 - 0.05 * punch) * raise
+    hand.roll = lerp(hand.roll, -(lead ? 0.92 : 0.82) - 0.08 * pull, raise)
+    hand.fist = lerp(hand.fist, (lead ? 0.95 : 0.8) * (0.92 + 0.08 * pull), raise)
+    hand.open = lerp(hand.open, lead ? 0 : 0.1 * (1 - pull), raise)
+    hand.depth = HAND_DEPTH + (0.05 + 0.04 * pull) * raise
   }
 }
 
@@ -1377,7 +1581,7 @@ function poseFlick(f: number, hand: HandPose, anchors: HeroHandsAnchors) {
 /** Smoothing for pose channels (per second) when no spring state is given. */
 export const HAND_FOLLOW_RATE = 16
 
-const CHANNELS = ['x', 'y', 'depth', 'pitch', 'yaw', 'roll', 'fist', 'open', 'pinch', 'flutter', 'hold', 'tilt', 'show', 'flip', 'bird'] as const
+const CHANNELS = ['x', 'y', 'depth', 'pitch', 'yaw', 'roll', 'fist', 'open', 'pinch', 'flutter', 'hold', 'tilt', 'show', 'flip', 'bird', 'punch'] as const
 
 /**
  * Settling time (s) per channel of the critically damped spring that carries a
@@ -1404,13 +1608,14 @@ const SMOOTH_TIME: Record<(typeof CHANNELS)[number], number> = {
   // (at 0.06 the finger shapes leapt 0.2 in a frame in the room: a visible snap).
   flip: 0.1,
   bird: 0.08,
+  punch: 0.07,
 }
 
 /** Per-channel velocities for followHandPose's spring (one per hand). */
 export type HandVelocity = Record<(typeof CHANNELS)[number], number>
 
 export function createHandVelocity(): HandVelocity {
-  return { x: 0, y: 0, depth: 0, pitch: 0, yaw: 0, roll: 0, fist: 0, open: 0, pinch: 0, flutter: 0, hold: 0, tilt: 0, show: 0, flip: 0, bird: 0 }
+  return { x: 0, y: 0, depth: 0, pitch: 0, yaw: 0, roll: 0, fist: 0, open: 0, pinch: 0, flutter: 0, hold: 0, tilt: 0, show: 0, flip: 0, bird: 0, punch: 0 }
 }
 
 /**

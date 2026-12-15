@@ -637,15 +637,49 @@ export const REAL_REST = {
   thumbCurl: [-0.45, 0, 0] as [number, number, number],
 }
 
+/** A thumb's angles for one shape (as HandPoseSpec.thumb, against the relaxed thumb). */
+export interface RealThumb {
+  thumbYaw: [number, number, number]
+  thumbCurl: [number, number, number]
+}
+
 /**
- * A real fist's thumb: its base swung in across the palm and its two joints bent so it lies across
- * the curled index and middle fingers (angles as HandPoseSpec.thumb, against the relaxed thumb;
- * on these bones a negative yaw swings it in and a negative joint curl folds the tip down onto the
- * fingers). The old [1.2, 0, 0] stood the thumb straight up, a thumbs-up, in the punch.
+ * The Rocketbox men and women have differently built thumbs (the same angles bury a woman's thumb
+ * in her fingers): a shape keeps its own thumb for each. Every hero body is one of the two.
+ */
+export function isFemaleBody(person: string | null | undefined) {
+  return Boolean(person && /^female/.test(person))
+}
+
+const thumbOf = (tune: RealThumb & { female: RealThumb }, person: string | null | undefined): HandPoseSpec['thumb'] => {
+  const own = isFemaleBody(person) ? tune.female : tune
+  return { yaw: [...own.thumbYaw], curl: [...own.thumbCurl] }
+}
+
+/**
+ * A real fist: fingers rolled tight into the palm, knuckles forward, the thumb's base swung in
+ * across the palm and its last segment lying across the curled index and middle fingers. The
+ * thumb angles were searched against each body's own mesh (2026-12-15): the end segment on the
+ * fingers' middle segments, no thumb vertex inside a finger (the old [-0.8, -0.6, -0.3] /
+ * [0.6, -0.5, -0.8] buried the thumb in the fingers; [1.2, 0, 0] before that was a thumbs-up).
  */
 export const REAL_FIST = {
-  thumbYaw: [-0.8, -0.6, -0.3] as [number, number, number],
-  thumbCurl: [0.6, -0.5, -0.8] as [number, number, number],
+  /**
+   * Per finger (index to little; knuckle, middle, tip joints). Index and middle roll their middle
+   * segments forward a touch so the thumb has a shelf to lie on (searched against the mesh: the
+   * thumb's last segment lies on them without passing through, 2026-12-15).
+   */
+  curls: [
+    [1.5, 1.77, 1.32],
+    [1.8, 1.65, 1.45],
+    [1.5, 1.8, 1.1],
+    [1.5, 1.8, 1.1],
+  ] as Array<[number, number, number]>,
+  /** Men (male-adult-04, -12). */
+  thumbYaw: [0.1, -0.63, -0.52] as [number, number, number],
+  thumbCurl: [0.17, 0.41, -0.98] as [number, number, number],
+  /** Women (female-party-01, -02). */
+  female: { thumbYaw: [0.4, -0.97, -0.83], thumbCurl: [0.2, 0.57, -0.97] } as RealThumb,
 }
 
 /**
@@ -654,7 +688,7 @@ export const REAL_FIST = {
  * resting fan, curl cascade and thumb, and the fingers spreading when the hand
  * opens and closing up in a fist. Pose them with `realisticShapeReference`.
  */
-export function realisticHandShapes(allShapes: readonly HandPoseSpec[]): HandPoseSpec[] {
+export function realisticHandShapes(allShapes: readonly HandPoseSpec[], person?: string | null): HandPoseSpec[] {
   // (The five HAND_MORPH shapes, relaxed first; the raised middle finger has its own, see realisticFlipShapes.)
   const shapes = allShapes.slice(0, 5)
   const relaxed = shapes[0]!
@@ -676,9 +710,11 @@ export function realisticHandShapes(allShapes: readonly HandPoseSpec[]): HandPos
       // Flutter is the relaxed hand with a few fingers lifted: keep its lift on the real resting curls.
       : index === 4
         ? shape.curls.map((curl, finger) => [0, 1, 2].map(joint => restCurls[finger]![joint]! + curl[joint]! - relaxed.curls[finger]![joint]!) as unknown as readonly [number, number, number])
-        : shape.curls,
+        : index === 1
+          ? REAL_FIST.curls.map(curl => [curl[0], curl[1], curl[2]] as const)
+          : shape.curls,
     spreads: fan(amounts[index] ?? 1),
-    thumb: index === 1 ? { yaw: [...REAL_FIST.thumbYaw], curl: [...REAL_FIST.thumbCurl] } : thumbOut(shape.thumb, thumbs[index] ?? 1, owns[index] ?? 0),
+    thumb: index === 1 ? thumbOf(REAL_FIST, person) : thumbOut(shape.thumb, thumbs[index] ?? 1, owns[index] ?? 0),
   }))
 }
 
@@ -712,23 +748,32 @@ export function realisticHoldShape(shapes: readonly HandPoseSpec[]): HandPoseSpe
  * rises in two steps so it never folds through the palm). Angles as in HandPoseSpec.
  */
 export const REAL_FLIP = {
-  /** Index, ring and little finger: a tight fist, folded right down into the palm (half folded they read as claws beside the raised finger). */
-  curls: [[1.9, 1.95, 1.25], [0.04, 0.06, 0.03], [1.95, 1.95, 1.25], [1.95, 1.9, 1.2]] as Array<[number, number, number]>,
+  /**
+   * Index, ring and little finger: closed as in the real fist (REAL_FIST), the base knuckles at about a
+   * right angle so the fingers lie folded into the palm, nails down (bent further, past 1.9, the fingertips
+   * stood out of the palm as round lumps; half folded they read as claws beside the raised finger).
+   */
+  curls: [[1.5, 1.77, 1.32], [0.04, 0.06, 0.03], [1.5, 1.8, 1.1], [1.5, 1.8, 1.1]] as Array<[number, number, number]>,
   half: [0.8, 0.95, 0.5] as [number, number, number],
   /** Fingers closed up; the middle one stands straight between them. */
   spreads: [0.02, 0, -0.01, -0.03] as [number, number, number, number],
-  /** The thumb folded in over the curled fingers (its tip turned in, not stuck out to the side). */
-  thumbYaw: [0, -1.0, -0.6] as [number, number, number],
-  thumbCurl: [0.4, 0.6, 0.6] as [number, number, number],
+  /**
+   * The thumb folded in over the curled index finger, holding it down (searched against each body's
+   * mesh, 2026-12-15; the old [0, -1, -0.6] / [0.4, 0.6, 0.6] stuck the thumb straight out sideways).
+   * Men here, women in `female`.
+   */
+  thumbYaw: [0.24, -0.63, -1.17] as [number, number, number],
+  thumbCurl: [0, 0.56, -1.21] as [number, number, number],
+  female: { thumbYaw: [0.83, -0.6, -0.71], thumbCurl: [1, -0.55, -1.03] } as RealThumb,
 }
 
-export function realisticFlipShapes(shapes: readonly HandPoseSpec[]): [HandPoseSpec, HandPoseSpec] {
+export function realisticFlipShapes(shapes: readonly HandPoseSpec[], person?: string | null): [HandPoseSpec, HandPoseSpec] {
   const tune = REAL_FLIP
   const make = (middle: readonly [number, number, number]): HandPoseSpec => ({
     ...shapes[0]!,
     curls: tune.curls.map((curl, finger) => (finger === 1 ? [middle[0], middle[1], middle[2]] as const : [curl[0], curl[1], curl[2]] as const)),
     spreads: tune.spreads.slice(),
-    thumb: { yaw: [...tune.thumbYaw], curl: [...tune.thumbCurl] },
+    thumb: thumbOf(tune, person),
   })
   return [make(tune.half), make(tune.curls[1]!)]
 }

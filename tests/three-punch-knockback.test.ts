@@ -47,9 +47,16 @@ const fromLeft: V = [-1.2, 1.5, 0.05]
 describe('punched target knock-back (Round 12)', () => {
   it('throws the head back much harder than a chip bonk', () => {
     const bonkPeak = Math.min(...[0.03, 0.05, 0.08, 0.12].map(t => backPitch(pose({ bonkElapsed: t }))))
-    const punchPeak = Math.min(...[0.05, 0.08, 0.12].map(t => backPitch(pose({ punchedElapsed: t, punchedSide: -1, punchedFrom: fromRight }))))
+    // (Round 13 / players round 2) A hit from straight in front throws the head back 1.5x the
+    // bonk. A hit from the side goes more sideways (a face-to-the-ceiling throw read wrong from the
+    // side), but it is still clearly harder back than the bonk, and far harder back plus sideways.
+    const peakFrom = (from: V) => Math.min(...[0.05, 0.08, 0.12].map(t => backPitch(pose({ punchedElapsed: t, punchedSide: -1, punchedFrom: from }))))
     expect(bonkPeak).toBeLessThan(-0.2)
-    expect(punchPeak).toBeLessThan(bonkPeak * 1.5)
+    expect(peakFrom([0, 1.5, -1.2])).toBeLessThan(bonkPeak * 1.5)
+    const punchPeak = peakFrom(fromRight)
+    expect(punchPeak).toBeLessThan(bonkPeak * 1.25)
+    const bonkAll = -bonkPeak + tilt(pose({ bonkElapsed: 0.05 }))
+    expect(-punchPeak + tilt(pose({ punchedElapsed: 0.08, punchedSide: -1, punchedFrom: fromRight }))).toBeGreaterThan(bonkAll * 1.6)
     // Sideways too: more tip and turn than the bonk.
     const bonkTilt = tilt(pose({ bonkElapsed: 0.05 }))
     expect(tilt(pose({ punchedElapsed: 0.08, punchedSide: -1, punchedFrom: fromRight }))).toBeGreaterThan(bonkTilt * 1.3)
