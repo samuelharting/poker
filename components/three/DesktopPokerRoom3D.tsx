@@ -100,6 +100,13 @@ import {
   type SmokeTable,
 } from './avatarSmoke'
 import {
+  createFirstPersonSmoke,
+  disposeFirstPersonSmoke,
+  stepFirstPersonSmoke,
+  updateFirstPersonSmoke,
+  type FirstPersonSmoke,
+} from './firstPersonSmoke'
+import {
   createFirstPersonDrink,
   disposeFirstPersonDrink,
   updateFirstPersonDrink,
@@ -601,6 +608,8 @@ interface SceneRuntime {
   stackSparkles: StackSparkles
   /** The smokers' shared props and smoke pool (avatarSmoke.ts). */
   smoke: SmokeTable
+  /** The hero's own win smoke (firstPersonSmoke.ts); null while smoking is switched off. */
+  firstPersonSmoke: FirstPersonSmoke | null
   /** Development-only camera override used by scripts/snap-3d.mjs close-ups. */
   debugCamera: { position: Vec3; lookAt: Vec3; fov?: number } | null
   /** Development-only per-seat avatar profile overrides (scripts/snap-avatar-sheet.mjs). */
@@ -5046,6 +5055,7 @@ function createSceneRuntime(
     chipInstancer: createChipInstancer(scene),
     stackSparkles: new StackSparkles(scene),
     smoke: createSmokeTable(),
+    firstPersonSmoke: null as FirstPersonSmoke | null,
     debugCamera: null as SceneRuntime['debugCamera'],
     feltMaterial,
     startTime: performance.now(),
@@ -5072,6 +5082,7 @@ function createSceneRuntime(
 
   // Blackout bonks, hangovers and the pill trip (see funFx.ts).
   scene.add(runtime.smoke.group)
+  if (SMOKE_ENABLED) runtime.firstPersonSmoke = createFirstPersonSmoke(runtime.smoke, firstPersonHands)
   const funFx = new FunFx({
     scene,
     camera,
@@ -5548,6 +5559,17 @@ function createSceneRuntime(
     }
 
     updateLadyLuck(runtime, viewRef.current, host, time, delta, reducedMotion, viewportWidth, viewportHeight)
+    const heroSmoke = runtime.firstPersonSmoke
+    const heroSmokeInput = { time, delta, reducedMotion, force: false }
+    if (heroSmoke) {
+      if (process.env.NODE_ENV !== 'production') {
+        // Dev review: window.__fpSmokeForce = true starts the hero's win smoke now (used once).
+        const dev = globalThis as { __fpSmokeForce?: boolean }
+        heroSmokeInput.force = Boolean(dev.__fpSmokeForce)
+        dev.__fpSmokeForce = false
+      }
+      stepFirstPersonSmoke(heroSmoke, runtime.firstPersonHands, heroSmokeInput)
+    }
     updateHeroHands(runtime, {
       time,
       delta,
@@ -5560,6 +5582,7 @@ function createSceneRuntime(
       cards: viewRef.current.heroCards,
       host,
     })
+    if (heroSmoke) updateFirstPersonSmoke(heroSmoke, runtime.firstPersonHands, runtime.smoke, heroSmokeInput)
     if (runtime.pranks.firstPersonPunch.root.visible) {
       runtime.firstPersonHands.right.visible = false
       runtime.firstPersonHands.shown.right.y = -1.2
@@ -5784,6 +5807,7 @@ function createSceneRuntime(
     runtime.board.disposables.forEach(item => item.dispose())
     disposeRunItTwice3D(runtime.rit)
     funFx.dispose()
+    disposeFirstPersonSmoke(runtime.firstPersonSmoke)
     disposeSmokeTable(runtime.smoke)
     if (runtime.companion) disposeCompanion(runtime.companion)
     disposeFirstPersonDrink(runtime.firstPersonDrink)

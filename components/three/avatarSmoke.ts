@@ -88,7 +88,7 @@ export const SMOKE_TUNE = {
   flameGlow: [0.13, 0.5],
   emberSize: 1,
   wispAlpha: 0.2,
-  puffAlpha: 0.3,
+  puffAlpha: 0.2,
 }
 
 export type SmokeMode =
@@ -1050,6 +1050,18 @@ function emitPuff(
   sprite.material.rotation = table.random() * Math.PI * 2
 }
 
+/** One soft puff into the shared pool (world space; sizes and speeds in world units). */
+export function emitSmokePuff(
+  table: SmokeTable,
+  position: THREE.Vector3, velocity: THREE.Vector3,
+  from: number, to: number, life: number, alpha: number, sway: number
+) {
+  emitPuff(table, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, from, to, life, alpha, sway)
+}
+
+/** Where the lighter's wick is, in the lighter's own space (its base at the origin, +Y up). */
+export const SMOKE_LIGHTER_WICK: readonly [number, number, number] = [-LIGHTER_W * 0.08, LIGHTER_H + 0.05, 0]
+
 /** Moves and fades the shared smoke. Once per frame. */
 export function updateSmokeTable(table: SmokeTable, delta: number, reducedMotion: boolean) {
   const dt = Math.min(0.1, Math.max(0, delta))
@@ -1535,7 +1547,7 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
     const lean = 0.06 * Math.sin(t * 17.7 + 1) + 0.04 * Math.sin(t * 7.3)
     // Pulled toward the cigarette while it is being drawn on.
     const draw = clamp01(v.glow)
-    rig.flame.scale.set(0.05 * flameOn * (1 - 0.1 * (lick - 1)), (0.1 + 0.02 * draw) * flameOn * lick, 1)
+    rig.flame.scale.set(0.062 * flameOn * (1 - 0.1 * (lick - 1)), (0.135 + 0.025 * draw) * flameOn * lick, 1)
     rig.flame.material.rotation = lean
     rig.flame.material.opacity = flameOn
     rig.flameGlow.material.opacity = T.flameGlow[0]! * flameOn * (0.85 + 0.3 * (lick - 1) * 2)
@@ -1572,16 +1584,17 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
       vA.y = 0
       vA.normalize()
       vA.y = state.exhaleBig ? 0.42 : 0.16
-      vA.x += (rnd() - 0.5) * 0.16
-      vA.y += (rnd() - 0.5) * 0.12
+      vA.x += (rnd() - 0.5) * 0.34
+      vA.y += (rnd() - 0.5) * 0.26
+      vA.z += (rnd() - 0.5) * 0.2
       vA.normalize()
-      const speed = (state.exhaleBig ? 1.25 : 0.95) * (1 - 0.45 * u) * scale
+      const speed = (state.exhaleBig ? 1.25 : 0.95) * (1 - 0.45 * u) * (0.7 + 0.6 * rnd()) * scale
       worldScratch.copy(mouthLocal).addScaledVector(vA, 0.03).applyMatrix4(root.matrixWorld)
       vA.transformDirection(root.matrixWorld)
       emitPuff(
         table, worldScratch.x, worldScratch.y, worldScratch.z,
         vA.x * speed, vA.y * speed, vA.z * speed,
-        0.05 * scale, (state.exhaleBig ? 0.42 : 0.32) * scale * (0.85 + 0.3 * rnd()), 1.7 + 0.7 * rnd(),
+        0.07 * scale, (state.exhaleBig ? 0.6 : 0.46) * scale * (0.7 + 0.6 * rnd()), 1.9 + 0.9 * rnd(),
         T.puffAlpha * (1 - 0.35 * u), 0.03 * scale
       )
     }
