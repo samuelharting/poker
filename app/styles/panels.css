@@ -4162,19 +4162,9 @@
   }
 
   .targeted-emote-panel .prank-button {
-    gap: 6px;
-    min-height: 38px;
-    padding: 4px 8px 4px 5px;
-  }
-
-  .targeted-emote-panel .prank-controls:has(> :nth-child(3)) .prank-button {
-    gap: 2px;
-    min-height: 50px;
-    padding: 5px 3px;
-  }
-
-  .targeted-emote-panel .prank-controls:has(> :nth-child(3)) .prank-button-copy strong {
-    font-size: 10px;
+    gap: 5px;
+    min-height: 36px;
+    padding: 4px 6px 4px 4px;
   }
 
   .targeted-emote-panel .prank-button-icon {
@@ -4183,8 +4173,46 @@
     font-size: 15px;
   }
 
+  .targeted-emote-panel .prank-button-copy {
+    max-width: 100%;
+    overflow: hidden;
+  }
+
   .targeted-emote-panel .prank-button-copy strong {
-    font-size: 12px;
+    display: block;
+    font-size: 11px;
+    letter-spacing: -0.015em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .targeted-emote-panel .prank-controls:has(> :nth-child(3)):not(:has(> :nth-child(4))) .prank-button {
+    gap: 2px;
+    min-height: 50px;
+    padding: 5px 2px;
+  }
+
+  .targeted-emote-panel .prank-controls:has(> :nth-child(3)):not(:has(> :nth-child(4))) .prank-button-copy strong {
+    font-size: 9.5px;
+    letter-spacing: -0.02em;
+  }
+
+  .targeted-emote-panel .prank-controls:has(> :nth-child(4)) .prank-button {
+    gap: 4px;
+    min-height: 36px;
+    padding: 4px 5px 4px 4px;
+  }
+
+  .targeted-emote-panel .prank-controls:has(> :nth-child(4)) .prank-button-icon {
+    width: 22px;
+    height: 22px;
+    font-size: 14px;
+  }
+
+  .targeted-emote-panel .prank-controls:has(> :nth-child(4)) .prank-button-copy strong {
+    font-size: 11px;
+    white-space: nowrap;
   }
 
   .targeted-emote-panel .targeted-message-compose input,

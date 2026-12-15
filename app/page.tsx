@@ -1,107 +1,82 @@
 'use client'
 
-import { useState, useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import {
-  loadStoredPlayerProfile,
-  saveStoredPlayerProfile,
-  validatePlayerProfile,
-  type PlayerProfile,
-} from '@/lib/profile'
 import { TABLE_ROOM_CODE } from '@/lib/roomCode'
-import { LandingHeroArt } from '@/components/ui/LandingHeroArt'
-import { NicknameField } from '@/components/ui/NicknameField'
+import { JoinForm } from '@/components/landing/JoinForm'
+import { TablePreview } from '@/components/landing/TablePreview'
+import '@/app/styles/landing.css'
+
+const ROOM_PATH = `/room/${TABLE_ROOM_CODE}`
 
 export default function LandingPage() {
   const router = useRouter()
-  const [profile, setProfile] = useState<PlayerProfile>({
-    nickname: '',
-    email: '',
-    venmoUsername: '',
-  })
-  // A returning player gets a one-tap "Sit down as Sam" until they ask to change name.
-  const [savedName, setSavedName] = useState('')
-  const [editingName, setEditingName] = useState(false)
-  const [error, setError] = useState('')
+  const [inviteStatus, setInviteStatus] = useState('')
 
   useEffect(() => {
-    const stored = loadStoredPlayerProfile()
-    if (stored) {
-      setProfile(stored)
-      setSavedName(stored.nickname)
+    // Warm the table route so the tap on the button goes straight in.
+    router.prefetch(ROOM_PATH)
+  }, [router])
+
+  const handleJoin = useCallback(() => {
+    router.push(ROOM_PATH)
+  }, [router])
+
+  const handleInvite = useCallback(async () => {
+    const url = window.location.origin + '/'
+    const canShare = typeof navigator.share === 'function' && window.matchMedia?.('(pointer: coarse)').matches
+    try {
+      if (canShare) {
+        await navigator.share({ title: 'Poker Night', text: 'Pull up a seat at Poker Night.', url })
+        return
+      }
+      await navigator.clipboard.writeText(url)
+      setInviteStatus('Link copied')
+    } catch (error) {
+      // Share sheet closed: nothing to say. No clipboard access: show the link instead.
+      if (error instanceof Error && error.name === 'AbortError') return
+      setInviteStatus(url)
     }
+    window.setTimeout(() => setInviteStatus(''), 4000)
   }, [])
 
-  const useSavedName = Boolean(savedName) && !editingName
-
-  const handleEnter = useCallback(() => {
-    const result = validatePlayerProfile(profile)
-    if (!result.ok) {
-      setError(result.error)
-      return
-    }
-    setError('')
-    saveStoredPlayerProfile(result.profile)
-    sessionStorage.setItem('poker_nickname', result.profile.nickname)
-    router.push(`/room/${TABLE_ROOM_CODE}`)
-  }, [profile, router])
-
   return (
-    <main className="landing-bg">
-      <div className="landing-frame">
-        <LandingHeroArt />
+    <main className="lp">
+      <div className="lp-page">
+        <section className="lp-hero" aria-labelledby="lp-title">
+          <TablePreview />
 
-        <div className="landing-copy">
-          <header className="landing-brand">
-            <span className="landing-kicker">Private Texas Hold&apos;em</span>
-            <h1 className="landing-title">Poker Night</h1>
-            <p className="landing-subtitle">
-              One table, same crew. Grab a seat, shuffle up.
+          <div className="lp-copy">
+            <h1 id="lp-title" className="lp-title">Poker Night</h1>
+            <p className="lp-lead">
+              Texas Hold&apos;em for the crew. One table, play money, up to 8 seats.
             </p>
-            <ul className="landing-features" aria-label="What's at the table">
-              <li><span aria-hidden="true">♠</span>3D table</li>
-              <li><span aria-hidden="true">⇄</span>Run it twice</li>
-              <li><span aria-hidden="true">♥</span>Drinks</li>
-              <li><span aria-hidden="true">$</span>Venmo payouts</li>
-            </ul>
-          </header>
 
-          <section className="landing-panel-wrap card-panel" aria-label="Take a seat">
-            <div className="entry-panel">
-              <h2 className="landing-sr-only">Take a seat</h2>
+            <JoinForm submitLabel="Take a seat" onJoin={handleJoin} />
 
-              <NicknameField
-                savedName={useSavedName ? savedName : ''}
-                value={profile.nickname}
-                placeholder="e.g. PhilIvey"
-                autoFocus
-                onChange={nickname => setProfile(current => ({ ...current, nickname }))}
-                onSubmit={handleEnter}
-                onChangeName={() => setEditingName(true)}
-              />
-
-              {error && (
-                <div className="entry-error" role="alert">
-                  {error}
-                </div>
-              )}
-
-              <button
-                className="btn-gold entry-submit"
-                onClick={handleEnter}
-                autoFocus={useSavedName}
-              >
-                {useSavedName ? `Sit down as ${savedName}` : 'Take a seat'}
+            <div className="lp-secondary">
+              <button type="button" className="lp-link" onClick={handleInvite}>
+                Invite a friend
               </button>
+              <span className="lp-invite-status" role="status" aria-live="polite">
+                {inviteStatus}
+              </span>
             </div>
+          </div>
+        </section>
 
-            <p className="landing-footnote">
-              <span>Free to play</span>
-              <span>Up to 8 seats</span>
-              <span>No sign-up</span>
-            </p>
-          </section>
-        </div>
+        <footer className="lp-foot">
+          <details className="lp-about">
+            <summary>How it works</summary>
+            <ul>
+              <li>Pick a name and you take the next open seat. If all 8 are taken, you watch until one opens.</li>
+              <li>On a computer the table is a 3D room. On phones and tablets it is a flat table.</li>
+              <li>The leaderboard, settle-up and table options are in the table menu: Options on a phone, Settings on a computer.</li>
+              <li>Chips are play money. There is no account and nothing to install.</li>
+            </ul>
+          </details>
+          <p className="lp-fine">Free. No sign-up.</p>
+        </footer>
       </div>
     </main>
   )

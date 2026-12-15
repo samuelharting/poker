@@ -9,8 +9,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { PokerTable } from '@/components/table/PokerTable'
 import { TwoDToolbar } from '@/components/ui/TwoDToolbar'
 import { RoomHud } from '@/components/ui/RoomHud'
-import { LandingHeroArt } from '@/components/ui/LandingHeroArt'
-import { NicknameField } from '@/components/ui/NicknameField'
+import { JoinGate } from '@/components/landing/JoinGate'
 import { clearStoredReconnectToken, loadStoredReconnectToken, useRoom } from '@/hooks/useRoom'
 import { useIsTwoDLayout } from '@/lib/layoutMode'
 import { isAllowedEmote, sanitizeText } from '@/shared/protocol'
@@ -20,7 +19,6 @@ import {
   loadStoredPlayerProfile,
   normalizePlayerAvatarCustomization,
   saveStoredPlayerProfile,
-  validatePlayerProfile,
   type PlayerAvatarCustomization,
   type PlayerProfile,
 } from '@/lib/profile'
@@ -53,12 +51,6 @@ export default function RoomPage() {
   const code = devCode ?? TABLE_ROOM_CODE
 
   const [profile, setProfile] = useState<PlayerProfile | null>(null)
-  const [profileInput, setProfileInput] = useState<PlayerProfile>({
-    nickname: '',
-    email: '',
-    venmoUsername: '',
-  })
-  const [profileError, setProfileError] = useState('')
   // Until the stored profile has been read, show a neutral "Rejoining" screen
   // instead of flashing the nickname gate on reload.
   const [profileChecked, setProfileChecked] = useState(false)
@@ -72,31 +64,12 @@ export default function RoomPage() {
       // whoever typed a name last in another tab.
       const tabProfile = applyTabNickname(storedProfile, sessionStorage.getItem('poker_nickname'))
       setProfile(tabProfile)
-      setProfileInput(tabProfile)
-      return
-    }
-
-    const stored = sessionStorage.getItem('poker_nickname')
-    if (stored) {
-      setProfileInput(current => ({ ...current, nickname: stored }))
     }
   }, [])
 
-  const handleSetProfile = useCallback(() => {
-    const result = validatePlayerProfile(profileInput)
-    if (!result.ok) {
-      setProfileError(result.error)
-      return
-    }
-
-    saveStoredPlayerProfile(result.profile)
-    sessionStorage.setItem('poker_nickname', result.profile.nickname)
-    setProfile(result.profile)
-  }, [profileInput])
-
   if (!profile && !profileChecked) {
     return (
-      <main className="landing-bg landing-gate" aria-busy="true">
+      <main className="lp lp-is-gate" aria-busy="true">
         <div className="room-loading-state">
           <div className="room-loading-deal" aria-hidden="true">
             <i />
@@ -109,36 +82,7 @@ export default function RoomPage() {
   }
 
   if (!profile) {
-    return (
-      <main className="landing-bg landing-gate">
-        <section className="card-panel gate-panel" aria-labelledby="gate-title">
-          <LandingHeroArt compact />
-          <span className="landing-kicker">Poker Night</span>
-          <h1 id="gate-title" className="gate-title">Take your seat</h1>
-          <div className="entry-panel">
-            <NicknameField
-              value={profileInput.nickname}
-              placeholder="e.g. PhilIvey"
-              autoFocus
-              onChange={nickname => setProfileInput(current => ({ ...current, nickname }))}
-              onSubmit={handleSetProfile}
-            />
-
-            {profileError && (
-              <div className="entry-error" role="alert">{profileError}</div>
-            )}
-
-            <button className="btn-gold entry-submit" onClick={handleSetProfile}>
-              Enter Room
-            </button>
-          </div>
-          <p className="landing-footnote">
-            <span>No sign-up</span>
-            <span>Play money</span>
-          </p>
-        </section>
-      </main>
-    )
+    return <JoinGate onJoin={setProfile} />
   }
 
   return <GameRoom roomCode={code} profile={profile} />
@@ -163,7 +107,7 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
     setIsRejoining(Boolean(loadStoredReconnectToken(roomCode)))
   }, [roomCode])
 
-  const { tableState, socialState, yourId, isHost, sendAction, seatMe, sendMessage, isConnected, connectionIssue, drinkEvents, orderDrink, prankEvents, buyShot, flickChip, stickyNote, mushroomEvents, privateMushroom, spikeWater, gifEvents, sendGif, sessionEnded, notices, dismissNotice } = useRoom(
+  const { tableState, socialState, yourId, isHost, sendAction, seatMe, sendMessage, isConnected, connectionIssue, drinkEvents, orderDrink, prankEvents, buyShot, flickChip, punchPlayer, stickyNote, mushroomEvents, privateMushroom, spikeWater, gifEvents, sendGif, sessionEnded, notices, dismissNotice } = useRoom(
     roomCode,
     currentProfile
   )
@@ -443,6 +387,7 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
           onSendGif={sendGif}
           onBuyShot={buyShot}
           onFlickChip={flickChip}
+          onPunchPlayer={punchPlayer}
           onStickyNote={stickyNote}
           onFeedback={ignoreFeedback}
           onSendLedgerMessage={handleLedgerMessage}

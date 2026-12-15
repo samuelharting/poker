@@ -174,10 +174,11 @@ export interface RoomState {
   /** Most recent drink events (beers, waters, pass-outs), oldest first. */
   drinkEvents: DrinkEvent[]
   orderDrink: (kind: DrinkKind) => void
-  /** Most recent pranks (shots bought, chips flicked), oldest first. */
+  /** Most recent pranks (shots bought, chips flicked, punches), oldest first. */
   prankEvents: PrankEvent[]
   buyShot: (targetId: string) => void
   flickChip: (targetId: string) => void
+  punchPlayer: (targetId: string) => void
   /** Stick a short word on a seated player's forehead for the rest of the hand. */
   stickyNote: (targetId: string, text: string) => void
   /** The pill (internally "mushroom"): public reveals and this player's private news, oldest first. */
@@ -267,6 +268,10 @@ export function useRoom(
     sendMessage({ type: 'flick_chip', targetId })
   }, [sendMessage])
 
+  const punchPlayer = useCallback((targetId: string) => {
+    sendMessage({ type: 'punch_player', targetId })
+  }, [sendMessage])
+
   const stickyNote = useCallback((targetId: string, text: string) => {
     sendMessage({ type: 'sticky_note', targetId, text })
   }, [sendMessage])
@@ -344,6 +349,7 @@ export function useRoom(
     setTableState(null)
     setSocialState({ active: [], chatLog: [] })
     setDrinkEvents([])
+    setPrankEvents([])
     setMushroomEvents([])
     setGifEvents([])
     setPrivateMushroom(null)
@@ -691,6 +697,7 @@ export function useRoom(
     prankEvents,
     buyShot,
     flickChip,
+    punchPlayer,
     stickyNote,
     mushroomEvents,
     privateMushroom,

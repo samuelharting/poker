@@ -137,6 +137,7 @@ export interface FaceContext {
   /** Holding cards and still in the hand. */
   inHand: boolean
   bonked: boolean
+  punching: boolean
   burning: boolean
   /** 0..1 clinking glasses. */
   cheers: number
@@ -168,7 +169,7 @@ export function createFaceContext(): FaceContext {
   return {
     acting: false, folded: false, winner: false, loser: false, passedOut: false, hungover: false, tripping: false,
     dazed: false, drunk: 0, tableHeat: 0, cue: 'ready', cueElapsed: Infinity, cueStartedAt: 0, wager: 0, peeking: false, inHand: false,
-    bonked: false, burning: false, cheers: 0, flipOffGiven: false, flipOffReceived: false, otherActing: false,
+    bonked: false, punching: false, burning: false, cheers: 0, flipOffGiven: false, flipOffReceived: false, otherActing: false,
     anyWinner: false, actingFor: 0, emote: null, emoteAmount: 0, tilt: 0, drinkLift: 0, drinkAfter: 0,
     talk: 0, chatSmile: 0, chatLaugh: 0, yawn: 0,
   }
@@ -565,6 +566,13 @@ export function directEmotions(state: EmotionState, ctx: FaceContext, person: Fa
     add('shock', 0.7)
     t[EMOTION_INDEX.focused] = 0
   }
+  if (ctx.punching) {
+    set('angry', 0.95)
+    add('tense', 0.4)
+    t[EMOTION_INDEX.smirk] = 0
+    t[EMOTION_INDEX.happy] = 0
+    t[EMOTION_INDEX.focused] = 0
+  }
   if (ctx.dazed) {
     add('drunk', 0.6)
     add('shock', 0.2)
@@ -594,7 +602,11 @@ export function directEmotions(state: EmotionState, ctx: FaceContext, person: Fa
   // A good poker face suppresses reactions to the hand while it is live.
   if (ctx.inHand && !ctx.folded && !ctx.winner && !ctx.loser) {
     const damp = 1 - person.pokerFace * 0.32
-    for (let i = 0; i < POKER_FACE_DAMPED.length; i += 1) t[POKER_FACE_DAMPED[i]!] = t[POKER_FACE_DAMPED[i]!]! * damp
+    for (let i = 0; i < POKER_FACE_DAMPED.length; i += 1) {
+      const index = POKER_FACE_DAMPED[i]!
+      if (ctx.punching && index === EMOTION_INDEX.angry) continue
+      t[index] = t[index]! * damp
+    }
   }
 }
 

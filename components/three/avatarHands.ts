@@ -220,10 +220,41 @@ interface HandSpring {
   skip: boolean
   /** Fastest joint (rad/s) at the last update. */
   speed: number
+  /** This person's own resting finger set (radians, added to the relaxed part): no two hands curl alike. */
+  bias: Float32Array
 }
 
-function createHandSpring(): HandSpring {
-  const spring = { pos: new Float32Array(JOINTS), vel: new Float32Array(JOINTS), goal: new Float32Array(JOINTS), owed: 0, skip: false, speed: 0 }
+/**
+ * A person's own finger set (Round 10): each finger rests a few degrees more or less curled and
+ * spread than the shape table, fixed per hand (seeded), so seven players at rest never show the
+ * same cloned hand. Small on purpose: up to about 7 degrees at the knuckle.
+ */
+export function fingerBias(seed: number, salt: number): Float32Array {
+  const bias = new Float32Array(JOINTS)
+  let h = Math.floor((seed * 0.999 + salt * 0.137) * 2147483646) + 1
+  const rnd = () => {
+    h = (h * 16807) % 2147483647
+    return h / 2147483647 - 0.5
+  }
+  for (let f = 0; f < FINGERS.length; f += 1) {
+    const o = f * DOF
+    if (f === 0) {
+      bias[o] = 0.1 * rnd()
+      bias[o + 3] = 0.12 * rnd()
+      continue
+    }
+    // The outer fingers vary most; neighbours share a little of each other's curl.
+    const reach = f === 1 ? 0.8 : 1
+    bias[o + 1] = 0.24 * reach * rnd()
+    bias[o + 2] = 0.22 * reach * rnd()
+    bias[o + 3] = 0.12 * rnd()
+    bias[o + 4] = 0.07 * rnd()
+  }
+  return bias
+}
+
+function createHandSpring(bias: Float32Array = new Float32Array(JOINTS)): HandSpring {
+  const spring = { pos: new Float32Array(JOINTS), vel: new Float32Array(JOINTS), goal: new Float32Array(JOINTS), owed: 0, skip: false, speed: 0, bias }
   spring.pos.set(SHAPE_TABLE.relaxed)
   return spring
 }
@@ -239,7 +270,7 @@ export interface AvatarHandsState {
 }
 
 export function createAvatarHandsState(seed = 0): AvatarHandsState {
-  const state: AvatarHandsState = { R: createHandSpring(), L: createHandSpring(), initialized: false, fidgetAt: 3, fidgetFinger: 1, fidgetHand: 0 }
+  const state: AvatarHandsState = { R: createHandSpring(fingerBias(seed, 1)), L: createHandSpring(fingerBias(seed, 2)), initialized: false, fidgetAt: 3, fidgetFinger: 1, fidgetHand: 0 }
   // Stagger the idle half-rate: odd players and the left hand start on the other frame.
   state.R.skip = seed >= 0.5
   state.L.skip = seed < 0.5
@@ -317,6 +348,12 @@ function updateOneHand(
       for (let index = 0; index < JOINTS; index += 1) goal[index]! += source[index]! * w
     }
     curlAdd(goal, target.curl, weights[RELAXED]!)
+    // This person's own finger set, on the resting shapes only (gestures keep their exact shape).
+    const own = weights[RELAXED]! + weights[SHAPE_INDEX.chipRest]! + 0.6 * weights[SHAPE_INDEX.loose]! + 0.5 * weights[SHAPE_INDEX.card]! + 0.5 * weights[SHAPE_INDEX.peek]!
+    if (own > 0.002) {
+      const bias = spring.bias
+      for (let index = 0; index < JOINTS; index += 1) goal[index]! += bias[index]! * own
+    }
   }
   // Spread: fingers fan out.
   if (target.spread > 0.001) {

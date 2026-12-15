@@ -1,8 +1,9 @@
 /**
- * "Mess with your friends" table pranks: buying someone a shot and flicking a
- * chip at their head. The server validates and broadcasts a PrankEvent; the
- * desktop client turns it into pictures only (a shot glass sliding across the
- * felt, icon pops), never sentences. Pure module shared by room, hooks, tests.
+ * "Mess with your friends" table pranks: buying someone a shot, flicking a
+ * chip at their head, or throwing a punch. The server validates and broadcasts
+ * a PrankEvent; the desktop client turns it into pictures only (a shot glass
+ * sliding across the felt, icon pops, 3D animations), never sentences. Pure
+ * module shared by room, hooks, tests.
  */
 import { HOUSE_SHOT_RULES, type HouseShotRule } from './houseRules'
 
@@ -10,17 +11,21 @@ import { HOUSE_SHOT_RULES, type HouseShotRule } from './houseRules'
  * `shot_queued`: bought for someone still live in a hand, waiting;
  * `shot`: poured (delivered) - the animation, +3 and chaser start now;
  * `house_shot`: the house pours one (lost to the 7-2), fromId HOUSE_ID;
- * `chip_flick`: purely cosmetic bonk.
+ * `chip_flick`: purely cosmetic bonk;
+ * `punch`: purely cosmetic punch across the table.
  */
-export type PrankKind = 'shot' | 'shot_queued' | 'house_shot' | 'chip_flick'
+export type PrankKind = 'shot' | 'shot_queued' | 'house_shot' | 'chip_flick' | 'punch'
 
-export const PRANK_KINDS: readonly PrankKind[] = ['shot', 'shot_queued', 'house_shot', 'chip_flick']
+export const PRANK_KINDS: readonly PrankKind[] = ['shot', 'shot_queued', 'house_shot', 'chip_flick', 'punch']
 
 /** Sender id for house shots (the bartender, not a player). */
 export const HOUSE_ID = 'house'
 
 /** One chip flick per sender every this many milliseconds. Purely cosmetic. */
 export const CHIP_FLICK_COOLDOWN_MS = 8_000
+
+/** One punch per sender every this many milliseconds. Purely cosmetic. */
+export const PUNCH_COOLDOWN_MS = 8_000
 
 export interface PrankEvent {
   id: string

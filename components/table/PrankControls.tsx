@@ -18,10 +18,12 @@ export function PrankControls({
   shotBadge,
   shotPrice = 0,
   flickReadyAt,
+  punchReadyAt = 0,
   isConnected,
   onBuyShot,
   onFlickChip,
   onFlipOff,
+  onPunch,
 }: {
   targetName: string
   showShot: boolean
@@ -34,19 +36,27 @@ export function PrankControls({
   shotPrice?: number
   /** Date.now() timestamp when the next chip is loaded (0 = ready). */
   flickReadyAt: number
+  /** Date.now() timestamp when the next punch is ready (0 = ready). */
+  punchReadyAt?: number
   isConnected: boolean
   onBuyShot: () => void
   onFlickChip: () => void
   onFlipOff?: () => void
+  onPunch?: () => void
 }) {
   const [now, setNow] = useState(() => Date.now())
-  const flickCooling = flickReadyAt > now
   useEffect(() => {
-    if (!flickCooling) return
+    setNow(Date.now())
+  }, [flickReadyAt, punchReadyAt])
+  const flickCooling = flickReadyAt > now
+  const punchCooling = punchReadyAt > now
+  useEffect(() => {
+    if (!flickCooling && !punchCooling) return
     const timer = window.setInterval(() => setNow(Date.now()), 250)
     return () => window.clearInterval(timer)
-  }, [flickCooling])
+  }, [flickCooling, punchCooling])
   const reloadSeconds = Math.max(1, Math.ceil((flickReadyAt - now) / 1000))
+  const punchSeconds = Math.max(1, Math.ceil((punchReadyAt - now) / 1000))
 
   return (
     <div className="prank-controls" role="group" aria-label={`Mess with ${targetName}`}>
@@ -98,6 +108,24 @@ export function PrankControls({
           </span>
           <span className="prank-button-copy">
             <strong>Flip off</strong>
+          </span>
+        </button>
+      )}
+      {onPunch && (
+        <button
+          type="button"
+          className="prank-button is-punch"
+          disabled={!isConnected || punchCooling}
+          onClick={onPunch}
+          title={punchCooling ? `Cooling down (${punchSeconds}s)` : `Punch ${targetName}`}
+          aria-label={`Punch ${targetName}`}
+        >
+          <span className="prank-button-icon" aria-hidden="true">
+            <EmojiGlyph emoji="👊" />
+            {punchCooling && <span className="prank-button-badge">{punchSeconds}</span>}
+          </span>
+          <span className="prank-button-copy">
+            <strong>Punch</strong>
           </span>
         </button>
       )}

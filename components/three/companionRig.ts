@@ -595,6 +595,7 @@ const BODY_SURFACE = /* glsl */ `
     float llSat = (llMax - llMin) / max(llMax, 1e-3);
     float llWarm = step(llC.b, llC.g) * step(llC.g, llC.r);
     ladyLuckSkin = llWarm * smoothstep(0.12, 0.26, llSat) * (1.0 - smoothstep(0.72, 0.88, llSat)) * smoothstep(0.03, 0.1, llMax);
+    avatarSkinLobe = ladyLuckSkin;
     avatarWrap = mix(vec3(0.12), ${AVATAR_SKIN_WRAP_GLSL}, ladyLuckSkin);
     roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.62, ladyLuckSkin);
   }
@@ -618,7 +619,7 @@ function createSurfaceMaterial(source: THREE.MeshStandardMaterial, kind: Surface
     // diffuse and indirect fill, masked per pixel to skin tones, so the
     // camisole, denim, boots, eye whites and teeth stay plain PBR.
     material.roughness = 0.9
-    material.metalness = 0
+    material.metalness = material.metalnessMap ? source.metalness : 0
     if (avatar) {
       const fill = `mix(${AVATAR_INDIRECT_FILL.cloth.toFixed(2)}, ${AVATAR_INDIRECT_FILL.skin.toFixed(2)}, ladyLuckSkin)`
       material.onBeforeCompile = shader => {
@@ -627,7 +628,7 @@ function createSurfaceMaterial(source: THREE.MeshStandardMaterial, kind: Surface
           fill
         ).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${BODY_SURFACE}`)
       }
-      material.customProgramCacheKey = () => 'lady-luck-body-pbr-v1'
+      material.customProgramCacheKey = () => 'lady-luck-body-pbr-v2'
     }
   }
   material.needsUpdate = true

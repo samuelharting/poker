@@ -52,7 +52,7 @@ describe('the grip hand mesh', () => {
     expect(grip.getAttribute('position').count).toBe(resting.getAttribute('position').count)
     expect(grip.index!.count).toBe(resting.index!.count)
     for (const name of ['normal', 'color', 'shade', 'ink']) expect(grip.getAttribute(name)).toBeDefined()
-    expect(grip.morphAttributes.position).toHaveLength(resting.morphAttributes.position!.length)
+    expect(grip.morphAttributes.position).toHaveLength(4)
     expect(grip.morphAttributes.normal).toHaveLength(4)
     expect(grip.morphTargetsRelative).toBe(true)
     expect(GRIP_MORPH).toEqual({ loose: 0, tight: 1, lift: 2, tap: 3 })

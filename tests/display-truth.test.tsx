@@ -188,7 +188,7 @@ describe('3D view model shows the snapshot untouched', () => {
     expect(createThreeTableViewModel(folded, 'hero').communityCards).toHaveLength(3)
   })
 
-  it('keeps a run-it-twice hand off the felt (the Run 1 / Run 2 panel is the only board)', () => {
+  it('a run-it-twice hand: only the shared cards on the main board, both runs handed to the 3D room once each', () => {
     const runItTwice: RunItTwiceState = {
       status: 'accepted', eligiblePlayerIds: ['hero', 'v'], votes: {}, sharedCardCount: 3,
       boards: [
@@ -197,7 +197,14 @@ describe('3D view model shows the snapshot untouched', () => {
       ],
     }
     const ran = table({ phase: 'between_hands', round: 'showdown', communityCards: cards('Jd', '4c', '4s', 'Jc', '9h'), runItTwice, players: [hero, villain] })
-    expect(createThreeTableViewModel(ran, 'hero').communityCards).toEqual([])
+    const view = createThreeTableViewModel(ran, 'hero')
+    expect(view.communityCards.map(card => `${card.rank}${card.suit}`)).toEqual(['Jdiamonds', '4clubs', '4spades'])
+    expect(view.runItTwice?.sharedCardCount).toBe(3)
+    expect(view.runItTwice?.boards.map(board => board.cards.map(card => `${card.rank}${card.suit}`))).toEqual([
+      runItTwice.boards![0]!.cards.map(key),
+      runItTwice.boards![1]!.cards.map(key),
+    ])
+    expect(createThreeTableViewModel(state, 'hero').runItTwice).toBeNull()
   })
 
   it('face-up slots only ever hold the player\'s own shown cards', () => {

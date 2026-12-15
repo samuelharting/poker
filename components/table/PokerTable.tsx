@@ -11,9 +11,13 @@ import {
   type TableChatEntry,
 } from '@/shared/protocol'
 import { PlayerSeat, formatWinnerPaymentLabel, getVisibleSeatCards } from './PlayerSeat'
-import { getChipLeaderId, getStackTier, type StackTier } from './stackTier'
 import { CommunityCards } from './CommunityCards'
-import { RunItTwiceBoards, RunItTwicePrompt } from './RunItTwice'
+import {
+  RunItTwiceBoards,
+  RunItTwicePrompt,
+  getRunItTwicePayingWinnerIds,
+  getRunItTwicePendingWinnings,
+} from './RunItTwice'
 import { OwnHand, isOwnHandTucked } from './OwnHand'
 import { getHeroHoleCardLandings } from './ownHandDeal'
 import { PotDisplay } from './PotDisplay'
@@ -26,7 +30,7 @@ import { StickyNoteControl } from './StickyNoteControl'
 import { BLIND_SCHEDULES, getBlindSchedule, getRaisedSmallBlind, type BlindScheduleId } from '@/lib/poker/blindSchedule'
 import { STICKY_NOTE_COOLDOWN_MS } from '@/lib/stickyNote'
 import { getShotBlockReasonFromState, isLiveInHand, type DrinkEvent } from '@/lib/drinks'
-import { CHIP_FLICK_COOLDOWN_MS, type PrankEvent } from '@/lib/pranks'
+import { CHIP_FLICK_COOLDOWN_MS, PUNCH_COOLDOWN_MS, type PrankEvent } from '@/lib/pranks'
 import { CompanionBadge } from './CompanionBadge'
 import { BountyToast } from './BountyToast'
 import { TwoDChipFlights } from './TwoDChipFlights'
@@ -170,6 +174,7 @@ interface PokerTableProps {
   onSendGif?: (url: string, width?: number, height?: number) => boolean
   onBuyShot?: (targetId: string) => void
   onFlickChip?: (targetId: string) => void
+  onPunchPlayer?: (targetId: string) => void
   onStickyNote?: (targetId: string, text: string) => void
   onFeedback: (message: string, tone?: FeedbackTone) => void
   /** Rebuys, settle-up, Venmo and the host's money rules (Settings > Ledger). */
@@ -686,7 +691,6 @@ function MobileEdgeSeat({
   odds,
   isHandLive = false,
   isSelf = false,
-  stackTier,
 }: {
   player: OpponentSeat
   visualSeat: number
@@ -707,8 +711,6 @@ function MobileEdgeSeat({
   isHandLive?: boolean
   /** The viewer's own chair in the all-seats (rail) layout: not a reaction target. */
   isSelf?: boolean
-  /** 2D skin: how big the chip pile by the stack looks (see stackTier.ts). */
-  stackTier?: StackTier
 }) {
   const isFolded = player.status === 'folded'
   const isDisconnected = player.status === 'disconnected' || !player.isConnected
@@ -775,10 +777,8 @@ function MobileEdgeSeat({
       data-mobile-seat={visualSeat}
       data-player-status={player.status}
       data-tone={getSeatTone(player)}
-      data-stack-tier={stackTier}
       style={seatStyle}
     >
-      {stackTier && stackTier !== 'none' && <ChipPile leader={stackTier === 'leader'} />}
       <SeatDisc player={player}>
         {player.isDealer && <span className="pn-seat-disc-dealer" aria-hidden="true">D</span>}
       </SeatDisc>
@@ -840,7 +840,7 @@ function MobileEdgeSeat({
         <StickyNoteChip note={player.stickyNote} />
         <div
           className="mobile-edge-seat-stack"
-          aria-label={`${mobileSeatName} stack ${formatAmount(displayStack)}${stackTier === 'leader' ? ', chip leader' : ''}`}
+          aria-label={`${mobileSeatName} stack ${formatAmount(displayStack)}`}
         >
           {formatSeatStack(displayStack)}
         </div>
@@ -899,51 +899,6 @@ function MobileEdgeSeat({
   )
 }
 
-/**
- * 2D skin: a pile of chips by a stack. Pure CSS: the seat's data-stack-tier
- * sets how many towers show and how tall they are (a lone chip or two for a
- * short stack, up to a two-row wall of eight towers for the chip leader).
- */
-function ChipPile({ leader = false }: { leader?: boolean }) {
-  return (
-    <span className="pn-pile" aria-hidden="true">
-      <i />
-      <i />
-      <i />
-      <i />
-      <i />
-      <i />
-      <i />
-      <i />
-      {leader && <ChipLeaderCrown />}
-    </span>
-  )
-}
-
-/**
- * 2D skin: the chip leader's crown, drawn (no emoji), standing on top of
- * their pile. The seat's stack label says "chip leader" for screen readers.
- */
-function ChipLeaderCrown() {
-  return (
-    <span className="pn-crown" aria-hidden="true">
-      <svg viewBox="0 0 26 20" focusable="false">
-        <path
-          className="pn-crown-body"
-          d="M3 16.5 1.6 5.2l6.1 4.9L13 1.8l5.3 8.3 6.1-4.9L23 16.5Z"
-        />
-        <rect className="pn-crown-band" x="3" y="15.2" width="20" height="3.4" rx="1.2" />
-        <circle className="pn-crown-jewel is-red" cx="13" cy="12.4" r="1.7" />
-        <circle className="pn-crown-jewel is-blue" cx="7.6" cy="13" r="1.2" />
-        <circle className="pn-crown-jewel is-blue" cx="18.4" cy="13" r="1.2" />
-        <circle className="pn-crown-tip" cx="1.6" cy="4.6" r="1.3" />
-        <circle className="pn-crown-tip" cx="13" cy="1.6" r="1.4" />
-        <circle className="pn-crown-tip" cx="24.4" cy="4.6" r="1.3" />
-      </svg>
-    </span>
-  )
-}
-
 function MobileHeroSeat({
   player,
   displayStack,
@@ -952,7 +907,6 @@ function MobileHeroSeat({
   status,
   odds,
   statusIsHand = false,
-  stackTier,
   isHandLive = false,
   companion = null,
 }: {
@@ -964,7 +918,6 @@ function MobileHeroSeat({
   odds?: SeatOddsView
   /** The status line is your hand's name ("Two Pair, Aces and Tens"), not a game status. */
   statusIsHand?: boolean
-  stackTier?: StackTier
   /** A hand is running (the ALL IN tag only shows while it is). */
   isHandLive?: boolean
   /**
@@ -981,7 +934,6 @@ function MobileHeroSeat({
     <div
       className={`mobile-hero-seat ${isActing ? 'is-acting' : ''} ${isWinner ? 'is-winner' : ''}`}
       data-tone={getSeatTone(player)}
-      data-stack-tier={stackTier}
     >
       {odds && <OddsPill odds={odds} playerName="You" className="mobile-seat-odds mobile-hero-odds" />}
       {companion}
@@ -992,8 +944,6 @@ function MobileHeroSeat({
       <div className="mobile-hero-meta">
         <div className="mobile-hero-seat-name">
           You
-          {/* Your crown sits by your name: on your pile it would reach up into your cards. */}
-          {stackTier === 'leader' && <ChipLeaderCrown />}
           {player.isDealer && (
             <span className="mobile-seat-dealer" title="Dealer" aria-label="Dealer">D</span>
           )}
@@ -1007,8 +957,6 @@ function MobileHeroSeat({
         <StickyNoteChip note={player.stickyNote} />
         <div className="mobile-hero-seat-stack">
           {formatAmount(displayStack)}
-          {stackTier === 'leader' && <span className="sr-only">, chip leader</span>}
-          {stackTier && stackTier !== 'none' && <ChipPile />}
         </div>
         <div className={`mobile-hero-seat-status ${statusIsHand ? 'is-hand' : ''} ${isAllInLive ? 'is-all-in' : ''}`}>{status}</div>
       </div>
@@ -1469,6 +1417,7 @@ export function PokerTable({
   onSendGif,
   onBuyShot,
   onFlickChip,
+  onPunchPlayer,
   onStickyNote,
   onFeedback,
   onSendLedgerMessage,
@@ -1824,6 +1773,7 @@ export function PokerTable({
   const [targetEmotePlayerId, setTargetEmotePlayerId] = useState<string | null>(null)
   const [targetEmotePickerOpen, setTargetEmotePickerOpen] = useState(false)
   const [flickReadyAt, setFlickReadyAt] = useState(0)
+  const [punchReadyAt, setPunchReadyAt] = useState(0)
   /** My last sticky note (hand + time): one per hand, then a short cooldown. The server has the last word. */
   const [stickyUsed, setStickyUsed] = useState<{ hand: number; at: number } | null>(null)
   const [stickyNow, setStickyNow] = useState(() => Date.now())
@@ -2330,14 +2280,16 @@ export function PokerTable({
   const isPayoutPending = hasHandResult &&
     showdownPresentation.isShowdown &&
     !showdownPresentation.payoutStarted
+  // Run it twice pays run by run on the same clock: only runs not yet called out stay pending.
+  const pendingWinnings = (isPayoutPending
+    ? getRunItTwicePendingWinnings(acceptedRunItTwice, showdownPresentation.runItTwice)
+    : null) ?? winnerTotals
   const presentedPot = hasHandResult
-    ? isPayoutPending ? [...winnerTotals.values()].reduce((sum, amount) => sum + amount, 0) : 0
+    ? isPayoutPending ? [...pendingWinnings.values()].reduce((sum, amount) => sum + amount, 0) : 0
     : state.totalPot
   const getDisplayStack = (player: Pick<SeatPlayer, 'id' | 'stack'>) => (
-    isPayoutPending ? Math.max(0, player.stack - (winnerTotals.get(player.id) ?? 0)) : player.stack
+    isPayoutPending ? Math.max(0, player.stack - (pendingWinnings.get(player.id) ?? 0)) : player.stack
   )
-  // 2D chip piles: the one clear chip leader gets the biggest pile and a gold number.
-  const chipLeaderId = getChipLeaderId(state.players.map(player => ({ id: player.id, stack: getDisplayStack(player) })))
   const everyoneFolded = hasHandResult && !isTrueShowdown(state) && !acceptedRunItTwice
   // 2D: a big pot (50 big blinds and up) or an all-in showdown gets a gold
   // glow and a slower fade on the winner (CSS, data-big-win on the scene).
@@ -2560,7 +2512,8 @@ export function PokerTable({
     // Still in this hand (all-in, or folded) says so first; sitting out
     // only matters for the hands you are not in.
     const inThisHand = isInHand && (me?.status === 'all_in' || me?.status === 'folded')
-    const outOfChips = !inThisHand && (me?.stack ?? 0) <= 0
+    // Not while the showdown (or a run it twice) still plays: it would call the result early.
+    const outOfChips = !inThisHand && !isPayoutPending && (me?.stack ?? 0) <= 0
     const kicker = !isConnected
       ? 'Reconnecting'
       : inThisHand
@@ -2659,6 +2612,13 @@ export function PokerTable({
     closeTargetedEmote()
   }, [closeTargetedEmote, onFlickChip, targetedPlayer])
 
+  const handlePunchPlayer = useCallback(() => {
+    if (!targetedPlayer || !onPunchPlayer) return
+    onPunchPlayer(targetedPlayer.id)
+    setPunchReadyAt(Date.now() + PUNCH_COOLDOWN_MS)
+    closeTargetedEmote()
+  }, [closeTargetedEmote, onPunchPlayer, targetedPlayer])
+
   const handleStickyNote = useCallback((text: string) => {
     if (!targetedPlayer || !onStickyNote) return
     onStickyNote(targetedPlayer.id, text)
@@ -2693,7 +2653,7 @@ export function PokerTable({
     me &&
     targetedPlayer.id !== yourId &&
     targetedPlayer.drinkCapable === true &&
-    (onBuyShot || onFlickChip)
+    (onBuyShot || onFlickChip || onPunchPlayer)
   )
   // Buying a shot is drinking: it follows the Drinking setting, chip flick does not.
   const canShootTarget = Boolean(canPrankTarget && onBuyShot && state.funModeEnabled !== false)
@@ -2968,7 +2928,6 @@ export function PokerTable({
                       isSelf={player.id === yourId}
                       odds={handOddsView?.byPlayer.get(player.id)}
                       isHandLive={isInHand}
-                      stackTier={getStackTier(getDisplayStack(player), state.startingStack, player.id === chipLeaderId)}
                     />
                     <CompanionBadge companion={presentedCompanion} playerId={player.id} />
                     {(seatSocial.message || seatSocial.emote) && (
@@ -3029,7 +2988,7 @@ export function PokerTable({
                       )
                     })}
                   </div>
-                ) : acceptedRunItTwice && betweenHands && !isPayoutPending ? null : (
+                ) : acceptedRunItTwice && betweenHands && (!isPayoutPending || presentedPot <= 0) ? null : (
                   <div className="mobile-pot-wrap" key={`pot-${presentedPot}`}>
                     <PotDisplay
                       totalPot={presentedPot}
@@ -3041,7 +3000,12 @@ export function PokerTable({
                 )}
               </div>
               {acceptedRunItTwice ? (
-                <RunItTwiceBoards runItTwice={acceptedRunItTwice} players={state.players} />
+                <RunItTwiceBoards
+                  runItTwice={acceptedRunItTwice}
+                  players={state.players}
+                  elapsedMs={showdownPresentation.isShowdown ? showdownPresentation.elapsedMs : null}
+                  yourId={yourId}
+                />
               ) : (
                 <CommunityCards
                   cards={playedBoardCards}
@@ -3070,7 +3034,6 @@ export function PokerTable({
                   status={heroSeatShowsHand && ownHandDescription ? ownHandDescription : mobileHeroStatus}
                   statusIsHand={heroSeatShowsHand}
                   odds={handOddsView?.byPlayer.get(visibleOwnPlayer.id)}
-                  stackTier={getStackTier(getDisplayStack(visibleOwnPlayer), state.startingStack, visibleOwnPlayer.id === chipLeaderId)}
                   isHandLive={isInHand}
                   companion={<CompanionBadge companion={presentedCompanion} playerId={visibleOwnPlayer.id} placement="hero" canMute />}
                 />
@@ -3110,7 +3073,10 @@ export function PokerTable({
             )}
             <TwoDChipFlights
               players={state.players}
-              winnerIds={betweenHands && showWinnerHighlights ? [...winnerAmounts.keys()] : NO_WINNER_IDS}
+              winnerIds={acceptedRunItTwice && betweenHands && showdownPresentation.runItTwice
+                // Run it twice: chips fly to each run's winner as that run is called out.
+                ? getRunItTwicePayingWinnerIds(acceptedRunItTwice, showdownPresentation.runItTwice)
+                : betweenHands && showWinnerHighlights ? [...winnerAmounts.keys()] : NO_WINNER_IDS}
               big={isBigWin}
               dealKey={isInHand ? state.handNumber : null}
             />
@@ -3177,7 +3143,12 @@ export function PokerTable({
 
           <div className="table-surface">
             {acceptedRunItTwice ? (
-              <RunItTwiceBoards runItTwice={acceptedRunItTwice} players={state.players} />
+              <RunItTwiceBoards
+                  runItTwice={acceptedRunItTwice}
+                  players={state.players}
+                  elapsedMs={showdownPresentation.isShowdown ? showdownPresentation.elapsedMs : null}
+                  yourId={yourId}
+                />
             ) : (
               <CommunityCards
                 cards={playedBoardCards}
@@ -3399,7 +3370,10 @@ export function PokerTable({
 
       {isMobileViewport && !settingsOpen && (
         <TwoDLogDock
-          recentActions={state.recentActions}
+          recentActions={acceptedRunItTwice && showdownPresentation.isShowdown && !showdownPresentation.resultsVisible
+            // Run it twice: the log names both runs' winners at once; keep them until the summary.
+            ? state.recentActions.filter(entry => !/^Run [12]: /.test(entry))
+            : state.recentActions}
           history={state.handHistory ?? []}
           players={state.players}
           yourId={yourId}
@@ -3517,10 +3491,12 @@ export function PokerTable({
                   shotBadge={shotCooldownHands > 0 ? shotCooldownHands : null}
                   shotPrice={state.smallBlind}
                   flickReadyAt={flickReadyAt}
+                  punchReadyAt={punchReadyAt}
                   isConnected={isConnected}
                   onBuyShot={handleBuyShot}
                   onFlickChip={handleFlickChip}
                   onFlipOff={() => handleTargetedEmote(FLIP_OFF_EMOTE)}
+                  onPunch={onPunchPlayer ? handlePunchPlayer : undefined}
                 />
               ) : null}
               stickyControls={canStickyTarget ? (

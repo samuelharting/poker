@@ -818,161 +818,21 @@
 }
 
 /* ============================================================
-   Round 3 (2D): chip piles by every stack, a padded leather rail
+   Round 3 (2D): a padded leather rail
    with a wood racetrack, a bigger wide table with the board and
    pot as the focus, a nicer hero card back and peek, and fixes
    for spots that overlapped. Motion stays under 250ms; nothing
    moves the screen.
    ============================================================ */
 
-/* ---- Chip piles: a small pile of chips above each box's right end,
-   sized by the stack against the buy-in (components/table/stackTier.ts) ---- */
-.room-shell[data-skin='pn'] {
-  --pn-chip-red: #c8323c;
-  --pn-chip-blue: #2f6fd0;
-  --pn-chip-black: #2a2d31;
-  --pn-chip-green: #2f9a55;
-  --pn-chip-purple: #7f4cc6;
-  --pn-chip-gold: #e9b52c;
-}
-
-.pn-pile {
-  display: none;
-}
-
-.room-shell[data-skin='pn'] .pn-pile {
-  --chip-w: 10px;
-  --chip-t: 3.5px;
-  display: flex;
-  align-items: flex-end;
-  gap: 1px;
-  pointer-events: none;
-}
-
-.room-shell[data-skin='pn'] .pn-pile > i {
-  --n: 0;
-  display: block;
-  flex: 0 0 auto;
-  width: var(--chip-w);
-  height: calc(var(--n) * var(--chip-t));
-  border-radius: 2px / 1.5px;
-  /* Each chip: its colour, white edge spots, a dark seam under it */
-  background:
-    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.5) 0 1px, transparent 1px var(--chip-t)),
-    linear-gradient(90deg, transparent 0 22%, rgba(255, 255, 255, 0.7) 22% 36%, transparent 36% 64%, rgba(255, 255, 255, 0.7) 64% 78%, transparent 78%),
-    linear-gradient(90deg, rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0.18) 45%, rgba(0, 0, 0, 0.3)),
-    var(--c, var(--pn-chip-red));
-  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.5);
-}
-
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(1) { --c: var(--pn-chip-red); }
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(2) { --c: var(--pn-chip-blue); }
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(3) { --c: var(--pn-chip-black); }
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(4) { --c: var(--pn-chip-green); }
-
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(4) { display: none; }
-
-/* Sad little pile: two chips and a lone one */
-.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile > i:nth-child(1) { --n: 2; --c: #c0434b; }
-.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile > i:nth-child(2) { --n: 1; --c: #8a8f95; }
-.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile > i:nth-child(3) { display: none; }
-
-.room-shell[data-skin='pn'] [data-stack-tier='low'] .pn-pile > i:nth-child(1) { --n: 3; }
-.room-shell[data-skin='pn'] [data-stack-tier='low'] .pn-pile > i:nth-child(2) { --n: 2; }
-.room-shell[data-skin='pn'] [data-stack-tier='low'] .pn-pile > i:nth-child(3) { display: none; }
-
-.room-shell[data-skin='pn'] [data-stack-tier='mid'] .pn-pile > i:nth-child(1) { --n: 4; }
-.room-shell[data-skin='pn'] [data-stack-tier='mid'] .pn-pile > i:nth-child(2) { --n: 6; }
-.room-shell[data-skin='pn'] [data-stack-tier='mid'] .pn-pile > i:nth-child(3) { --n: 3; }
-
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(1) { --n: 6; --c: var(--pn-chip-purple); }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(2) { --n: 8; }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(3) { --n: 7; }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(4) { --n: 5; }
-
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(1) { --n: 8; --c: var(--pn-chip-purple); }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(2) { --n: 10; --c: var(--pn-chip-gold); }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(3) { --n: 9; }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(4) { --n: 6; --c: var(--pn-chip-gold); }
-
-/* Opponents: the pile stands on the rail just above the box's right end,
-   its foot tucked behind the box (the cards sit left of it) */
-.room-shell[data-skin='pn'] .mobile-edge-seat > .pn-pile {
-  position: absolute;
-  z-index: -1;
-  grid-area: auto;
-  right: 3px;
-  bottom: calc(100% - 1px);
-}
-
-/* Phones: three columns at most, the face-down cards move a step left */
-.room-shell[data-skin='pn'] .mobile-edge-seat:not([data-stack-tier='none']) .mobile-seat-puck .mobile-edge-seat-cards {
-  left: calc(50% - 12px);
-}
-
-.room-shell[data-skin='pn'] .mobile-edge-seat:not([data-stack-tier='none']) > .mobile-edge-seat-cards.is-revealed {
-  left: calc(50% - 19px);
-}
-
-.room-shell[data-skin='pn'] .mobile-edge-seat .pn-pile > i:nth-child(4) {
-  display: none;
-}
-
-/* Your box: the pile sits right after your stack number */
+/* Your box: the stack number's line */
 .room-shell[data-skin='pn'] .mobile-hero-seat-stack {
   display: flex;
   align-items: flex-end;
   gap: 7px;
 }
 
-.room-shell[data-skin='pn'] .mobile-hero-seat-stack > .pn-pile {
-  --chip-t: 2px;
-  margin-bottom: 2px;
-}
-
-.room-shell[data-skin='pn'] .mobile-hero-seat .pn-pile > i:nth-child(4) {
-  display: none;
-}
-
-/* Stack number: warm red when short, gold for the chip leader (a winner's
-   box keeps its own winner colours) */
-.room-shell[data-skin='pn'] [data-stack-tier='short']:not(.is-winner) :is(.mobile-edge-seat-stack, .mobile-hero-seat-stack) {
-  color: #ff9a88;
-}
-
-.room-shell[data-skin='pn'] [data-stack-tier='leader']:not(.is-winner) :is(.mobile-edge-seat-stack, .mobile-hero-seat-stack) {
-  color: #ffd45e;
-  text-shadow: 0 0 10px rgba(255, 196, 50, 0.25);
-}
-
-/* Wide table: four columns, bigger chips */
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .pn-pile {
-  --chip-w: 13px;
-  --chip-t: 4.5px;
-  gap: 2px;
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-edge-seat > .pn-pile {
-  right: 10px;
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-edge-seat:is([data-stack-tier='big'], [data-stack-tier='leader']) .pn-pile > i:nth-child(4) {
-  display: block;
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-edge-seat:not([data-stack-tier='none']) .mobile-seat-puck .mobile-edge-seat-cards {
-  left: calc(50% - 22px);
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-edge-seat:not([data-stack-tier='none']) > .mobile-edge-seat-cards.is-revealed {
-  left: calc(50% - 22px);
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-hero-seat-stack > .pn-pile {
-  --chip-t: 3px;
-}
-
-/* Bottom corner seats: their bet sits above the box; lift it over the pile */
+/* Bottom corner seats: their bet sits above the box, clear of its cards */
 @container arena (max-aspect-ratio: 6/5) {
   .room-shell[data-skin='pn'] [data-vseat='1'] .mobile-edge-bet-anchor,
   .room-shell[data-skin='pn'] [data-vseat='7'] .mobile-edge-bet-anchor {
@@ -1458,142 +1318,15 @@
 }
 
 /* ============================================================
-   Round 4 (2D): chip piles you read at a glance (a lone chip or
-   two when short, towers when rich, a wall for the chip leader),
-   a big PokerNow-style action bar on the wide table, a clearer
+   Round 4 (2D): a big PokerNow-style action bar on the wide table, a clearer
    hero seat, ALL IN tags and clean odds pills, a showdown that
    lands (winning cards lift, losers dim, a gold glow on big pots),
    toasts that cover nothing. Motion stays under 250ms per move;
    nothing moves the screen; reduced motion turns it all off.
    ============================================================ */
 
-/* ---- Chip piles: towers of real chips (a rim face on top, edge spots
-   down the side), front row and a back row standing a step higher.
-   Columns count from the box's outer end, so a small pile hugs it. ---- */
-.room-shell[data-skin='pn'] .pn-pile {
-  --chip-w: 14px;
-  --chip-t: 3px;
-  --chip-face: calc(var(--chip-w) * 0.42);
-  --pile-step: calc(var(--chip-w) + 1px);
-  --pile-lift: calc(var(--chip-face) * 0.55 + 1px);
-  position: relative;
-  display: block;
-  width: calc(var(--pile-step) * var(--pile-cols, 2) + var(--chip-w) * 0.5);
-  height: calc(var(--chip-t) * var(--pile-tall, 4) + var(--chip-face) + var(--pile-lift));
-  gap: 0;
-  pointer-events: none;
-}
-
-.room-shell[data-skin='pn'] .pn-pile > i {
-  --n: 0;
-  --col: 0;
-  --row: 0;
-  position: absolute;
-  right: calc(var(--col) * var(--pile-step));
-  bottom: calc(var(--row) * var(--pile-lift) + var(--chip-face) * 0.5);
-  z-index: calc(2 - var(--row));
-  display: none;
-  width: var(--chip-w);
-  height: calc(var(--n) * var(--chip-t));
-  border-radius: 0 0 50% 50% / 0 0 calc(var(--chip-face) * 0.5) calc(var(--chip-face) * 0.5);
-  background:
-    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.42) 0 0.75px, transparent 0.75px var(--chip-t)),
-    linear-gradient(90deg, transparent 0 18%, rgba(255, 255, 255, 0.78) 18% 32%, transparent 32% 68%, rgba(255, 255, 255, 0.78) 68% 82%, transparent 82%),
-    linear-gradient(90deg, rgba(0, 0, 0, 0.32), rgba(255, 255, 255, 0.2) 42%, rgba(0, 0, 0, 0.36)),
-    var(--c, var(--pn-chip-red));
-  box-shadow: 0 2px 3px rgba(0, 0, 0, 0.45);
-}
-
-/* The top chip's face: an ellipse with a white rim */
-.room-shell[data-skin='pn'] .pn-pile > i::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(var(--chip-face) * -0.5);
-  height: var(--chip-face);
-  border-radius: 50%;
-  background:
-    radial-gradient(ellipse at 50% 50%, var(--c, var(--pn-chip-red)) 0 38%, rgba(255, 255, 255, 0.85) 40% 50%, var(--c, var(--pn-chip-red)) 52% 76%, rgba(255, 255, 255, 0.7) 78%),
-    var(--c, var(--pn-chip-red));
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.35);
-}
-
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(1) { --col: 0; --row: 0; --c: var(--pn-chip-red); }
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(2) { --col: 1; --row: 0; --c: var(--pn-chip-blue); }
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(3) { --col: 2; --row: 0; --c: var(--pn-chip-black); }
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(4) { --col: 3; --row: 0; --c: var(--pn-chip-green); }
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(5) { --col: 0.5; --row: 1; --c: var(--pn-chip-blue); }
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(6) { --col: 1.5; --row: 1; --c: var(--pn-chip-black); }
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(7) { --col: 2.5; --row: 1; --c: var(--pn-chip-red); }
-.room-shell[data-skin='pn'] .pn-pile > i:nth-child(8) { --col: 3.5; --row: 1; --c: var(--pn-chip-purple); }
-
-/* Short: one lonely stack of two, a single chip beside it */
-.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile { --pile-cols: 1.6; --pile-tall: 2; }
-.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile > i:nth-child(1) { display: block; --n: 2; --c: #b8434b; }
-.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile > i:nth-child(2) { display: block; --n: 1; --col: 1.25; --c: #8a8f95; }
-
-/* Low: two short stacks */
-.room-shell[data-skin='pn'] [data-stack-tier='low'] .pn-pile { --pile-cols: 2; --pile-tall: 5; }
-.room-shell[data-skin='pn'] [data-stack-tier='low'] .pn-pile > i:nth-child(1) { display: block; --n: 4; }
-.room-shell[data-skin='pn'] [data-stack-tier='low'] .pn-pile > i:nth-child(2) { display: block; --n: 3; }
-.room-shell[data-skin='pn'] [data-stack-tier='low'] .pn-pile > i:nth-child(5) { display: block; --n: 2; }
-
-/* Mid (around the buy-in): a little cluster */
-.room-shell[data-skin='pn'] [data-stack-tier='mid'] .pn-pile { --pile-cols: 3; --pile-tall: 8; }
-.room-shell[data-skin='pn'] [data-stack-tier='mid'] .pn-pile > i:nth-child(1) { display: block; --n: 6; }
-.room-shell[data-skin='pn'] [data-stack-tier='mid'] .pn-pile > i:nth-child(2) { display: block; --n: 8; }
-.room-shell[data-skin='pn'] [data-stack-tier='mid'] .pn-pile > i:nth-child(3) { display: block; --n: 5; }
-.room-shell[data-skin='pn'] [data-stack-tier='mid'] .pn-pile > i:nth-child(5) { display: block; --n: 7; }
-.room-shell[data-skin='pn'] [data-stack-tier='mid'] .pn-pile > i:nth-child(6) { display: block; --n: 6; }
-
-/* Big (2x the buy-in): tall towers, two rows */
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile { --pile-cols: 4; --pile-tall: 12; }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(1) { display: block; --n: 9; --c: var(--pn-chip-purple); }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(2) { display: block; --n: 12; }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(3) { display: block; --n: 10; }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(4) { display: block; --n: 7; }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(5) { display: block; --n: 11; }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(6) { display: block; --n: 12; --c: var(--pn-chip-purple); }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(7) { display: block; --n: 9; }
-
-/* Chip leader: a wall of eight towers, gold and purple, softly lit */
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile { --pile-cols: 4; --pile-tall: 16; filter: drop-shadow(0 0 6px rgba(255, 200, 60, 0.35)); }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i { display: block; }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(1) { --n: 12; --c: var(--pn-chip-gold); }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(2) { --n: 15; --c: var(--pn-chip-purple); }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(3) { --n: 14; --c: var(--pn-chip-gold); }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(4) { --n: 11; --c: var(--pn-chip-black); }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(5) { --n: 14; --c: var(--pn-chip-purple); }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(6) { --n: 16; --c: var(--pn-chip-gold); }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(7) { --n: 15; --c: var(--pn-chip-purple); }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(8) { --n: 12; --c: var(--pn-chip-gold); }
-
-/* Opponents: the pile stands on the box's outer top corner */
-.room-shell[data-skin='pn'] .mobile-edge-seat > .pn-pile {
-  position: absolute;
-  z-index: -1;
-  right: 4px;
-  bottom: calc(100% - 4px);
-}
-
-/* Left-side seats: the outer end is the left one */
-.room-shell[data-skin='pn'] :is([data-vseat='1'], [data-vseat='2'], [data-vseat='3']) .mobile-edge-seat > .pn-pile {
-  right: auto;
-  left: 4px;
-  transform: scaleX(-1);
-}
-
-/* Top seat: the pile stands beside the box (above it is the top bar) */
-.room-shell[data-skin='pn'] [data-vseat='4'] .mobile-edge-seat > .pn-pile {
-  right: auto;
-  left: calc(100% + 6px);
-  bottom: 2px;
-  transform: none;
-}
-
-/* Face-down cards sit at the box's inner end (toward the middle), the pile
-   at its outer end; the peek eye rides on the middle of the cards */
+/* Face-down cards sit at the box's inner end (toward the middle); the
+   peek eye rides on the middle of the cards */
 .room-shell[data-skin='pn'] .table-scene .mobile-arena [data-vseat] .mobile-edge-seat {
   --pn-cards-x: 50%;
 }
@@ -1630,42 +1363,6 @@
 
 .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-arena [data-vseat] .mobile-edge-seat .mobile-seat-puck .mobile-peek-eye {
   top: -22px;
-}
-
-/* Phones: big and leader piles a step narrower, so cards and pile share the box top */
-.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat:is([data-stack-tier='big'], [data-stack-tier='leader']) > .pn-pile {
-  --chip-w: 11px;
-}
-
-/* Wide table: bigger chips */
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .pn-pile {
-  --chip-w: 19px;
-  --chip-t: 4px;
-}
-
-/* Your box: the pile stands at its right end, beside your name and stack */
-.room-shell[data-skin='pn'] .mobile-hero-seat-stack > .pn-pile {
-  --chip-w: 12px;
-  --chip-t: 2.4px;
-  position: absolute;
-  right: 8px;
-  top: 8px;
-  margin: 0;
-}
-
-.room-shell[data-skin='pn'] .mobile-hero-seat:not([data-stack-tier='none']) :is(.mobile-hero-seat-name, .mobile-hero-seat-stack) {
-  padding-right: 54px;
-}
-
-.room-shell[data-skin='pn'] .mobile-hero-seat[data-stack-tier='leader'] .pn-pile { --chip-t: 2px; }
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-hero-seat-stack > .pn-pile {
-  --chip-w: 16px;
-  --chip-t: 3.2px;
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-hero-seat:not([data-stack-tier='none']) :is(.mobile-hero-seat-name, .mobile-hero-seat-stack) {
-  padding-right: 76px;
 }
 
 /* ---- Your status line: one line, plain case ("Dan to act") ---- */
@@ -1780,7 +1477,7 @@
   translate: 0 -50%;
 }
 
-/* Wide table, shown cards: one step further in, clear of the pile */
+/* Wide table, shown cards: one step further in */
 .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-arena :is([data-vseat='1'], [data-vseat='2'], [data-vseat='3']) .mobile-edge-seat.has-visible-cards {
   --pn-cards-x: calc(100% - 38px);
 }
@@ -2031,17 +1728,6 @@
   --pn-cards-x: 35px;
 }
 
-/* Phones: shown cards fill most of the box top, so the pile shrinks to
-   two small towers at the outer end (the top seat's pile stands beside it) */
-.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat]:not([data-vseat='4']) .mobile-edge-seat.has-visible-cards > .pn-pile {
-  --chip-w: 9px;
-  --pile-cols: 2;
-}
-
-.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat]:not([data-vseat='4']) .mobile-edge-seat.has-visible-cards > .pn-pile > i:is(:nth-child(3), :nth-child(4), :nth-child(6), :nth-child(7), :nth-child(8)) {
-  display: none;
-}
-
 /* Phones: the peek eye a touch higher, clear of the name */
 .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat] .mobile-edge-seat .mobile-seat-puck .mobile-peek-eye {
   top: -20px;
@@ -2109,44 +1795,6 @@
   font-size: 14px;
 }
 
-/* Tall table: your box takes the full gap between the corner seats when it
-   carries a pile, and the pile is three towers wide */
-@container arena (max-aspect-ratio: 6/5) {
-  .room-shell[data-skin='pn'] .mobile-hero-seat:not([data-stack-tier='none']) {
-    min-width: min(156px, calc(100cqw - 2 * var(--pn-seat-w) - 34px));
-  }
-
-  .room-shell[data-skin='pn'] .mobile-hero-seat-stack > .pn-pile {
-    --chip-w: 10px;
-    --pile-cols: 2.6;
-    right: 7px;
-  }
-
-  .room-shell[data-skin='pn'] .mobile-hero-seat .pn-pile > i:is(:nth-child(4), :nth-child(8)) {
-    display: none;
-  }
-
-  .room-shell[data-skin='pn'] .mobile-hero-seat:not([data-stack-tier='none']) :is(.mobile-hero-seat-name, .mobile-hero-seat-stack) {
-    padding-right: 42px;
-  }
-}
-
-/* Narrow phones (under 380px): opponents' big piles three towers wide, so
-   the face-down cards and the pile both fit on the box top */
-@media (max-width: 379.98px) {
-  .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat > .pn-pile {
-    --chip-w: 11px;
-  }
-
-  .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat:is([data-stack-tier='big'], [data-stack-tier='leader']) > .pn-pile {
-    --pile-cols: 3;
-  }
-
-  .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat > .pn-pile > i:is(:nth-child(4), :nth-child(8)) {
-    display: none;
-  }
-}
-
 /* ---- Short phones (360x640 and the like): the upper band is too short for
    the normal spacing (bets sat on the pot, side cards on the board). Your
    cards a step smaller, the upper side row higher, the pot right under it,
@@ -2179,31 +1827,14 @@
     translate: 0 0;
   }
 
-  /* The top seat's pile stands on its box (beside it would touch the upper
-     right seat's cards); its cards step to the box's left end */
+  /* The top seat's cards sit toward the box's left end */
   .room-shell[data-skin='pn'] .table-scene .mobile-arena [data-vseat='4'] .mobile-edge-seat {
     --pn-cards-x: 27px;
   }
 
-  .room-shell[data-skin='pn'] [data-vseat='4'] .mobile-edge-seat > .pn-pile {
-    left: auto;
-    right: 4px;
-    bottom: calc(100% - 4px);
-    --chip-t: 2.2px;
-  }
-
-  /* Shown cards on the top seat: the pile shrinks to two towers */
+  /* Shown cards on the top seat */
   .room-shell[data-skin='pn'] .table-scene .mobile-arena [data-vseat='4'] .mobile-edge-seat.has-visible-cards {
     --pn-cards-x: 33px;
-  }
-
-  .room-shell[data-skin='pn'] .table-scene .mobile-arena [data-vseat='4'] .mobile-edge-seat.has-visible-cards > .pn-pile {
-    --chip-w: 9px;
-    --pile-cols: 2;
-  }
-
-  .room-shell[data-skin='pn'] .table-scene .mobile-arena [data-vseat='4'] .mobile-edge-seat.has-visible-cards > .pn-pile > i:is(:nth-child(3), :nth-child(4), :nth-child(6), :nth-child(7), :nth-child(8)) {
-    display: none;
   }
 
   /* Bets: the side seats' chips a step up off the hero cards, the bottom
@@ -2222,14 +1853,6 @@
 @container arena (max-aspect-ratio: 6/5) and (max-width: 350px) {
   .room-shell[data-skin='pn'] .mobile-board-zone .pot-display .pot-display-label {
     display: none;
-  }
-}
-
-/* Tall table: the lower side seats' towers stay a step shorter, so a big
-   pile never reaches the board above it */
-@container arena (max-aspect-ratio: 6/5) {
-  .room-shell[data-skin='pn'] :is([data-vseat='2'], [data-vseat='6']) .mobile-edge-seat:is([data-stack-tier='big'], [data-stack-tier='leader']) > .pn-pile {
-    --chip-t: 2.2px;
   }
 }
 
@@ -2276,27 +1899,13 @@
   left: -12px;
 }
 
-/* Tablets (a tall table over 600px wide): bigger chips */
-@container arena (max-aspect-ratio: 6/5) and (min-width: 600px) {
-  .room-shell[data-skin='pn'] .mobile-edge-seat > .pn-pile {
-    --chip-w: 18px;
-    --chip-t: 3.6px;
-  }
-
-  .room-shell[data-skin='pn'] .mobile-hero-seat-stack > .pn-pile {
-    --chip-w: 14px;
-    --chip-t: 2.6px;
-  }
-}
-
 /* Tall tables: your odds pill hangs off the box's right corner, clear of
    the red ALL IN plate on the left of the status line */
 .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-hero-seat > .mobile-hero-odds {
   right: -8px;
 }
 
-/* Tall tables, watching: the bottom middle seat's bet rides above its pile
-   (a chip leader's wall stood right under the bet plate) */
+/* Tall tables, watching: the bottom middle seat's bet rides above its box */
 @container arena (max-aspect-ratio: 6/5) {
   .room-shell[data-skin='pn'] .mobile-arena [data-vseat='0'] .mobile-edge-bet-anchor {
     bottom: calc(100% + 48px);
@@ -2304,7 +1913,7 @@
 }
 
 /* Wide table, watching: the bottom middle seat's bet goes beside the box,
-   toward the left, clear of its pile and cards */
+   toward the left, clear of its cards */
 @container arena (min-aspect-ratio: 6/5) {
   .room-shell[data-skin='pn'] .mobile-arena [data-vseat='0'] .mobile-edge-bet-anchor {
     left: auto;
@@ -2571,25 +2180,6 @@
   letter-spacing: 0;
   white-space: normal;
   text-align: right;
-}
-
-/* ---- Round 5: your box on a tall table. A big or leader pile stands at the
-   right end, so the status line keeps clear of it too ("Showdown", "Won $1,890"
-   ran under a leader's pile) and a 5-figure stack still fits beside it. ---- */
-@container arena (max-aspect-ratio: 6/5) {
-  .room-shell[data-skin='pn'] .mobile-hero-seat:is([data-stack-tier='big'], [data-stack-tier='leader']) .mobile-hero-seat-status:not(.is-all-in) {
-    padding-right: 40px;
-  }
-
-  .room-shell[data-skin='pn'] .mobile-hero-seat:not([data-stack-tier='none']) .mobile-hero-seat-stack {
-    font-size: 15px;
-    letter-spacing: -0.01em;
-    white-space: nowrap;
-  }
-
-  .room-shell[data-skin='pn'] .mobile-hero-seat-stack > .pn-pile {
-    right: 4px;
-  }
 }
 
 /* ============================================================
@@ -2897,8 +2487,7 @@
   position: relative;
 }
 
-/* Round 6: the top seat's "+amount" tag goes on the left of the box: the
-   chip pile stands on its right and the tag sat on top of it */
+/* Round 6: the top seat's "+amount" tag goes on the left of the box */
 .room-shell[data-skin='pn'] [data-vseat='4'] .mobile-edge-seat > .mobile-seat-status.is-win {
   left: auto;
   right: calc(100% + 6px);

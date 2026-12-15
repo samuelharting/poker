@@ -14,13 +14,14 @@ import { useLayoutEffect, useRef } from 'react'
  */
 
 const BET_FLIGHT_MS = 300
-const BET_CHIPS = 2
+// Phone calm: one chip per bet and a short stream to the winner (big pots no longer pour more).
+const BET_CHIPS = 1
 const BET_STAGGER_MS = 45
 /** The pot to the winner: a little stream of chips. */
-const WIN_FLIGHT_MS = 460
-const WIN_STAGGER_MS = 42
-const WIN_CHIPS = 7
-const BIG_WIN_CHIPS = 12
+const WIN_FLIGHT_MS = 420
+const WIN_STAGGER_MS = 50
+const WIN_CHIPS = 4
+const BIG_WIN_CHIPS = 4
 /** Dealing: each seat's pair flies in this long, the next seat this much later. */
 const DEAL_FLIGHT_MS = 300
 const DEAL_SEAT_GAP_MS = 55

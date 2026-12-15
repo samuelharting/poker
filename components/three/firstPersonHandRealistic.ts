@@ -615,23 +615,24 @@ function shapeOf(source: RealisticHandSource, spec: HandPoseSpec, relaxed: HandP
 
 /**
  * A real hand at rest on the rail.
- * `fan`: the sideways turn of each finger (rad about the back-of-hand axis, index to little finger;
- * positive turns a fingertip toward the thumb side) on top of the body's own bind pose, whose
- * fingers are spread: a resting hand's fingers lie nearly together.
- * `curls`: per finger (knuckle, middle, tip joints): a soft cascade, each finger a little different,
- * the little finger curling most.
+ * `fan`: the sideways turn of each finger (rad about the back-of-hand axis, index to little finger)
+ * on top of the body's own bind pose, whose fingers are spread: these draw them in toward the
+ * middle finger, so a resting hand's fingers lie nearly together.
+ * `curls`: per finger (knuckle, middle, tip joints): bent mostly at the knuckle, the tips nearly
+ * straight (a hand lying loose, draped over the padding; bent at the middle joints it read as a
+ * claw), each finger a little different, the little finger curling most.
  * `thumbOut`, `thumbYaw`, `thumbCurl`: the thumb against the drawn hand's relaxed thumb: swung out
  * from the index finger and lifted so it lies beside the hand on the rail, not hanging under it.
  */
 export const REAL_REST = {
-  fan: [0.055, 0.014, -0.028, -0.08] as [number, number, number, number],
+  fan: [-0.06, -0.015, 0.03, 0.08] as [number, number, number, number],
   curls: [
-    [0.16, 0.34, 0.22],
-    [0.24, 0.43, 0.26],
-    [0.34, 0.52, 0.3],
-    [0.46, 0.6, 0.34],
+    [0.38, 0.28, 0.12],
+    [0.5, 0.36, 0.15],
+    [0.55, 0.4, 0.18],
+    [0.68, 0.46, 0.2],
   ] as Array<[number, number, number]>,
-  thumbOut: 0.15,
+  thumbOut: 0.05,
   thumbYaw: [0, 0, 0] as [number, number, number],
   thumbCurl: [-0.45, 0, 0] as [number, number, number],
 }
@@ -651,7 +652,9 @@ export const REAL_FIST = {
  * resting fan, curl cascade and thumb, and the fingers spreading when the hand
  * opens and closing up in a fist. Pose them with `realisticShapeReference`.
  */
-export function realisticHandShapes(shapes: readonly HandPoseSpec[]): HandPoseSpec[] {
+export function realisticHandShapes(allShapes: readonly HandPoseSpec[]): HandPoseSpec[] {
+  // (The five HAND_MORPH shapes, relaxed first; the raised middle finger has its own, see realisticFlipShapes.)
+  const shapes = allShapes.slice(0, 5)
   const relaxed = shapes[0]!
   const fan = (amount: number) => REAL_REST.fan.map(value => value * amount)
   const rest = REAL_REST
@@ -701,6 +704,33 @@ export function realisticHoldShape(shapes: readonly HandPoseSpec[]): HandPoseSpe
   }
 }
 
+/**
+ * The raised middle finger on a real hand: the real fist (fingers closed up, the thumb across them)
+ * with the middle finger straight up out of it, and half way up (see HAND_FLIP_MORPH: the finger
+ * rises in two steps so it never folds through the palm). Angles as in HandPoseSpec.
+ */
+export const REAL_FLIP = {
+  /** Index, ring and little finger: a tight fist, curled a little more than the plain one so the knuckles stand. */
+  curls: [[1.55, 1.75, 1.05], [0.04, 0.06, 0.03], [1.6, 1.75, 1.05], [1.65, 1.7, 1.0]] as Array<[number, number, number]>,
+  half: [0.8, 0.95, 0.5] as [number, number, number],
+  /** Fingers closed up; the middle one stands straight between them. */
+  spreads: [0.02, 0, -0.01, -0.03] as [number, number, number, number],
+  /** The thumb folded in over the curled fingers (its tip turned in, not stuck out to the side). */
+  thumbYaw: [0, -1.0, -0.6] as [number, number, number],
+  thumbCurl: [0.4, 0.6, 0.6] as [number, number, number],
+}
+
+export function realisticFlipShapes(shapes: readonly HandPoseSpec[]): [HandPoseSpec, HandPoseSpec] {
+  const tune = REAL_FLIP
+  const make = (middle: readonly [number, number, number]): HandPoseSpec => ({
+    ...shapes[0]!,
+    curls: tune.curls.map((curl, finger) => (finger === 1 ? [middle[0], middle[1], middle[2]] as const : [curl[0], curl[1], curl[2]] as const)),
+    spreads: tune.spreads.slice(),
+    thumb: { yaw: [...tune.thumbYaw], curl: [...tune.thumbCurl] },
+  })
+  return [make(tune.half), make(tune.curls[1]!)]
+}
+
 /** The shape `realisticHandShapes` are measured from: the drawn relaxed thumb, and no fan (the body's own bind fan). */
 export function realisticShapeReference(shapes: readonly HandPoseSpec[]): HandPoseSpec {
   return { ...shapes[0]!, spreads: [0, 0, 0, 0] }
@@ -740,13 +770,30 @@ export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: 
   geometry.morphAttributes.position = built.slice(1).map(shape => deltas(shape.position, base.position))
   geometry.morphAttributes.normal = built.slice(1).map(shape => deltas(shape.normal, base.normal))
   geometry.morphTargetsRelative = true
+  // The sleeve's hem is a real edge, not paint: its rolled cloth stands out from the wrist and the
+  // wrist tucks in just under it (every shape moves with the base: the morphs are relative).
+  const sleeve = measureSleeve(source)
+  if (sleeve && sleeve.cloth.length === count) {
+    const p = new THREE.Vector3()
+    const lip = SLEEVE_LIP
+    for (let vertex = 0; vertex < count; vertex += 1) {
+      const z = p.fromArray(source.position, vertex * 3).applyMatrix4(source.toHand).z
+      const d = z - sleeve.hemZ
+      let push = 0
+      if (sleeve.cloth[vertex]! > 0.5 && d > -0.003 && d < lip.width) push = lip.out * (1 - Math.max(0, d) / lip.width)
+      else if (sleeve.cloth[vertex]! <= 0.5 && d <= 0 && d > -lip.tuckWidth) push = -lip.tuck * (1 + d / lip.tuckWidth)
+      if (push === 0) continue
+      for (let axis = 0; axis < 3; axis += 1) base.position[vertex * 3 + axis] = base.position[vertex * 3 + axis]! + base.normal[vertex * 3 + axis]! * push
+    }
+    geometry.userData.hemZ = sleeve.hemZ
+  }
   geometry.computeBoundingSphere()
   return geometry
 }
 
 const HAND_DETAIL_VERTEX_PARS = 'attribute vec3 handFx;\nattribute vec2 handCrease;\nvarying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec2 vHandCrease;'
 const HAND_DETAIL_VERTEX = 'vHandFx = handFx;\nvHandP = position;\nvHandCrease = handCrease;'
-const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec2 vHandCrease;\nuniform vec3 uHandSkinRef;'
+const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec2 vHandCrease;\nuniform vec3 uHandSkinRef;\nuniform float uHemZ;\nuniform vec3 uShirtCuff;'
 
 /**
  * What a hand seen from a forearm's length needs on top of the avatars' body
@@ -792,6 +839,17 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     // the sleeve reads as cloth lying over the wrist and not as paint on the arm.
     float hHem = 4.0 * avatarSkinMask * (1.0 - avatarSkinMask) * (1.0 - hNail);
     float hSkin = max(max(avatarSkinMask, smoothstep(0.1, 0.5, hNail)), hMissed * hMid);
+    // A strip of shirt cuff between the sleeve's hem and the wrist (uHemZ < -0.5: none). It is cloth.
+    float hShirt = 0.0;
+    float hShirtEdge = 0.0;
+    if (uHemZ > -0.5) {
+      float hW = 0.015; // SHIRT_CUFF.width
+      hShirt = smoothstep(uHemZ - hW - 0.0012, uHemZ - hW + 0.0004, vHandP.z) * (1.0 - smoothstep(uHemZ + 0.001, uHemZ + 0.004, vHandP.z));
+      hShirt *= hSkin * (1.0 - hNail);
+      // Its edge on the wrist: a fine shadow line under the shirt's own hem.
+      hShirtEdge = (1.0 - smoothstep(0.0, 0.0016, abs(vHandP.z - (uHemZ - hW)))) * smoothstep(0.2, 0.6, hSkin);
+      hSkin *= 1.0 - hShirt;
+    }
     float hCloth = 1.0 - hSkin;
     float hOpen = clamp(vHandFx.x, 0.0, 1.0);
     float hKnuckle = clamp(vHandFx.z, 0.0, 1.0) * hSkin;
@@ -824,6 +882,9 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
       float hCuffRim = hCloth * hNearSkin * hWrist;
       diffuseColor.rgb *= 1.0 + 0.55 * clamp(hCuffRim * 2.0, 0.0, 1.0);
     #endif
+    // The shirt cuff: plain cotton, a little shaded toward the sleeve's hem that overhangs it.
+    diffuseColor.rgb = mix(diffuseColor.rgb, uShirtCuff * (0.92 + 0.08 * hM) * (1.0 - 0.3 * smoothstep(uHemZ - 0.004, uHemZ + 0.002, vHandP.z)), hShirt);
+    diffuseColor.rgb *= 1.0 - 0.45 * hShirtEdge;
     // Finger joints: one fold across each, a finer one either side of it, faded by their own screen footprint.
     float hJoint = abs(hU - floor(hU + 0.5));
     float hUW = fwidth(hU);
@@ -924,14 +985,108 @@ export function measureHandSkin(source: RealisticHandSource): [number, number, n
   }
 }
 
+/**
+ * The sleeve's hem on this arm: `hemZ` is where along the forearm (hand frame, m from the wrist
+ * joint toward the elbow) the cloth begins, and `cloth` says per vertex how sure it is cloth
+ * (0..1), both read from the body texture against this person's own skin (as the hand shader does).
+ * Null when no hem is in view (bare forearms, or a texture that cannot be read).
+ */
+export interface SleeveHem { hemZ: number; cloth: Float32Array }
+const sleeveCache = new WeakMap<RealisticHandSource, SleeveHem | null>()
+/** Dev: the last measured arm's cloth share per 5 mm along the forearm (from 3 cm before the wrist). */
+export const sleeveDebug: { bins: string } = { bins: '' }
+/** The sleeve's rolled edge (m): how far the cloth at the hem stands out from the wrist, and over how much of the sleeve it eases back. */
+export const SLEEVE_LIP = { out: 0.0022, width: 0.012, tuck: 0.0012, tuckWidth: 0.008 }
+/** The strip of shirt cuff showing under the sleeve: its width (m) and colour (linear RGB). */
+export const SHIRT_CUFF = { width: 0.015, color: [0.62, 0.62, 0.6] as [number, number, number] }
+/**
+ * The outfits worn over a shirt (a jacket or a cardigan): only these show a shirt cuff. A shirt or a
+ * blouse is its own cuff; a hoodie or a track jacket ends in a knit band at the wrist.
+ */
+export const SHIRT_UNDER = new Set(['male-adult-03', 'male-adult-04', 'male-adult-12', 'female-adult-09'])
+const outfitOf = new WeakMap<RealisticHandSource, string>()
+/** Says whose arm a source is (firstPersonHands, before it makes the material): it decides the shirt cuff. */
+export function setSleeveOutfit(source: RealisticHandSource, person: string) {
+  outfitOf.set(source, person)
+}
+
+export function measureSleeve(source: RealisticHandSource): SleeveHem | null {
+  if (sleeveCache.has(source)) return sleeveCache.get(source)!
+  let result: SleeveHem | null = null
+  const map = (source.material as THREE.MeshStandardMaterial).map
+  const image = map?.image as CanvasImageSource | undefined
+  if (map && image && source.uv && typeof document !== 'undefined') {
+    try {
+      const size = 256
+      const canvas = document.createElement('canvas')
+      canvas.width = size
+      canvas.height = size
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      if (context) {
+        context.drawImage(image, 0, 0, size, size)
+        const data = context.getImageData(0, 0, size, size).data
+        const ref = measureHandSkin(source)
+        const refMax = Math.max(ref[0], ref[1], ref[2], 0.05)
+        const linear = (value: number) => (value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4))
+        const count = source.position.length / 3
+        const cloth = new Float32Array(count)
+        const z = new Float32Array(count)
+        const p = new THREE.Vector3()
+        const bins = new Array(48).fill(0).map(() => [0, 0])
+        for (let vertex = 0; vertex < count; vertex += 1) {
+          p.fromArray(source.position, vertex * 3).applyMatrix4(source.toHand)
+          z[vertex] = p.z
+          if (p.z < -0.03 || p.z > 0.21) continue
+          const u = source.uv[vertex * 2]!
+          const v = source.uv[vertex * 2 + 1]!
+          const x = Math.min(size - 1, Math.floor((u - Math.floor(u)) * size))
+          const row = map.flipY ? 1 - (v - Math.floor(v)) : v - Math.floor(v)
+          const y = Math.min(size - 1, Math.floor(row * size))
+          const at = (y * size + x) * 4
+          const d = Math.hypot(linear(data[at]! / 255) - ref[0], linear(data[at + 1]! / 255) - ref[1], linear(data[at + 2]! / 255) - ref[2]) / refMax
+          const k = Math.min(1, Math.max(0, (d - 0.16) / 0.18))
+          cloth[vertex] = k * k * (3 - 2 * k)
+          const bin = Math.floor((p.z + 0.03) / 0.005)
+          if (bin >= 0 && bin < bins.length) {
+            bins[bin]![0] += cloth[vertex]! > 0.5 ? 1 : 0
+            bins[bin]![1] += 1
+          }
+        }
+        sleeveDebug.bins = bins.map(([c, n]) => (n ? Math.round((c / n) * 9) : '-')).join('')
+        // The hem: the first place up the forearm where most of the way round is cloth, and stays cloth.
+        // (Bins with too few vertices to say are skipped: the mesh is coarse up the forearm.)
+        const known = bins.map((bin, at) => ({ at, share: bin[1]! >= 3 ? bin[0]! / bin[1]! : -1 })).filter(bin => bin.share >= 0)
+        for (let k = 0; k + 2 < known.length; k += 1) {
+          if (known[k]!.share > 0.5 && known[k + 1]!.share > 0.5 && known[k + 2]!.share > 0.5) {
+            // From where the cloth takes over in that bin (its share of it).
+            const hemZ = known[k]!.at * 0.005 - 0.03 + 0.005 * (1 - known[k]!.share)
+            if (hemZ > -0.025 && hemZ < 0.16) result = { hemZ, cloth }
+            break
+          }
+        }
+      }
+    } catch {
+      result = null
+    }
+  }
+  sleeveCache.set(source, result)
+  return result
+}
+
 /** Adds the hand detail pass to a material already in the shared avatar look (its own program: the avatars stay untouched). */
 function applyHandDetail(material: THREE.MeshStandardMaterial, source: RealisticHandSource) {
   const avatarLook = material.onBeforeCompile
   const skinRef = { value: new THREE.Vector3().fromArray(measureHandSkin(source)) }
   material.userData.handSkinRef = skinRef.value
+  const sleeve = measureSleeve(source)
+  const hemZ = { value: sleeve && SHIRT_UNDER.has(outfitOf.get(source) ?? '') ? sleeve.hemZ : -1 }
+  const shirt = { value: new THREE.Vector3().fromArray(SHIRT_CUFF.color) }
+  material.userData.hemZ = hemZ
   material.onBeforeCompile = (shader, renderer) => {
     avatarLook.call(material, shader, renderer)
     shader.uniforms.uHandSkinRef = skinRef
+    shader.uniforms.uHemZ = hemZ
+    shader.uniforms.uShirtCuff = shirt
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${HAND_DETAIL_VERTEX_PARS}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${HAND_DETAIL_VERTEX}`)
@@ -942,7 +1097,7 @@ function applyHandDetail(material: THREE.MeshStandardMaterial, source: Realistic
       // Light bleeding through thin skin: a warm red edge where the hand turns away from the eye.
       .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.62, 0.19, 0.08) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2) * handSkin * handOpen * 0.7;\n#include <opaque_fragment>')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-realistic-v12'
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v13'
   material.needsUpdate = true
 }
 

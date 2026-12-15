@@ -16,52 +16,163 @@ const QUIP_MIN_MS = 9000
 const QUIP_SPREAD_MS = 5000
 const TOAST_MS = 3800
 
-/** Tiny cartoon Lady Luck bust: blonde waves, sunglasses up, hibiscus, red top. */
+/** Tiny Vegas showgirl / swimsuit Lady Luck bust: honey-blonde waves, red sweetheart bikini top with gold trim, red lips, winged liner, gold hoops. */
 function LadyLuckBust() {
   return (
     <svg className="lady-luck-bust" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-      {/* Back hair */}
-      <path d="M8 30c-4-10 1-24 16-24s20 14 16 24c2 6-1 12-5 13-2-6-3-10-3-10H16s-1 4-3 10c-4-1-7-7-5-13z" fill="#f5c243" stroke="#1a0d12" strokeWidth="1.4" />
-      {/* Shirt + red top with gold trim */}
-      <path d="M11 48c0-7 5-11 13-11s13 4 13 11z" fill="#fffaf0" stroke="#1a0d12" strokeWidth="1.3" />
-      <path d="M17 48v-7.5c2-1.2 4.4-1.8 7-1.8s5 .6 7 1.8V48z" fill="#e2162c" stroke="#ffc93c" strokeWidth="1" />
-      <circle cx="14" cy="44" r="1.5" fill="#e8223a" /><circle cx="34" cy="43" r="1.5" fill="#e8223a" />
-      {/* Neck + face */}
-      <rect x="21.5" y="30" width="5" height="7" rx="2" fill="#ffc9a4" />
-      <ellipse cx="24" cy="23" rx="9" ry="10" fill="#ffc9a4" stroke="#1a0d12" strokeWidth="1.3" />
-      {/* Eyes */}
+      {/* Voluminous honey-blonde waves */}
+      <path
+        d="M6.4 26.8c-3.4-9.8 2-23 17.6-23s21 13.2 17.6 23c2 5.4.5 11.8-4 14.8l-4.2-9.6H14.6l-4.2 9.6c-4.5-3-6-9.4-4-14.8z"
+        fill="#f4bf3d"
+        stroke="#1a0d12"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      {/* Warm golden wave depth on outer curls */}
+      <path
+        d="M7.6 26.4c-.9 5.2.3 9.8 3 13l2.6-7h21.6l2.6 7c2.7-3.2 3.9-7.8 3-13-1.4 3.4-3.8 4.4-6.4 4.2H14c-2.6.2-5-.8-6.4-4.2z"
+        fill="#d5921f"
+        opacity="0.65"
+      />
+      {/* Rich dark under-hair shadow tucked behind neck & ears so gold hoops gleam */}
+      <path
+        d="M11.6 20.8c-.4 5.4 1.3 10.6 4.4 14.2h16c3.1-3.6 4.8-8.8 4.4-14.2-2.2 1.2-4.6 1.6-12.4 1.6s-10.2-.4-12.4-1.6z"
+        fill="#472109"
+      />
+      {/* Bare tanned shoulders & décolletage */}
+      <path
+        d="M8.4 50c.6-10.8 5.4-16.8 15.6-16.8S39 39.2 39.6 50z"
+        fill="#f2b285"
+        stroke="#1a0d12"
+        strokeWidth="1.35"
+      />
+      {/* Subtle collarbone contour */}
+      <path
+        d="M15.8 35.4q3.2 1 5.6.3m5.2 0q2.4.7 5.6-.3"
+        stroke="#c98055"
+        strokeWidth="0.9"
+        fill="none"
+        strokeLinecap="round"
+      />
+      {/* Thin ruby-red bikini straps */}
+      <path
+        d="M16.2 33.4l1.2 5.2m14.4-5.2l-1.2 5.2"
+        stroke="#d8122b"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+      {/* Delicate gold chain + ruby pendant */}
+      <path d="M19.8 32.3Q24 35.6 28.2 32.3" stroke="#f7c948" strokeWidth="0.95" fill="none" />
+      <path d="M24 33.8l1.5 1.9-1.5 1.6-1.5-1.6z" fill="#d8122b" stroke="#f7c948" strokeWidth="0.7" />
+      {/* Ruby-red sweetheart bikini top with bold gold trim & center O-ring */}
+      <path
+        d="M10.4 50v-7.6c1.8-4.5 5.6-5.9 9.3-4.7 1.7.6 3.1 1.7 4.3 3.1 1.2-1.4 2.6-2.5 4.3-3.1 3.7-1.2 7.5.2 9.3 4.7V50z"
+        fill="#d8122b"
+        stroke="#f7c948"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      {/* Satin sheen on sweetheart cups */}
+      <path
+        d="M14.2 40.9q2.2-1.8 4.8-.6m10 0q2.6-1.2 4.8.6"
+        stroke="#ff6378"
+        strokeWidth="1.15"
+        fill="none"
+        strokeLinecap="round"
+        opacity="0.78"
+      />
+      <circle cx="24" cy="40.9" r="1.9" fill="#f2b285" stroke="#f7c948" strokeWidth="1.3" />
+      {/* Neck & chin shadow */}
+      <rect x="21.3" y="26.2" width="5.4" height="7.6" rx="2.3" fill="#f2b285" />
+      <path d="M21.3 28.8q2.7 1.8 5.4 0" fill="#c98055" opacity="0.65" />
+      {/* Gold hoop earrings (high contrast against dark under-hair shadow) */}
+      <circle cx="15" cy="23.4" r="2.4" fill="none" stroke="#ffd859" strokeWidth="1.45" />
+      <circle cx="33" cy="23.4" r="2.4" fill="none" stroke="#ffd859" strokeWidth="1.45" />
+      {/* Sculpted heart-shaped face */}
+      <path
+        d="M16 18.6c0-5.4 3.5-8.4 8-8.4s8 3 8 8.4c0 5-3.4 9.2-8 9.2s-8-4.2-8-9.2z"
+        fill="#f8c199"
+        stroke="#1a0d12"
+        strokeWidth="1.3"
+      />
+      {/* Warm bronze-gold lid shimmer */}
+      <ellipse cx="20.4" cy="17.6" rx="2.6" ry="1.1" fill="#c78042" opacity="0.48" />
+      <ellipse cx="27.6" cy="17.6" rx="2.6" ry="1.1" fill="#c78042" opacity="0.48" />
+      {/* Delicate arched honey-brown brows */}
+      <path d="M17.8 15.6q2.6-1.3 4.8-.4" stroke="#7d4a16" strokeWidth="0.95" fill="none" strokeLinecap="round" />
+      <path d="M30.2 15.6q-2.6-1.3-4.8-.4" stroke="#7d4a16" strokeWidth="0.95" fill="none" strokeLinecap="round" />
+      {/* Sparkling blue eyes + sultry winged cat-eye liner */}
       <g className="lady-luck-eye">
-        <ellipse cx="20.2" cy="22" rx="2.3" ry="2.8" fill="#fff" />
-        <circle cx="20.4" cy="22.3" r="1.6" fill="#1f8fe8" /><circle cx="20.4" cy="22.4" r="0.8" fill="#141018" />
-        <circle cx="19.8" cy="21.5" r="0.5" fill="#fff" />
-        <path d="M17.6 20.2q2.6-2.2 5.2 0" stroke="#1b0f14" strokeWidth="1.1" fill="none" strokeLinecap="round" />
+        <ellipse cx="20.5" cy="19" rx="2.2" ry="2.25" fill="#fff" />
+        <circle cx="20.7" cy="19.1" r="1.48" fill="#1888ee" />
+        <circle cx="20.7" cy="19.2" r="0.78" fill="#120d16" />
+        <circle cx="20.1" cy="18.4" r="0.56" fill="#fff" />
+        <path
+          d="M16.2 16.9l1.8.8q2.3-1.4 4.7.2"
+          stroke="#14090e"
+          strokeWidth="1.4"
+          fill="none"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </g>
       <g className="lady-luck-eye lady-luck-eye-wink">
-        <ellipse cx="27.8" cy="22" rx="2.3" ry="2.8" fill="#fff" />
-        <circle cx="27.6" cy="22.3" r="1.6" fill="#1f8fe8" /><circle cx="27.6" cy="22.4" r="0.8" fill="#141018" />
-        <circle cx="27" cy="21.5" r="0.5" fill="#fff" />
-        <path d="M25.2 20.2q2.6-2.2 5.2 0" stroke="#1b0f14" strokeWidth="1.1" fill="none" strokeLinecap="round" />
+        <ellipse cx="27.5" cy="19" rx="2.2" ry="2.25" fill="#fff" />
+        <circle cx="27.3" cy="19.1" r="1.48" fill="#1888ee" />
+        <circle cx="27.3" cy="19.2" r="0.78" fill="#120d16" />
+        <circle cx="26.7" cy="18.4" r="0.56" fill="#fff" />
+        <path
+          d="M31.8 16.9l-1.8.8q-2.3-1.4-4.7.2"
+          stroke="#14090e"
+          strokeWidth="1.4"
+          fill="none"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </g>
-      <ellipse cx="17.6" cy="26.2" rx="1.9" ry="1.1" fill="#ff7aa2" opacity="0.6" />
-      <ellipse cx="30.4" cy="26.2" rx="1.9" ry="1.1" fill="#ff7aa2" opacity="0.6" />
-      {/* Lips */}
-      <path className="lady-luck-lips" d="M21.2 28.1q1.4-1.3 2.8-.3q1.4-1 2.8.3q-1.4 1.9-2.8 1.9t-2.8-1.9z" fill="#e8175d" />
-      {/* Side-swept bang */}
-      <path d="M15 20c1-8 9-11 15-8 3 1 5 5 4 9-3-5-8-7-12-6-3 1-5 3-7 5z" fill="#f5c243" stroke="#1a0d12" strokeWidth="1.2" />
-      {/* Sunglasses pushed up */}
-      <g stroke="#ffc93c" strokeWidth="0.9">
-        <ellipse cx="19.5" cy="10.5" rx="3.6" ry="2.4" fill="#2a1330" />
-        <ellipse cx="28.5" cy="10.5" rx="3.6" ry="2.4" fill="#2a1330" />
-        <path d="M23 10.3h2" fill="none" />
-      </g>
-      <circle cx="18.4" cy="9.8" r="0.8" fill="#fff" /><circle cx="27.4" cy="9.8" r="0.8" fill="#fff" />
-      {/* Hibiscus behind the ear */}
-      <g fill="#ff3d6e" stroke="#1a0d12" strokeWidth="0.5">
-        <circle cx="11" cy="21" r="2.2" /><circle cx="13" cy="18.6" r="2.2" /><circle cx="14.4" cy="21.6" r="2.2" /><circle cx="11.8" cy="24" r="2.2" />
-      </g>
-      <circle cx="12.6" cy="21.2" r="1" fill="#ffc93c" />
-      {/* Hoop earrings */}
-      <circle cx="32.6" cy="28" r="1.8" fill="none" stroke="#ffc93c" strokeWidth="0.9" />
+      {/* Sun-kissed rose-peach blush */}
+      <ellipse cx="18" cy="22.1" rx="1.85" ry="1" fill="#f06278" opacity="0.48" />
+      <ellipse cx="30" cy="22.1" rx="1.85" ry="1" fill="#f06278" opacity="0.48" />
+      {/* Glossy ruby-red lips */}
+      <path
+        className="lady-luck-lips"
+        d="M20.8 24.1q1.6-1.45 3.2-.35q1.6-1.1 3.2.35q-1.6 2.25-3.2 2.25t-3.2-2.25z"
+        fill="#d8122b"
+        stroke="#5e0512"
+        strokeWidth="0.6"
+        strokeLinejoin="round"
+      />
+      <ellipse cx="24" cy="25" rx="1.3" ry="0.45" fill="#ffd6dc" opacity="0.88" />
+      {/* Flowing side-swept honey-blonde bangs blending seamlessly into the waves */}
+      <path
+        d="M14.4 17.6c.4-6.8 4.4-11.2 10.6-11.2 5.4 0 8.8 3.6 8.6 10.8-2.6-3.8-5.4-5.4-8.4-5.4-4 0-7.2 2-10.8 5.8z"
+        fill="#f7c948"
+      />
+      <path
+        d="M14.6 17.6c3.6-3.8 6.8-5.8 10.6-5.8 3 0 5.8 1.6 8.4 5.4"
+        stroke="#1a0d12"
+        strokeWidth="1.25"
+        fill="none"
+        strokeLinecap="round"
+      />
+      {/* Champagne-blonde crown wave gloss */}
+      <path
+        d="M17.2 8.8c3.6-2.2 9.4-2.2 13.2-.2"
+        stroke="#ffec9e"
+        strokeWidth="1.6"
+        fill="none"
+        strokeLinecap="round"
+        opacity="0.92"
+      />
+      {/* Glamorous Vegas ruby & gold star hairpin */}
+      <path
+        d="M13.6 10.4l1.1 2.2 2.4.4-1.8 1.7.4 2.4-2.1-1.1-2.1 1.1.4-2.4-1.8-1.7 2.4-.4z"
+        fill="#ffd859"
+        stroke="#1a0d12"
+        strokeWidth="0.75"
+        strokeLinejoin="round"
+      />
+      <circle cx="13.6" cy="14.1" r="1.2" fill="#d8122b" />
     </svg>
   )
 }

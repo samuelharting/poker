@@ -918,3 +918,15 @@ export function getFeltHopLift(travel: number, spanIn: number, spanOut: number, 
   const down = runDown < 1e-4 ? (s < 1 ? 1 : 0) : 1 - smoothstep(clamp01((s - spanOut) / runDown))
   return height * Math.min(up, down)
 }
+
+/**
+ * How far above the felt a bet's label nib sits: just over the pile's top, so the
+ * label never hides the chips it names (an empty pile uses `fallback`).
+ */
+export function getWagerLabelLift(count: number, chipHeight: number, fallback: number): number {
+  const total = Math.max(0, Math.min(MAX_WAGER_CHIPS, Math.floor(count)))
+  if (total === 0) return fallback
+  const columns = Math.max(1, Math.min(5, Math.ceil(total / WAGER_CHIPS_PER_COLUMN)))
+  const levels = Math.min(WAGER_CHIPS_PER_COLUMN, Math.ceil(total / columns))
+  return levels * chipHeight + 0.04
+}

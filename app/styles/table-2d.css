@@ -2584,7 +2584,7 @@
 
 .table-scene[data-layout='2d'] .lady-luck-sticker {
   border-width: 1.5px;
-  box-shadow: 0 0 0 1px rgba(138, 43, 226, 0.5);
+  box-shadow: 0 0 0 1px rgba(216, 18, 43, 0.55), 0 0 6px rgba(247, 201, 72, 0.35);
   animation: lady-luck-arrive var(--dur-slow) var(--ease-pop) both;
 }
 

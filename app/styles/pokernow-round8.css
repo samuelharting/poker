@@ -4,8 +4,7 @@
  * 1. Leftovers: side bets clear of the pot pill, the 7-2 bounty never over a
  *    seat, the "see their cards" eye off the seat disc, action tags off the
  *    stack number.
- * 2. Stack drama: a sad crumb for a short stack (red tint), tall mixed
- *    towers for a big one, a crowned gold wall for the chip leader.
+ * 2. (Stack drama: removed. The 2D table shows no chip piles.)
  * 3. All in: a stamped ALL IN plate on the board, a felt that darkens and
  *    beats once per street, odds as real bars.
  * 4. Join screen and tap targets.
@@ -158,120 +157,8 @@
 }
 
 /* ==========================================================================
-   2. Stack drama
+   2. Stack drama: removed (no chip piles on the 2D table)
    ========================================================================== */
-
-/* Short stack: one lone chip and a crumb, and the box runs hot. */
-.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile { --pile-cols: 1.4; --pile-tall: 1; }
-.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile > i:nth-child(1) { display: block; --n: 1; --c: #b8434b; }
-.room-shell[data-skin='pn'] [data-stack-tier='short'] .pn-pile > i:nth-child(2) { display: block; --n: 0.5; --col: 1; --c: #6f747a; }
-
-.room-shell[data-skin='pn'] :is(.mobile-edge-seat, .mobile-hero-seat)[data-stack-tier='short']:not(.is-folded):not(.is-busted) {
-  border-color: rgba(235, 87, 87, 0.8);
-  background:
-    linear-gradient(180deg, rgba(140, 26, 30, 0.42), rgba(70, 14, 16, 0.5)),
-    var(--pn-box, #1f2124);
-  box-shadow: inset 0 0 0 1px rgba(255, 110, 110, 0.14), 0 0 12px rgba(235, 87, 87, 0.3), 0 2px 6px rgba(0, 0, 0, 0.35);
-}
-
-.room-shell[data-skin='pn'] :is(.mobile-edge-seat, .mobile-hero-seat)[data-stack-tier='short'] :is(.mobile-edge-seat-stack, .mobile-hero-seat-stack) {
-  color: #ff9a92;
-}
-
-/* Big stack (2x the buy-in): taller, wider, four colours. */
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile { --pile-cols: 4; --pile-tall: 15; }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(1) { --n: 12; --c: var(--pn-chip-purple); }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(2) { --n: 15; --c: var(--pn-chip-blue); }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(3) { --n: 13; --c: var(--pn-chip-black); }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(4) { --n: 9; --c: var(--pn-chip-green); }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(5) { --n: 14; --c: var(--pn-chip-red); }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(6) { --n: 15; --c: var(--pn-chip-purple); }
-.room-shell[data-skin='pn'] [data-stack-tier='big'] .pn-pile > i:nth-child(7) { --n: 11; --c: var(--pn-chip-blue); }
-
-/* Chip leader: the tallest gold wall, a gold rim and a crown on top. */
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile {
-  --pile-cols: 4;
-  --pile-tall: 20;
-  filter: drop-shadow(0 0 7px rgba(255, 200, 60, 0.5));
-}
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(1) { --n: 16; }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(2) { --n: 20; }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(3) { --n: 18; }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(4) { --n: 14; }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(5) { --n: 18; }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(6) { --n: 20; }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(7) { --n: 19; }
-.room-shell[data-skin='pn'] [data-stack-tier='leader'] .pn-pile > i:nth-child(8) { --n: 15; }
-
-/* Your own box keeps its small pile inside the box (it must not grow up
-   into your cards). */
-.room-shell[data-skin='pn'] .mobile-hero-seat[data-stack-tier='leader'] .pn-pile { --pile-tall: 12; }
-.room-shell[data-skin='pn'] .mobile-hero-seat[data-stack-tier='leader'] .pn-pile > i { --n: 11; }
-.room-shell[data-skin='pn'] .mobile-hero-seat[data-stack-tier='big'] .pn-pile { --pile-tall: 11; }
-.room-shell[data-skin='pn'] .mobile-hero-seat[data-stack-tier='big'] .pn-pile > i { --n: 10; }
-
-.room-shell[data-skin='pn'] .mobile-edge-seat[data-stack-tier='leader']:not(.is-folded):not(.is-acting):not(.is-winner) {
-  border-color: rgba(242, 201, 76, 0.85);
-  box-shadow: 0 0 0 1px rgba(242, 201, 76, 0.2), 0 0 14px rgba(242, 201, 76, 0.28), 0 2px 6px rgba(0, 0, 0, 0.35);
-}
-
-/* The crown (drawn, not an emoji) */
-.pn-crown {
-  display: none;
-}
-
-.room-shell[data-skin='pn'] .pn-crown {
-  display: inline-block;
-  width: 24px;
-  height: 18px;
-  pointer-events: none;
-}
-
-.room-shell[data-skin='pn'] .pn-crown svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7));
-}
-
-.room-shell[data-skin='pn'] .pn-crown-body { fill: #f5cd4f; stroke: #6e500c; stroke-width: 1.1; stroke-linejoin: round; }
-.room-shell[data-skin='pn'] .pn-crown-band { fill: #d9a32a; stroke: #6e500c; stroke-width: 0.9; }
-.room-shell[data-skin='pn'] .pn-crown-jewel.is-red { fill: #e0393e; }
-.room-shell[data-skin='pn'] .pn-crown-jewel.is-blue { fill: #3d86e0; }
-.room-shell[data-skin='pn'] .pn-crown-tip { fill: #fff4c8; stroke: #6e500c; stroke-width: 0.7; }
-
-/* On an opponent's wall: it stands on top, tipped a little. */
-.room-shell[data-skin='pn'] .pn-pile > .pn-crown {
-  position: absolute;
-  right: -6px;
-  bottom: calc(100% - 3px);
-  rotate: 10deg;
-  animation: pnR8CrownIn 420ms cubic-bezier(0.2, 1.5, 0.4, 1) both;
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .pn-pile > .pn-crown {
-  width: 30px;
-  height: 23px;
-}
-
-/* Wide table: the leader's wall a little shorter, so the crown stays on screen. */
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-edge-seat[data-stack-tier='leader'] > .pn-pile {
-  --chip-t: 3.1px;
-}
-
-/* Your crown: by your name. */
-.room-shell[data-skin='pn'] .mobile-hero-seat-name > .pn-crown {
-  width: 17px;
-  height: 13px;
-  margin: 0 2px 0 4px;
-  vertical-align: -1px;
-}
-
-@keyframes pnR8CrownIn {
-  0% { opacity: 0; transform: translateY(-8px) scale(0.5); }
-  100% { opacity: 1; transform: none; }
-}
 
 /* ==========================================================================
    3. All in
@@ -457,7 +344,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .room-shell[data-skin='pn'] .pn-pile > .pn-crown,
   .room-shell[data-skin='pn'] .pn-felt > .pn-runout-heat,
   .room-shell[data-skin='pn'] .table-scene > .pn-band-notices .bounty-toast,
   .room-shell[data-skin='pn'] .mobile-board-notices .bounty-toast {

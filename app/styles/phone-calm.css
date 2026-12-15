@@ -1,0 +1,625 @@
+/*
+ * Phone calm (2026-12-14): the 2D table on phones and tablets made calm and
+ * easy to read at a glance. Loaded last (app/layout.tsx). Mostly overrides:
+ * it switches decoration off or tones it down, it does not add new looks.
+ *
+ * Reading order on the table:
+ *   1. your cards and the action buttons
+ *   2. the board and the pot
+ *   3. whose turn it is (one green ring round the box plus its timer bar)
+ *   4. each seat's name, stack and bet (bets are red chips with white text)
+ *   then everything else, small and quiet.
+ *
+ * Colours: one accent (green, --calm-accent) plus neutrals. Red only for
+ * bets, ALL IN and a clock about to run out. Gold only for the winner.
+ * Type on the table: 11px (tags, labels), 13px (names), 16px (stacks, bets, pot).
+ *
+ * Scopes:
+ *   PHONE+TABLET = .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
+ *   ALL 2D       = .room-shell[data-skin='pn'] .table-scene   (also the wide Chill table)
+ * Kill switches (animation, glow, display) use !important on purpose: the
+ * older round files stack many layers of the same rule.
+ */
+
+.room-shell[data-skin='pn'] {
+  --calm-accent: #3fbf6a;
+  --calm-danger: #e5484d;
+  --calm-gold: #f2c94c;
+  --calm-bet: #d4372f;
+  --calm-box: #1b1d20;
+  --calm-line: rgba(255, 255, 255, 0.09);
+  --calm-text: #f4f5f6;
+  --calm-text-2: #b3b8be;
+  --calm-text-3: #858b92;
+  --calm-fs-s: 11px;
+  --calm-fs-m: 13px;
+  --calm-fs-l: 16px;
+}
+
+/* ==========================================================================
+   1. Felt: flat and a shade darker, no inner glow lines
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena > .pn-felt {
+  border-color: #17191b;
+  background: radial-gradient(80% 60% at 50% 50%, #35885150, transparent 80%), #2f7d49;
+  box-shadow: 0 0 0 1px #2a2d31;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena > .pn-felt::before {
+  display: none;
+}
+
+/* All-in runout: no red heat on the felt, no red ring on the pot. */
+.room-shell[data-skin='pn'] .table-scene .pn-felt > .pn-runout-heat {
+  display: none !important;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-allin-runout='true'] .mobile-board-zone .pot-display {
+  box-shadow: none;
+}
+
+/* The screen-edge glow on your turn: your box and the action band say it. */
+.room-shell[data-skin='pn'] .turn-edge-glow {
+  display: none !important;
+}
+
+/* ==========================================================================
+   2. Seat boxes: flat, one hairline, no glow
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) :is(.mobile-edge-seat, .mobile-hero-seat) {
+  border-color: var(--calm-line);
+  border-radius: 8px;
+  background: var(--calm-box);
+  box-shadow: none;
+  animation: none !important;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat.is-folded {
+  opacity: 0.42;
+}
+
+/* Whose turn: one still green ring and the timer bar. No halo, no breathing. */
+.room-shell[data-skin='pn'] .table-scene :is(.mobile-edge-seat, .mobile-hero-seat).is-acting {
+  border-color: var(--calm-accent);
+  box-shadow: 0 0 0 1px var(--calm-accent) !important;
+  animation: none !important;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat.is-acting.is-low-time {
+  border-color: var(--calm-danger);
+  box-shadow: 0 0 0 1px var(--calm-danger) !important;
+}
+
+.room-shell[data-skin='pn'] .table-scene :is(.mobile-edge-seat, .mobile-hero-seat).is-acting::before {
+  display: none !important;
+  animation: none !important;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat.is-acting::after {
+  height: 3px;
+  background: var(--calm-accent);
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat.is-acting.is-low-time::after {
+  background: var(--calm-danger);
+}
+
+/* Seconds on the seat only when the clock is about to run out (the bar shows the rest). */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat-timer:not(.is-low) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat-timer.is-low {
+  color: #ff7d78;
+  font-size: var(--calm-fs-s);
+}
+
+/* Your box on your turn: green, like the ring. */
+.room-shell[data-skin='pn'] .table-scene .mobile-hero-seat.is-acting .mobile-hero-seat-status {
+  color: var(--calm-accent);
+}
+
+/* Winner: a plain gold ring. Big wins no longer glow or pulse. */
+.room-shell[data-skin='pn'] .table-scene :is(.mobile-edge-seat, .mobile-hero-seat).is-winner,
+.room-shell[data-skin='pn'] .table-scene[data-big-win='true'] :is(.mobile-edge-seat, .mobile-hero-seat).is-winner {
+  border-color: var(--calm-gold);
+  box-shadow: 0 0 0 1px var(--calm-gold) !important;
+  animation: none !important;
+}
+
+/* All in during a runout: a thin red ring, no glow. */
+.room-shell[data-skin='pn'] .table-scene[data-allin-runout='true'] :is(.mobile-edge-seat, .mobile-hero-seat):is(.is-all-in, :has(.is-all-in)):not(.is-winner) {
+  border-color: var(--calm-danger);
+  box-shadow: 0 0 0 1px rgba(229, 72, 77, 0.6) !important;
+}
+
+/* ==========================================================================
+   3. Seat text: three sizes
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat-name-text,
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-hero-seat-name {
+  color: var(--calm-text-2);
+  font-size: var(--calm-fs-m);
+  font-weight: 600;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) :is(.mobile-edge-seat-stack, .mobile-hero-seat-stack) {
+  color: var(--calm-text);
+  font-size: var(--calm-fs-l);
+  font-weight: 800;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-hero-seat-status {
+  font-size: var(--calm-fs-m);
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-hero-seat-status.is-all-in {
+  font-size: var(--calm-fs-s);
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .pn-empty-seat,
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .pn-seat-number {
+  font-size: var(--calm-fs-s);
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .pn-empty-seat {
+  border-color: rgba(255, 255, 255, 0.12);
+  opacity: 0.7;
+}
+
+/* ==========================================================================
+   4. Initials discs off; the dealer button stays, small and grey-white
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) {
+  --pn-disc: 12px;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) :is(.mobile-edge-seat, .mobile-hero-seat) > .pn-seat-disc {
+  background: none;
+  box-shadow: none !important;
+  color: transparent;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .pn-seat-disc-initials {
+  display: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .pn-seat-disc-dealer {
+  top: calc(100% + 2px);
+  width: 15px;
+  height: 15px;
+  margin-left: -7.5px;
+  border: 0;
+  background: #d9dbde;
+  box-shadow: 0 0 0 1.5px #17191b;
+  color: #1d1f22;
+  font: 800 var(--calm-fs-s) / 1 var(--font-ui);
+}
+
+/* Blinds: plain grey letters, no coloured chips. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-blind-role strong {
+  min-width: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none !important;
+  box-shadow: none !important;
+  color: var(--calm-text-3) !important;
+  font-size: var(--calm-fs-s);
+  font-weight: 700;
+}
+
+/* ==========================================================================
+   5. Last action tag: plain and readable, no pop
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat .mobile-seat-status:not(.is-win) > .mobile-seat-action {
+  animation: none !important;
+}
+
+html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
+  padding: 1px 6px 0;
+  border: 0;
+  background: #2c2f33;
+  box-shadow: 0 0 0 1.5px #17191b;
+  color: var(--calm-text);
+  font-size: var(--calm-fs-s);
+  font-weight: 800;
+  line-height: 15px;
+  letter-spacing: 0.03em;
+}
+
+/* The tag hangs half under the box edge, clear of the stack figures. */
+html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
+  bottom: -10px;
+}
+
+html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat='4'] .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
+  bottom: -9px;
+}
+
+html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat > .mobile-seat-status.is-raise > .mobile-seat-action {
+  background: #f4f5f6;
+  color: #17191b;
+}
+
+/* ==========================================================================
+   6. (Chip piles: removed from the 2D table at every size. The stack is
+      the number in the seat box.)
+   ========================================================================== */
+
+/* ==========================================================================
+   7. Bets: red chips with big white figures, facing the pot
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-bet-indicator {
+  height: 26px;
+  min-width: 32px;
+  padding: 0 7px;
+  border: 1.5px solid #fff;
+  border-radius: 999px;
+  background: var(--calm-bet);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font: 800 var(--calm-fs-l) / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  animation: pnBetIn 140ms ease-out both;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-bet-indicator::before {
+  display: none;
+}
+
+/* Lower side seats: the bet rides a little higher, clear of your cards,
+   and a step out to its own side, clear of your own bet in the middle. */
+@media (max-width: 600px) {
+  html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat='2'] .mobile-edge-bet-anchor {
+    translate: -10px -72%;
+  }
+
+  html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat='6'] .mobile-edge-bet-anchor {
+    translate: 10px -72%;
+  }
+
+  /* Bottom corner seats: the bet starts at the box's outer end and grows
+     inward, so a long amount ("$3,000") never runs under your cards. */
+  html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat='1'] .mobile-edge-bet-anchor {
+    left: 6px;
+    right: auto;
+    translate: none;
+  }
+
+  html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat='7'] .mobile-edge-bet-anchor {
+    left: auto;
+    right: 6px;
+    translate: none;
+  }
+}
+
+/* Bets sit above the seat's shown cards, tags and the eye. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) :is(.mobile-edge-bet-anchor, .mobile-hero-bet-anchor) {
+  z-index: 7;
+}
+
+/* ==========================================================================
+   8. Pot: plain white figure, small grey label, no coin, no bump
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-zone .pot-display {
+  padding: 4px 12px;
+  border-color: transparent;
+  background: rgba(0, 0, 0, 0.28);
+  box-shadow: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-zone .pot-display::before {
+  display: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-zone .pot-display-label {
+  color: var(--calm-text-2);
+  font-size: var(--calm-fs-s);
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-zone .pot-display-value {
+  font-size: var(--calm-fs-l);
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-pot-wrap {
+  animation: none !important;
+}
+
+/* Narrow phones (360): the board sits 6px lower, so it clears the pot pill
+   and the upper side seats (and their shown cards at showdown). */
+@media (max-width: 380px) {
+  .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-zone .community-cards {
+    translate: 0 6px;
+  }
+}
+
+/* ==========================================================================
+   9. All in: the seat's red ALL IN tag says it. The big plate is kept for
+      screen readers only on phones and tablets; no flare, no burst.
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-notices .all-in-announcement {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0 !important;
+  box-shadow: none !important;
+  white-space: nowrap;
+}
+
+.room-shell[data-skin='pn'] .table-scene .all-in-announcement :is(.all-in-flare, .all-in-shockwave, .all-in-chip-burst) {
+  display: none !important;
+}
+
+/* Odds: small flat grey pills, the figure in white. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-seat-odds.odds-pill {
+  border: 0;
+  background: rgba(14, 15, 17, 0.88);
+  box-shadow: none;
+  color: var(--calm-text);
+  font-size: var(--calm-fs-s);
+  animation: none !important;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-seat-odds .odds-pill-fill,
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-seat-odds.odds-pill.is-leader .odds-pill-fill {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-seat-odds.odds-pill .odds-pill-value {
+  font-size: var(--calm-fs-s);
+  text-shadow: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-allin-runout='true']:not([data-chill-wide='true']) .mobile-seat-odds.odds-pill {
+  min-width: 40px;
+}
+
+/* ==========================================================================
+   10. Result: one calm card, gold only on the amount; no pops or glows
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .table-scene .mobile-board-zone .mobile-edge-winners,
+.room-shell[data-skin='pn'] .table-scene[data-big-win='true'] .mobile-board-zone .mobile-edge-winners {
+  border: 1px solid var(--calm-line);
+  background: rgba(14, 15, 17, 0.92);
+  box-shadow: none;
+  animation: pnPotIn 180ms ease-out both !important;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-winners .mobile-edge-winner-line strong {
+  animation: none !important;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-zone .mobile-edge-winner-line b {
+  font-size: var(--calm-fs-m);
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-zone .mobile-edge-winner-line strong {
+  font-size: var(--calm-fs-l);
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-zone .mobile-edge-winner-line small {
+  font-size: var(--calm-fs-s);
+}
+
+/* The seat's "+$" tag: gold figures, no plate. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat .mobile-seat-status.is-win .mobile-seat-action {
+  font-size: var(--calm-fs-s);
+}
+
+/* ==========================================================================
+   11. Peek: the eye other players see stays clear (white, still); your
+       face-down cards lose the breathing gold ring
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .table-scene .mobile-seat-puck .mobile-peek-eye {
+  background: #f4f5f6;
+  box-shadow: 0 0 0 1.5px #17191b;
+  color: #17191b;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-seat-puck .mobile-peek-eye[data-on='true']::after {
+  display: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-seat-puck:has(.mobile-peek-eye[data-on='true']) .mobile-seat-avatar {
+  box-shadow: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene [data-layout='2d'] .mobile-hero-lane .own-card-row.is-concealed:has(> .own-hand-peek-hint):not(.is-peeking) .own-card-slot::after,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .mobile-hero-lane .own-card-row.is-concealed:has(> .own-hand-peek-hint):not(.is-peeking) .own-card-slot::after {
+  display: none;
+  animation: none;
+}
+
+/* "Hold or tap to look": a plain grey pill, no gold. */
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .mobile-hero-lane .own-hand-peek-hint {
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #e9ebee;
+  font-size: var(--calm-fs-s);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .mobile-hero-lane .own-hand-peek-hint::before {
+  background: #e9ebee;
+}
+
+/* The ask-to-see eyes on folded viewers' screens: quieter until touched. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-card-reveal-control .card-reveal-seat-button {
+  opacity: 0.6;
+  box-shadow: none;
+}
+
+/* Lady Luck badge: stays, but no endless wink and floating hearts on phones. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .lady-luck-badge :is(.lady-luck-eye-wink, .lady-luck-hearts > span) {
+  animation: none !important;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .lady-luck-badge .lady-luck-hearts {
+  display: none;
+}
+
+/* Win chips flying to the winner: plain chips, no gold glow. */
+.room-shell[data-skin='pn'] .pn-flight-chip.is-win.is-big {
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28);
+}
+
+/* ==========================================================================
+   12. Top bar: one quiet row (no boxes)
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .pn-sound,
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .pn-corner-button,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) .social-dock:not(.is-open) .social-dock-toggle {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--calm-text-2);
+}
+
+/* Seat menu (Sit out, Leave seat), opened from the bar's Seat button. */
+.pn-seat-menu-wrap {
+  position: relative;
+  display: flex;
+}
+
+.pn-tool.is-open {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.pn-seat-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: 0;
+  display: grid;
+  gap: 2px;
+  min-width: 184px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: #1b1d20;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+
+.pn-seat-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #f4f5f6;
+  font: 600 14px / 1 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pn-seat-menu-item:hover,
+.pn-seat-menu-item:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+  outline: none;
+}
+
+.pn-seat-menu-item svg {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  color: #b3b8be;
+}
+
+/* Chip and seat notices under the bar: plain dark, no gold edge. */
+.room-shell[data-skin='pn']:has(.table-scene[data-layout='2d']:not([data-chill-wide='true'])) > .membership-notice {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(20, 21, 24, 0.94);
+  box-shadow: none;
+  color: var(--calm-text);
+}
+
+/* ==========================================================================
+   13. Action band: one accent. Fold and Call neutral, Raise green, ALL IN red.
+       Every control at least 44px tall.
+   ========================================================================== */
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-main-action {
+  border-color: #4a4e53;
+  color: var(--calm-text);
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-action-fold {
+  border-color: #4a4e53;
+  color: var(--calm-text);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) {
+  --action-band-h: 202px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) > .mobile-betting-panel.action-area {
+  grid-template-rows: 30px 92px 52px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) .mobile-betting-panel.action-area > .mobile-raise-sizing.action-area-raise {
+  grid-template-rows: 44px 44px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) .mobile-betting-panel.action-area .mobile-raise-control {
+  grid-template-columns: 44px minmax(0, 118px) 44px minmax(0, 1fr);
+  height: 44px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) .mobile-betting-panel.action-area :is(.mobile-raise-step, .mobile-bet-amount) {
+  width: auto;
+  min-width: 44px;
+  height: 44px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) .mobile-betting-panel.action-area .mobile-bet-row,
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) .mobile-betting-panel.action-area .mobile-bet-quick {
+  height: 44px;
+}
+
+/* The small pre-action box: a 44px tap area round it. */
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .action-call-any {
+  position: relative;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .action-call-any::after {
+  content: '';
+  position: absolute;
+  inset: -9px -2px;
+}
+
+/* ==========================================================================
+   14. Motion: shorter, nothing that loops on the table
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .room-shell[data-skin='pn'] .table-scene .mobile-bet-indicator,
+  .room-shell[data-skin='pn'] .table-scene .mobile-board-zone .mobile-edge-winners {
+    animation: none !important;
+  }
+}

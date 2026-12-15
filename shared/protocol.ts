@@ -121,6 +121,8 @@ export type C2SMessage =
   | { type: 'take_shot' }
   /** Flick a (cosmetic) chip at another seated player's head. */
   | { type: 'flick_chip'; targetId: string }
+  /** Throw a (cosmetic) punch at another seated player. */
+  | { type: 'punch_player'; targetId: string }
   /** This client can (desktop 3D) or cannot (phone / 2D layout) order drinks. */
   | { type: 'set_drink_capable'; capable: boolean }
   /** Secretly slip your mushroom into another seated player's next water. */
@@ -430,7 +432,8 @@ export function parseC2S(raw: string): C2SMessage | null {
         return { type }
 
       case 'buy_shot':
-      case 'flick_chip': {
+      case 'flick_chip':
+      case 'punch_player': {
         const targetId = typeof parsed.targetId === 'string' ? parsed.targetId.trim() : ''
         return targetId && targetId.length <= 64 ? { type, targetId } : null
       }

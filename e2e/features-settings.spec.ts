@@ -5,7 +5,6 @@ import {
   closeAll,
   closeSettings,
   createTable,
-  fillHydrated,
   joinByCode,
   newPlayer,
   openSettings,
@@ -228,23 +227,4 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
   })
 }
 
-test('landing join validates the room code and nickname', async ({ browser }) => {
-  const player = await newPlayer(browser, 'Validator', 'mobile')
-  try {
-    await player.page.goto(appUrl, { waitUntil: 'domcontentloaded' })
-    await expect(async () => {
-      await player.page.getByRole('tab', { name: 'Join' }).click()
-      await player.page.getByRole('button', { name: 'Join Table' }).click()
-      await expect(player.page.locator('.entry-error')).toBeVisible({ timeout: 1_000 })
-    }).toPass({ timeout: 60_000 })
-    await expect(player.page.locator('.entry-error')).toHaveText('Please enter a valid room code')
-    await fillHydrated(player.page.getByLabel('Room code'), 'ABC234')
-    await player.page.getByRole('button', { name: 'Join Table' }).click()
-    await expect(player.page.locator('.entry-error')).toHaveText('Please enter your nickname')
-    await player.page.getByRole('tab', { name: 'Create' }).click()
-    await player.page.getByRole('button', { name: 'Create Table' }).click()
-    await expect(player.page.locator('.entry-error')).toHaveText('Please enter your nickname')
-  } finally {
-    await closeAll([player])
-  }
-})
+// Landing page validation lives in e2e/landing.spec.ts (one table, no room code field).

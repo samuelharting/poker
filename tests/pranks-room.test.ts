@@ -18,7 +18,7 @@ import {
   toPublicDrinkState,
   WATER_KICK_IN_MS,
 } from '@/lib/drinks'
-import { CHIP_FLICK_COOLDOWN_MS, isValidPrankEvent, type PrankEvent } from '@/lib/pranks'
+import { CHIP_FLICK_COOLDOWN_MS, PUNCH_COOLDOWN_MS, isValidPrankEvent, type PrankEvent } from '@/lib/pranks'
 import { parseC2S, parseS2C, type C2SMessage, type S2CMessage } from '@/shared/protocol'
 import { computeHouseRules, HOUSE_BEER_CAP, type HouseRuleOutcome, type HouseRulePlayer } from '@/lib/houseRules'
 import type { Card } from '@/lib/poker/types'
@@ -121,11 +121,15 @@ afterEach(() => {
 })
 
 describe('prank protocol', () => {
-  it('parses buy_shot, flick_chip and set_drink_capable', () => {
+  it('parses buy_shot, flick_chip, punch_player and set_drink_capable', () => {
     expect(parseC2S(JSON.stringify({ type: 'buy_shot', targetId: ' p2 ' }))).toEqual({ type: 'buy_shot', targetId: 'p2' })
     expect(parseC2S(JSON.stringify({ type: 'flick_chip', targetId: 'p2' }))).toEqual({ type: 'flick_chip', targetId: 'p2' })
+    expect(parseC2S(JSON.stringify({ type: 'punch_player', targetId: ' p2 ' }))).toEqual({ type: 'punch_player', targetId: 'p2' })
     expect(parseC2S(JSON.stringify({ type: 'buy_shot' }))).toBeNull()
     expect(parseC2S(JSON.stringify({ type: 'flick_chip', targetId: 7 }))).toBeNull()
+    expect(parseC2S(JSON.stringify({ type: 'punch_player' }))).toBeNull()
+    expect(parseC2S(JSON.stringify({ type: 'punch_player', targetId: 7 }))).toBeNull()
+    expect(parseC2S(JSON.stringify({ type: 'punch_player', targetId: 'x'.repeat(65) }))).toBeNull()
     expect(parseC2S(JSON.stringify({ type: 'buy_shot', targetId: 'x'.repeat(65) }))).toBeNull()
     expect(parseC2S(JSON.stringify({ type: 'set_drink_capable', capable: true }))).toEqual({ type: 'set_drink_capable', capable: true })
     expect(parseC2S(JSON.stringify({ type: 'set_drink_capable', capable: 'yes' }))).toBeNull()
@@ -137,7 +141,8 @@ describe('prank protocol', () => {
     }
     expect(isValidPrankEvent(event)).toBe(true)
     expect(isValidPrankEvent({ ...event, kind: 'shot_queued' })).toBe(true)
-    expect(isValidPrankEvent({ ...event, kind: 'punch' })).toBe(false)
+    expect(isValidPrankEvent({ ...event, kind: 'punch' })).toBe(true)
+    expect(isValidPrankEvent({ ...event, kind: 'slap' })).toBe(false)
     expect(isValidPrankEvent({ ...event, targetId: 'a' })).toBe(false)
     expect(isValidPrankEvent({ ...event, level: 11 })).toBe(false)
     expect(parseS2C(JSON.stringify({ type: 'prank_event', event }))).toMatchObject({ type: 'prank_event', event: { kind: 'shot' } })
@@ -370,10 +375,14 @@ describe('PokerRoom buy_shot', () => {
     expect(drinksOf(sam, sam.playerId)?.shotReadyAtHand).toBe(0)
     sam.send({ type: 'flick_chip', targetId: phone.playerId })
     expect(lastFailure(sam)).toBe("They're on their phone — no bar service")
+    sam.send({ type: 'punch_player', targetId: phone.playerId })
+    expect(lastFailure(sam)).toBe("They're on their phone — no bar service")
 
     phone.send({ type: 'buy_shot', targetId: sam.playerId })
     expect(lastFailure(phone)).toBe('Pranks are only at the desktop table')
     phone.send({ type: 'flick_chip', targetId: sam.playerId })
+    expect(lastFailure(phone)).toBe('Pranks are only at the desktop table')
+    phone.send({ type: 'punch_player', targetId: sam.playerId })
     expect(lastFailure(phone)).toBe('Pranks are only at the desktop table')
     expect(prankEvents(sam.connection)).toHaveLength(0)
   })
@@ -405,7 +414,7 @@ describe('PokerRoom buy_shot', () => {
     expect(lastFailure(sam)).toContain('already blacked out')
   })
 
-  it('drinking off blocks buying shots and drops queued shots, but chip flick still works', () => {
+  it('drinking off blocks buying shots and drops queued shots, but chip flick and punch still work', () => {
     vi.useFakeTimers()
     const { join } = createTable()
     const sam = join('sam', 'Sam', 0)
@@ -422,6 +431,8 @@ describe('PokerRoom buy_shot', () => {
     expect(prankEvents(alex.connection).filter(event => event.kind !== 'shot_queued')).toHaveLength(0)
     sam.send({ type: 'flick_chip', targetId: alex.playerId })
     expect(prankEvents(alex.connection).filter(event => event.kind === 'chip_flick')).toHaveLength(1)
+    sam.send({ type: 'punch_player', targetId: alex.playerId })
+    expect(prankEvents(alex.connection).filter(event => event.kind === 'punch')).toHaveLength(1)
   })
 })
 
@@ -535,6 +546,64 @@ describe('PokerRoom flick_chip', () => {
     expect(lastFailure(sam)).toBe('Nice try. Pick someone else.')
     sam.send({ type: 'flick_chip', targetId: 'nobody' })
     expect(lastFailure(sam)).toBe('That player is not at the table')
+  })
+})
+
+describe('PokerRoom punch_player', () => {
+  it('broadcasts a cosmetic punch and never touches stacks', () => {
+    vi.useFakeTimers()
+    const { join } = createTable()
+    const sam = join('sam', 'Sam', 0)
+    const alex = join('alex', 'Alex', 1)
+    sam.send({ type: 'start_game' })
+    const stacksBefore = state(sam).players.map(player => [player.id, player.stack, player.bet])
+
+    // Allowed any time, even mid-hand at a live player.
+    sam.send({ type: 'punch_player', targetId: alex.playerId })
+    expect(prankEvents(alex.connection).at(-1)).toMatchObject({
+      kind: 'punch', fromId: sam.playerId, targetId: alex.playerId,
+    })
+    alex.send({ type: 'punch_player', targetId: sam.playerId })
+    const after = last(sam.connection, 'room_snapshot')!.state.players.map(player => [player.id, player.stack, player.bet])
+    expect(after).toEqual(stacksBefore)
+  })
+
+  it('rate limits each sender to one punch every 8 seconds', () => {
+    vi.useFakeTimers()
+    const { join } = createTable()
+    const sam = join('sam', 'Sam', 0)
+    const alex = join('alex', 'Alex', 1)
+    sam.send({ type: 'punch_player', targetId: alex.playerId })
+    sam.send({ type: 'punch_player', targetId: alex.playerId })
+    expect(lastFailure(sam)).toBe('Catching your breath. Next punch in 8s.')
+    alex.send({ type: 'punch_player', targetId: sam.playerId })
+    expect(prankEvents(sam.connection)).toHaveLength(2)
+
+    vi.advanceTimersByTime(PUNCH_COOLDOWN_MS)
+    sam.send({ type: 'punch_player', targetId: alex.playerId })
+    expect(prankEvents(sam.connection)).toHaveLength(3)
+  })
+
+  it('rejects punching yourself or an empty seat', () => {
+    vi.useFakeTimers()
+    const { join } = createTable()
+    const sam = join('sam', 'Sam', 0)
+    join('alex', 'Alex', 1)
+    sam.send({ type: 'punch_player', targetId: sam.playerId })
+    expect(lastFailure(sam)).toBe('Nice try. Pick someone else.')
+    sam.send({ type: 'punch_player', targetId: 'nobody' })
+    expect(lastFailure(sam)).toBe('That player is not at the table')
+  })
+
+  it('rejects a passed-out player trying to throw a punch', () => {
+    vi.useFakeTimers()
+    const { join, setLevel } = createTable()
+    const sam = join('sam', 'Sam', 0)
+    const alex = join('alex', 'Alex', 1)
+    setLevel(sam.playerId, PASS_OUT_LEVEL)
+    sam.send({ type: 'punch_player', targetId: alex.playerId })
+    expect(lastFailure(sam)).toBe('You are out cold')
+    expect(prankEvents(alex.connection)).toHaveLength(0)
   })
 })
 

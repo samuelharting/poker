@@ -77,6 +77,77 @@ export function usePeekStyle(): [PeekStyle, (style: PeekStyle) => void] {
 }
 
 /*
+ * 3D room: how your first-person hands look at your cards. Its own setting
+ * (the 2D styles above are card animations; these are hand moves), per device.
+ * Every style is the same peek to the table: the eye badge and the head duck
+ * show for as long as you look.
+ */
+export const PEEK_STYLES_3D = ['lift', 'corner', 'pickup'] as const
+export type PeekStyle3D = typeof PEEK_STYLES_3D[number]
+export const DEFAULT_PEEK_STYLE_3D: PeekStyle3D = 'lift'
+
+export const PEEK_STYLE_3D_LABELS: Record<PeekStyle3D, { name: string; blurb: string }> = {
+  lift: { name: 'Thumb lift', blurb: 'One hand bends the near ends up, the other guards' },
+  corner: { name: 'Corner lift', blurb: 'Cards stay flat, a thumb lifts the corners, the other hand shields' },
+  pickup: { name: 'Pick up', blurb: 'Pick both cards up, tilt them to your eyes, lay them back' },
+}
+
+const STORAGE_KEY_3D = 'poker-night:peek-style-3d'
+const CHANGE_EVENT_3D = 'poker-night:peek-style-3d-change'
+let memoryStyle3D: PeekStyle3D | null = null
+
+export function normalizePeekStyle3D(value: unknown): PeekStyle3D {
+  return typeof value === 'string' && (PEEK_STYLES_3D as readonly string[]).includes(value)
+    ? value as PeekStyle3D
+    : DEFAULT_PEEK_STYLE_3D
+}
+
+/** The saved 3D peek style (cheap: read from memory after the first call or a change). */
+export function readPeekStyle3D(): PeekStyle3D {
+  if (memoryStyle3D) return memoryStyle3D
+  if (typeof window === 'undefined') return DEFAULT_PEEK_STYLE_3D
+  try {
+    memoryStyle3D = normalizePeekStyle3D(window.localStorage.getItem(STORAGE_KEY_3D))
+  } catch {
+    memoryStyle3D = DEFAULT_PEEK_STYLE_3D
+  }
+  return memoryStyle3D
+}
+
+function subscribe3D(onChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === STORAGE_KEY_3D) {
+      memoryStyle3D = null
+      onChange()
+    }
+  }
+  window.addEventListener('storage', onStorage)
+  window.addEventListener(CHANGE_EVENT_3D, onChange)
+  return () => {
+    window.removeEventListener('storage', onStorage)
+    window.removeEventListener(CHANGE_EVENT_3D, onChange)
+  }
+}
+
+export function writePeekStyle3D(style: PeekStyle3D) {
+  memoryStyle3D = normalizePeekStyle3D(style)
+  try {
+    window.localStorage.setItem(STORAGE_KEY_3D, memoryStyle3D)
+  } catch {
+    // Blocked storage: the choice still applies for this page.
+  }
+  window.dispatchEvent(new Event(CHANGE_EVENT_3D))
+}
+
+/** The saved 3D peek style, kept in sync across the page. */
+export function usePeekStyle3D(): [PeekStyle3D, (style: PeekStyle3D) => void] {
+  const style = useSyncExternalStore(subscribe3D, readPeekStyle3D, () => DEFAULT_PEEK_STYLE_3D)
+  const setStyle = useCallback((next: PeekStyle3D) => writePeekStyle3D(next), [])
+  return [style, setStyle]
+}
+
+/*
  * 2D table only: your own cards lie face-up (PokerNow style) unless you pick
  * "Hidden", which brings back the face-down cards you tap or hold to peek.
  * Per device, like the peek style. The 3D room always uses the peek.

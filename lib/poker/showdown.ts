@@ -14,14 +14,25 @@ export const SHOWDOWN_PAYOUT_TRAVEL_MS = 850
 // at least ~2.5s after the pot starts moving to the winner.
 export const SHOWDOWN_RESULT_HOLD_MS = 1_000
 export const SHOWDOWN_AUTO_START_BUFFER_MS = 400
-// Run it twice: run 1 deals, a beat, then run 2. Both the DOM boards and the
-// shared showdown clock read these so the payout never lands mid-runout.
-export const RUN_IT_TWICE_SHARED_CARD_STEP_MS = 55
-export const RUN_IT_TWICE_FIRST_CARD_MS = 360
-export const RUN_IT_TWICE_CARD_STEP_MS = 240
-export const RUN_IT_TWICE_SECOND_BOARD_DELAY_MS = 1_500
-export const RUN_IT_TWICE_CARD_DEAL_MS = 540
-export const RUN_IT_TWICE_RESULT_PAUSE_MS = 300
+// Run it twice is a paced show that every screen (2D, 3D) and the server's
+// next-hand hold read from one timeline (getRunItTwiceTimeline), measured
+// from showdownAt (the moment both players said yes):
+//   intro -> run 1 street by street -> run 1 winner -> run 2 the same -> summary.
+export const RUN_IT_TWICE_INTRO_MS = 800
+/** "Run 2" lights up this long before its first card lands. */
+export const RUN_IT_TWICE_RUN_LEAD_MS = 400
+/** The three flop cards of one run land this far apart. */
+export const RUN_IT_TWICE_FLOP_CARD_STEP_MS = 150
+/** How long each street sits before the next one lands: brisk flop, slower turn, the river is the sweat. */
+export const RUN_IT_TWICE_FLOP_HOLD_MS = 800
+export const RUN_IT_TWICE_TURN_HOLD_MS = 1_000
+export const RUN_IT_TWICE_RIVER_HOLD_MS = 1_500
+/** Each run's winner is called out and held this long. */
+export const RUN_IT_TWICE_RUN_RESULT_HOLD_MS = 1_500
+/** The final "who got what" summary, before the next deal. */
+export const RUN_IT_TWICE_SUMMARY_HOLD_MS = 2_000
+/** One card's flip once it lands (2D CSS reads this; 3D should match it). */
+export const RUN_IT_TWICE_CARD_FLIP_MS = 520
 
 export type ShowdownStage =
   | 'idle'
@@ -78,6 +89,8 @@ export interface ShowdownPresentation {
   resultsVisible: boolean
   complete: boolean
   nextTransitionAtMs: number | null
+  /** An accepted run it twice: where its paced show is (same clock as above). */
+  runItTwice?: RunItTwiceProgress | null
 }
 
 /** Card visibility to use at an existing table seat during the reveal. */
@@ -132,27 +145,139 @@ export function getSynchronizedShowdownElapsedMs(
   return Math.max(0, (serverNow as number) - (showdownAt as number) + safeTimeSinceSnapshot)
 }
 
-/** Deal delay for one card of a run-it-twice board (shared cards land first). */
+export type RunItTwiceStreet = 'flop' | 'turn' | 'river'
+
+export type RunItTwiceBeatKind = 'intro' | 'lead' | 'street' | 'result' | 'summary' | 'done'
+
+export interface RunItTwiceBeat {
+  kind: RunItTwiceBeatKind
+  /** 0 = run 1, 1 = run 2; null for the intro, summary and done. */
+  run: 0 | 1 | null
+  street: RunItTwiceStreet | null
+  atMs: number
+}
+
+export interface RunItTwiceTimeline {
+  sharedCardCount: number
+  /** Per run, per board card index (0-4): when that card lands face up. Shared cards: 0. */
+  cardAtMs: [number[], number[]]
+  /** Per run: when the run is decided and its winner is called out. */
+  runResultAtMs: [number, number]
+  summaryAtMs: number
+  completeAtMs: number
+  /** Every beat in order (the last is 'done' at completeAtMs). */
+  beats: RunItTwiceBeat[]
+}
+
+export interface RunItTwiceProgress {
+  beat: RunItTwiceBeat
+  /** Cards of each run's board that have landed (shared cards included). */
+  visibleCardCounts: [number, number]
+  /** Which runs have been decided (winner called out). */
+  runDecided: [boolean, boolean]
+  /** The run being dealt or called out right now, or null (intro, summary). */
+  activeRun: 0 | 1 | null
+  summary: boolean
+  complete: boolean
+  /** Next moment anything on screen changes (ms since showdownAt), or null. */
+  nextChangeAtMs: number | null
+}
+
+function safeSharedCardCount(sharedCardCount: number | null | undefined): number {
+  return Number.isFinite(sharedCardCount)
+    ? Math.max(0, Math.min(5, Math.floor(sharedCardCount as number)))
+    : 0
+}
+
+/**
+ * The one run-it-twice clock (ms since showdownAt). Pure and deterministic, so
+ * every client, a reloaded client and the server agree on every beat.
+ */
+export function getRunItTwiceTimeline(sharedCardCount: number | null | undefined): RunItTwiceTimeline {
+  const shared = safeSharedCardCount(sharedCardCount)
+  const beats: RunItTwiceBeat[] = [{ kind: 'intro', run: null, street: null, atMs: 0 }]
+  const cardAtMs: [number[], number[]] = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]
+  const runResultAtMs: [number, number] = [0, 0]
+  let clock = RUN_IT_TWICE_INTRO_MS
+
+  for (const run of [0, 1] as const) {
+    if (run === 1) {
+      beats.push({ kind: 'lead', run, street: null, atMs: clock })
+      clock += RUN_IT_TWICE_RUN_LEAD_MS
+    }
+    if (shared < 3) {
+      beats.push({ kind: 'street', run, street: 'flop', atMs: clock })
+      for (let index = 0; index < 3; index += 1) {
+        cardAtMs[run][index] = clock + index * RUN_IT_TWICE_FLOP_CARD_STEP_MS
+      }
+      clock += RUN_IT_TWICE_FLOP_HOLD_MS
+    }
+    if (shared < 4) {
+      beats.push({ kind: 'street', run, street: 'turn', atMs: clock })
+      cardAtMs[run][3] = clock
+      clock += RUN_IT_TWICE_TURN_HOLD_MS
+    }
+    if (shared < 5) {
+      beats.push({ kind: 'street', run, street: 'river', atMs: clock })
+      cardAtMs[run][4] = clock
+      clock += RUN_IT_TWICE_RIVER_HOLD_MS
+    }
+    runResultAtMs[run] = clock
+    beats.push({ kind: 'result', run, street: null, atMs: clock })
+    clock += RUN_IT_TWICE_RUN_RESULT_HOLD_MS
+  }
+
+  const summaryAtMs = clock
+  beats.push({ kind: 'summary', run: null, street: null, atMs: summaryAtMs })
+  const completeAtMs = summaryAtMs + RUN_IT_TWICE_SUMMARY_HOLD_MS
+  beats.push({ kind: 'done', run: null, street: null, atMs: completeAtMs })
+
+  return { sharedCardCount: shared, cardAtMs, runResultAtMs, summaryAtMs, completeAtMs, beats }
+}
+
+/** Where the run-it-twice show is at `elapsedMs` (ms since showdownAt). */
+export function getRunItTwiceProgress(
+  timeline: RunItTwiceTimeline,
+  elapsedMs: number
+): RunItTwiceProgress {
+  const at = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : timeline.completeAtMs
+  let beat = timeline.beats[0]!
+  for (const candidate of timeline.beats) {
+    if (candidate.atMs <= at) beat = candidate
+  }
+  const visible = (run: 0 | 1) => timeline.cardAtMs[run].filter(cardAt => cardAt <= at).length
+  const changes = [
+    ...timeline.beats.map(candidate => candidate.atMs),
+    ...timeline.cardAtMs[0],
+    ...timeline.cardAtMs[1],
+  ].filter(changeAt => changeAt > at)
+
+  return {
+    beat,
+    visibleCardCounts: [visible(0), visible(1)],
+    runDecided: [at >= timeline.runResultAtMs[0], at >= timeline.runResultAtMs[1]],
+    activeRun: beat.run,
+    summary: at >= timeline.summaryAtMs,
+    complete: at >= timeline.completeAtMs,
+    nextChangeAtMs: changes.length > 0 ? Math.min(...changes) : null,
+  }
+}
+
+/** When one card of a run-it-twice board lands (shared cards are already down). */
 export function getRunItTwiceCardDelayMs(
   boardIndex: number,
   cardIndex: number,
   sharedCardCount: number
 ): number {
-  if (cardIndex < sharedCardCount) {
-    return 80 + cardIndex * RUN_IT_TWICE_SHARED_CARD_STEP_MS
-  }
-
-  const newCardIndex = cardIndex - sharedCardCount
-  return RUN_IT_TWICE_FIRST_CARD_MS +
-    boardIndex * RUN_IT_TWICE_SECOND_BOARD_DELAY_MS +
-    newCardIndex * RUN_IT_TWICE_CARD_STEP_MS
+  const timeline = getRunItTwiceTimeline(sharedCardCount)
+  const run = boardIndex > 0 ? 1 : 0
+  const index = Math.max(0, Math.min(4, Math.floor(cardIndex)))
+  return timeline.cardAtMs[run][index] ?? 0
 }
 
-/** When a run-it-twice board has fully landed and its result can show. */
+/** When a run-it-twice board is decided and its winner is called out. */
 export function getRunItTwiceBoardResultMs(boardIndex: number, sharedCardCount: number): number {
-  const safeShared = Math.max(0, Math.min(5, Math.floor(sharedCardCount)))
-  const lastCardDelay = getRunItTwiceCardDelayMs(boardIndex, 4, safeShared)
-  return lastCardDelay + RUN_IT_TWICE_CARD_DEAL_MS + RUN_IT_TWICE_RESULT_PAUSE_MS
+  return getRunItTwiceTimeline(sharedCardCount).runResultAtMs[boardIndex > 0 ? 1 : 0]
 }
 
 export interface ShowdownTimingOptions {
@@ -182,16 +307,22 @@ export function getShowdownTiming(
     ? SHOWDOWN_INTRO_DURATION_MS
     : SHOWDOWN_INTRO_DURATION_MS + intervalCount * revealStepMs
   const runItTwiceShared = options.runItTwiceSharedCardCount
-  const runoutDoneMs = typeof runItTwiceShared === 'number' && Number.isFinite(runItTwiceShared)
-    ? getRunItTwiceBoardResultMs(1, runItTwiceShared)
-    : 0
+  const runItTwice = typeof runItTwiceShared === 'number' && Number.isFinite(runItTwiceShared)
+    ? getRunItTwiceTimeline(runItTwiceShared)
+    : null
   const highlightAtMs = Math.max(
     lastRevealMs + SHOWDOWN_POST_REVEAL_PAUSE_MS,
-    runoutDoneMs
+    runItTwice ? runItTwice.runResultAtMs[1] : 0
   )
-  const payoutAtMs = highlightAtMs + SHOWDOWN_WINNING_HAND_HOLD_MS
-  const resultAtMs = payoutAtMs + SHOWDOWN_PAYOUT_TRAVEL_MS
-  const completeAtMs = resultAtMs + SHOWDOWN_RESULT_HOLD_MS
+  // Run it twice pays each run as it is decided; the table-wide payout and
+  // result stages are the summary, and the show ends after it.
+  const payoutAtMs = runItTwice
+    ? Math.max(highlightAtMs, runItTwice.summaryAtMs)
+    : highlightAtMs + SHOWDOWN_WINNING_HAND_HOLD_MS
+  const resultAtMs = runItTwice ? payoutAtMs : payoutAtMs + SHOWDOWN_PAYOUT_TRAVEL_MS
+  const completeAtMs = runItTwice
+    ? Math.max(resultAtMs, runItTwice.completeAtMs)
+    : resultAtMs + SHOWDOWN_RESULT_HOLD_MS
 
   return {
     participantCount: safeParticipantCount,
@@ -273,6 +404,11 @@ export function getShowdownPresentation(
       : timing.completeAtMs
     : 0
   const stage = isShowdown ? getShowdownStage(elapsedMs, timing) : 'idle'
+  const runItTwice = isShowdown &&
+    typeof input.runItTwiceSharedCardCount === 'number' &&
+    Number.isFinite(input.runItTwiceSharedCardCount)
+    ? getRunItTwiceProgress(getRunItTwiceTimeline(input.runItTwiceSharedCardCount), elapsedMs)
+    : null
   const revealOffsets = isShowdown ? getShowdownRevealOffsets(participantIds) : []
   const revealedCardCounts: Record<string, 0 | 1 | 2> = {}
 
@@ -297,9 +433,16 @@ export function getShowdownPresentation(
     resultsVisible: isShowdown && elapsedMs >= timing.resultAtMs,
     complete: isShowdown && elapsedMs >= timing.completeAtMs,
     nextTransitionAtMs: isShowdown
-      ? getNextTransitionAtMs(elapsedMs, revealOffsets, timing)
+      ? earliest(getNextTransitionAtMs(elapsedMs, revealOffsets, timing), runItTwice?.nextChangeAtMs ?? null)
       : null,
+    runItTwice,
   }
+}
+
+function earliest(left: number | null, right: number | null): number | null {
+  if (left === null) return right
+  if (right === null) return left
+  return Math.min(left, right)
 }
 
 function normalizeParticipantIds(participantIds: readonly string[]): string[] {

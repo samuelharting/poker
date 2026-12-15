@@ -105,7 +105,7 @@ import {
   sanitizeStickyText,
   type StickyNote,
 } from '../lib/stickyNote'
-import { CHIP_FLICK_COOLDOWN_MS, HOUSE_ID, type PrankEvent, type PrankKind } from '../lib/pranks'
+import { CHIP_FLICK_COOLDOWN_MS, HOUSE_ID, PUNCH_COOLDOWN_MS, type PrankEvent, type PrankKind } from '../lib/pranks'
 import { computeHouseRules, WATERFALL_EVERY_HANDS } from '../lib/houseRules'
 /** After a water, random house beers leave that player alone this long. */
 const WATER_AUTO_BEER_SHIELD_MS = 60_000
@@ -423,6 +423,8 @@ export default class PokerRoom implements PartyServer {
   private autoBeerTimer: ReturnType<typeof setInterval> | null = null
   /** Last chip flick per sender (cosmetic prank rate limit). */
   private lastChipFlickAt = new Map<string, number>()
+  /** Last punch per sender (cosmetic prank rate limit). */
+  private lastPunchAt = new Map<string, number>()
   /** Last GIF per sender (rate limit, GIF_COOLDOWN_MS). */
   private lastGifAt = new Map<string, number>()
   /** Sticky notes currently on foreheads, by target id. Cleared when the next hand starts. */
@@ -882,6 +884,7 @@ export default class PokerRoom implements PartyServer {
     this.drinkLedger = {}
     this.drinkWearOffHand = 0
     this.lastChipFlickAt.clear()
+    this.lastPunchAt.clear()
     this.lastGifAt.clear()
     this.stickyNotes.clear()
     this.stickyLastByPlayer.clear()
@@ -1080,6 +1083,9 @@ export default class PokerRoom implements PartyServer {
           break
         case 'flick_chip':
           this.handleFlickChip(sender, msg.targetId)
+          break
+        case 'punch_player':
+          this.handlePunchPlayer(sender, msg.targetId)
           break
         case 'set_drink_capable':
           this.handleSetDrinkCapable(sender, msg.capable)
@@ -3164,6 +3170,26 @@ export default class PokerRoom implements PartyServer {
     this.sendActionResult(conn)
   }
 
+  private handlePunchPlayer(conn: Connection, targetId: string) {
+    const playerId = this.validatePrank(conn, targetId, 'throwing a punch')
+    if (!playerId) return
+    if (this.drinkLedger[playerId]?.passedOut) {
+      this.sendActionFailed(conn, 'You are out cold')
+      return
+    }
+    const now = Date.now()
+    const lastAt = this.lastPunchAt.get(playerId)
+    if (lastAt !== undefined && now - lastAt < PUNCH_COOLDOWN_MS) {
+      const seconds = Math.ceil((PUNCH_COOLDOWN_MS - (now - lastAt)) / 1000)
+      this.sendActionFailed(conn, `Catching your breath. Next punch in ${seconds}s.`)
+      return
+    }
+    this.lastPunchAt.set(playerId, now)
+    // Purely cosmetic: no chips move between stacks.
+    this.broadcastPrankEvent('punch', playerId, targetId)
+    this.sendActionResult(conn)
+  }
+
   private handleStickyNote(conn: Connection, targetId: string, rawText: string) {
     const senderId = this.data.connectionToPlayer[conn.id]
     if (!senderId) {
@@ -4718,6 +4744,7 @@ export default class PokerRoom implements PartyServer {
     }
     for (const map of [
       this.lastChipFlickAt,
+      this.lastPunchAt,
       this.lastGifAt,
       this.stickyLastByPlayer,
       this.stickyTargetCounts,
@@ -5382,12 +5409,9 @@ export default class PokerRoom implements PartyServer {
     const presentationDuration = this.getShowdownPresentationDurationMs()
     const elapsed = Math.max(0, Date.now() - state.showdownAt)
 
-    // Run it twice is the long cinematic: play both runouts, then give the
-    // table the full configured pause (showdownAt is when both accepted).
-    if (state.runItTwice?.status === 'accepted') {
-      return Math.max(0, presentationDuration + configuredDelay - elapsed)
-    }
-
+    // Run it twice included: its paced show (both runs plus the summary, from
+    // showdownAt = when both accepted) already holds the result long enough,
+    // so the next deal waits for whichever is longer, never both back to back.
     return Math.max(0, Math.max(configuredDelay, presentationDuration) - elapsed)
   }
 

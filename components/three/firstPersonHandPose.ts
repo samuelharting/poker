@@ -41,6 +41,22 @@ export interface HandPose {
   tilt: number
   /** 0 = slid away below the frame, 1 = in view. */
   show: number
+  /**
+   * 0..1: the hand is raised in the flip-off (fingers up, the back of the hand to the target; the
+   * rig turns it with this weight, see FlipOffPose). `bird`: 0..1 how far the middle finger is up
+   * out of the fist (the other fingers stay closed).
+   */
+  flip: number
+  bird: number
+}
+
+/** The flip-off this frame: which hand gives it (0: none) and where on screen the target's face is (NDC). */
+export interface FlipOffPose {
+  side: 1 | -1 | 0
+  aimX: number
+  aimY: number
+  /** The finger's lean toward the target in the plane of the screen (rad, + toward screen right). */
+  lean: number
 }
 
 export interface CardTossPose {
@@ -71,6 +87,7 @@ export interface HeroHandsPose {
   right: HandPose
   left: HandPose
   cards: CardTossPose
+  flipOff: FlipOffPose
   /**
    * Which hand is pitching the dealt cards right now (the room launches them from its fingertips):
    * 1 = right (the normal deal), -1 = left (the right hand is busy with a fold or a check while the
@@ -80,7 +97,7 @@ export interface HeroHandsPose {
 }
 
 export function createHandPose(): HandPose {
-  return { x: 0, y: -0.8, depth: HAND_DEPTH, pitch: REST_PITCH, yaw: 0, roll: 0, fist: 0, open: 0, pinch: 0, flutter: 0, hold: 0, tilt: 0, show: 1 }
+  return { x: 0, y: -0.8, depth: HAND_DEPTH, pitch: REST_PITCH, yaw: 0, roll: 0, fist: 0, open: 0, pinch: 0, flutter: 0, hold: 0, tilt: 0, show: 1, flip: 0, bird: 0 }
 }
 
 export function createHeroHandsPose(): HeroHandsPose {
@@ -88,6 +105,7 @@ export function createHeroHandsPose(): HeroHandsPose {
     right: createHandPose(),
     left: createHandPose(),
     cards: { visible: false, x: 0, y: 0, depth: HAND_DEPTH, roll: 0, yaw: 0, scale: 1, spread: 0, toss: 0, flight: 0, held: 0, released: -1 },
+    flipOff: { side: 0, aimX: 0, aimY: 0, lean: 0 },
     dealHand: 0,
   }
 }
@@ -290,6 +308,13 @@ export interface HeroHandsInput {
   cardsUp?: boolean
   /** The left hand is not the rig's to use (it holds the drink): a look at the cards goes unshielded. */
   leftAway?: boolean
+  /**
+   * The hero is flipping someone off: seconds since it began (the avatars' FLIP_OFF_SECONDS long) and
+   * where the target's face is on screen (NDC). Null or unset: not.
+   */
+  flipOff?: { seconds: number; x: number; y: number } | null
+  /** Which hand grips the cards in the look (the peek style decides; the right by default). */
+  gripHand?: 1 | -1
   anchors: HeroHandsAnchors
 }
 
@@ -349,6 +374,8 @@ function setRest(hand: HandPose, side: 1 | -1, anchors: HeroHandsAnchors) {
   hand.hold = 0
   hand.tilt = 0
   hand.show = 1
+  hand.flip = 0
+  hand.bird = 0
 }
 
 function blendTo(hand: HandPose, x: number, y: number, t: number) {
@@ -373,16 +400,19 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
   out.cards.held = 0
   out.cards.released = -1
   out.dealHand = 0
+  out.flipOff.side = 0
 
   // Looking at the cards: the right hand grips them where they lie and bends their near edge up
   // (see GRIP_HAND), the left stands guard beside them. Cards that are simply face up need no hand.
   const looking = input.peeking && input.hasCards !== false
+  const gripSide = input.gripHand ?? GRIP_HAND
   if (input.reducedMotion) {
     if (looking) {
       out.cards.held = 1
-      out.right.hold = 1
-      if (!input.leftAway) out.left.hold = 1
+      gripOf(out, gripSide).hold = 1
+      if (gripSide === 1 ? !input.leftAway : true) guardOf(out, gripSide).hold = 1
     }
+    applyFlipOff(input, out, looking, gripSide)
     return out
   }
 
@@ -415,7 +445,7 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
   } else {
     poseIdle(input, out)
     // Looking: the free hand comes off the cards and stands beyond them, a wall against the table.
-    if (looking && !input.leftAway) out.left.hold = 1
+    if (looking && (gripSide === -1 || !input.leftAway)) guardOf(out, gripSide).hold = 1
   }
   if (dealing && actionGesture && !flicking) yieldToDeal(e, input, out)
   // Anything that needs the gripping hand (the deal, any action, a chip flick, the win) has the cards set down first.
@@ -425,11 +455,141 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
     || (input.winnerSeconds >= 0 && input.winnerSeconds < WIN_HOLD_SECONDS + 0.6)
   if (looking && !gripBusy) {
     out.cards.held = 1
-    out.right.hold = 1
+    gripOf(out, gripSide).hold = 1
     // The drumming fingers lie still on the cards.
-    out.right.flutter = 0
-  } else out.left.hold = 0
+    gripOf(out, gripSide).flutter = 0
+  } else guardOf(out, gripSide).hold = 0
+  applyFlipOff(input, out, looking && !gripBusy, gripSide)
   return out
+}
+
+const gripOf = (out: HeroHandsPose, side: 1 | -1) => (side === 1 ? out.right : out.left)
+const guardOf = (out: HeroHandsPose, side: 1 | -1) => (side === 1 ? out.left : out.right)
+
+/** How long the hero's flip-off lasts: the same as the avatars' (FLIP_OFF_SECONDS in avatarAnimator.ts). */
+export const HERO_FLIP_OFF_SECONDS = 3.2
+/**
+ * The hero's raised hand in the flip-off. `depth`: how far from the lens (m); `reach`: wrist to
+ * fingertip on screen (NDC, at that depth); `beside`: how far the fingertip stays to the side of the
+ * target's face (NDC x, toward the middle of the view: the face is never covered); `below`: how far
+ * under the face the fingertip stops (NDC y); `lean`: the most the finger tips toward the target (rad);
+ * `aim`: the most it leans when the hand had to stand aside (the pot readout, the screen edge);
+ * `low` / `high`: the wrist's range (NDC y); `turn`: the hand turned about the raised finger (rad, mirrored for the
+ * left hand) so the fist is seen a little from the side.
+ */
+export const FLIP_POSE = { depth: 0.6, reach: 0.46, beside: 0.04, below: 0.1, lean: 0.3, aim: 0.5, low: -0.5, high: -0.12, edge: 0.78, turn: 0.2 }
+
+/** A quick accent: rises over `attack` seconds to 1 at `at`, then decays over `decay`. */
+function accent(e: number, at: number, attack: number, decay: number) {
+  const d = e - at
+  if (d < -attack || d > decay) return 0
+  return d < 0 ? smooth((d + attack) / attack) : 1 - smooth(d / decay)
+}
+
+/**
+ * Which hand gives the finger: the one on the target's side of the view, unless that hand is busy
+ * (it holds the drink, it is pushing chips or tossing the cards) and the other is free. A hand in a
+ * look puts the cards down first. Exported for the tests.
+ */
+export function getFlipOffHand(aimX: number, input: Pick<HeroHandsInput, 'cue' | 'elapsedMs' | 'profile' | 'leftAway' | 'anchors' | 'flickSeconds'>, lookingSide: 1 | -1 | 0): 1 | -1 {
+  const toward: 1 | -1 = aimX < input.anchors.cardsX ? -1 : 1
+  const e = input.elapsedMs / 1000
+  const length = getHeroGestureSeconds(input.cue, input.profile)
+  const acting = e >= 0 && e < length && length > 0
+  const wagering = acting && (input.cue === 'call' || input.cue === 'bet' || input.cue === 'raise' || input.cue === 'all_in' || input.cue === 'check')
+  // (A look does not make a hand busy: the cards go down and the hand on their side answers. A free
+  // hand from the far side would have to sweep across the cards and the other hand to point at them.)
+  void lookingSide
+  const busy = (side: 1 | -1) =>
+    (side === -1 && (Boolean(input.leftAway) || (acting && input.cue === 'fold'))) ||
+    (side === 1 && (wagering || (input.flickSeconds >= 0 && input.flickSeconds < CHIP_FLICK_GESTURE_SECONDS)))
+  if (busy(toward) && !busy(-toward as 1 | -1)) return -toward as 1 | -1
+  return toward
+}
+
+/**
+ * Where the raised hand's wrist goes (NDC) for a target face at (aimX, aimY): the fingertip stops
+ * beside and a little under the face (toward the middle of the view, or toward the hand's own side
+ * for a target straight across), the finger leaning a touch toward them; it keeps out of the pot
+ * label and on screen. Exported for the tests.
+ */
+export function getFlipOffWrist(aimX: number, aimY: number, side: 1 | -1, anchors: HeroHandsAnchors, out: { x: number; y: number; lean: number }) {
+  const tune = FLIP_POSE
+  // Beside the face: toward the middle for a target off to one side, toward the hand's own side for one straight across.
+  const dir = Math.abs(aimX) < 0.22 ? side : aimX > 0 ? -1 : 1
+  const tipX = aimX + dir * tune.beside
+  const tipY = Math.min(aimY - tune.below, tune.high + tune.reach)
+  const across = Math.max(0.5, anchors.aspect / 1.65)
+  let lean = Math.max(-tune.lean, Math.min(tune.lean, -dir * 0.2 + aimX * 0.12))
+  let x = tipX - Math.sin(lean) * tune.reach / across
+  const y = Math.max(tune.low, Math.min(tune.high, tipY - Math.cos(lean) * tune.reach))
+  // Never behind the pot readout (a DOM pill drawn over the canvas): stand beside it.
+  if (anchors.potHalfW > 0 && y + tune.reach > anchors.potBottomY - 0.02 && y < anchors.potTopY) {
+    const clear = anchors.potHalfW + HAND_SCREEN_HALF_W + 0.02
+    if (Math.abs(x - anchors.potX) < clear) x = anchors.potX + (x >= anchors.potX ? 1 : -1) * clear
+  }
+  x = Math.max(-tune.edge, Math.min(tune.edge, x))
+  // The hand keeps to its own side of the cards (a free hand answering for a busy one never sweeps
+  // across the cards and the other hand): it stands on its side and leans over toward them.
+  x = side === 1 ? Math.max(x, anchors.cardsX + FLIP_OWN_SIDE) : Math.min(x, anchors.cardsX - FLIP_OWN_SIDE)
+  // Moved aside (the pot readout, the screen edge): the finger leans over to still point at them.
+  lean = Math.max(-tune.aim, Math.min(tune.aim, Math.asin(Math.max(-1, Math.min(1, (tipX - x) * across / tune.reach)))))
+  out.x = x
+  out.y = y
+  out.lean = lean
+  return out
+}
+
+/** How far (NDC) the raised hand's wrist keeps to its own side of the hole cards. */
+const FLIP_OWN_SIDE = 0.14
+
+const flipWrist = { x: 0, y: 0, lean: 0 }
+
+/**
+ * The flip-off: the hand on the target's side comes up off the rail into clear view, closing into a
+ * fist and drawing back a touch (the wind-up), then thrusts toward the target as the middle finger
+ * goes up, the back of the hand to them; a small jab, a hold with a second jab, the finger drops and
+ * the hand goes home. Same length and beats as the avatars' gesture. Written over whatever the hand
+ * was doing (the spring carries it in and out). Reduced motion: the pose without the jabs.
+ */
+function applyFlipOff(input: HeroHandsInput, out: HeroHandsPose, looking: boolean, gripSide: 1 | -1) {
+  const flip = input.flipOff
+  if (!flip || !(flip.seconds >= 0) || flip.seconds >= HERO_FLIP_OFF_SECONDS) return
+  const e = flip.seconds
+  const side = getFlipOffHand(flip.x, input, looking ? gripSide : 0)
+  const hand = side === 1 ? out.right : out.left
+  const motion = input.reducedMotion ? 0 : 1
+  const rise = input.reducedMotion ? 1 : smooth(e / 0.42)
+  const home = smooth((e - (HERO_FLIP_OFF_SECONDS - 0.62)) / 0.55)
+  const w = rise * (1 - home)
+  if (w <= 0) return
+  // A free hand that was guarding or gripping the cards lets them be: the look goes on with one hand (or the cards go down).
+  if (hand.hold > 0) {
+    hand.hold = 0
+    if (side === gripSide) {
+      out.cards.held = 0
+      guardOf(out, gripSide).hold = 0
+    }
+  }
+  const cock = smooth((e - 0.12) / 0.16) * (1 - smooth((e - 0.36) / 0.12)) * motion
+  const jab = (accent(e, 0.5, 0.08, 0.26) + 0.7 * accent(e, 1.45, 0.08, 0.26)) * motion
+  const shake = Math.sin(e * 17) * 0.004 * smooth((e - 0.6) / 0.3) * (1 - home) * motion
+  getFlipOffWrist(flip.x, flip.y, side, input.anchors, flipWrist)
+  const x = flipWrist.x + shake
+  const y = flipWrist.y - 0.035 * cock + 0.02 * jab
+  hand.x = lerp(hand.x, x, w)
+  hand.y = lerp(hand.y, y, w)
+  hand.depth = lerp(hand.depth, FLIP_POSE.depth + 0.04 * cock - 0.035 * jab, w)
+  hand.fist = lerp(hand.fist, 1, smooth(e / 0.3) * (1 - home))
+  hand.open = hand.open * (1 - w)
+  hand.pinch = hand.pinch * (1 - w)
+  hand.flutter = hand.flutter * (1 - w)
+  hand.flip = input.reducedMotion ? 1 - home : smooth((e - 0.04) / 0.36) * (1 - smooth((e - (HERO_FLIP_OFF_SECONDS - 0.68)) / 0.5))
+  hand.bird = input.reducedMotion ? 1 - smooth((e - (HERO_FLIP_OFF_SECONDS - 0.75)) / 0.3) : smooth((e - 0.26) / 0.22) * (1 - smooth((e - (HERO_FLIP_OFF_SECONDS - 0.75)) / 0.3))
+  out.flipOff.side = side
+  out.flipOff.aimX = flip.x
+  out.flipOff.aimY = flip.y
+  out.flipOff.lean = flipWrist.lean
 }
 
 /** The hand that lifts the hole cards to look at them: the right (the index of a bent-up card shows at its left corner, so the lifting thumb works from the right). */
@@ -843,6 +1003,8 @@ function mixHand(hand: HandPose, rest: HandPose, weight: number) {
   hand.flutter = lerp(rest.flutter, hand.flutter, weight)
   hand.hold = lerp(rest.hold, hand.hold, weight)
   hand.tilt = lerp(rest.tilt, hand.tilt, weight)
+  hand.flip = lerp(rest.flip, hand.flip, weight)
+  hand.bird = lerp(rest.bird, hand.bird, weight)
 }
 
 function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors) {
@@ -941,7 +1103,7 @@ function poseFlick(f: number, hand: HandPose, anchors: HeroHandsAnchors) {
 /** Smoothing for pose channels (per second) when no spring state is given. */
 export const HAND_FOLLOW_RATE = 16
 
-const CHANNELS = ['x', 'y', 'depth', 'pitch', 'yaw', 'roll', 'fist', 'open', 'pinch', 'flutter', 'hold', 'tilt', 'show'] as const
+const CHANNELS = ['x', 'y', 'depth', 'pitch', 'yaw', 'roll', 'fist', 'open', 'pinch', 'flutter', 'hold', 'tilt', 'show', 'flip', 'bird'] as const
 
 /**
  * Settling time (s) per channel of the critically damped spring that carries a
@@ -963,13 +1125,16 @@ const SMOOTH_TIME: Record<(typeof CHANNELS)[number], number> = {
   hold: 0.085,
   tilt: 0.1,
   show: 0.16,
+  // The raised hand turns over a touch behind its rise; the finger snaps up quicker.
+  flip: 0.1,
+  bird: 0.06,
 }
 
 /** Per-channel velocities for followHandPose's spring (one per hand). */
 export type HandVelocity = Record<(typeof CHANNELS)[number], number>
 
 export function createHandVelocity(): HandVelocity {
-  return { x: 0, y: 0, depth: 0, pitch: 0, yaw: 0, roll: 0, fist: 0, open: 0, pinch: 0, flutter: 0, hold: 0, tilt: 0, show: 0 }
+  return { x: 0, y: 0, depth: 0, pitch: 0, yaw: 0, roll: 0, fist: 0, open: 0, pinch: 0, flutter: 0, hold: 0, tilt: 0, show: 0, flip: 0, bird: 0 }
 }
 
 /**

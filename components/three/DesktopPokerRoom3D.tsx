@@ -156,7 +156,7 @@ import {
 } from './prankEffects'
 import { popIconSvg } from './popIcons'
 import type { PrankEvent } from '@/lib/pranks'
-import { SHOT_DOWN_AT, SHOT_SHUDDER_END } from './prankTimeline'
+import { PUNCH_TARGET_DAZED_END, PUNCH_TARGET_IMPACT_SECONDS, SHOT_DOWN_AT, SHOT_SHUDDER_END } from './prankTimeline'
 import type { DrinkEvent } from '@/lib/drinks'
 import { claimTableSoundRoom, emitDrinkSound, emitHoleDealSound, emitSeatActionSound, emitSweepSound, emitTableSound, emitWagerSound, noteSeatBody } from '@/lib/audio/tableSoundBus'
 import {
@@ -259,6 +259,7 @@ import {
   getTableWagerAnchor,
   getTableWagerStartPoint,
   getWagerChipCount,
+  getWagerLabelLift,
   getWagerSplashLayout,
   hashMotionSeed,
   interpolateWagerArc,
@@ -282,6 +283,8 @@ import { FunFx, type FunPoseInput } from './funFx'
 import { EmojiGlyph } from '@/components/ui/EmojiGlyph'
 import { StickyNoteChip } from '@/components/table/StickyNoteChip'
 import { OddsPill } from '@/components/table/HandOdds'
+import { estimateBetLabelBox, getBetLabelFontPx, getBetMarker, getBetTagForCue, resolveBetLabelOverlaps, type BetLabelBox } from './tableBetMarkers'
+import { createRunItTwice3D, disposeRunItTwice3D, getRunItTwiceMainBoardCards, getRunItTwicePotLabelZ, syncRunItTwice3D, updateRunItTwice3D, type RunItTwice3D } from './runItTwice3D'
 
 type Vec3 = [number, number, number]
 type WebGLStatus = 'loading' | 'ready' | 'error'
@@ -487,6 +490,7 @@ function isTableBusy(runtime: SceneRuntime, time: number) {
   }
   // (The hero's look at the hole cards, from the hand coming over to the cards lying flat again.)
   if (runtime.firstPersonHands.peek.t > 0) return true
+  if (runtime.pranks.punches.size > 0) return true
   return false
 }
 
@@ -529,6 +533,8 @@ interface SceneRuntime {
   wagers: Map<string, WagerRuntime>
   pot: PotRuntime
   board: BoardRuntime
+  /** Run it twice: the second row and the Run 1 / Run 2 markers (runItTwice3D.ts). */
+  rit: RunItTwice3D
   lights: StageLights
   postFx: PostFx | null
   /** Background shader links (shaderWarmup.ts): nothing here ever waits on the GPU. */
@@ -3456,6 +3462,9 @@ function animateSeat(
     cheersRaise: prank?.cheersRaise ?? 0,
     bonkElapsed: prank?.bonkElapsed ?? null,
     chipFlick: prank?.chipFlick ?? null,
+    punch: prank?.punch ?? null,
+    punchedElapsed: prank?.punchedElapsed ?? null,
+    punchedSide: prank?.punchedSide,
     dealing,
     chat: tableChat,
     social: socialFrame && !reducedMotion ? fillSeatSocial(seat, socialFrame, time) : undefined,
@@ -3472,6 +3481,9 @@ function animateSeat(
     0.03 + seat.seatShiftZ + pose.bodyPosition[2]
   )
   seat.body.rotation.set(-0.035 + pose.bodyRotation[0], pose.bodyRotation[1], pose.bodyRotation[2])
+  const chairBack = seat.passedOut ? 0 : (prank?.chairBack ?? 0)
+  seat.chair.position.z = seat.seatShiftZ + chairBack * 0.58
+  seat.chair.rotation.y = chairBack * 0.14
 
   // The primitive fallback avatar mirrors the same performance at a coarser level.
   const { bones: poseBones } = pose
@@ -3502,24 +3514,31 @@ function animateSeat(
     }
 
     const bones = seat.avatar.bones
-    // Seat the standing rig: thighs forward onto the cushion, shins down.
+    // Seat the standing rig: thighs forward onto the cushion, shins down (transitioning
+    // into a natural planted athletic stance with slight knee bend when standing to punch).
+    const stand = Math.min(1, Math.max(0, pose.stand))
+    const sit = 1 - stand
     for (const side of ['R', 'L'] as const) {
-      applyAvatarBoneOffset(seat, bones.get(`UpperLeg${side}`), -1.45, 0, side === 'R' ? 0.06 : -0.06)
-      applyAvatarBoneOffset(seat, bones.get(`LowerLeg${side}`), 1.5, 0, 0)
+      applyAvatarBoneOffset(seat, bones.get(`UpperLeg${side}`), -1.45 * sit - 0.06 * stand, 0, (side === 'R' ? 0.06 : -0.06) * sit + (side === 'R' ? 0.04 : -0.04) * stand)
+      applyAvatarBoneOffset(seat, bones.get(`LowerLeg${side}`), 1.5 * sit + 0.12 * stand, 0, 0)
     }
     for (const name of ANIMATED_BONES) {
       const offset = poseBones[name]
       applyAvatarBoneOffset(seat, bones.get(name), offset[0], offset[1], offset[2])
     }
-    seat.avatar.model.updateMatrixWorld(true)
+    seat.body.updateMatrixWorld(true)
     if (!seat.anchorsFromRig) measureRigAnchors(seat)
     solveSeatArms(seat, pose, flipOff?.target ?? null, delta)
     const blink = seat.passedOut ? 1 : reducedMotion ? 0 : getBlinkAmount(time, seat.animator.seed)
     placeDrinkProp(seat, pose, time)
     flushCheeks(seat)
     if (seat.face) {
-      // A bonk startles; the shot's burn scrunches the face.
+      // A bonk or punch impact startles; the shot's burn scrunches the face; punching scowls.
       const bonked = prank?.bonkElapsed !== null && prank?.bonkElapsed !== undefined && prank.bonkElapsed < 1.2
+      const punching = Boolean(prank?.punch && prank.punch.elapsed >= 0.25 && prank.punch.elapsed <= 1.25)
+      const punchedImpact = prank?.punchedElapsed !== null && prank?.punchedElapsed !== undefined && prank.punchedElapsed < PUNCH_TARGET_IMPACT_SECONDS
+      const punchedDazed = prank?.punchedElapsed !== null && prank?.punchedElapsed !== undefined &&
+        prank.punchedElapsed >= PUNCH_TARGET_IMPACT_SECONDS * 0.7 && prank.punchedElapsed < PUNCH_TARGET_DAZED_END
       const burning = prank?.shotElapsed !== null && prank?.shotElapsed !== undefined && prank.shotElapsed > SHOT_DOWN_AT && prank.shotElapsed < SHOT_SHUDDER_END
       // The face director turns the seat's game state into emotion weights and gaze targets.
       updateAvatarFace(seat.face, buildFaceInput(seat.face, seat, {
@@ -3531,7 +3550,10 @@ function animateSeat(
         anyWinner,
         runtimeSeats,
         cue: playback.cue,
-        bonked,
+        bonked: bonked || punchedImpact,
+        dazed: punchedDazed,
+        punching,
+        punchTargetId: punching ? (prank?.punch?.targetId ?? null) : null,
         burning,
         cheers: prank?.cheersRaise ?? 0,
         fallbackYaw: -(poseBones.Head[1] + poseBones.Neck[1]) * 1.6,
@@ -3892,6 +3914,9 @@ function releaseChipProxies(chips: readonly THREE.Object3D[]) {
 
 /** Head-top anchor, in seat-root space, that each DOM nameplate follows. */
 const NAMEPLATE_ANCHOR = new THREE.Vector3(0, 2.32, 0.08)
+/** Centre of a seated player's face (seat space) and its half height: bet labels keep off it. */
+const HEAD_GUARD_ANCHOR = new THREE.Vector3(0, 1.7, 0.08)
+const HEAD_GUARD_HALF = 0.26
 const WAGER_LABEL_LIFT = 0.14
 /** How far in front of the board (toward the camera) the pot readout sits. */
 const POT_LABEL_BOARD_OFFSET = 0.85
@@ -3935,11 +3960,13 @@ function projectSeatOverlays(runtime: SceneRuntime, host: HTMLDivElement, width:
   // table DOM every frame.
   // Centred on the felt just in front of the board: the one place players
   // look for the pot, and it no longer rides out to the left with the mound.
-  scratch.set(0, FELT_TOP_Y + 0.02, BOARD_Z + POT_LABEL_BOARD_OFFSET)
+  scratch.set(0, FELT_TOP_Y + 0.02, getRunItTwicePotLabelZ(runtime.rit) ?? BOARD_Z + POT_LABEL_BOARD_OFFSET)
   scratch.project(runtime.camera)
   const potX = (scratch.x * 0.5 + 0.5) * width
   const potY = (-scratch.y * 0.5 + 0.5) * height
   let heroBet: { x: number; y: number; chipsY: number } | null = null
+  const betFontPx = getBetLabelFontPx(width)
+  badgeBoxScratch.length = 0
   for (const seat of runtime.seats.values()) {
     if (!seat.root.visible) {
       // The hero's own bet label rides on their chips in front of the camera.
@@ -3995,20 +4022,37 @@ function projectSeatOverlays(runtime: SceneRuntime, host: HTMLDivElement, width:
     const extra = !isLocal && !box && element.querySelector('.has-revealed-cards') ? 62 : 0
     placedPlates.push({ element, x, y, extra: isLocal ? -1 : extra, w: box?.w ?? 0, h: box?.h ?? 0 })
     toggleClass(element, 'is-edge-pinned', pinned)
+    if (!pinned && !nearSpectated && !seat.isHero) {
+      // The seated player's face: bet labels keep off it.
+      scratch.set(HEAD_GUARD_ANCHOR.x, HEAD_GUARD_ANCHOR.y + liftY, HEAD_GUARD_ANCHOR.z)
+      seat.root.localToWorld(scratch)
+      scratch.project(runtime.camera)
+      const headX = (scratch.x * 0.5 + 0.5) * width
+      const headY = (-scratch.y * 0.5 + 0.5) * height
+      scratch.set(HEAD_GUARD_ANCHOR.x, HEAD_GUARD_ANCHOR.y + HEAD_GUARD_HALF + liftY, HEAD_GUARD_ANCHOR.z)
+      seat.root.localToWorld(scratch)
+      scratch.project(runtime.camera)
+      const half = Math.abs(headY - (-scratch.y * 0.5 + 0.5) * height)
+      if (scratch.z < 1 && half > 1) badgeBoxScratch.push({ x: headX, y: headY + half, w: half * 1.4, h: half * 2 })
+    }
     toggleClass(element, 'is-near-spectated', nearSpectated)
     setStyleVar(element, '--seat-depth', (TABLE_SEAT_SCALES[toVisualSeat(seat.visualSeat)] ?? 1).toFixed(3))
 
     const wager = runtime.wagers.get(seat.playerId)
     if (wager) {
       scratch.copy(wager.target)
-      scratch.y += WAGER_LABEL_LIFT
+      // The label's nib sits just above the pile's top, so the chips stay in view under it.
+      scratch.y += getWagerLabelLift(wager.shownCount, CHIP_HEIGHT, WAGER_LABEL_LIFT)
       // Once the board is out, a bet behind the propped board would print its label over the cards
       // from the seated camera: float it above the card tops instead.
       if (runtime.board.visibleCount > 0 && scratch.z < BOARD_Z - 0.2 && Math.abs(scratch.x) < BOARD_LABEL_HALF_SPAN) scratch.y += BOARD_LABEL_CLEARANCE
       scratch.project(runtime.camera)
+      const betBox = estimateBetLabelBox(getBetTagForCue(seat.actionCue), wager.amount, betFontPx)
       const betPosition = {
         x: (scratch.x * 0.5 + 0.5) * width,
         y: (-scratch.y * 0.5 + 0.5) * height,
+        w: betBox.w,
+        h: betBox.h,
       }
       overlayBetPositions.set(element, betPosition)
       betLabelScratch.push(betPosition)
@@ -4026,9 +4070,9 @@ function projectSeatOverlays(runtime: SceneRuntime, host: HTMLDivElement, width:
     seat.peekMarker.getWorldPosition(scratch).project(runtime.camera)
     peekBadgeScratch.push({ x: (scratch.x * 0.5 + 0.5) * width, y: (-scratch.y * 0.5 + 0.5) * height })
   }
-  liftBetLabelsOffBadges(betLabelScratch, peekBadgeScratch, height * PEEK_BADGE_SCREEN_RADIUS)
-  resolveBetLabelOverlaps(betLabelScratch)
-  liftBetLabelsOffBadges(betLabelScratch, peekBadgeScratch, height * PEEK_BADGE_SCREEN_RADIUS)
+  const badgeRadius = height * PEEK_BADGE_SCREEN_RADIUS
+  for (const badge of peekBadgeScratch) badgeBoxScratch.push({ x: badge.x, y: badge.y + badgeRadius, w: badgeRadius * 2, h: badgeRadius * 2 })
+  resolveBetLabelOverlaps(betLabelScratch, 4, badgeBoxScratch)
   betLabelScratch.length = 0
   // Resolve collisions: nudge plates apart so no two nameplates overlap, even
   // when the camera pushes in or neighbours pin to the same screen edge.
@@ -4141,58 +4185,11 @@ const TABLE_DOWN_FALLBACK_MS = 12_000
 const RENDER_FAILURE_LIMIT = 3
 const RENDER_FAILURE_WINDOW_MS = 3 * 60_000
 const overlayBetPositions = new WeakMap<HTMLElement, { x: number; y: number }>()
-const betLabelScratch: Array<{ x: number; y: number }> = []
-const BET_LABEL_WIDTH = 90
-const BET_LABEL_HEIGHT = 40
-const compareBetLabelY = (a: { y: number }, b: { y: number }) => a.y - b.y
+const betLabelScratch: BetLabelBox[] = []
+const badgeBoxScratch: BetLabelBox[] = []
 const peekBadgeScratch: Array<{ x: number; y: number }> = []
 /** Radius of an opponent's eye badge on screen, as a share of the view height (far seats). */
 const PEEK_BADGE_SCREEN_RADIUS = 0.019
-
-/** A bet label (hanging above its anchor) that overlaps an eye badge moves up to sit just above the badge. */
-function liftBetLabelsOffBadges(
-  labels: Array<{ x: number; y: number }>,
-  badges: ReadonlyArray<{ x: number; y: number }>,
-  radius: number,
-) {
-  for (const label of labels) {
-    for (const badge of badges) {
-      if (Math.abs(label.x - badge.x) >= BET_LABEL_WIDTH / 2 + radius) continue
-      if (badge.y + radius <= label.y - BET_LABEL_HEIGHT || badge.y - radius >= label.y) continue
-      label.y = badge.y - radius
-    }
-  }
-}
-
-/**
- * Labels hang above their anchor (bottom edge on the anchor). Side-by-side
- * labels slide apart horizontally; stacked ones lift the farther label up, so
- * every label stays on or just above its own chips.
- */
-function resolveBetLabelOverlaps(labels: Array<{ x: number; y: number }>) {
-  if (labels.length < 2) return
-  labels.sort(compareBetLabelY)
-  for (let pass = 0; pass < 3; pass += 1) {
-    for (let i = 0; i < labels.length; i += 1) {
-      for (let j = i + 1; j < labels.length; j += 1) {
-        const upper = labels[i]!
-        const lower = labels[j]!
-        const dx = lower.x - upper.x
-        const overlapX = BET_LABEL_WIDTH - Math.abs(dx)
-        const overlapY = BET_LABEL_HEIGHT - Math.abs(lower.y - upper.y)
-        if (overlapX <= 0 || overlapY <= 0) continue
-        if (overlapX <= overlapY * 1.4) {
-          const push = overlapX / 2 + 1
-          const direction = dx >= 0 ? 1 : -1
-          upper.x -= push * direction
-          lower.x += push * direction
-        } else {
-          upper.y -= overlapY + 1
-        }
-      }
-    }
-  }
-}
 /** The seat plate under the pointer (kept by pointer events, never read from :hover per frame). */
 let hoveredOverlayElement: HTMLElement | null = null
 const styleVarCache = new WeakMap<HTMLElement, Map<string, string>>()
@@ -4787,6 +4784,7 @@ function createSceneRuntime(
     wagers: new Map<string, WagerRuntime>(),
     pot,
     board,
+    rit: createRunItTwice3D(scene),
     lights,
     postFx,
     frameBudget: new FrameBudget(0),
@@ -5316,7 +5314,15 @@ function createSceneRuntime(
       cards: viewRef.current.heroCards,
       host,
     })
+    if (runtime.pranks.firstPersonPunch.root.visible) {
+      runtime.firstPersonHands.right.visible = false
+      runtime.firstPersonHands.shown.right.y = -1.2
+      runtime.firstPersonHands.velocity.right.y = 0
+      if (runtime.firstPersonHands.shadows[0]) runtime.firstPersonHands.shadows[0].visible = false
+      if (runtime.firstPersonHands.casts[0]) runtime.firstPersonHands.casts[0].visible = false
+    }
     projectSeatOverlays(runtime, host, viewportWidth, viewportHeight)
+    updateRunItTwice3D(runtime.rit, runtime.board, time, performance.now(), reducedMotion, camera, host, viewportWidth, viewportHeight, viewRef.current.players)
     updateChipInstances(runtime.chipInstancer, scene)
     for (const seat of runtime.seats.values()) {
       if (seat.root.visible && seat.cards.visible) seat.holeCards.forEach(card => cullHiddenCardSide(card, camera.position))
@@ -5530,6 +5536,7 @@ function createSceneRuntime(
     }
     runtime.board.slots.forEach(slot => disposeCardMesh(slot.card))
     runtime.board.disposables.forEach(item => item.dispose())
+    disposeRunItTwice3D(runtime.rit)
     funFx.dispose()
     if (runtime.companion) disposeCompanion(runtime.companion)
     disposeFirstPersonDrink(runtime.firstPersonDrink)
@@ -5893,7 +5900,10 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
     syncSafely('pot', () => syncPot(liveRuntime, view))
     syncSafely('board', () => {
       const runtimeNow = (performance.now() - liveRuntime.startTime) / 1000
-      if (view.communityCards.length > liveRuntime.board.visibleCount) liveRuntime.boardRevealAt = runtimeNow
+      // A hand run twice: Run 1 is dealt onto this board on the showdown clock (runItTwice3D.ts).
+      syncRunItTwice3D(liveRuntime.rit, view.runItTwice, performance.now())
+      const boardCards = getRunItTwiceMainBoardCards(liveRuntime.rit) ?? view.communityCards
+      if (boardCards.length > liveRuntime.board.visibleCount) liveRuntime.boardRevealAt = runtimeNow
       liveRuntime.anyWinner = view.players.some(player => player.isWinner)
       // A street that closed with bets out deals its cards once the chips
       // have been swept into the pot, not through the middle of the sweep.
@@ -5902,7 +5912,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       // gesture and each card's launch share one clock); otherwise the board
       // deals from the deck point as before.
       const newSlots: number[] = []
-      view.communityCards.slice(0, 5).forEach((card, slot) => {
+      boardCards.slice(0, 5).forEach((card, slot) => {
         if (liveRuntime.board.slots[slot]?.key !== `${card.rank}${card.suit}`) newSlots.push(slot)
       })
       const boardDealer = newSlots.length > 0
@@ -5911,7 +5921,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       const boardPlan = boardDealer ? planDealerBoard(newSlots) : null
       const dealStartsAt = syncBoardRuntime(
         liveRuntime.board,
-        view.communityCards,
+        boardCards,
         highlightedCards,
         runtimeNow,
         sweepEndsAt > runtimeNow ? sweepEndsAt + 0.1 : Number.NEGATIVE_INFINITY,
@@ -6117,11 +6127,19 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
                 </span>
                 </span>
 
-                {/* A fold-win ends the hand with bets still set; the chips are gone, so is the label. */}
-                {player.bet > 0 && view.phase === 'in_hand' && (
-                  <span className="cinematic-seat-bet">${player.bet.toLocaleString()}</span>
-                )}
               </button>
+
+              {/* A fold-win ends the hand with bets still set; the chips are gone, so is the label.
+                  Outside the (scaled) plate button, so it sits exactly on the chips at full size;
+                  keyed on the action so a new bet or raise replays its landing flash. */}
+              {player.bet > 0 && view.phase === 'in_hand' && (() => {
+                const marker = getBetMarker(player)
+                return (
+                  <span key={player.actionKey || 'bet'} className="cinematic-seat-bet" data-kind={marker.kind} aria-label={`${player.nickname}: ${marker.tag} ${player.bet.toLocaleString()}`}>
+                    <small aria-hidden="true">{marker.tag}</small><b aria-hidden="true">${player.bet.toLocaleString()}</b>
+                  </span>
+                )
+              })()}
 
               {cardRevealAction && (
                 <button

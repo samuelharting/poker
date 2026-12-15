@@ -59,6 +59,9 @@ export interface FaceDirectorEnv {
   runtimeSeats: ReadonlyMap<string, FaceDirectorSeat>
   cue: string
   bonked: boolean
+  dazed?: boolean
+  punching?: boolean
+  punchTargetId?: string | null
   burning: boolean
   cheers: number
   /** Legacy head-relative look (eye counter-rotation) used if no gaze target is available. */
@@ -189,7 +192,7 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
   ctx.passedOut = seat.passedOut
   ctx.hungover = Boolean(seat.funPose?.hungover)
   ctx.tripping = Boolean(seat.funPose?.tripping)
-  ctx.dazed = seat.funPose?.dazedElapsed != null && seat.funPose.dazedElapsed >= 0
+  ctx.dazed = (seat.funPose?.dazedElapsed != null && seat.funPose.dazedElapsed >= 0) || Boolean(env.dazed)
   ctx.drunk = seat.drunkLevel
   ctx.tableHeat = env.tableHeat
   if (env.cue !== ctx.cue) ctx.cueStartedAt = face.emotion.time
@@ -200,6 +203,7 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
   ctx.peeking = seat.peeking
   ctx.inHand = inHand
   ctx.bonked = env.bonked
+  ctx.punching = Boolean(env.punching)
   ctx.burning = env.burning
   ctx.cheers = env.cheers
   ctx.flipOffGiven = seat.flipOff !== null
@@ -410,6 +414,31 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
     if (!st.prevChatting) face.gazeState.fixUntil = Math.min(face.gazeState.fixUntil, face.emotion.time + 0.15)
   }
   st.prevChatting = chatting
+
+  // Punching: lock eyes onto the punched target's head (or the camera if punching the hero).
+  if (env.punching && env.punchTargetId && !seat.passedOut) {
+    let locked = false
+    for (let i = 0; i < frameSeats.length; i += 1) {
+      const other = frameSeats[i]!
+      if (other.playerId !== env.punchTargetId || other === seat) continue
+      if (other.isHero && scene.hasViewer) {
+        pos[GAZE.other]!.copy(scene.viewer)
+        avail[GAZE.other] = 1
+        locked = true
+      } else if (headPosition(other, pos[GAZE.other]!)) {
+        avail[GAZE.other] = 1
+        locked = true
+      }
+      break
+    }
+    if (locked) {
+      w.fill(0)
+      w[GAZE.other] = 1
+      if (face.gazeState.kind !== GAZE.other) {
+        face.gazeState.fixUntil = Math.min(face.gazeState.fixUntil, face.emotion.time)
+      }
+    }
+  }
 
   input.delta = delta
   input.blink = seat.passedOut ? 1 : 0

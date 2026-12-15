@@ -13,6 +13,18 @@ import {
   updateAvatarAnimator,
   type AvatarAnimatorInput,
 } from '@/components/three/avatarAnimator'
+import {
+  getPunchChairBack,
+  PUNCH_CHAIR_BACK_END,
+  PUNCH_CHAIR_IN_END,
+  PUNCH_CHAIR_IN_START,
+  PUNCH_GESTURE_SECONDS,
+  PUNCH_IMPACT_AT,
+  PUNCH_SIT_END,
+  PUNCH_TARGET_REACT_SECONDS,
+  PUNCH_WINDUP_END,
+} from '@/components/three/prankTimeline'
+import { HAND_SHAPES } from '@/components/three/avatarHands'
 import { ARM_MAX_EXTENSION, getArmChain, getArmOvershoot, orientBoneFrame, solveArmIK } from '@/components/three/avatarIK'
 
 const anchors = {
@@ -170,7 +182,7 @@ describe('live peek tell', () => {
     // A clear sideways head cock, whichever side this seat favours.
     expect(Math.abs(pose.bones.Head[2]!)).toBeGreaterThan(0.12)
     // Hands come up well above the cards' resting height.
-    expect(pose.handR[1]).toBeGreaterThan(anchors.cards[1] + 0.18)
+    expect(pose.handR[1]).toBeGreaterThan(anchors.cards[1] + 0.13) // Round 10: a lower lift (PEEK_CARD_TILT 0.45), hands lower with it
   })
 
   it('keeps a quick tap on show for the minimum hold, then lets the cards down', () => {
@@ -499,5 +511,108 @@ describe('avatar animator: the winner points at the pot', () => {
     expect(winnerPointFocus(0, 1, POINT_TIME, false)).toBe(0)
     expect(winnerPointFocus(0, 2, 9, false)).toBe(0)
     expect(winnerPointFocus(Number.NEGATIVE_INFINITY, 2, POINT_TIME, false)).toBe(0)
+  })
+})
+
+describe('punch prank: puncher and target poses', () => {
+  const target: [number, number, number] = [0.25, 1.55, -3.4]
+
+  it('slides the chair back while standing and pulls it back in when sitting', () => {
+    expect(getPunchChairBack(0)).toBe(0)
+    expect(getPunchChairBack(PUNCH_CHAIR_BACK_END)).toBeCloseTo(1, 5)
+    expect(getPunchChairBack(PUNCH_CHAIR_IN_START)).toBeCloseTo(1, 5)
+    expect(getPunchChairBack((PUNCH_CHAIR_IN_START + PUNCH_CHAIR_IN_END) / 2)).toBeCloseTo(0.5, 2)
+    expect(getPunchChairBack(PUNCH_CHAIR_IN_END)).toBe(0)
+  })
+
+  it('stands up, leans over the table, drives a right fist at the target face, then sits back down', () => {
+    const windup = computeAvatarTargetPose(
+      createAvatarAnimatorState('puncher'),
+      input({ punch: { elapsed: PUNCH_WINDUP_END, target } })
+    )
+    const impact = computeAvatarTargetPose(
+      createAvatarAnimatorState('puncher'),
+      input({ punch: { elapsed: PUNCH_IMPACT_AT, target } })
+    )
+    expect(impact.stand).toBeGreaterThan(0.8)
+    expect(impact.bodyPosition[1]).toBeGreaterThan(0.35)
+    expect(impact.bodyPosition[1]).toBeLessThan(0.55)
+    expect(impact.bodyPosition[2]).toBeLessThan(-0.3)
+    // Legs stay grounded vertically (no bodyRotation[0] kick-back); forward lean lives in Torso + Chest.
+    expect(Math.abs(impact.bodyRotation[0])).toBeLessThan(0.05)
+    expect(impact.bones.Torso[0] + impact.bones.Chest[0]).toBeGreaterThan(0.4)
+    expect(impact.handShapeR.weights[HAND_SHAPES.indexOf('fist')]!).toBeGreaterThan(0.8)
+    expect(impact.fingerCurlR).toBeGreaterThan(0.8)
+    // Fist pronates into the strike (roll drops sharply from cocked vertical fist to horizontal impact).
+    expect(impact.frameR[3]).toBeLessThan(windup.frameR[3]! - 0.8)
+    // Fist drives well forward from the cocked wind-up straight toward the target.
+    expect(impact.handR[2]).toBeLessThan(windup.handR[2] - 0.6)
+    expect(impact.handR[2]).toBeLessThan(anchors.shoulderR[2] - 1.0)
+
+    const seated = computeAvatarTargetPose(
+      createAvatarAnimatorState('puncher'),
+      input({ punch: { elapsed: PUNCH_SIT_END + 0.05, target } })
+    )
+    expect(seated.stand).toBe(0)
+    const done = computeAvatarTargetPose(
+      createAvatarAnimatorState('puncher'),
+      input({ punch: { elapsed: PUNCH_GESTURE_SECONDS + 0.1, target } })
+    )
+    expect(done.stand).toBe(0)
+  })
+
+  it('snaps the target head back on impact, wobbles dazed, then recovers', () => {
+    const idle = computeAvatarTargetPose(createAvatarAnimatorState('target'), input())
+    const impact = computeAvatarTargetPose(
+      createAvatarAnimatorState('target'),
+      input({ punchedElapsed: 0.08 })
+    )
+    expect(impact.bones.Head[0]).toBeLessThan(-0.3)
+    expect(impact.bodyPosition[2]).toBeGreaterThan(idle.bodyPosition[2] + 0.05)
+
+    const dazed = computeAvatarTargetPose(
+      createAvatarAnimatorState('target'),
+      input({ punchedElapsed: 1.2 })
+    )
+    const dazeHeadTilt = Math.abs(dazed.bones.Head[1] - idle.bones.Head[1]) + Math.abs(dazed.bones.Head[2] - idle.bones.Head[2])
+    expect(dazeHeadTilt).toBeGreaterThan(0.15)
+    expect(dazed.handR[1]).toBeGreaterThan(anchors.railR[1] + 0.3)
+    expect(dazed.headFollow).toBeGreaterThan(0.5)
+
+    // Directional snap: hit from left (side = 1) snaps head right (-yaw, +roll); hit from right (side = -1) mirrors.
+    const snapRight = computeAvatarTargetPose(
+      createAvatarAnimatorState('target-dir'),
+      input({ punchedElapsed: 0.08, punchedSide: 1 })
+    )
+    const snapLeft = computeAvatarTargetPose(
+      createAvatarAnimatorState('target-dir'),
+      input({ punchedElapsed: 0.08, punchedSide: -1 })
+    )
+    expect(snapRight.bones.Head[1]).toBeLessThan(-0.2)
+    expect(snapLeft.bones.Head[1]).toBeGreaterThan(0.2)
+    expect(Math.sign(snapRight.bones.Head[2])).toBe(-Math.sign(snapLeft.bones.Head[2]))
+
+    const recovered = computeAvatarTargetPose(
+      createAvatarAnimatorState('target'),
+      input({ punchedElapsed: PUNCH_TARGET_REACT_SECONDS + 0.1 })
+    )
+    expect(recovered.bones.Head[0]).toBeCloseTo(idle.bones.Head[0], 4)
+    expect(recovered.bodyPosition[1]).toBeCloseTo(idle.bodyPosition[1], 4)
+    expect(recovered.bodyPosition[2]).toBeCloseTo(idle.bodyPosition[2], 4)
+  })
+
+  it('ignores punch poses when the avatar is passed out', () => {
+    const plainPassedOut = computeAvatarTargetPose(createAvatarAnimatorState('ko'), input({ passedOut: true }))
+    const asPuncher = computeAvatarTargetPose(
+      createAvatarAnimatorState('ko'),
+      input({ passedOut: true, punch: { elapsed: PUNCH_IMPACT_AT, target } })
+    )
+    const asTarget = computeAvatarTargetPose(
+      createAvatarAnimatorState('ko'),
+      input({ passedOut: true, punchedElapsed: 0.08 })
+    )
+    expect(asPuncher.stand).toBe(0)
+    expect(asPuncher.bodyPosition).toEqual(plainPassedOut.bodyPosition)
+    expect(asTarget.bones.Head).toEqual(plainPassedOut.bones.Head)
   })
 })

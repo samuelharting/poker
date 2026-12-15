@@ -1,0 +1,687 @@
+/* Run it twice (components/table/RunItTwice.tsx). Loaded last.
+   The show is paced by lib/poker/showdown.ts getRunItTwiceTimeline; this file
+   only draws it. Shared cards sit once on the left, both runs stack to the
+   right of them, so a board always reads as five cards. Calm: one accent
+   (brass) for winners, neutral greys for everything else. */
+
+.rit {
+  --rit-card-w: 52px;
+  --rit-gap: 5px;
+  --rit-accent: var(--c-brass-400, #f2c766);
+  --rit-muted: rgba(235, 240, 238, 0.62);
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  color: #f4f6f5;
+  font-family: var(--font-ui);
+}
+
+.rit-grid {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 6px;
+}
+
+.rit-grid[data-has-shared='false'] {
+  grid-template-columns: auto;
+}
+
+/* Shared cards: dealt once, centred between the two runs. */
+.rit-shared {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  display: flex;
+  gap: var(--rit-gap);
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.rit-run {
+  grid-column: -2;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, auto);
+  grid-template-areas: 'label cards side';
+  align-items: center;
+  column-gap: 7px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 10px;
+  transition: background-color 260ms ease-out, opacity 260ms ease-out;
+}
+
+.rit-run[data-active='true'] {
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.rit-run[data-state='waiting'] {
+  opacity: 0.55;
+}
+
+.rit-run-label {
+  grid-area: label;
+  display: grid;
+  justify-items: center;
+  min-width: 24px;
+  line-height: 1;
+  color: var(--rit-muted);
+}
+
+.rit-run-label small {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.rit-run-label b {
+  font: 700 17px / 1.05 var(--font-display);
+  color: #f4f6f5;
+}
+
+.rit-run[data-active='true'] .rit-run-label b {
+  color: var(--rit-accent);
+}
+
+.rit-run-cards {
+  grid-area: cards;
+  display: flex;
+  gap: var(--rit-gap);
+}
+
+/* Cards: the real faces at a fixed size, an outline where a card is still to come. */
+.room-shell .rit .rit-card {
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--rit-card-w);
+  height: calc(var(--rit-card-w) * 1.4);
+  perspective: 600px;
+}
+
+.room-shell .rit .rit-card .card-container,
+.room-shell .rit .rit-card .card {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+}
+
+.rit-card.is-slot {
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+.rit-run[data-active='true'] .rit-card.is-slot {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+
+.rit-card.is-fresh {
+  animation: rit-card-flip 520ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
+  transform-origin: 50% 60%;
+}
+
+@keyframes rit-card-flip {
+  0% { transform: translateY(-10px) rotateY(88deg) scale(0.96); filter: brightness(0.6); }
+  55% { transform: translateY(-3px) rotateY(0deg) scale(1.04); filter: brightness(1.1); }
+  100% { transform: none; filter: none; }
+}
+
+.rit-card.is-dim {
+  filter: grayscale(0.5) brightness(0.62);
+  transition: filter 260ms ease-out;
+}
+
+.room-shell .rit .rit-card .card.card-highlighted {
+  translate: 0 -4px;
+  box-shadow: 0 0 0 2px #f2c94c, 0 6px 14px rgba(0, 0, 0, 0.4), 0 0 12px rgba(242, 201, 76, 0.4);
+  transition: translate 200ms cubic-bezier(0.2, 1.4, 0.4, 1), box-shadow 200ms ease-out;
+}
+
+/* Beside each run: the odds while it deals, then its winner. */
+.rit-run-side {
+  grid-area: side;
+  min-width: 86px;
+  max-width: 150px;
+}
+
+.rit-run-odds,
+.rit-run-result {
+  display: grid;
+  gap: 3px;
+}
+
+.rit-run-odds span,
+.rit-run-winner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 6px;
+  font-size: 12px;
+  line-height: 1.15;
+}
+
+.rit-run-odds b,
+.rit-run-winner b {
+  overflow: hidden;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--rit-muted);
+}
+
+.rit-run-odds strong {
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  color: #f4f6f5;
+}
+
+.rit-run-winner b {
+  color: #f4f6f5;
+}
+
+.rit-run-winner strong {
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  color: var(--rit-accent);
+}
+
+.rit-run-winner small {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--rit-muted);
+}
+
+.rit-run-result {
+  animation: rit-pop 360ms cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+
+@keyframes rit-pop {
+  0% { opacity: 0; transform: translateY(4px) scale(0.94); }
+  100% { opacity: 1; transform: none; }
+}
+
+/* One line under the boards: what is happening now. */
+.rit-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.42);
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.rit-caption b {
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.rit-caption span {
+  color: var(--rit-muted);
+}
+
+.rit-caption[data-kind='intro'] {
+  padding: 6px 18px;
+  font: 700 15px / 1.2 var(--font-display);
+  letter-spacing: 0.04em;
+  animation: rit-pop 360ms ease-out both;
+}
+
+.rit-caption[data-kind='result'] span {
+  color: var(--rit-accent);
+  font-weight: 700;
+}
+
+/* The summary: who got what, per run and in total. */
+.rit-summary {
+  display: grid;
+  gap: 2px;
+  min-width: 220px;
+  padding: 7px 12px 8px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(242, 199, 102, 0.28);
+  animation: rit-pop 360ms ease-out both;
+}
+
+.rit-summary-row {
+  display: grid;
+  grid-template-columns: minmax(60px, 1fr) repeat(3, minmax(52px, auto));
+  align-items: baseline;
+  column-gap: 10px;
+  font-size: 13px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.rit-summary-row > :first-child {
+  overflow: hidden;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rit-summary-row.is-head {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--rit-muted);
+}
+
+.rit-summary-row span {
+  color: var(--rit-muted);
+}
+
+.rit-summary-row strong {
+  font-weight: 800;
+  color: var(--rit-accent);
+}
+
+/* ---- 2D table: fit the board zone (a size container) ---- */
+.room-shell [data-layout='2d'] .mobile-board-zone[data-board-count='twice'] {
+  justify-content: center;
+}
+
+.room-shell [data-layout='2d'] .mobile-board-zone .rit {
+  --rit-card-w: clamp(30px, min(calc((100cqw - 196px) / 5.25), calc((100cqh - 74px) / 3.05)), 66px);
+}
+
+/* The generic showdown caption steps aside: the run captions say it all. */
+.room-shell .mobile-board-zone[data-board-count='twice'] .showdown-table-sequence,
+.room-shell .table-scene[data-run-it-twice='accepted'] .table-surface .showdown-table-sequence {
+  display: none;
+}
+
+/* Narrow board (phones, tablets in portrait): each run's winner or odds go
+   under its cards and name only the player and amount (the caption names the
+   hand). On the tall 2D table the board zone is not a container, so the
+   arena (the whole table) is measured instead. */
+@container arena (max-width: 560px) {
+  .room-shell .mobile-board-zone .rit {
+    --rit-card-w: clamp(30px, min(calc((100cqw - 70px) / 5.6), calc((100cqh - 120px) / 5.2)), 54px);
+    --rit-gap: 4px;
+    gap: 6px;
+  }
+
+  .room-shell .mobile-board-zone .rit-grid {
+    column-gap: 5px;
+    row-gap: 2px;
+  }
+
+  .room-shell .mobile-board-zone .rit-shared {
+    padding: 4px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run {
+    grid-template-columns: auto auto;
+    grid-template-areas: 'label cards' 'label side';
+    row-gap: 2px;
+    column-gap: 4px;
+    padding: 3px 4px 3px 2px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-label {
+    min-width: 20px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-label b {
+    font-size: 15px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-side {
+    min-width: 0;
+    max-width: none;
+    min-height: 15px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-odds,
+  .room-shell .mobile-board-zone .rit-run-result {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-odds span,
+  .room-shell .mobile-board-zone .rit-run-winner {
+    display: inline-flex;
+    gap: 4px;
+    font-size: 11px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-winner small {
+    display: none;
+  }
+
+  .room-shell .mobile-board-zone .rit-caption {
+    font-size: 12px;
+    padding: 4px 10px;
+  }
+
+  .room-shell .mobile-board-zone .rit-caption[data-kind='intro'] {
+    font-size: 13px;
+  }
+
+  .room-shell .mobile-board-zone .rit-summary {
+    min-width: 0;
+    padding: 5px 9px 6px;
+  }
+
+  .room-shell .mobile-board-zone .rit-summary-row {
+    grid-template-columns: minmax(48px, 1fr) repeat(3, auto);
+    column-gap: 8px;
+    font-size: 12px;
+  }
+}
+
+/* Short phones (360x740): the board band between the side seats is low, so
+   each run keeps its winner beside its cards (two short lines) and the cards
+   shrink a little; both runs plus the caption stay between the seat rows. */
+@container arena (max-width: 560px) and (max-height: 540px) {
+  .room-shell .mobile-board-zone .rit {
+    --rit-card-w: clamp(30px, min(calc((100cqw - 130px) / 5.2), calc((100cqh - 60px) / 3.6)), 42px);
+    gap: 5px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run {
+    grid-template-columns: auto auto minmax(0, auto);
+    grid-template-areas: 'label cards side';
+    padding: 2px 4px 2px 2px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-side {
+    min-width: 62px;
+    max-width: 80px;
+    min-height: 0;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-odds,
+  .room-shell .mobile-board-zone .rit-run-result {
+    display: grid;
+    gap: 2px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-odds span,
+  .room-shell .mobile-board-zone .rit-run-winner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    font-size: 11px;
+    line-height: 1.15;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-odds span {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 4px;
+  }
+
+  .room-shell .mobile-board-zone .rit-caption {
+    font-size: 11px;
+    padding: 3px 9px;
+  }
+}
+
+@container board (max-width: 520px) {
+  .room-shell .mobile-board-zone .rit {
+    --rit-card-w: clamp(30px, min(calc((100cqw - 58px) / 5.2), calc((100cqh - 96px) / 3.15)), 60px);
+    --rit-gap: 4px;
+    gap: 6px;
+  }
+
+  .room-shell .mobile-board-zone .rit-grid {
+    column-gap: 5px;
+    row-gap: 2px;
+  }
+
+  .room-shell .mobile-board-zone .rit-shared {
+    padding: 4px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run {
+    grid-template-columns: auto auto;
+    grid-template-areas: 'label cards' 'label side';
+    row-gap: 2px;
+    column-gap: 4px;
+    padding: 3px 4px 3px 2px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-label {
+    min-width: 20px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-label b {
+    font-size: 15px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-side {
+    min-width: 0;
+    max-width: none;
+    min-height: 15px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-odds,
+  .room-shell .mobile-board-zone .rit-run-result {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-odds span,
+  .room-shell .mobile-board-zone .rit-run-winner {
+    display: inline-flex;
+    gap: 4px;
+    font-size: 11px;
+  }
+
+  .room-shell .mobile-board-zone .rit-run-winner small {
+    display: none;
+  }
+
+  .room-shell .mobile-board-zone .rit-caption {
+    font-size: 12px;
+    padding: 4px 10px;
+  }
+
+  .room-shell .mobile-board-zone .rit-caption[data-kind='intro'] {
+    font-size: 13px;
+  }
+
+  .room-shell .mobile-board-zone .rit-summary {
+    min-width: 0;
+    padding: 5px 9px 6px;
+  }
+
+  .room-shell .mobile-board-zone .rit-summary-row {
+    grid-template-columns: minmax(48px, 1fr) repeat(3, auto);
+    column-gap: 8px;
+    font-size: 12px;
+  }
+}
+
+/* ---- The offer: docked over the action band (it is idle while the vote
+   runs), big thumb-sized buttons, the board and every seat stay in view. ---- */
+.room-shell .table-scene[data-layout='2d'] > .run-it-twice-prompt.rit-offer {
+  top: auto;
+  bottom: calc(env(safe-area-inset-bottom) + 10px);
+  width: min(calc(100% - 20px), 440px);
+  max-height: none;
+  overflow: visible;
+}
+
+.run-it-twice-prompt.rit-offer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'head' 'votes' 'actions';
+  gap: 12px;
+  padding: 14px 14px 14px;
+  border: 1px solid rgba(242, 199, 102, 0.35);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #1b2426, #101718);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+  color: #f4f6f5;
+  font-family: var(--font-ui);
+}
+
+.rit-offer-head {
+  grid-area: head;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.rit-offer-copy h2 {
+  margin: 0;
+  font: 700 19px / 1.15 var(--font-display);
+  letter-spacing: 0.01em;
+}
+
+.rit-offer-copy p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: rgba(235, 240, 238, 0.7);
+}
+
+/* Countdown ring: brass arc that runs down with the vote. */
+.rit-offer-clock {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, #141c1d 78%, transparent 80%),
+    conic-gradient(var(--c-brass-400, #f2c766) var(--rit-clock, 100%), rgba(255, 255, 255, 0.12) 0);
+  font: 700 15px / 1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.rit-offer-votes {
+  grid-area: votes;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rit-offer-vote {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 12px;
+}
+
+.rit-offer-vote span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgba(235, 240, 238, 0.75);
+}
+
+.rit-offer-vote strong {
+  font-weight: 800;
+  color: rgba(235, 240, 238, 0.55);
+}
+
+.rit-offer-vote[data-vote='yes'] strong { color: var(--c-felt-300, #39c795); }
+.rit-offer-vote[data-vote='no'] strong { color: var(--c-ruby-500, #e2505c); }
+
+.rit-offer-actions {
+  grid-area: actions;
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 10px;
+}
+
+.rit-offer-actions button {
+  min-height: 52px;
+  border: 0;
+  border-radius: 12px;
+  font: 700 17px / 1 var(--font-ui);
+  cursor: pointer;
+  transition: transform 120ms ease-out, filter 120ms ease-out;
+}
+
+.rit-offer-actions button:active {
+  transform: scale(0.97);
+}
+
+.rit-offer-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rit-offer-actions button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.rit-offer-once {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f4f6f5;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.rit-offer-twice {
+  background: linear-gradient(180deg, #f5cf73, #d9a441);
+  color: #1d1606;
+  box-shadow: 0 4px 14px rgba(217, 164, 65, 0.3);
+}
+
+.rit-offer-waiting {
+  grid-area: actions;
+  margin: 0;
+  padding: 10px 0 2px;
+  font-size: 14px;
+  text-align: center;
+  color: rgba(235, 240, 238, 0.75);
+}
+
+/* Wide 2D table: one low strip over the idle action panel, clear of your box. */
+@media (min-width: 900px) {
+  .room-shell .table-scene[data-layout='2d'] > .run-it-twice-prompt.rit-offer {
+    bottom: 14px;
+    width: min(calc(100% - 40px), 700px);
+    grid-template-columns: minmax(0, 1fr) 300px;
+    grid-template-areas: 'head actions' 'votes actions';
+    align-items: center;
+    column-gap: 18px;
+    row-gap: 8px;
+    padding: 12px 14px 12px 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rit-card.is-fresh,
+  .rit-run-result,
+  .rit-caption,
+  .rit-summary {
+    animation: none;
+  }
+}

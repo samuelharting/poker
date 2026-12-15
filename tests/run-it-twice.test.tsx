@@ -167,7 +167,9 @@ describe('run it twice interface', () => {
       />
     )
 
-    expect(markup.match(/class="run-it-twice-board"/g)).toHaveLength(2)
+    expect(markup.match(/data-rit-run="[12]"/g)).toHaveLength(2)
+    expect(markup).toContain('Run 1')
+    expect(markup).toContain('Run 2')
     expect(markup).toContain('Alice')
     expect(markup).toContain('Bob')
   })

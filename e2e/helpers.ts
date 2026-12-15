@@ -228,18 +228,12 @@ export async function joinTable(player: Player, roomUrl: string) {
   await expectSeated(player)
 }
 
-/** Join from the landing page Join tab with a typed room code. */
+/**
+ * Join a table by its code. There is no room code field on the landing page
+ * any more (one table), so this opens the room link and uses the join gate.
+ */
 export async function joinByCode(player: Player, roomCode: string) {
-  const { page, name } = player
-  await page.goto(appUrl, { waitUntil: 'domcontentloaded' })
-  await expect(async () => {
-    await page.getByRole('tab', { name: 'Join' }).click()
-    await expect(page.getByLabel('Room code')).toBeVisible({ timeout: 1_000 })
-  }).toPass({ timeout: 60_000 })
-  await fillHydrated(page.getByLabel('Room code'), roomCode)
-  await submitNickname(page, name, 'Join Table', new RegExp(`/room/${roomCode}$`))
-  await expect(tableScene(page)).toBeVisible({ timeout: 60_000 })
-  await expectSeated(player)
+  await joinTable(player, `${appUrl.replace(/\/$/, '')}/room/${roomCode}`)
 }
 
 /** The server snapshot is the canonical, layout-independent seat list. */

@@ -13,12 +13,12 @@
   grid-column: 1 / -1;
 }
 
-/* Shot, chip and flip-off: three compact tiles, icon over the label. */
-.prank-controls:has(> :nth-child(3)) {
+/* Three compact tiles (icon over label); four tiles use the default 2×2 grid. */
+.prank-controls:has(> :nth-child(3)):not(:has(> :nth-child(4))) {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.prank-controls:has(> :nth-child(3)) .prank-button {
+.prank-controls:has(> :nth-child(3)):not(:has(> :nth-child(4))) .prank-button {
   flex-direction: column;
   justify-content: center;
   gap: 4px;
@@ -27,9 +27,11 @@
   text-align: center;
 }
 
-.prank-controls:has(> :nth-child(3)) .prank-button-copy strong {
+.prank-controls:has(> :nth-child(3)):not(:has(> :nth-child(4))) .prank-button-copy strong {
   font-size: var(--fs-12, 12px);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .prank-button.is-flip {
@@ -60,6 +62,11 @@
 .prank-button.is-flick {
   --prank-accent: rgba(116, 232, 189, 0.45);
   background: linear-gradient(90deg, rgba(116, 232, 189, 0.12), var(--c-ink-800) 75%);
+}
+
+.prank-button.is-punch {
+  --prank-accent: rgba(239, 68, 68, 0.55);
+  background: linear-gradient(90deg, rgba(239, 68, 68, 0.16), var(--c-ink-800) 75%);
 }
 
 .prank-button:hover:not(:disabled) {
@@ -104,10 +111,13 @@
   display: grid;
   gap: 2px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .prank-button-copy strong {
   font: 800 var(--fs-14) / 1.15 var(--font-ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Cooldown / queued state as a small badge on the icon (a number, no words). */

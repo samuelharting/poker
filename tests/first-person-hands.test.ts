@@ -37,8 +37,10 @@ import {
   createCelMaterial,
   createHandHullMaterial,
   createHandMaterial,
+  getHandMorphSlots,
   getHandShapeTips,
   getHullWidth,
+  HAND_FLIP_MORPH,
   HAND_INK_COLOR,
   HAND_MORPH,
   HAND_SCALE,
@@ -687,15 +689,18 @@ describe('first-person hands: invariants', () => {
 })
 
 /** The shallowest depth any gesture draws a hand at (see the invariants test). */
-const SHALLOWEST_POSE_DEPTH = 0.65
+// The flip-off holds the hand up at FLIP_POSE.depth, jabbing a little closer.
+const SHALLOWEST_POSE_DEPTH = 0.565
 
 describe('first-person hands: mesh', () => {
   const geometry = buildHandGeometry()
 
-  it('is one merged mesh with fist, open and pinch morph targets', () => {
+  it('is one merged mesh with fist, open, pinch, flutter and the two flip-off morph targets', () => {
     const position = geometry.getAttribute('position')
-    expect(geometry.morphAttributes.position).toHaveLength(4)
-    expect(geometry.morphAttributes.normal).toHaveLength(4)
+    expect(geometry.morphAttributes.position).toHaveLength(6)
+    expect(geometry.morphAttributes.normal).toHaveLength(6)
+    expect(HAND_FLIP_MORPH).toEqual({ half: 4, up: 5 })
+    expect(getHandMorphSlots(geometry)).toEqual({ hold: -1, flipHalf: 4, flip: 5 })
     for (const target of geometry.morphAttributes.position!) expect(target.count).toBe(position.count)
     expect(geometry.morphTargetsRelative).toBe(true)
     expect(HAND_MORPH).toEqual({ fist: 0, open: 1, pinch: 2, flutter: 3 })

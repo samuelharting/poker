@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   CH,
+  EMOTION_INDEX,
   createEmotionState,
   createFaceContext,
+  directEmotions,
   emoteToEmotion,
   updateBlink,
   updateEmotion,
@@ -188,5 +190,31 @@ describe('3D avatar face emotion model', () => {
     expect(emoteToEmotion('😡', 'sender')).toBe('angry')
     expect(emoteToEmotion('🤷', 'sender')).toBe('happy')
     expect(emoteToEmotion('🤷', 'target')).toBe('surprised')
+  })
+
+  it('drives an intense angry scowl while punching and is not damped by poker face', () => {
+    const state = createEmotionState(0.5)
+    const ctx = { ...createFaceContext(), inHand: true, punching: true }
+    const person = getFacePersonality({ seed: 0.5, faceStyle: 'smirk', browWeight: 'medium' })
+    directEmotions(state, ctx, person, 10)
+    expect(state.targets[EMOTION_INDEX.angry]!).toBeGreaterThanOrEqual(0.95 * person.expressiveness - 1e-4)
+    expect(state.targets[EMOTION_INDEX.smirk]!).toBe(0)
+    expect(state.targets[EMOTION_INDEX.happy]!).toBe(0)
+
+    const settled = settle(0.5, { inHand: true, punching: true }).state.params
+    const idle = settle(0.5, { inHand: true }).state.params
+    expect(settled[CH.browIA]!).toBeLessThan(idle[CH.browIA]! - 0.35)
+    expect(settled[CH.furrow]!).toBeGreaterThan(idle[CH.furrow]! + 0.3)
+    expect(settled[CH.smileA]!).toBeLessThan(idle[CH.smileA]! - 0.2)
+  })
+
+  it('drives pain/shock on punch impact and dazed channels during recovery', () => {
+    const impact = settle(0.3, { bonked: true }).state.params
+    const dazed = settle(0.3, { dazed: true }).state.params
+    const idle = settle(0.3, {}).state.params
+    expect(impact[CH.teeth]!).toBeGreaterThan(idle[CH.teeth]! + 0.3)
+    expect(impact[CH.open]!).toBeGreaterThan(idle[CH.open]! + 0.3)
+    expect(dazed[CH.blush]!).toBeGreaterThan(idle[CH.blush]! + 0.15)
+    expect(dazed[CH.red]!).toBeGreaterThan(idle[CH.red]! + 0.2)
   })
 })

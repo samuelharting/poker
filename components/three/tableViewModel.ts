@@ -222,6 +222,23 @@ export interface ThreeTableViewModel {
   allInAnnouncement: ThreeAllInAnnouncement | null
   /** "Lady Luck" win-streak companion (server-authoritative), or null. */
   companion: ThreeCompanionView | null
+  /** An accepted run it twice: both boards on the felt, dealt on the shared showdown clock. */
+  runItTwice: ThreeRunItTwiceView | null
+}
+
+/** Both runs of an accepted run it twice, for the 3D felt (timing: lib/poker/showdown). */
+export interface ThreeRunItTwiceView {
+  /** Changes once per run-it-twice hand. */
+  key: string
+  sharedCardCount: number
+  boards: Array<{
+    cards: ThreeCardView[]
+    winnerIds: string[]
+    /** Board cards that make the winning hand(s) of this run. */
+    winningCards: Array<{ rank: string; suit: Card['suit'] }>
+  }>
+  showdownAt: number | null
+  serverNow: number
 }
 
 /**
@@ -458,8 +475,8 @@ export function createThreeTableViewModel(state: TableState, yourId: string): Th
     actingPlayerName: actingPlayer?.nickname ?? null,
     actingVisualSeat: actingPlayer?.visualSeat ?? null,
     isHeroTurn: state.actingPlayerId === yourId,
-    // A hand run twice is shown only on the Run 1 / Run 2 panel: drawing run 1
-    // on the felt as well would put every one of its cards on screen twice.
+    // A hand run twice: only the shared cards here; the 3D room deals both runs itself
+    // (runItTwice below), on the same clock as the 2D Run 1 / Run 2 panel.
     communityCards: getThreeBoardCards(state).map((card, index) => toThreeCard(card, `board-${index}`, true)),
     heroCards: (heroPlayer?.holeCards ?? []).map((card, index) => toThreeCard(card, `hero-${index}`, true)),
     pot: state.totalPot,
@@ -473,6 +490,28 @@ export function createThreeTableViewModel(state: TableState, yourId: string): Th
     lastAction,
     allInAnnouncement,
     companion: state.companion ? { ...state.companion } : null,
+    runItTwice: getThreeRunItTwice(state),
+  }
+}
+
+function getThreeRunItTwice(state: TableState): ThreeRunItTwiceView | null {
+  const rit = state.runItTwice
+  if (rit?.status !== 'accepted' || rit.boards?.length !== 2) return null
+  const shared = Math.max(0, Math.min(5, rit.sharedCardCount ?? 0))
+  return {
+    key: `${state.handNumber}:${rit.startedAt ?? state.showdownAt ?? 0}`,
+    sharedCardCount: shared,
+    boards: rit.boards.map((board, run) => {
+      const cards = board.cards.slice(0, 5)
+      const inBoard = (card: Card) => cards.some(item => item.rank === card.rank && item.suit === card.suit)
+      return {
+        cards: cards.map((card, index) => toThreeCard(card, `rit${run}-${index}`, true)),
+        winnerIds: board.winners.map(winner => winner.playerId),
+        winningCards: board.winners.flatMap(winner => (winner.winningCards ?? []).filter(inBoard).map(card => ({ rank: card.rank, suit: card.suit }))),
+      }
+    }),
+    showdownAt: state.showdownAt ?? null,
+    serverNow: state.serverNow,
   }
 }
 
@@ -747,7 +786,8 @@ export function spreadVisualSeats(relativeSeats: number[]): Map<number, number> 
 
 /** The cards the physical 3D board shows: exactly the played board, never rabbit cards. */
 export function getThreeBoardCards(state: Pick<TableState, 'communityCards' | 'runItTwice'>): Card[] {
-  if (state.runItTwice?.status === 'accepted') return []
+  // A hand run twice keeps only the shared cards on the main board (the runs are dealt by the room).
+  if (state.runItTwice?.status === 'accepted') return state.communityCards.slice(0, Math.max(0, Math.min(5, state.runItTwice.sharedCardCount ?? 0)))
   return state.communityCards.slice(0, 5)
 }
 

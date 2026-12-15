@@ -22,9 +22,16 @@ import { HAND_SIZE } from './firstPersonHandPose'
 export const HAND_SCALE = HAND_SIZE
 
 export const HAND_MORPH = { fist: 0, open: 1, pinch: 2, flutter: 3 } as const
+/**
+ * The middle finger raised out of a fist (the "flip off"), and the same with the finger half up.
+ * The finger goes up in two linear steps (fist, half, up) so it never shrinks through the palm on
+ * the way, as one straight blend from a curled finger to a straight one would. Morph indices of the
+ * drawn hand; a realistic hand stores its own (see getHandMorphSlots).
+ */
+export const HAND_FLIP_MORPH = { half: 4, up: 5 } as const
 
-type Shape = 'relaxed' | 'fist' | 'open' | 'pinch' | 'flutter'
-const SHAPES: Shape[] = ['relaxed', 'fist', 'open', 'pinch', 'flutter']
+type Shape = 'relaxed' | 'fist' | 'open' | 'pinch' | 'flutter' | 'flipHalf' | 'flip'
+const SHAPES: Shape[] = ['relaxed', 'fist', 'open', 'pinch', 'flutter', 'flipHalf', 'flip']
 
 type Curl3 = [number, number, number]
 
@@ -53,13 +60,15 @@ const finger = (
   x,
   lengths,
   radius,
-  curl: { relaxed, fist: [1.5, 1.8, 1.1], open: [-0.06, 0.02, 0], pinch, flutter },
+  curl: { relaxed, fist: [1.5, 1.8, 1.1], open: [-0.06, 0.02, 0], pinch, flutter, flipHalf: [1.5, 1.8, 1.1], flip: [1.5, 1.8, 1.1] },
   spread: {
     relaxed: 0.04 * spreadSign,
     fist: -0.03 * spreadSign,
     open: 0.17 * spreadSign,
     pinch: 0.02 * spreadSign,
     flutter: 0.02 * spreadSign,
+    flipHalf: -0.03 * spreadSign,
+    flip: -0.03 * spreadSign,
   },
 })
 
@@ -74,6 +83,12 @@ const FINGERS: FingerSpec[] = [
   finger(0.0105, [0.038, 0.024, 0.018], 0.0107, [0.32, 0.5, 0.26], [0.8, 0.85, 0.45], [0.12, 0.1, 0.05], 0.35),
   finger(0.0305, [0.029, 0.018, 0.016], 0.0094, [0.42, 0.56, 0.28], [0.95, 0.9, 0.4], [0.2, 0.18, 0.1], 1),
 ]
+/** The raised middle finger: straight up out of the fist (a hair of bend, never locked back), and half way there. */
+export const FLIP_FINGER = { up: [0.04, 0.06, 0.03] as Curl3, half: [0.75, 0.95, 0.5] as Curl3 }
+FINGERS[1]!.curl.flip = FLIP_FINGER.up
+FINGERS[1]!.curl.flipHalf = FLIP_FINGER.half
+FINGERS[1]!.spread.flip = 0
+FINGERS[1]!.spread.flipHalf = 0
 
 interface ThumbSpec {
   /** Yaw toward -X (rad) and curl toward the palm (rad) at the metacarpal, knuckle and tip joints. */
@@ -92,6 +107,9 @@ const THUMB: Record<Shape, ThumbSpec> = {
   // The tip meets the index fingertip.
   pinch: { yaw: [0.24, -0.18, -0.02], curl: [0.38, 0.3, 0.3] },
   flutter: { yaw: [0.58, -0.3, -0.1], curl: [0.14, 0.24, 0.36] },
+  // The thumb lies across the curled fingers, as in a fist.
+  flipHalf: { yaw: [0.2, -0.62, -0.42], curl: [0.28, 0.72, 0.9] },
+  flip: { yaw: [0.2, -0.62, -0.42], curl: [0.28, 0.72, 0.9] },
 }
 
 /** Vertex-colour mask channel: which uniform colour a vertex takes. */
@@ -458,7 +476,25 @@ export function buildHandGeometry(): THREE.BufferGeometry {
   base.morphTargetsRelative = true
   for (let index = 1; index < shapes.length; index += 1) shapes[index]!.dispose()
   base.computeBoundingSphere()
+  setHandMorphSlots(base, { hold: -1, flipHalf: HAND_FLIP_MORPH.half, flip: HAND_FLIP_MORPH.up })
   return base
+}
+
+/** Where a hand geometry keeps its extra shapes (morph index, -1: it has none). The drawn and the realistic hands differ. */
+export interface HandMorphSlots {
+  hold: number
+  flipHalf: number
+  flip: number
+}
+
+const NO_SLOTS: HandMorphSlots = { hold: -1, flipHalf: -1, flip: -1 }
+
+export function setHandMorphSlots(geometry: THREE.BufferGeometry, slots: HandMorphSlots) {
+  geometry.userData.handMorphSlots = slots
+}
+
+export function getHandMorphSlots(geometry: THREE.BufferGeometry): HandMorphSlots {
+  return (geometry.userData.handMorphSlots as HandMorphSlots | undefined) ?? NO_SLOTS
 }
 
 // ---------------------------------------------------------------------------
@@ -593,7 +629,7 @@ export interface HandPoseSpec {
   wristBend: number
 }
 
-/** The resting hand shapes in HAND_MORPH order, relaxed first: [relaxed, fist, open, pinch, flutter]. */
+/** The resting hand shapes in HAND_MORPH order, relaxed first: [relaxed, fist, open, pinch, flutter, flipHalf, flip]. */
 export function getHandShapePoses(): HandPoseSpec[] {
   return SHAPES.map(shape => ({
     curls: FINGERS.map(spec => (shape === 'flutter'

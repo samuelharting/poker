@@ -2911,7 +2911,7 @@ function buildTargets(runtime: CompanionRuntime, input: CompanionUpdateInput): P
 
   // Left hand carries the tray waiter-style; right hand sits sassily on the hip.
   setArm(arms[TRAY_ARM], 0.34, 0.1, 0.2, 1, -0.8, -0.3, 0, 0)
-  setArm(arms[GESTURE_ARM], -0.185, -0.03, -0.03, -1, 0.1, -0.35, 0.2, 1.1)
+  setArm(arms[GESTURE_ARM], -0.215, -0.03, -0.03, -1, 0.1, -0.35, 0.2, 1.1)
 
   // --- Blink (natural, every 2.5-5 s).
   if (t >= anim.nextBlinkAt) {
@@ -2948,7 +2948,7 @@ function buildTargets(runtime: CompanionRuntime, input: CompanionUpdateInput): P
     const w = keyframe(u, [[0, 0], [0.12, 1], [1, 1]])
     const toss = keyframe(u, [[0, 0], [0.15, 1], [0.32, 0.6], [0.45, 1]])
     const into = createArmTarget()
-    setArm(into, -0.14, 0.02, 0.02, -1, 0.3, -0.2, 0.3, 1.2)
+    setArm(into, -0.17, 0.02, 0.02, -1, 0.3, -0.2, 0.3, 1.2)
     blendArm(arms[GESTURE_ARM], into, w)
     blendBody(body, 'headRy', -0.75 * side, w)
     blendBody(body, 'headRx', -0.2 * toss, w)
@@ -3133,7 +3133,7 @@ function applyGesture(
       // Flustered by the winner: hand to her chest, a little laugh, two flutters of the lashes.
       const up = keyframe(u, [[0, 0], [0.08, -0.06], [0.26, 1.04], [0.34, 1], [0.8, 1], [1, 0]])
       const laugh = keyframe(u, [[0.28, 0], [0.36, 1], [0.44, 0.3], [0.52, 0.9], [0.62, 0]])
-      setArm(into, -0.05, 0.3, 0.2, -1, -1, -0.3, -0.9, 0.2)
+      setArm(into, -0.05, 0.3, 0.27, -1, -1, -0.3, -0.9, 0.2)
       blendArm(arms[GESTURE_ARM], into, up)
       blendBody(body, 'headRx', body.headRx - 0.1 * up + 0.05 * laugh, 1)
       blendBody(body, 'headRz', body.headRz + 0.06 * up, 1)
@@ -3231,7 +3231,7 @@ function applyGesture(
       const pump = keyframe(u, [[0.22, 0], [0.3, 1], [0.38, 0], [0.48, 1], [0.58, 0]])
       setArm(into, 0.35, 0.17, 0.2, 1, -0.9, -0.3, 0, 0)
       blendArm(arms[TRAY_ARM], into, up)
-      setArm(into, -0.14, 0.3 - pump * 0.06, 0.2, -1, -1, -0.4, -0.5, 0.2)
+      setArm(into, -0.165, 0.3 - pump * 0.06, 0.25, -1, -1, -0.4, -0.5, 0.2)
       blendArm(arms[GESTURE_ARM], into, up)
       blendBody(body, 'bob', body.bob - (reduced ? 0 : 0.018) * pump, 1)
       blendBody(body, 'torRx', body.torRx + 0.05 * pump, 1)

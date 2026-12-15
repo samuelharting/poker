@@ -103,7 +103,7 @@ afterEach(() => {
 })
 
 describe('PokerRoom run it twice pacing', () => {
-  it('plays both runouts and then the full configured next-hand delay', () => {
+  it('plays both runs and the summary, then deals (no extra pause stacked on top)', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-09-26T12:00:00.000Z'))
     const { server, alice, bob, byId } = startHeadsUp()
@@ -135,15 +135,59 @@ describe('PokerRoom run it twice pacing', () => {
     // The two-board cinematic is longer than a normal heads-up showdown.
     expect(presentation).toBeGreaterThan(getShowdownMinimumDurationMs(2) + 1_500)
 
-    expect(internals.getAutoStartDelayMs()).toBe(presentation + configuredDelay)
+    // The paced show already holds the result; the next deal waits for
+    // whichever is longer, the show or the configured delay.
+    const hold = Math.max(presentation, configuredDelay)
+    expect(internals.getAutoStartDelayMs()).toBe(hold)
 
-    vi.advanceTimersByTime(presentation + configuredDelay - 50)
+    // Nobody can deal over the show, not even the host by hand.
+    vi.advanceTimersByTime(presentation - 1_000)
+    send(server, alice.connection, { type: 'start_game' })
+    expect(last(alice.connection, 'room_snapshot')!.state.phase).toBe('between_hands')
+    expect(last(alice.connection, 'action_failed')?.message).toMatch(/Showdown in progress/)
+
+    vi.advanceTimersByTime(hold - (presentation - 1_000) - 50)
     expect(last(alice.connection, 'room_snapshot')!.state.phase).toBe('between_hands')
 
     vi.advanceTimersByTime(100)
     const next = last(alice.connection, 'room_snapshot')!.state
     expect(next.phase).toBe('in_hand')
     expect(next.handNumber).toBe(accepted.handNumber + 1)
+  })
+})
+
+describe('PokerRoom run it twice pacing on the turn', () => {
+  it('a turn all-in deals the next hand right after the shorter show', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-09-26T12:30:00.000Z'))
+    const { server, alice, byId } = startHeadsUp()
+    const snap = () => last(alice.connection, 'room_snapshot')!.state
+    // Check / call down to the turn.
+    for (let guard = 0; guard < 12 && snap().phase === 'in_hand' && snap().communityCards.length < 4; guard += 1) {
+      const state = snap()
+      const actor = state.players.find(player => player.id === state.actingPlayerId)
+      if (!actor) { vi.advanceTimersByTime(3_000); continue }
+      send(server, byId.get(actor.id)!.connection, { type: 'player_action', action: state.currentBet > actor.bet ? 'call' : 'check' })
+    }
+    expect(snap().communityCards).toHaveLength(4)
+    send(server, byId.get(snap().actingPlayerId!)!.connection, { type: 'player_action', action: 'all_in' })
+    send(server, byId.get(snap().actingPlayerId!)!.connection, { type: 'player_action', action: 'call' })
+    for (const player of byId.values()) send(server, player.connection, { type: 'run_it_twice_vote', vote: 'yes' })
+    const accepted = snap()
+    expect(accepted.runItTwice?.status).toBe('accepted')
+    expect(accepted.runItTwice?.sharedCardCount).toBe(4)
+    const internals = server as unknown as {
+      data: { gameState: { players: Array<{ stack: number }> } }
+      syncAutoStart: () => void
+    }
+    for (const player of internals.data.gameState.players) player.stack = Math.max(player.stack, 500)
+    internals.syncAutoStart()
+    const presentation = getShowdownMinimumDurationMs(2, { runItTwiceSharedCardCount: 4 })
+    const hold = Math.max(presentation, accepted.autoStartDelay ?? 0)
+    vi.advanceTimersByTime(hold - 50)
+    expect(snap().phase).toBe('between_hands')
+    vi.advanceTimersByTime(100)
+    expect(snap().phase).toBe('in_hand')
   })
 })
 

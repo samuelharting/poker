@@ -1,9 +1,13 @@
 'use client'
 
+import { useEffect, useRef, useState } from 'react'
+
 /**
- * The 2D table's top bar (phones and the Chill room): plain white icon
- * buttons with tiny labels. Options opens the existing settings, Leave seat
- * moves you to the rail, Away sits you out; sound sits top right.
+ * The 2D table's top bar (phones and the Chill room): plain icon buttons
+ * with tiny labels. Options opens the existing settings; Seat opens a small
+ * menu with Sit out and Leave seat (rarely used, so they stay out of the
+ * bar). While you sit out, "I'm back" shows in the bar itself, one tap away.
+ * Sound sits top right.
  */
 interface TwoDToolbarProps {
   settingsOpen: boolean
@@ -70,6 +74,26 @@ export function TwoDToolbar({
   soundMuted,
   onToggleSound,
 }: TwoDToolbarProps) {
+  const [seatMenuOpen, setSeatMenuOpen] = useState(false)
+  const seatMenuRef = useRef<HTMLDivElement>(null)
+  const showSeatMenu = seatMenuOpen && isSeated && !isAway
+
+  useEffect(() => {
+    if (!showSeatMenu) return
+    const closeOnOutside = (event: PointerEvent) => {
+      if (!seatMenuRef.current?.contains(event.target as Node)) setSeatMenuOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSeatMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOnOutside)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutside)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [showSeatMenu])
+
   return (
     <nav className="pn-toolbar" aria-label="Table controls">
       <div className="pn-toolbar-left">
@@ -83,28 +107,55 @@ export function TwoDToolbar({
           <MenuGlyph />
           <span>Options</span>
         </button>
-        {isSeated && (
+        {isSeated && isAway && (
           <button
             type="button"
-            className="pn-tool"
-            disabled={!isConnected}
-            onClick={onLeaveSeat}
-          >
-            <LeaveGlyph />
-            <span>Leave seat</span>
-          </button>
-        )}
-        {isSeated && (
-          <button
-            type="button"
-            className={`pn-tool ${isAway ? 'is-active' : ''}`}
-            aria-pressed={isAway}
+            className="pn-tool is-active"
+            aria-pressed={true}
             disabled={!isConnected}
             onClick={onToggleAway}
           >
             <AwayGlyph />
-            <span>{isAway ? "I'm back" : 'Away'}</span>
+            <span>I&apos;m back</span>
           </button>
+        )}
+        {isSeated && !isAway && (
+          <div className="pn-seat-menu-wrap" ref={seatMenuRef}>
+            <button
+              type="button"
+              className={`pn-tool ${showSeatMenu ? 'is-open' : ''}`}
+              aria-haspopup="menu"
+              aria-expanded={showSeatMenu}
+              aria-label="Seat menu: sit out or leave seat"
+              disabled={!isConnected}
+              onClick={() => setSeatMenuOpen(open => !open)}
+            >
+              <AwayGlyph />
+              <span>Seat</span>
+            </button>
+            {showSeatMenu && (
+              <div className="pn-seat-menu" role="menu" aria-label="Seat">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="pn-seat-menu-item"
+                  onClick={() => { setSeatMenuOpen(false); onToggleAway() }}
+                >
+                  <AwayGlyph />
+                  <span>Sit out (Away)</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="pn-seat-menu-item"
+                  onClick={() => { setSeatMenuOpen(false); onLeaveSeat() }}
+                >
+                  <LeaveGlyph />
+                  <span>Leave seat</span>
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </div>
       <button

@@ -130,6 +130,7 @@ function getArmState(bones: ReadonlyMap<string, THREE.Bone>): ArmState {
 const ikTarget = new THREE.Vector3()
 const ikPole = new THREE.Vector3()
 const poleLocal = new THREE.Vector3()
+const liveShoulderLocal = new THREE.Vector3()
 const faceGuardCenter = new THREE.Vector3()
 const faceGuardOffset = new THREE.Vector3()
 const shoulderWorld = new THREE.Vector3()
@@ -328,10 +329,11 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     // How far past a comfortable reach the target is (soft elbow: 90% extension).
     overshoot = Math.max(overshoot, shoulderWorld.distanceTo(ikTarget) - st.length * ARM_MAX_EXTENSION)
   }
-  if (overshoot > 0.001) {
+  const standDamp = 1 - clamp(pose.stand, 0, 1)
+  if (overshoot > 0.001 && standDamp > 0.001) {
     // Lean over the (wide) rail to reach the felt, keeping the eyes up so the
     // face stays readable from across the table.
-    const lean = Math.min(0.55, (overshoot / Math.max(0.2, root.scale.x)) * 0.9)
+    const lean = Math.min(0.55, (overshoot / Math.max(0.2, root.scale.x)) * 0.9) * standDamp
     ctx.applyOffset(rig.chest, lean * 0.62, 0, 0)
     ctx.applyOffset(rig.torso, lean * 0.38, 0, 0)
     ctx.applyOffset(rig.head, -lean * 0.65, 0, 0)
@@ -476,11 +478,20 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     // A hand up near the face or chest (a chin rest, a facepalm, arms thrown
     // up) lets the elbow hang: down and only a little out, so the forearm rises
     // to the hand instead of lying across the face.
-    const handHigh = smoothstep(shoulder[1] - 0.5, shoulder[1] - 0.15, hand[1]) * (1 - raise)
+    let shX = shoulder[0]
+    let shY = shoulder[1]
+    let shZ = shoulder[2]
+    if (pose.stand > 0.01) {
+      liveShoulderLocal.setFromMatrixPosition(chain.upper.matrixWorld).applyMatrix4(rootInverse)
+      shX = liveShoulderLocal.x
+      shY = liveShoulderLocal.y
+      shZ = liveShoulderLocal.z
+    }
+    const handHigh = smoothstep(shY - 0.5, shY - 0.15, hand[1]) * (1 - raise)
     const poleOut = (0.95 + 0.25 * splay + 0.1 * raise) * (1 - handHigh) + 0.5 * handHigh
     const poleDown = ((0.5 * (1 - splay) + 0.12 * splay) * (1 - raise) - 0.5 * raise) * (1 - handHigh) + 1.0 * handHigh
     const poleBack = ((0.25 * (1 - splay) + 0.05 * splay) * (1 - raise) + 0.15 * raise) * (1 - handHigh) - 0.1 * handHigh
-    poleLocal.set(shoulder[0] + out * poleOut, shoulder[1] - poleDown, shoulder[2] + poleBack)
+    poleLocal.set(shX + out * poleOut, shY - poleDown, shZ + poleBack)
     // Keep the elbow out of the body, rail and chair: a smoothed push on the pole.
     ikPole.copy(poleLocal).add(st.push).applyMatrix4(root.matrixWorld)
     // The idle clip rolls the forearm about its own axis (about 50 degrees,

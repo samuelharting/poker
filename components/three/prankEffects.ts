@@ -2,6 +2,27 @@ import * as THREE from 'three'
 import type { PrankEvent } from '@/lib/pranks'
 import { popIconMarkup, type PopIconKind } from './popIcons'
 import { createGripHand, disposeGripHand, setGripInk, setGripPose, type GripHand } from './firstPersonGripHand'
+import {
+  buildHandGeometry,
+  createHandHullMaterial,
+  createHandMaterial,
+  getHandShapePoses,
+  getHullWidth,
+  HAND_MORPH,
+  HAND_SCALE,
+  handSkinColor,
+  type HandColors,
+  type HandHullMaterial,
+} from './firstPersonHandMesh'
+import {
+  buildRealisticHandGeometry,
+  createRealisticHandMaterial,
+  getActiveRealisticHand,
+  realisticHandShapes,
+  realisticShapeReference,
+} from './firstPersonHandRealistic'
+import { ROCKETBOX_BODY_SKIN_TONE, type RocketboxAvatarModelId } from './avatarModelCatalog'
+import { setAvatarSkinTone } from './avatarStyle'
 import { FELT_TOP_Y } from './tableArt'
 import {
   CHIP_BONK_REACT_SECONDS,
@@ -11,8 +32,13 @@ import {
   CHIP_LAUNCH_AT,
   CHIP_TOTAL_SECONDS,
   getCheersRaise,
+  getPunchChairBack,
   getShotLocalTime,
   getShotTotalSeconds,
+  PUNCH_GESTURE_SECONDS,
+  PUNCH_IMPACT_AT,
+  PUNCH_TARGET_REACT_SECONDS,
+  PUNCH_TOTAL_SECONDS,
   SHOT_ARRIVE_AT,
   SHOT_DOWN_AT,
   SHOT_MOUTH_AT,
@@ -55,6 +81,10 @@ export interface SeatPrankInput {
   cheersRaise: number
   bonkElapsed: number | null
   chipFlick: { elapsed: number; target: Vec3 } | null
+  punch: { elapsed: number; target: Vec3; targetId: string } | null
+  punchedElapsed: number | null
+  punchedSide: number
+  chairBack: number
 }
 
 interface ShotGlass {
@@ -94,6 +124,17 @@ interface FlickPrank {
   peripheral: boolean
 }
 
+interface PunchPrank {
+  id: string
+  fromId: string
+  targetId: string
+  startedAt: number
+  impacted: boolean
+  fromHero: boolean
+  toHero: boolean
+  peripheral: boolean
+}
+
 interface Pop {
   element: HTMLElement
   startedAt: number
@@ -115,11 +156,14 @@ export interface PrankRuntime {
   host: HTMLElement
   shots: Map<string, ShotPrank>
   flicks: Map<string, FlickPrank>
+  punches: Map<string, PunchPrank>
   pops: Pop[]
   flashes: Array<{ element: HTMLElement; removeAt: number }>
   seen: Set<string>
   heroShot: HeroShot | null
+  heroPunch: { startedAt: number; targetId: string } | null
   firstPerson: FirstPersonShot
+  firstPersonPunch: FirstPersonPunch
   shake: { startedAt: number; strength: number; duration: number }
   /** Chip hit you: head snaps back, then you glare at whoever threw it. */
   glare: { startedAt: number; yaw: number; pitch: number; cancelledAt?: number; cancelFrom?: number }
@@ -421,6 +465,239 @@ function updateFirstPersonShot(runtime: PrankRuntime, time: number, colors: { sk
 }
 
 // ---------------------------------------------------------------------------
+// First-person punch (hero's right clenched fist, zero camera movement)
+// ---------------------------------------------------------------------------
+
+interface PunchFist {
+  group: THREE.Group
+  mesh: THREE.Mesh
+  ink: THREE.Mesh
+  geometry: THREE.BufferGeometry
+  material: THREE.MeshStandardMaterial
+  hull: HandHullMaterial
+  colors: HandColors
+  scale: number
+}
+
+export interface FirstPersonPunch {
+  root: THREE.Group
+  fist: PunchFist | null
+  colorKey: string
+}
+
+const FP_PUNCH_DURATION = 1.48
+const FP_PUNCH_HAND_SCALE = 1.05
+/** Hand space -> fist frame (same rotZ(-pi/2) as GLASS_FRAME): thumb +Y, knuckles -Z, forearm +Z. */
+const FP_PUNCH_FRAME = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2)
+
+function createPunchFist(skin: THREE.ColorRepresentation, sleeve: THREE.ColorRepresentation): PunchFist {
+  const colors: HandColors = {
+    skin: handSkinColor(skin),
+    sleeve: new THREE.Color(sleeve),
+    cuff: new THREE.Color('#f4efe6'),
+  }
+  const realistic = getActiveRealisticHand()
+  let geometry: THREE.BufferGeometry
+  let material: THREE.MeshStandardMaterial
+  if (realistic) {
+    const shapes = getHandShapePoses()
+    const realShapes = realisticHandShapes(shapes)
+    geometry = buildRealisticHandGeometry(
+      realistic.source,
+      [realShapes[0]!, realShapes[1]!],
+      realisticShapeReference(shapes),
+      realistic.occlusion
+    )
+    material = createRealisticHandMaterial(realistic.source)
+    if (realistic.person in ROCKETBOX_BODY_SKIN_TONE) {
+      setAvatarSkinTone(material, ROCKETBOX_BODY_SKIN_TONE[realistic.person as RocketboxAvatarModelId])
+    }
+  } else {
+    geometry = buildHandGeometry()
+    material = createHandMaterial(colors)
+  }
+  const hull = createHandHullMaterial()
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.name = 'first-person-punch-fist'
+  const ink = new THREE.Mesh(geometry, hull.material)
+  ink.name = 'first-person-punch-fist-ink'
+  for (const part of [mesh, ink]) {
+    part.frustumCulled = false
+    part.castShadow = false
+    part.receiveShadow = false
+  }
+  mesh.renderOrder = 9
+  ink.renderOrder = 8
+  ink.visible = false
+  if (mesh.morphTargetInfluences) {
+    mesh.morphTargetInfluences[HAND_MORPH.fist] = 1
+  }
+  if (ink.morphTargetInfluences && mesh.morphTargetInfluences) {
+    for (let i = 0; i < mesh.morphTargetInfluences.length; i += 1) {
+      ink.morphTargetInfluences[i] = mesh.morphTargetInfluences[i]!
+    }
+  }
+  mesh.add(ink)
+  const group = new THREE.Group()
+  group.name = 'first-person-punch-hand'
+  group.add(mesh)
+  group.quaternion.copy(FP_PUNCH_FRAME)
+  group.scale.setScalar(FP_PUNCH_HAND_SCALE)
+  return { group, mesh, ink, geometry, material, hull, colors, scale: FP_PUNCH_HAND_SCALE }
+}
+
+function disposePunchFist(fist: PunchFist | null) {
+  if (!fist) return
+  fist.group.removeFromParent()
+  fist.geometry.dispose()
+  fist.material.dispose()
+  fist.hull.material.dispose()
+}
+
+function createFirstPersonPunch(camera: THREE.Camera): FirstPersonPunch {
+  const root = new THREE.Group()
+  root.name = 'first-person-punch'
+  root.visible = false
+  root.renderOrder = 11
+  camera.add(root)
+  return { root, fist: null, colorKey: '' }
+}
+
+function buildFirstPersonPunch(fp: FirstPersonPunch, skinColor: string, sleeveColor: string, realisticKey: string) {
+  fp.root.clear()
+  disposePunchFist(fp.fist)
+  fp.fist = null
+  fp.colorKey = `${skinColor}|${sleeveColor}|${realisticKey}`
+  // Right-hand real clenched fist (HAND_MORPH.fist = 1) in FP_PUNCH_FRAME: knuckles -Z, forearm +Z, thumb +Y.
+  const fist = createPunchFist(skinColor, sleeveColor)
+  fp.root.add(fist.group)
+  fp.root.traverse(object => { object.castShadow = false; object.receiveShadow = false })
+  fp.fist = fist
+}
+
+const FP_PUNCH_OFF = new THREE.Vector3(0.55, -1.15, -0.58)
+const FP_PUNCH_READY = new THREE.Vector3(0.48, -0.36, -0.48)
+const FP_PUNCH_COCK = new THREE.Vector3(0.56, -0.42, -0.38)
+const FP_PUNCH_WITHDRAW = new THREE.Vector3(0.55, -1.20, -0.58)
+const FP_PUNCH_SHOULDER = new THREE.Vector3(0.88, -1.25, -0.18)
+const punchAt = {
+  off: new THREE.Vector3(),
+  ready: new THREE.Vector3(),
+  cock: new THREE.Vector3(),
+  hitAnchor: new THREE.Vector3(),
+  hit: new THREE.Vector3(),
+  recoil: new THREE.Vector3(),
+  withdraw: new THREE.Vector3(),
+  shoulder: new THREE.Vector3(),
+  aim: new THREE.Vector3(),
+}
+
+const easeOutQuart = (value: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, value)), 4)
+
+function updateFirstPersonPunch(runtime: PrankRuntime, frame: PrankFrame, renderHeight: number, tanHalf: number) {
+  const fp = runtime.firstPersonPunch
+  const heroPunch = runtime.heroPunch
+  if (!heroPunch || frame.reducedMotion) {
+    fp.root.visible = false
+    if (heroPunch && frame.time - heroPunch.startedAt > FP_PUNCH_DURATION) runtime.heroPunch = null
+    return
+  }
+  for (const seat of frame.seats.values()) {
+    if (seat.isHero && seat.passedOut) {
+      runtime.heroPunch = null
+      fp.root.visible = false
+      return
+    }
+  }
+  const elapsed = frame.time - heroPunch.startedAt
+  if (elapsed < 0 || elapsed > FP_PUNCH_DURATION) {
+    fp.root.visible = false
+    if (elapsed > FP_PUNCH_DURATION) runtime.heroPunch = null
+    return
+  }
+  const realisticKey = getActiveRealisticHand()?.person ?? 'drawn'
+  const key = `${frame.heroColors.skin}|${frame.heroColors.sleeve}|${realisticKey}`
+  if (fp.colorKey !== key || !fp.fist) {
+    buildFirstPersonPunch(fp, frame.heroColors.skin, frame.heroColors.sleeve, realisticKey)
+  }
+
+  // Project the target's face into NDC so the fist drives directly toward them.
+  let tx = 0
+  let ty = 0.14
+  const targetSeat = frame.seats.get(heroPunch.targetId)
+  if (targetSeat) {
+    headWorld(targetSeat, scratch, 0.06)
+    scratchB.copy(scratch).project(runtime.camera)
+    if (Number.isFinite(scratchB.x) && Number.isFinite(scratchB.y) && scratchB.z > -1 && scratchB.z < 1) {
+      tx = THREE.MathUtils.clamp(scratchB.x, -0.72, 0.72)
+      ty = THREE.MathUtils.clamp(scratchB.y, -0.25, 0.55)
+    }
+  }
+
+  shotAnchor(FP_PUNCH_OFF, runtime.camera, punchAt.off)
+  shotAnchor(FP_PUNCH_READY, runtime.camera, punchAt.ready)
+  shotAnchor(FP_PUNCH_COCK, runtime.camera, punchAt.cock)
+  punchAt.hitAnchor.set(tx, ty, -0.68)
+  shotAnchor(punchAt.hitAnchor, runtime.camera, punchAt.hit)
+  punchAt.recoil.lerpVectors(punchAt.hit, punchAt.cock, 0.18)
+  shotAnchor(FP_PUNCH_WITHDRAW, runtime.camera, punchAt.withdraw)
+  shotAnchor(FP_PUNCH_SHOULDER, runtime.camera, punchAt.shoulder)
+
+  // Forearm aim direction from lower-right shoulder toward the target's face.
+  punchAt.aim.subVectors(punchAt.hit, punchAt.shoulder)
+  const aimYaw = Math.atan2(-punchAt.aim.x, -punchAt.aim.z)
+  const aimPitch = Math.atan2(punchAt.aim.y, Math.hypot(punchAt.aim.x, punchAt.aim.z))
+
+  const pos = fp.root.position
+  let roll = 0.15
+  let aimWeight = 0
+  let cockPitch = 0
+  if (elapsed < 0.28) {
+    // 1. Raise & clench from bottom-right.
+    const u = easeOutCubic(elapsed / 0.28)
+    pos.lerpVectors(punchAt.off, punchAt.ready, u)
+    roll = 0.15
+    aimWeight = 0.2 * smooth(elapsed / 0.28)
+  } else if (elapsed < 0.56) {
+    // 2. Cock / coil back with a slight wrist cock.
+    const u = smooth((elapsed - 0.28) / 0.28)
+    pos.lerpVectors(punchAt.ready, punchAt.cock, u)
+    roll = 0.15 + 0.12 * u
+    aimWeight = 0.2 + 0.3 * u
+    cockPitch = -0.14 * u
+  } else if (elapsed < PUNCH_IMPACT_AT) {
+    // 3. Explosive straight punch directly into the target's face, pronating into the hit.
+    const u = easeOutQuart((elapsed - 0.56) / (PUNCH_IMPACT_AT - 0.56))
+    pos.lerpVectors(punchAt.cock, punchAt.hit, u)
+    roll = 0.27 + 0.88 * u
+    aimWeight = 0.5 + 0.5 * u
+    cockPitch = -0.14 * (1 - u)
+  } else if (elapsed < 0.94) {
+    // 4. Sharp impact recoil back along the strike line.
+    const u = easeOutCubic((elapsed - PUNCH_IMPACT_AT) / (0.94 - PUNCH_IMPACT_AT))
+    pos.lerpVectors(punchAt.hit, punchAt.recoil, u)
+    roll = 1.15 - 0.2 * u
+    aimWeight = 1 - 0.15 * u
+    cockPitch = 0.08 * Math.sin(u * Math.PI)
+  } else {
+    // 5. Smooth withdrawal out bottom-right.
+    const u = smooth((elapsed - 0.94) / (FP_PUNCH_DURATION - 0.94))
+    pos.lerpVectors(punchAt.recoil, punchAt.withdraw, u)
+    roll = 0.95 * (1 - u)
+    aimWeight = 0.85 * (1 - u)
+    cockPitch = -0.15 * u
+  }
+
+  fp.root.visible = true
+  fp.root.scale.set(1, 1, 1)
+  fp.root.rotation.order = 'YXZ'
+  fp.root.rotation.set(aimPitch * aimWeight + cockPitch, aimYaw * aimWeight, roll)
+  if (fp.fist) {
+    fp.fist.hull.width.value = (getHullWidth(1.5, renderHeight, -pos.z, tanHalf) * HAND_SCALE) / Math.max(1e-4, fp.fist.scale)
+  }
+}
+
+// ---------------------------------------------------------------------------
 // DOM overlays: icon pops and hit flashes (pictures only, no words)
 // ---------------------------------------------------------------------------
 
@@ -517,11 +794,14 @@ export function createPrankRuntime(
     host,
     shots: new Map(),
     flicks: new Map(),
+    punches: new Map(),
     pops: [],
     flashes: [],
     seen: new Set(),
     heroShot: null,
+    heroPunch: null,
     firstPerson: createFirstPersonShot(camera),
+    firstPersonPunch: createFirstPersonPunch(camera),
     shake: { startedAt: Number.NEGATIVE_INFINITY, strength: 0, duration: 0 },
     glare: { startedAt: Number.NEGATIVE_INFINITY, yaw: 0, pitch: 0 },
     createChip,
@@ -580,6 +860,29 @@ export function queuePrank(runtime: PrankRuntime, event: PrankEvent, context: Pr
     return
   }
 
+  if (event.kind === 'punch') {
+    const sender = context.seats.get(event.fromId)
+    if (sender?.passedOut) return
+    if (context.reducedMotion) {
+      countOnHost(runtime, 'popsPunch')
+      return
+    }
+    runtime.punches.set(event.id, {
+      id: event.id,
+      fromId: event.fromId,
+      targetId: target.playerId,
+      startedAt: time,
+      impacted: false,
+      fromHero: Boolean(sender?.isHero),
+      toHero: target.isHero,
+      peripheral: target.isHero && context.heroActing,
+    })
+    if (sender?.isHero) {
+      runtime.heroPunch = { startedAt: time, targetId: target.playerId }
+    }
+    return
+  }
+
   // Chip flick.
   const peripheral = target.isHero && context.heroActing
   if (context.reducedMotion) {
@@ -625,7 +928,7 @@ export function queueSeatPop(runtime: PrankRuntime, id: string, playerId: string
 /** Animator input for one seat this frame. */
 export function getSeatPrankInput(runtime: PrankRuntime, seat: PrankSeat, time: number, seats: ReadonlyMap<string, PrankSeat>): SeatPrankInput | null {
   let input: SeatPrankInput | null = null
-  const ensure = () => (input ??= { shotElapsed: null, cheersRaise: 0, bonkElapsed: null, chipFlick: null })
+  const ensure = () => (input ??= { shotElapsed: null, cheersRaise: 0, bonkElapsed: null, chipFlick: null, punch: null, punchedElapsed: null, punchedSide: 1, chairBack: 0 })
   for (const shot of runtime.shots.values()) {
     if (shot.targetId !== seat.playerId) continue
     const elapsed = time - shot.startedAt
@@ -645,6 +948,30 @@ export function getSeatPrankInput(runtime: PrankRuntime, seat: PrankSeat, time: 
       headWorld(seats.get(flick.targetId), scratch)
       const local = seat.root.worldToLocal(scratch.clone())
       ensure().chipFlick = { elapsed, target: [local.x, local.y, local.z] }
+    }
+  }
+  for (const punch of runtime.punches.values()) {
+    const elapsed = time - punch.startedAt
+    if (punch.fromId === seat.playerId && !seat.passedOut && elapsed >= 0 && elapsed <= PUNCH_GESTURE_SECONDS) {
+      headWorld(seats.get(punch.targetId), scratch)
+      const local = seat.root.worldToLocal(scratch.clone())
+      const entry = ensure()
+      entry.punch = { elapsed, target: [local.x, local.y, local.z], targetId: punch.targetId }
+      entry.chairBack = Math.max(entry.chairBack, getPunchChairBack(elapsed))
+    }
+    if (punch.targetId === seat.playerId) {
+      const sinceImpact = elapsed - PUNCH_IMPACT_AT
+      if (sinceImpact >= 0 && sinceImpact <= PUNCH_TARGET_REACT_SECONDS) {
+        const entry = ensure()
+        entry.punchedElapsed = sinceImpact
+        const sender = seats.get(punch.fromId)
+        if (sender) {
+          headWorld(sender, scratch)
+          const local = seat.root.worldToLocal(scratch.clone())
+          // Sender on target's left (local.x < 0) snaps head to target's right (side = 1), and vice versa.
+          entry.punchedSide = local.x >= 0 ? -1 : 1
+        }
+      }
     }
   }
   return input
@@ -889,6 +1216,31 @@ function updateFlick(runtime: PrankRuntime, flick: FlickPrank, frame: PrankFrame
   chip.scale.setScalar(baseScale * (elapsed > fadeFrom ? Math.max(0.001, 1 - (elapsed - fadeFrom) / 0.5) : 1))
 }
 
+function updatePunch(runtime: PrankRuntime, punch: PunchPrank, frame: PrankFrame) {
+  const { time } = frame
+  const elapsed = time - punch.startedAt
+  const sender = frame.seats.get(punch.fromId)
+  if (sender?.passedOut) {
+    runtime.punches.delete(punch.id)
+    if (punch.fromHero) runtime.heroPunch = null
+    return
+  }
+  if (elapsed > PUNCH_TOTAL_SECONDS) {
+    runtime.punches.delete(punch.id)
+    return
+  }
+  if (!punch.impacted && elapsed >= PUNCH_IMPACT_AT) {
+    punch.impacted = true
+    countOnHost(runtime, 'popsPunch')
+    // Only the punched player gets a hit flash + camera shake; the puncher's
+    // camera stays completely stationary (no shake, glare, or kick).
+    if (punch.toHero && !punch.fromHero) {
+      addFlash(runtime, 'bonk', time, { x: 0.5, y: 0.42 }, punch.peripheral)
+      startShake(runtime, time, punch.peripheral ? 0.35 : 1.5, punch.peripheral ? 0.25 : 0.5)
+    }
+  }
+}
+
 function updatePops(runtime: PrankRuntime, frame: PrankFrame) {
   runtime.pops = runtime.pops.filter(pop => {
     const age = frame.time - pop.startedAt
@@ -958,10 +1310,12 @@ function getGlareAmount(glare: PrankRuntime['glare'], time: number, heroActing: 
 export function updatePranks(runtime: PrankRuntime, frame: PrankFrame): PrankCameraKick {
   for (const shot of Array.from(runtime.shots.values())) updateShot(runtime, shot, frame)
   for (const flick of Array.from(runtime.flicks.values())) updateFlick(runtime, flick, frame)
+  for (const punch of Array.from(runtime.punches.values())) updatePunch(runtime, punch, frame)
   updatePops(runtime, frame)
   const renderHeight = frame.height * (typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 1.35))
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(runtime.camera.fov / 2))
   const headTilt = updateFirstPersonShot(runtime, frame.time, frame.heroColors, renderHeight, tanHalf)
+  updateFirstPersonPunch(runtime, frame, renderHeight, tanHalf)
   if (frame.reducedMotion) return headTilt > 0 ? { ...NO_KICK, headTilt } : NO_KICK
   const glareEase = getGlareAmount(runtime.glare, frame.time, Boolean(frame.heroActing))
   const glareYaw = runtime.glare.yaw * glareEase
@@ -988,6 +1342,8 @@ export function disposePrankRuntime(runtime: PrankRuntime) {
   for (const flick of runtime.flicks.values()) flick.chip.removeFromParent()
   runtime.shots.clear()
   runtime.flicks.clear()
+  runtime.punches.clear()
+  runtime.heroPunch = null
   runtime.pops.forEach(pop => pop.element.remove())
   runtime.flashes.forEach(flash => flash.element.remove())
   runtime.pops = []
@@ -1000,4 +1356,8 @@ export function disposePrankRuntime(runtime: PrankRuntime) {
   fp.materials.forEach(material => material.dispose())
   fp.geometries.forEach(geometry => geometry.dispose())
   fp.root.removeFromParent()
+  const fpPunch = runtime.firstPersonPunch
+  disposePunchFist(fpPunch.fist)
+  fpPunch.fist = null
+  fpPunch.root.removeFromParent()
 }

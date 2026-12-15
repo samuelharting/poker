@@ -57,3 +57,34 @@ export function getCheersRaise(elapsed: number, cheers: boolean): number {
 export function getShotTotalSeconds(cheers: boolean): number {
   return SHOT_TOTAL_SECONDS + (cheers ? CHEERS_RAISE_SECONDS : 0)
 }
+
+/** Punch prank: chair slides back, avatar stands, leans over and punches target's face, then sits back down. */
+export const PUNCH_CHAIR_BACK_END = 0.28
+export const PUNCH_STAND_START = 0.06
+export const PUNCH_STAND_END = 0.44
+export const PUNCH_WINDUP_END = 0.64
+export const PUNCH_IMPACT_AT = 0.78
+export const PUNCH_FOLLOW_END = 1.25
+export const PUNCH_SIT_END = 2.15
+export const PUNCH_CHAIR_IN_START = 1.95
+export const PUNCH_CHAIR_IN_END = 2.55
+export const PUNCH_GESTURE_SECONDS = 2.55
+/** Target head snap-back / shock window after impact. */
+export const PUNCH_TARGET_IMPACT_SECONDS = 0.48
+/** End of target's dazed wobble phase (seconds after impact). */
+export const PUNCH_TARGET_DAZED_END = 2.25
+/** Full target reaction (snap + dazed + smooth recovery, seconds after impact). */
+export const PUNCH_TARGET_REACT_SECONDS = 2.95
+export const PUNCH_TOTAL_SECONDS = PUNCH_IMPACT_AT + PUNCH_TARGET_REACT_SECONDS + 0.2
+
+/** 0..1 how far the puncher's chair is pushed back at `elapsed` seconds. */
+export function getPunchChairBack(elapsed: number): number {
+  if (elapsed <= 0 || elapsed >= PUNCH_CHAIR_IN_END) return 0
+  const smooth = (value: number) => {
+    const t = Math.min(1, Math.max(0, value))
+    return t * t * (3 - 2 * t)
+  }
+  if (elapsed < PUNCH_CHAIR_BACK_END) return smooth(elapsed / PUNCH_CHAIR_BACK_END)
+  if (elapsed <= PUNCH_CHAIR_IN_START) return 1
+  return 1 - smooth((elapsed - PUNCH_CHAIR_IN_START) / (PUNCH_CHAIR_IN_END - PUNCH_CHAIR_IN_START))
+}
