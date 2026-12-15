@@ -19,6 +19,7 @@ import {
   getTuftedLeatherMaps,
   type FeltLayout,
 } from './sceneTextures'
+import { createTableBase } from './tableStructure'
 
 /** Top of the felt surface. Chips, wagers and board cards rest on this plane. */
 export const FELT_TOP_Y = 0.4
@@ -373,6 +374,8 @@ export function createStylizedTable(): TableArt {
         float feltEdge = length((vMapUv - 0.5) * 2.0);
         float feltTuck = smoothstep(0.9, 1.0, feltEdge);
         diffuseColor.rgb *= 1.0 - 0.5 * feltTuck * feltTuck;
+        // A soft pool under the lamp: the cloth falls off gently toward the rail.
+        diffuseColor.rgb *= 1.0 - 0.16 * smoothstep(0.45, 0.97, feltEdge);
       }
       #endif`
       )
@@ -405,7 +408,7 @@ export function createStylizedTable(): TableArt {
       #include <opaque_fragment>`
       )
   }
-  feltMaterial.customProgramCacheKey = () => 'poker-felt-wool-v2'
+  feltMaterial.customProgramCacheKey = () => 'poker-felt-wool-v3'
   const felt = new THREE.Mesh(feltGeometry, feltMaterial)
   felt.name = 'printed-felt'
   felt.receiveShadow = true
@@ -502,18 +505,6 @@ export function createStylizedTable(): TableArt {
   inlay.receiveShadow = true
   group.add(inlay)
 
-  // Brass beading in the cove under the wood cap: a thin round bead that
-  // catches the key light and finishes the apron.
-  const beadProfile: Array<readonly [number, number]> = []
-  for (let step = 0; step < 10; step += 1) {
-    const angle = Math.PI - (step / 10) * Math.PI * 2
-    beadProfile.push([RAIL_WIDTH - 0.04 + Math.cos(angle) * 0.014, FELT_TOP_Y - 0.322 + Math.sin(angle) * 0.014])
-  }
-  const railBead = new THREE.Mesh(sweepAroundEllipse(beadProfile, { closeProfile: true }), brassMaterial)
-  railBead.name = 'brass-rail-bead'
-  railBead.castShadow = true
-  group.add(railBead)
-
   addCupHolders(group, brassMaterial, cupSpots)
 
   // Shadow gaps: the dark floor of the crevice under the cushion roll at the
@@ -562,61 +553,9 @@ export function createStylizedTable(): TableArt {
     clearcoat: 0.45,
     clearcoatRoughness: 0.2,
   })
-  const apron = new THREE.Mesh(
-    // A deep wooden skirt: hides the players' legs and grounds the table.
-    // Cap band, cove, long skirt and a base moulding, every edge bevelled.
-    sweepAroundEllipse(roundCorners([
-      [RAIL_WIDTH - 0.07, FELT_TOP_Y - 0.05],
-      [RAIL_WIDTH - 0.005, FELT_TOP_Y - 0.05],
-      [RAIL_WIDTH - 0.005, FELT_TOP_Y - 0.29],
-      [RAIL_WIDTH - 0.045, FELT_TOP_Y - 0.315],
-      [RAIL_WIDTH - 0.06, FELT_TOP_Y - 0.35],
-      [RAIL_WIDTH - 0.075, FELT_TOP_Y - 1.44],
-      [RAIL_WIDTH - 0.03, FELT_TOP_Y - 1.475],
-      [RAIL_WIDTH - 0.018, FELT_TOP_Y - 1.51],
-      [RAIL_WIDTH - 0.018, FELT_TOP_Y - 1.66],
-      [0.2, FELT_TOP_Y - 1.7],
-    ], 0.02, 4), { uTile: 3.2, vTile: 1.6 }),
-    woodMaterial
-  )
-  apron.name = 'wood-apron'
-  apron.castShadow = true
-  apron.receiveShadow = true
-  group.add(apron)
-
-  const underside = new THREE.Mesh(
-    new THREE.CircleGeometry(1, 64),
-    new THREE.MeshStandardMaterial({ color: '#1a0f0a', roughness: 0.9 })
-  )
-  underside.rotation.x = Math.PI / 2
-  underside.scale.set(TABLE_FELT_SEMI_AXIS_X + 0.2, TABLE_FELT_SEMI_AXIS_Z + 0.2, 1)
-  underside.position.y = FELT_TOP_Y - 1.7
-  group.add(underside)
-
-  // Turned pedestal in the same wood, stained darker (themes leave it alone).
-  const pedestalMaterial = woodMaterial.clone()
-  pedestalMaterial.color.set('#6a5346')
-  pedestalMaterial.envMapIntensity = 0.8
-  const pedestalGeometry = new THREE.LatheGeometry([
-    new THREE.Vector2(0.9, -1.98),
-    new THREE.Vector2(1.9, -1.96),
-    new THREE.Vector2(1.96, -1.84),
-    new THREE.Vector2(1.1, -1.7),
-    new THREE.Vector2(0.62, -1.2),
-    new THREE.Vector2(0.58, -0.6),
-    new THREE.Vector2(0.9, -0.24),
-  ], 48)
-  // Run the grain up the turning: the map's grain follows U, the lathe's height follows V.
-  const pedestalUvs = pedestalGeometry.getAttribute('uv')
-  for (let index = 0; index < pedestalUvs.count; index += 1) {
-    pedestalUvs.setXY(index, pedestalUvs.getY(index) * 1.2, pedestalUvs.getX(index) * 4)
-  }
-  const pedestal = new THREE.Mesh(pedestalGeometry, pedestalMaterial)
-  pedestal.scale.x = 1.5
-  pedestal.name = 'table-pedestal'
-  pedestal.castShadow = true
-  pedestal.receiveShadow = true
-  group.add(pedestal)
+  // Short apron tucked under the top, dark underside and a two-pedestal base (tableStructure.ts).
+  const base = createTableBase(woodMaterial, brassMaterial, RAIL_WIDTH, FELT_TOP_Y, sweepAroundEllipse)
+  group.add(base.apron, ...base.parts)
 
   return { group, feltMaterial, brassMaterial }
 }
