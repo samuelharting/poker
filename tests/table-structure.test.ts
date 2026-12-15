@@ -5,6 +5,7 @@ import {
   PEDESTAL_XS,
   TABLE_FLOOR_Y,
   getApronProfile,
+  getSkirtProfile,
   getPedestalProfile,
 } from '@/components/three/tableStructure'
 import { TABLE_FELT_SEMI_AXIS_X, TABLE_FELT_SEMI_AXIS_Z, TABLE_SEAT_POSITIONS } from '@/components/three/tableWagerLayout'
@@ -18,11 +19,18 @@ describe('3D table structure', () => {
       expect(offset).toBeLessThanOrEqual(RAIL_WIDTH)
     }
     const bottom = profile[profile.length - 1]!
-    expect(bottom[1]).toBeCloseTo(FELT_TOP_Y - APRON_UNDERSIDE_DROP)
-    // The underside ends well inside the rail's outer edge: an undercut, not a drum.
+    // A short apron that ends well inside the rail's outer edge: an undercut, not a drum.
+    expect(bottom[1]).toBeGreaterThan(FELT_TOP_Y - 0.4)
     expect(bottom[0]).toBeLessThan(RAIL_WIDTH - 0.5)
-    // A short apron: nowhere near the floor.
-    expect(Math.min(...profile.map(([, y]) => y))).toBeGreaterThan(TABLE_FLOOR_Y + 1.5)
+    const skirtFoot = getSkirtProfile(FELT_TOP_Y).at(-1)!
+    expect(skirtFoot[1]).toBeCloseTo(FELT_TOP_Y - APRON_UNDERSIDE_DROP)
+    // Well clear of the floor (the pedestals show under it), yet below the seated players'
+    // feet, which rest about a quarter unit under the seat.
+    const lowest = Math.min(...getSkirtProfile(FELT_TOP_Y).map(([, y]) => y))
+    expect(lowest).toBeGreaterThan(TABLE_FLOOR_Y + 1.2)
+    expect(lowest).toBeLessThan(-0.35)
+    // The skirt sits back under the rail, never proud of the apron face.
+    for (const [offset] of getSkirtProfile(FELT_TOP_Y)) expect(offset).toBeLessThan(RAIL_WIDTH - 0.3)
   })
 
   it('the pedestals stand on the floor under the top, clear of every seat', () => {

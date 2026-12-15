@@ -175,4 +175,9 @@ describe('reset_table protocol', () => {
   it('parses the bare host reset message and ignores extra fields', () => {
     expect(parseC2S(JSON.stringify({ type: 'reset_table', junk: 1 }))).toEqual({ type: 'reset_table' })
   })
+
+  it('keeps the mid-hand confirm only when it is exactly true', () => {
+    expect(parseC2S(JSON.stringify({ type: 'reset_table', confirmMidHand: true }))).toEqual({ type: 'reset_table', confirmMidHand: true })
+    expect(parseC2S(JSON.stringify({ type: 'reset_table', confirmMidHand: 'yes' }))).toEqual({ type: 'reset_table' })
+  })
 })

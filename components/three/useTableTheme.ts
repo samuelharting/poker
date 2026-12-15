@@ -2,7 +2,6 @@
 
 import { useCallback, useSyncExternalStore } from 'react'
 import {
-  DEFAULT_TABLE_THEME,
   INITIAL_TABLE_THEME,
   TABLE_THEME_STORAGE_KEY,
   normalizeTableTheme,
@@ -12,10 +11,10 @@ import {
 } from './tableThemes'
 
 /**
- * The local player's table theme as a tiny external store: the Settings modal
- * writes it and the 3D room reads it, with no prop plumbing through the table
- * tree. It lives in this browser's localStorage only (per player, never sent to
- * the server) and is read lazily so server rendering always sees the lounge.
+ * The table theme as a tiny external store the 3D room reads. The basement is
+ * the only room now, so this always settles on 'basement'; a value saved by an
+ * older build (lounge, highroller, rooftop) reads back as the basement. It
+ * lives in this browser's localStorage only, never sent to the server.
  */
 
 let current: TableThemeId | null = null
@@ -53,7 +52,7 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener) }
 }
 
-/** Sets and saves the theme. An unknown id is treated as the lounge. */
+/** Sets and saves the theme. Any id other than the basement is treated as the basement. */
 export function setTableTheme(id: unknown) {
   const next = normalizeTableTheme(id)
   writeStoredTableTheme(next)
@@ -62,7 +61,7 @@ export function setTableTheme(id: unknown) {
   emit()
 }
 
-/** Development handle for scripts (scripts/snap-themes.mjs): window.__pokerSetTableTheme('basement'). */
+/** Development handle for capture scripts: window.__pokerSetTableTheme('basement'). */
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   ;(window as unknown as { __pokerSetTableTheme?: (id: unknown) => void }).__pokerSetTableTheme = setTableTheme
 }

@@ -13,7 +13,6 @@ import {
   createRadialGlowTexture,
   createSparkleTexture,
   createSurfaceSet,
-  createThemedNeonTexture,
   createTrimWoodSet,
   type AtlasRect,
   type TextureSink,
@@ -130,13 +129,6 @@ function plain(geometry: THREE.BufferGeometry | null, material: THREE.Material, 
 
 function vertexColorMaterial(options: Partial<THREE.MeshStandardMaterialParameters> = {}) {
   return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0, ...options })
-}
-
-/** Emissive tubes and strips: unlit, over-bright so bloom picks them up. */
-function neonTubeMaterial(color: string, gain: number) {
-  const material = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(gain), toneMapped: false })
-  material.fog = false
-  return material
 }
 
 /** Remaps a plane's UVs onto a rect of a square atlas (rect y runs down from the top). */
@@ -333,43 +325,6 @@ function createFloorPool(texture: THREE.Texture, width: number, depth: number, x
   return mesh
 }
 
-/** The themed neon sign: same tube look as the lounge sign, in the theme's colours. */
-function createNeonSign(
-  build: ThemeBuild,
-  spec: NeonSpec,
-  position: readonly [number, number, number],
-  plate: { color: string; trim: string } | null
-) {
-  const sink = build.textures
-  const texture = createThemedNeonTexture(sink, spec)
-  const material = new THREE.MeshStandardMaterial({
-    map: texture,
-    emissive: '#ffffff',
-    emissiveMap: texture,
-    emissiveIntensity: spec.intensity,
-    transparent: true,
-    depthWrite: false,
-    toneMapped: false,
-  })
-  material.userData.baseEmissive = spec.intensity
-  build.neonMaterials.push(material)
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1), material)
-  sign.position.set(...position)
-  sign.name = 'theme-neon-sign'
-  sign.renderOrder = 3
-  build.decor.add(sign)
-  if (plate) {
-    const backing = mergeColored([
-      [new THREE.BoxGeometry(5.2, 1.5, 0.06).translate(position[0], position[1], position[2] - 0.06), plate.color],
-      [new THREE.BoxGeometry(5.3, 0.06, 0.1).translate(position[0], position[1] + 0.78, position[2] - 0.05), plate.trim],
-      [new THREE.BoxGeometry(5.3, 0.06, 0.1).translate(position[0], position[1] - 0.78, position[2] - 0.05), plate.trim],
-      [new THREE.BoxGeometry(0.06, 1.5, 0.1).translate(position[0] - 2.63, position[1], position[2] - 0.05), plate.trim],
-      [new THREE.BoxGeometry(0.06, 1.5, 0.1).translate(position[0] + 2.63, position[1], position[2] - 0.05), plate.trim],
-    ])
-    plain(backing, vertexColorMaterial({ roughness: 0.3, metalness: 0.4 }), build.decor, 'theme-sign-plate')
-  }
-}
-
 function createBuild(): ThemeBuild {
   const group = new THREE.Group()
   group.name = THEME_GROUP_NAMES.root
@@ -379,146 +334,6 @@ function createBuild(): ThemeBuild {
   fx.name = THEME_GROUP_NAMES.fx
   group.add(decor, fx)
   return { group, decor, fx, neonMaterials: [], textures: [] }
-}
-
-// ---------------------------------------------------------------------------
-// High Roller
-
-/** Crystal chandeliers, all merged into the same few draw calls however many hang. */
-function buildChandeliers(build: ThemeBuild, centers: readonly THREE.Vector3[]) {
-  const gold: ColoredPart[] = []
-  const bulbs: THREE.BufferGeometry[] = []
-  const crystalMatrices: THREE.Matrix4[] = []
-  const glintPositions: number[] = []
-  const random = seeded(0xc4a1)
-  for (const center of centers) {
-    const tiers = [
-      { radius: 1.7, y: -0.3, arms: 16, drops: 28 },
-      { radius: 1.15, y: 0.15, arms: 12, drops: 18 },
-      { radius: 0.62, y: 0.55, arms: 8, drops: 10 },
-    ]
-    // Chain up through the ceiling and the central column.
-    gold.push([cylinder(0.025, 0.025, 8, 0, 4.2, 0, 6).translate(center.x, center.y, center.z), '#d9ad55'])
-    gold.push([cylinder(0.09, 0.14, 1.1, 0, 0.55, 0, 12).translate(center.x, center.y, center.z), '#d9ad55'])
-    for (const tier of tiers) {
-      const ring = new THREE.TorusGeometry(tier.radius, 0.04, 8, 64).rotateX(Math.PI / 2).translate(center.x, center.y + tier.y, center.z)
-      gold.push([ring, '#e8bd62'])
-      for (let spoke = 0; spoke < 4; spoke += 1) {
-        gold.push([cylinder(0.012, 0.012, tier.radius, 0, 0, 0, 5).rotateZ(Math.PI / 2)
-          .translate(tier.radius / 2, 0, 0).rotateY((spoke * Math.PI) / 2)
-          .translate(center.x, center.y + tier.y, center.z), '#d9ad55'])
-      }
-      for (let arm = 0; arm < tier.arms; arm += 1) {
-        const angle = (arm / tier.arms) * Math.PI * 2
-        const x = center.x + Math.cos(angle) * tier.radius
-        const z = center.z + Math.sin(angle) * tier.radius
-        // Candle cup and flame bulb.
-        gold.push([cylinder(0.045, 0.03, 0.1, x, center.y + tier.y + 0.06, z, 8), '#e8bd62'])
-        bulbs.push(new THREE.SphereGeometry(0.05, 8, 6).scale(1, 1.5, 1).translate(x, center.y + tier.y + 0.17, z))
-      }
-      for (let drop = 0; drop < tier.drops; drop += 1) {
-        const angle = (drop / tier.drops) * Math.PI * 2 + random() * 0.1
-        const x = center.x + Math.cos(angle) * tier.radius
-        const z = center.z + Math.sin(angle) * tier.radius
-        const length = 0.22 + random() * 0.3
-        const y = center.y + tier.y - 0.06 - length * 0.5
-        crystalMatrices.push(new THREE.Matrix4().compose(
-          new THREE.Vector3(x, y, z),
-          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, random() * Math.PI, 0)),
-          new THREE.Vector3(1, length / 0.2, 1)
-        ))
-        if (drop % 2 === 0) glintPositions.push(x, y - length * 0.2, z)
-      }
-    }
-  }
-  plain(mergeColored(gold), vertexColorMaterial({ roughness: 0.28, metalness: 1, envMapIntensity: 1.3 }), build.decor, 'theme-chandelier-gold')
-
-  const bulbMerged = mergeGeometries(bulbs.map(geometry => {
-    const indexed = geometry.index ? geometry.toNonIndexed() : geometry
-    for (const name of Object.keys(indexed.attributes)) if (name !== 'position') indexed.deleteAttribute(name)
-    return indexed
-  }), false)
-  bulbs.forEach(geometry => geometry.dispose())
-  const bulbMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffe2b0').multiplyScalar(2.6), toneMapped: false })
-  bulbMaterial.fog = false
-  plain(bulbMerged, bulbMaterial, build.decor, 'theme-chandelier-bulbs')
-
-  const crystalGeometry = new THREE.OctahedronGeometry(0.09)
-  crystalGeometry.scale(1, 2.2, 1)
-  const crystalMaterial = new THREE.MeshStandardMaterial({
-    color: '#dbe9ff',
-    roughness: 0.04,
-    metalness: 0.3,
-    envMapIntensity: 2.4,
-    emissive: '#8fb0ff',
-    emissiveIntensity: 0.28,
-  })
-  const crystals = new THREE.InstancedMesh(crystalGeometry, crystalMaterial, crystalMatrices.length)
-  crystalMatrices.forEach((matrix, index) => crystals.setMatrixAt(index, matrix))
-  crystals.instanceMatrix.needsUpdate = true
-  crystals.name = 'theme-chandelier-crystals'
-  crystals.frustumCulled = false
-  build.decor.add(crystals)
-
-  const sparkle = createSparkleTexture(build.textures)
-  build.fx.add(createTwinklePoints(new Float32Array(glintPositions), {
-    map: sparkle, color: '#fff2d8', size: 150, speed: 1.1, base: 0.05, seed: 0x91a7,
-  }, 'theme-chandelier-glints'))
-  const haloTexture = createRadialGlowTexture(build.textures, '255, 214, 150', 0.5)
-  for (const center of centers) {
-    const halo = createGlowSprite(haloTexture, 6.5, 'theme-chandelier-halo')
-    halo.position.copy(center).add(new THREE.Vector3(0, 0.1, 0))
-    build.fx.add(halo)
-  }
-}
-
-function buildVelvetRopes(build: ThemeBuild) {
-  const posts: ColoredPart[] = []
-  const rope: THREE.BufferGeometry[] = []
-  const z = -8.3
-  const xs = [-9, -6, -3, 0, 3, 6, 9]
-  for (const x of xs) {
-    posts.push([cylinder(0.3, 0.34, 0.07, x, -1.965, z, 24), '#e8bd62'])
-    posts.push([cylinder(0.045, 0.06, 1.5, x, -1.2, z, 12), '#e8bd62'])
-    posts.push([new THREE.SphereGeometry(0.1, 14, 10).translate(x, -0.4, z), '#f4d078'])
-    posts.push([new THREE.TorusGeometry(0.075, 0.018, 6, 14).rotateX(Math.PI / 2).translate(x, -0.55, z), '#e8bd62'])
-  }
-  for (let index = 0; index < xs.length - 1; index += 1) {
-    const x0 = xs[index]!
-    const x1 = xs[index + 1]!
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(x0, -0.55, z),
-      new THREE.Vector3(x0 + (x1 - x0) * 0.25, -0.78, z),
-      new THREE.Vector3((x0 + x1) / 2, -0.88, z),
-      new THREE.Vector3(x0 + (x1 - x0) * 0.75, -0.78, z),
-      new THREE.Vector3(x1, -0.55, z),
-    ])
-    rope.push(new THREE.TubeGeometry(curve, 14, 0.04, 8, false))
-  }
-  plain(mergeColored(posts), vertexColorMaterial({ roughness: 0.3, metalness: 1, envMapIntensity: 1.1 }), build.decor, 'theme-rope-posts')
-  const ropeMerged = mergeGeometries(rope.map(geometry => geometry.toNonIndexed()), false)
-  rope.forEach(geometry => geometry.dispose())
-  plain(ropeMerged, new THREE.MeshPhysicalMaterial({
-    color: '#9c1226',
-    roughness: 0.7,
-    sheen: 1,
-    sheenColor: new THREE.Color('#ff6a7c'),
-    sheenRoughness: 0.4,
-  }), build.decor, 'theme-velvet-ropes')
-}
-
-function buildHighRoller(build: ThemeBuild, neon: NeonSpec | null) {
-  buildChandeliers(build, [new THREE.Vector3(-5.2, 4.1, -5.8), new THREE.Vector3(5.2, 4.1, -5.8)])
-  buildVelvetRopes(build)
-
-  // Gold inlay rings in the marble around the table.
-  const rings = mergeColored([
-    [new THREE.RingGeometry(7.6, 7.78, 128).rotateX(-Math.PI / 2).translate(0, -1.984, 0), '#e0b25a'],
-    [new THREE.RingGeometry(7.95, 8.02, 128).rotateX(-Math.PI / 2).translate(0, -1.984, 0), '#e0b25a'],
-  ])
-  plain(rings, vertexColorMaterial({ roughness: 0.3, metalness: 1, envMapIntensity: 1 }), build.decor, 'theme-floor-inlay')
-  build.fx.add(createFloorPool(createRadialGlowTexture(build.textures, '255, 196, 110', 0.34), 19, 14, 0, -0.4, 'theme-floor-pool'))
-  if (neon) createNeonSign(build, neon, [0, 4.8, -9.2], { color: '#0c0c11', trim: '#e0b25a' })
 }
 
 // ---------------------------------------------------------------------------
@@ -1884,81 +1699,12 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
 }
 
 // ---------------------------------------------------------------------------
-// Neon Rooftop
 
-function buildRooftop(build: ThemeBuild, neon: NeonSpec | null) {
-  const wall = -9.3
-  const frame: ColoredPart[] = []
-  const cyan: THREE.BufferGeometry[] = []
-  const magenta: THREE.BufferGeometry[] = []
-
-  // Glass wall mullions and transoms over the skyline.
-  for (let x = -14; x <= 14; x += 4) frame.push([box(0.2, 14, 0.2, x, 5, wall), '#0b0818'])
-  frame.push([box(32, 0.2, 0.2, 0, 6.6, wall), '#0b0818'])
-  frame.push([box(32, 0.3, 0.3, 0, -1.8, wall), '#0b0818'])
-  frame.push([box(32, 0.3, 0.3, 0, 11.8, wall), '#0b0818'])
-  // Hanging cables for the neon rings.
-  const ringCenter = new THREE.Vector3(0, 4.7, -2.4)
-  for (const angle of [0.4, 2.5, 4.6]) {
-    frame.push([cylinder(0.012, 0.012, 6, ringCenter.x + Math.cos(angle) * 3.4, ringCenter.y + 3, ringCenter.z + Math.sin(angle) * 3.4, 5), '#0b0818'])
-  }
-  plain(mergeColored(frame), vertexColorMaterial({ roughness: 0.4, metalness: 0.6 }), build.decor, 'theme-window-frame')
-
-  // Neon strips: along every other mullion, the wall base, and the side walls.
-  for (let x = -12; x <= 12; x += 8) cyan.push(box(0.05, 13, 0.05, x, 5, wall + 0.12))
-  magenta.push(box(32, 0.07, 0.07, 0, -1.78, wall + 0.2))
-  cyan.push(box(32, 0.05, 0.05, 0, 6.4, wall + 0.12))
-  for (const side of [-1, 1]) {
-    for (const z of [-7, -2.5, 2]) cyan.push(box(0.05, 13, 0.05, side * 12.3, 5, z))
-    magenta.push(box(0.07, 0.07, 22, side * 12.28, -1.78, 0))
-    magenta.push(box(0.05, 0.05, 22, side * 12.3, 6.4, 0))
-  }
-  // Two neon halos hung over the table.
-  cyan.push(new THREE.TorusGeometry(2.5, 0.035, 8, 96).rotateX(Math.PI / 2).translate(ringCenter.x, ringCenter.y + 0.35, ringCenter.z))
-  magenta.push(new THREE.TorusGeometry(3.4, 0.04, 8, 96).rotateX(Math.PI / 2).translate(ringCenter.x, ringCenter.y, ringCenter.z))
-  // A glowing ring set into the floor around the table.
-  cyan.push(new THREE.RingGeometry(7.4, 7.5, 128).rotateX(-Math.PI / 2).translate(0, -1.982, 0))
-  magenta.push(new THREE.RingGeometry(7.75, 7.83, 128).rotateX(-Math.PI / 2).translate(0, -1.982, 0))
-  const merge = (parts: THREE.BufferGeometry[]) => {
-    const prepared = parts.map(geometry => {
-      const next = geometry.index ? geometry.toNonIndexed() : geometry
-      for (const name of Object.keys(next.attributes)) if (name !== 'position') next.deleteAttribute(name)
-      return next
-    })
-    const merged = mergeGeometries(prepared, false)
-    prepared.forEach(geometry => geometry.dispose())
-    parts.forEach(geometry => geometry.dispose())
-    return merged
-  }
-  plain(merge(cyan), neonTubeMaterial('#18dcff', 1.9), build.decor, 'theme-neon-cyan')
-  plain(merge(magenta), neonTubeMaterial('#ff30b4', 1.9), build.decor, 'theme-neon-magenta')
-
-  // A twinkling star dome for the open sky.
-  const random = seeded(0x57a2)
-  const stars = new Float32Array(170 * 3)
-  for (let index = 0; index < 170; index += 1) {
-    const angle = random() * Math.PI * 2
-    const radius = 22 + random() * 18
-    stars[index * 3] = Math.cos(angle) * radius
-    stars[index * 3 + 1] = 11 + random() * 20
-    stars[index * 3 + 2] = Math.sin(angle) * radius - 6
-  }
-  build.fx.add(createTwinklePoints(stars, {
-    map: createSparkleTexture(build.textures), color: '#cfd8ff', size: 90, speed: 0.7, base: 0.25, seed: 0x5a17,
-  }, 'theme-stars'))
-  build.fx.add(createFloorPool(createRadialGlowTexture(build.textures, '255, 60, 190', 0.3), 19, 14, 0, -0.4, 'theme-floor-pool'))
-  if (neon) createNeonSign(build, neon, [0, 5.1, wall + 0.25], { color: '#0a0716', trim: '#18dcff' })
-}
-
-// ---------------------------------------------------------------------------
-
-/** Builds a theme's prop set. Returns null for themes without props (the lounge). */
+/** Builds the room's prop set (the basement). Returns null when there is none. */
 export function buildThemeProps(id: ThemePropsId | null, neon: NeonSpec | null): ThemeBuild | null {
   if (!id) return null
   const build = createBuild()
-  if (id === 'highroller') buildHighRoller(build, neon)
-  else if (id === 'basement') buildBasement(build, neon)
-  else buildRooftop(build, neon)
+  buildBasement(build, neon)
   return build
 }
 

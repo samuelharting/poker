@@ -15,7 +15,15 @@ import { TABLE_FELT_SEMI_AXIS_X, TABLE_FELT_SEMI_AXIS_Z } from './tableWagerLayo
 export const TABLE_FLOOR_Y = -2.0
 /** Apron depth below the felt: cap band, short face, then the undercut. */
 export const APRON_FACE_DROP = 0.2
-export const APRON_UNDERSIDE_DROP = 0.46
+/**
+ * The skirt: a dark panel set back under the overhang, in the top's shadow. It
+ * hangs below the seated players' knees and feet (their legs go under the top),
+ * so the gap under the table never shows legs ending in mid air or empty
+ * space that makes the players look sat on the floor.
+ */
+export const APRON_SKIRT_OFFSET = 0.04
+/** Skirt foot and underside, below the felt. Seated shoes reach about 0.85 under the felt. */
+export const APRON_UNDERSIDE_DROP = 0.92
 /** Pedestal centres along the long axis (table-local X). */
 export const PEDESTAL_XS = [-2.35, 2.35] as const
 
@@ -39,9 +47,19 @@ export function getApronProfile(railWidth: number, feltY: number): Profile {
     [r - 0.012, feltY - APRON_FACE_DROP],
     // Lower lip, then the undercut sweeping back under the top.
     [r - 0.04, feltY - APRON_FACE_DROP - 0.03],
-    [r - 0.16, feltY - 0.33],
-    [r - 0.42, feltY - APRON_UNDERSIDE_DROP + 0.02],
-    [r - 0.55, feltY - APRON_UNDERSIDE_DROP],
+    [r - 0.2, feltY - 0.29],
+    [r - 0.42, feltY - 0.32],
+    // Tucks in behind the skirt's top edge.
+    [APRON_SKIRT_OFFSET - 0.03, feltY - 0.33],
+  ]
+}
+
+/** The skirt panel under the apron, outer face first, closing under the top. */
+export function getSkirtProfile(feltY: number): Profile {
+  return [
+    [APRON_SKIRT_OFFSET, feltY - 0.3],
+    [APRON_SKIRT_OFFSET, feltY - APRON_UNDERSIDE_DROP + 0.02],
+    [APRON_SKIRT_OFFSET - 0.02, feltY - APRON_UNDERSIDE_DROP],
     [-0.4, feltY - APRON_UNDERSIDE_DROP],
   ]
 }
@@ -100,7 +118,6 @@ export interface TableBase {
  */
 export function createTableBase(
   woodMaterial: THREE.MeshPhysicalMaterial,
-  trimMaterial: THREE.Material,
   railWidth: number,
   feltY: number,
   sweep: (profile: Profile, options?: { uTile?: number; vTile?: number; closeProfile?: boolean; segments?: number }) => THREE.BufferGeometry
@@ -112,15 +129,25 @@ export function createTableBase(
   apron.castShadow = true
   apron.receiveShadow = true
 
-  // A slim metal bead in the cove: catches the key light and draws the apron's top line.
+  // A slim rounded bead in the cove: catches the key light and draws the apron's top line.
   const bead: Array<readonly [number, number]> = []
   for (let step = 0; step < 10; step += 1) {
     const angle = Math.PI - (step / 10) * Math.PI * 2
     bead.push([railWidth - 0.012 + Math.cos(angle) * 0.011, feltY - 0.122 + Math.sin(angle) * 0.011])
   }
-  const railBead = new THREE.Mesh(sweep(bead, { closeProfile: true }), trimMaterial)
+  // Wood, not brass: a plain home-game table, nothing casino about it.
+  const railBead = new THREE.Mesh(sweep(bead, { closeProfile: true }), woodMaterial)
   railBead.name = 'brass-rail-bead'
   parts.push(railBead)
+
+  // The skirt: dark stained board in the top's shadow, so it reads as depth, not a second band.
+  const skirt = new THREE.Mesh(
+    sweep(getSkirtProfile(feltY), { uTile: 3.2, vTile: 1 }),
+    new THREE.MeshStandardMaterial({ color: '#2a1a10', roughness: 0.9, metalness: 0, envMapIntensity: 0.15 })
+  )
+  skirt.name = 'table-skirt'
+  skirt.receiveShadow = true
+  parts.push(skirt)
 
   // Underside: near-black, a touch of roughness so it never shines.
   const underside = new THREE.Mesh(
@@ -144,13 +171,6 @@ export function createTableBase(
     pedestal.scale.set(1.15, 1, 0.9)
     pedestal.receiveShadow = true
     parts.push(pedestal)
-    // Metal band at the column's lower collar.
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.018, 8, 40), trimMaterial)
-    band.name = 'table-pedestal-band'
-    band.rotation.x = Math.PI / 2
-    band.position.set(x, TABLE_FLOOR_Y + 0.255 * (feltY - APRON_UNDERSIDE_DROP - TABLE_FLOOR_Y), 0)
-    band.scale.set(1.15, 0.9, 1)
-    parts.push(band)
   }
 
   // Low stretcher joining the two columns: a rounded wooden beam.

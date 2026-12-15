@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 /**
  * The 2D table's top bar (phones and the Chill room): plain icon buttons
  * with tiny labels. Options opens the existing settings; Seat opens a small
- * menu with Sit out and Leave seat (rarely used, so they stay out of the
+ * menu with Sit out, Leave seat and Leave game (rarely used, so they stay out of the
  * bar). While you sit out, "I'm back" shows in the bar itself, one tap away.
  * Sound sits top right.
  */
@@ -16,6 +16,8 @@ interface TwoDToolbarProps {
   isAway: boolean
   isConnected: boolean
   onLeaveSeat: () => void
+  /** Leave the game (opens the Leave / Leave and start a new game dialog). */
+  onLeaveGame?: () => void
   onToggleAway: () => void
   soundMuted: boolean
   onToggleSound: () => void
@@ -70,6 +72,7 @@ export function TwoDToolbar({
   isAway,
   isConnected,
   onLeaveSeat,
+  onLeaveGame,
   onToggleAway,
   soundMuted,
   onToggleSound,
@@ -153,6 +156,17 @@ export function TwoDToolbar({
                   <LeaveGlyph />
                   <span>Leave seat</span>
                 </button>
+                {onLeaveGame && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="pn-seat-menu-item"
+                    onClick={() => { setSeatMenuOpen(false); onLeaveGame() }}
+                  >
+                    <LeaveGlyph />
+                    <span>Leave game</span>
+                  </button>
+                )}
               </div>
             )}
           </div>

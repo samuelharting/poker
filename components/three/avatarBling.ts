@@ -55,6 +55,24 @@ export interface AvatarBling {
   /** Every GPU resource (geometries, textures, materials) owned by this bling rig. */
   disposables: Array<{ dispose(): void }>
   sparklePhase: number
+  /** Pendant hinge (Round 12): swings a little off the chest with the body's motion. */
+  pendant: PendantSwing | null
+}
+
+interface PendantSwing {
+  pivot: THREE.Group
+  /** Hinge axes in the chest group's space (pendant right, pendant forward = off the chest). */
+  right: THREE.Vector3
+  forward: THREE.Vector3
+  /** Swing off the chest (about right) and sideways (about forward), radians, with velocities. */
+  out: number
+  outV: number
+  side: number
+  sideV: number
+  lastTime: number
+  lastPos: THREE.Vector3
+  lastVel: THREE.Vector3
+  primed: boolean
 }
 
 interface BlingPalette {
@@ -924,6 +942,12 @@ function buildChestChains(
   const pendantFrame = makeBasis(pRight, pUp, pForward, pendantCenter)
   const pendantQuat = new THREE.Quaternion().setFromRotationMatrix(pendantFrame)
 
+  // (Round 12) The bail and pendant go in their own batches, hung from a hinge at the top of the
+  // bail, so they can swing a little with the body (see updateAvatarBling).
+  const pendPrimary = new GeomBatch()
+  const pendAccent = new GeomBatch()
+  const pendDiamond = new GeomBatch()
+  const pendOnyx = new GeomBatch()
   // Sculpted beveled tapered box-bail linking Chain 2 seamlessly to the pendant top
   const bailCenter = pendantCenter.clone().addScaledVector(pUp, pendantSize * 0.50 + bailHeight * 0.30)
   const bailShape = new THREE.Shape()
@@ -943,7 +967,7 @@ function buildChestChains(
     bevelSegments: 1,
   })
   bailGeo.translate(0, 0, -bailHeight * 0.29)
-  primaryBatch.add(bailGeo, makeBasis(pRight, pUp, pForward, bailCenter))
+  pendPrimary.add(bailGeo, makeBasis(pRight, pUp, pForward, bailCenter))
 
   // 3 fine flush micro-pavé diamonds vertically down the front of the tapered bail
   for (let b = -1; b <= 1; b += 1) {
@@ -951,24 +975,24 @@ function buildChestChains(
       .addScaledVector(pUp, b * bailHeight * 0.26)
       .addScaledVector(pForward, bailHeight * 0.37)
     const dScale = new THREE.Vector3().setScalar(bailHeight * 0.145)
-    diamondBatch.addClone(diamondTemplate, makeTRS(bp, pendantQuat, dScale))
+    pendDiamond.addClone(diamondTemplate, makeTRS(bp, pendantQuat, dScale))
   }
 
   if (palette.pendantKind === 'spade') {
     // male-adult-12: Sleek 18k Gold & Recessed Black Onyx Ace-of-Spades Medallion (~5.4 cm)
     // outerSpade front surface sits at z = +0.5*depth + bevel(0.176*depth) = +0.676*depth
     const outerSpade = createSpadeGeometry(pendantSize, pendantDepth, 0.08)
-    primaryBatch.add(outerSpade, pendantFrame)
+    pendPrimary.add(outerSpade, pendantFrame)
 
     // Satin black onyx inlay seated cleanly proud of outerSpade's front face (+0.68 -> +0.86*depth)
     const onyxSpade = createSpadeGeometry(pendantSize * 0.78, pendantDepth * 0.16, 0.03)
     onyxSpade.translate(0, 0, pendantDepth * 0.74)
-    onyxBatch.add(onyxSpade, pendantFrame)
+    pendOnyx.add(onyxSpade, pendantFrame)
 
     // Raised inner 18k gold mini-spade centerpiece cleanly proud of the black onyx field (+0.86 -> +1.18*depth)
     const innerGoldSpade = createSpadeGeometry(pendantSize * 0.42, pendantDepth * 0.24, 0.06)
     innerGoldSpade.translate(0, pendantSize * 0.01, pendantDepth * 0.96)
-    primaryBatch.add(innerGoldSpade, pendantFrame)
+    pendPrimary.add(innerGoldSpade, pendantFrame)
 
     // Delicate micro-pavé brilliant diamond border tracing the gold outer bezel + center solitaire
     const borderCoords: Array<[number, number, number]> = [
@@ -990,7 +1014,7 @@ function buildChestChains(
         .addScaledVector(pRight, nx * pendantSize)
         .addScaledVector(pUp, ny * pendantSize)
         .addScaledVector(pForward, zOff)
-      diamondBatch.addClone(diamondTemplate, makeTRS(dp, pendantQuat, new THREE.Vector3().setScalar(baseDRad * mult)))
+      pendDiamond.addClone(diamondTemplate, makeTRS(dp, pendantQuat, new THREE.Vector3().setScalar(baseDRad * mult)))
     }
   } else {
     // male-adult-04: Two-Tone Platinum & 18k Gold Royal Crown Obsidian Medallion (~5.5 cm)
@@ -1008,7 +1032,7 @@ function buildChestChains(
       new THREE.Vector2(0.0, pendantDepth * 0.34),
     ]
     const coinGeo = new THREE.LatheGeometry(coinProfile, 36)
-    primaryBatch.add(coinGeo, makeBasis(pRight, pForward, pUp.clone().negate(), pendantCenter))
+    pendPrimary.add(coinGeo, makeBasis(pRight, pForward, pUp.clone().negate(), pendantCenter))
 
     // 24 crisp coin-edge knurled notches around the platinum outer rim
     for (let i = 0; i < 24; i += 1) {
@@ -1017,12 +1041,12 @@ function buildChestChains(
       const tang = pRight.clone().multiplyScalar(-Math.sin(ang)).addScaledVector(pUp, Math.cos(ang))
       const ridgePos = pendantCenter.clone().addScaledVector(radial, chipRadius * 1.005)
       const ridge = new THREE.CylinderGeometry(pendantDepth * 0.10, pendantDepth * 0.10, pendantDepth * 0.68, 6)
-      primaryBatch.add(ridge, makeBasis(radial, pForward, tang, ridgePos))
+      pendPrimary.add(ridge, makeBasis(radial, pForward, tang, ridgePos))
     }
 
     // Recessed deep satin obsidian center face (proud of 0.34 floor, sitting cleanly at +0.44*depth)
     const innerDisc = new THREE.CylinderGeometry(chipRadius * 0.74, chipRadius * 0.74, pendantDepth * 0.16, 32)
-    onyxBatch.add(innerDisc, makeBasis(pRight, pForward, pUp.clone().negate(), pendantCenter.clone().addScaledVector(pForward, pendantDepth * 0.44)))
+    pendOnyx.add(innerDisc, makeBasis(pRight, pForward, pUp.clone().negate(), pendantCenter.clone().addScaledVector(pForward, pendantDepth * 0.44)))
 
     // Delicate 28-stone micro-pavé diamond halo seated flush in the platinum bezel channel
     const haloCount = 28
@@ -1034,7 +1058,7 @@ function buildChestChains(
         .addScaledVector(pRight, Math.cos(ang) * haloRad)
         .addScaledVector(pUp, Math.sin(ang) * haloRad)
         .addScaledVector(pForward, pendantDepth * 0.56)
-      diamondBatch.addClone(diamondTemplate, makeTRS(dp, pendantQuat, haloS))
+      pendDiamond.addClone(diamondTemplate, makeTRS(dp, pendantQuat, haloS))
     }
 
     // Crisp 18k Yellow Gold 5-Point Royal Crown centered cleanly on the dark obsidian face
@@ -1044,7 +1068,7 @@ function buildChestChains(
     const crownPos = pendantCenter.clone()
       .addScaledVector(pUp, -chipRadius * 0.03)
       .addScaledVector(pForward, pendantDepth * 0.74)
-    accentBatch.add(crownGeo, makeBasis(pRight, pUp, pForward, crownPos))
+    pendAccent.add(crownGeo, makeBasis(pRight, pUp, pForward, crownPos))
 
     // Delicate diamond tips + band jewels on the gold crown
     const tipS = new THREE.Vector3().setScalar(chipRadius * 0.052)
@@ -1056,7 +1080,7 @@ function buildChestChains(
         .addScaledVector(pRight, tx * crownW)
         .addScaledVector(pUp, ty * crownH)
         .addScaledVector(pForward, pendantDepth * 0.28)
-      diamondBatch.addClone(diamondTemplate, makeTRS(jp, pendantQuat, tipS))
+      pendDiamond.addClone(diamondTemplate, makeTRS(jp, pendantQuat, tipS))
     }
     const bandS = new THREE.Vector3().setScalar(chipRadius * 0.046)
     for (const k of [-1, 0, 1]) {
@@ -1064,7 +1088,7 @@ function buildChestChains(
         .addScaledVector(pRight, k * crownW * 0.22)
         .addScaledVector(pUp, -crownH * 0.28)
         .addScaledVector(pForward, pendantDepth * 0.30)
-      diamondBatch.addClone(diamondTemplate, makeTRS(bp, pendantQuat, bandS))
+      pendDiamond.addClone(diamondTemplate, makeTRS(bp, pendantQuat, bandS))
     }
   }
 
@@ -1087,6 +1111,38 @@ function buildChestChains(
   addBatchMesh(accentBatch, materials.accentMetal, 'avatar-bling-chains-accent')
   addBatchMesh(diamondBatch, materials.diamond, 'avatar-bling-chains-diamonds')
   addBatchMesh(onyxBatch, materials.onyx, 'avatar-bling-chains-onyx')
+
+  const hinge = bailCenter.clone().addScaledVector(pUp, bailHeight * 0.5)
+  const pivot = new THREE.Group()
+  pivot.name = 'avatar-bling-pendant'
+  pivot.position.copy(hinge)
+  group.add(pivot)
+  const addPendantMesh = (batch: GeomBatch, mat: THREE.MeshStandardMaterial, name: string) => {
+    const geom = batch.build()
+    if (!geom) return
+    geom.translate(-hinge.x, -hinge.y, -hinge.z)
+    disposables.push(geom)
+    const mesh = new THREE.Mesh(geom, mat)
+    mesh.name = name
+    mesh.castShadow = false
+    mesh.receiveShadow = false
+    mesh.renderOrder = 3
+    pivot.add(mesh)
+  }
+  addPendantMesh(pendPrimary, materials.primaryMetal, 'avatar-bling-pendant-primary')
+  addPendantMesh(pendAccent, materials.accentMetal, 'avatar-bling-pendant-accent')
+  addPendantMesh(pendDiamond, materials.diamond, 'avatar-bling-pendant-diamonds')
+  addPendantMesh(pendOnyx, materials.onyx, 'avatar-bling-pendant-onyx')
+  group.userData.pendantSwing = {
+    pivot,
+    right: pRight.clone(),
+    forward: pForward.clone(),
+    out: 0, outV: 0, side: 0, sideV: 0,
+    lastTime: 0,
+    lastPos: new THREE.Vector3(),
+    lastVel: new THREE.Vector3(),
+    primed: false,
+  } satisfies PendantSwing
 
   chest.add(group)
   return group
@@ -1679,7 +1735,9 @@ function addDesignerShades(
     // Angle temple arm smoothly outward from the tight front hinge right onto the top of the ear!
     const earTop = side === 1 ? fit.earTopL : fit.earTopR
     const earTargetX = fit.teethCenterX + side * Math.max(fit.templeHalfX + 0.16 * cm, Math.abs(hingeEndX - fit.teethCenterX) + 0.4 * cm)
-    const earZ = earTop.z - 0.6 * cm
+    // (Round 12: on male-adult-12 the measured ear top sits forward of the helix, so the Cartier
+    // arm bent down in front of the ear and its tip hung in the air. Bend it behind the ear.)
+    const earZ = earTop.z - (isCartier ? 2.2 : 0.6) * cm
     const spanZ = Math.max(6.8 * cm, hingeEnd.z - earZ)
     const armLen = spanZ + 2.6 * cm
     const earDrop = Math.max(1.6 * cm, hingeY - earTop.y + 1.5 * cm)
@@ -2444,7 +2502,9 @@ export function createAvatarBling(
     name: `bling-glasses-lens-${personId}`,
     color: palette.glassesLens,
     metalness: 0.12,
-    roughness: 0.08,
+    // (Round 12: 0.08 focused a lamp into a pin-point highlight that the bloom blew into a white flare
+    // across the lens at some angles. A touch rougher keeps the sheen without the glare.)
+    roughness: 0.2,
     transparent: true,
     opacity: palette.glassesLensOpacity,
     depthWrite: false,
@@ -2556,6 +2616,7 @@ export function createAvatarBling(
     materials: allMaterials,
     disposables,
     sparklePhase: personId === 'male-adult-12' ? 0.7 : 2.4,
+    pendant: (chestGroup?.userData.pendantSwing as PendantSwing | undefined) ?? null,
   }
 }
 
@@ -2580,6 +2641,69 @@ export function updateAvatarBling(
   for (let i = 0; i < bling.diamondMaterials.length; i += 1) {
     bling.diamondMaterials[i]!.emissiveIntensity = glint
   }
+  if (bling.pendant) updatePendantSwing(bling.pendant, time)
+}
+
+const swingPos = new THREE.Vector3()
+const swingVel = new THREE.Vector3()
+const swingAcc = new THREE.Vector3()
+const swingDown = new THREE.Vector3()
+const swingQuat = new THREE.Quaternion()
+const swingInv = new THREE.Quaternion()
+const swingRoll = new THREE.Quaternion()
+const swingUp = new THREE.Vector3()
+
+/**
+ * Round 12: the pendant hangs from its bail. Leaning in lets it fall a little off the chest, a
+ * lurch or a punch makes it swing and settle; it never swings into the chest. Small and cheap:
+ * two damped angles driven by gravity and the hinge's own acceleration.
+ */
+function updatePendantSwing(swing: PendantSwing, time: number) {
+  const parent = swing.pivot.parent
+  if (!parent) return
+  const dt = Math.min(0.05, time - swing.lastTime)
+  swing.lastTime = time
+  swing.pivot.getWorldPosition(swingPos)
+  if (!swing.primed || dt <= 0) {
+    swing.lastPos.copy(swingPos)
+    swing.lastVel.set(0, 0, 0)
+    swing.primed = dt > 0 || swing.primed
+    return
+  }
+  swingVel.copy(swingPos).sub(swing.lastPos).divideScalar(dt)
+  swingAcc.copy(swingVel).sub(swing.lastVel).divideScalar(dt)
+  swing.lastPos.copy(swingPos)
+  swing.lastVel.copy(swingVel)
+  // World down and the hinge acceleration, in the chest group's own space.
+  parent.getWorldQuaternion(swingInv).invert()
+  swingDown.set(0, -1, 0).applyQuaternion(swingInv)
+  swingAcc.applyQuaternion(swingInv)
+  // The model is in metres scaled by the avatar root: normalise the acceleration to gravity units.
+  const scale = parent.matrixWorld.getMaxScaleOnAxis() || 1
+  const hang = Math.max(0.2, -swingDown.dot(swingUp.crossVectors(swing.forward, swing.right)))
+  const outGoal = Math.max(0, Math.atan2(swingDown.dot(swing.forward), hang))
+  const sideGoal = Math.atan2(swingDown.dot(swing.right), hang)
+  const accOut = THREE.MathUtils.clamp(swingAcc.dot(swing.forward) / (9.8 * scale), -3, 3)
+  const accSide = THREE.MathUtils.clamp(swingAcc.dot(swing.right) / (9.8 * scale), -3, 3)
+  const stiffness = 55
+  const damping = 7
+  swing.outV += (stiffness * (outGoal - swing.out) - damping * swing.outV - 14 * accOut) * dt
+  swing.sideV += (stiffness * (sideGoal - swing.side) - damping * swing.sideV - 14 * accSide) * dt
+  swing.out += swing.outV * dt
+  swing.side += swing.sideV * dt
+  // The chest stops it: it can lift off, never sink in.
+  if (swing.out < 0) {
+    swing.out = 0
+    if (swing.outV < 0) swing.outV *= -0.25
+  }
+  if (swing.out > 0.45) {
+    swing.out = 0.45
+    swing.outV = Math.min(0, swing.outV)
+  }
+  swing.side = THREE.MathUtils.clamp(swing.side, -0.22, 0.22)
+  swingQuat.setFromAxisAngle(swing.right, -swing.out)
+  swingRoll.setFromAxisAngle(swing.forward, swing.side)
+  swing.pivot.quaternion.copy(swingQuat).multiply(swingRoll)
 }
 
 export function disposeAvatarBling(bling: AvatarBling | null): void {

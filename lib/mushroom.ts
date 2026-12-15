@@ -6,6 +6,19 @@
  * water does nothing but start a ~90s trip, and the table finds out who did
  * it the moment it kicks in.
  *
+ * Fairness (owner, 2026-12-14): only drink-capable players (desktop 3D
+ * clients and bots) can hold or be spiked. With 8 seated and 6 of them on the
+ * 2D table, the two 3D players used to get it all the time. Now the gap
+ * stretches by seatedHumans / eligibleHumans with no cap, which is the same
+ * as drawing over every seated human and letting a draw that lands on a 2D
+ * player pass: each 3D player gets it no more often than at a table where
+ * everyone could. Same for the server's auto-spike: its draw is over every
+ * possible target, and a draw on someone who cannot drink dissolves the pill
+ * (rollAutoSpikeLands). It never spawns with fewer than two eligible
+ * players, never goes to the same holder twice in a row, and the server's
+ * pick never spikes the same victim twice in a row, while someone else could
+ * take it. Base cadence is ~60 hands (was 30: "more rare overall").
+ *
  * Anti-cheat, same principle as every drink: the trip never touches a live
  * hand. If the spiked water kicks in while the victim still holds live cards,
  * the trip is queued and starts once they fold or the hand ends. Nothing here
@@ -15,9 +28,9 @@
  * truth. The room owns timers and messaging.
  */
 
-export const MUSHROOM_SPAWN_EVERY_HANDS = 30
+export const MUSHROOM_SPAWN_EVERY_HANDS = 60
 /** Spawn lands within +/- this many hands of the cadence, so it isn't clockwork. */
-export const MUSHROOM_SPAWN_JITTER_HANDS = 3
+export const MUSHROOM_SPAWN_JITTER_HANDS = 6
 /** A holder who sits on it this many hands loses it (it goes bad). */
 export const MUSHROOM_HOLD_EXPIRES_HANDS = 20
 /** A spiked glass nobody drinks within this many hands fizzles out. */
@@ -66,8 +79,18 @@ export interface TripState {
 export interface MushroomTable {
   mushroom: MushroomState | null
   trip: TripState | null
-  /** First hand number at which a new mushroom may appear. */
+  /**
+   * First hand number at which a new mushroom may appear at a full table of
+   * eligible players. The real due hand stretches this gap (counted from
+   * `scheduledAtHand`) by the live eligible share, see getMushroomDueHand.
+   */
   nextSpawnHand: number
+  /** Hand the current wait started at (the gap is measured from here). */
+  scheduledAtHand?: number
+  /** Who held the last one: never the same holder twice in a row. */
+  lastHolderId?: string | null
+  /** Whose water got the last one: the server never picks them twice in a row. */
+  lastVictimId?: string | null
 }
 
 /** What the trip looks like to everyone once it has kicked in. */
@@ -93,12 +116,59 @@ function jitteredGap(random: () => number): number {
 }
 
 export function createMushroomTable(random: () => number = Math.random, handNumber = 0): MushroomTable {
-  return { mushroom: null, trip: null, nextSpawnHand: handNumber + jitteredGap(random) }
+  return {
+    mushroom: null,
+    trip: null,
+    nextSpawnHand: handNumber + jitteredGap(random),
+    scheduledAtHand: handNumber,
+    lastHolderId: null,
+    lastVictimId: null,
+  }
 }
 
-/** The mushroom is gone (eaten, lost, gone bad): the next one is ~30 hands out. */
+/** The mushroom is gone (eaten, lost, gone bad): the next one is ~60 hands out (more when few can drink). */
 export function scheduleNextMushroom(table: MushroomTable, handNumber: number, random: () => number = Math.random) {
+  table.scheduledAtHand = handNumber
   table.nextSpawnHand = handNumber + jitteredGap(random)
+}
+
+/**
+ * How much longer than usual to wait: all seated humans over the humans who
+ * can hold it (at least 1, no cap). Two 3D players among eight humans wait 4x
+ * as long, so each of them sees it as often as one person at a full 3D table.
+ */
+export function getMushroomSpawnStretch(seatedHumans: number, eligibleHumans: number): number {
+  if (eligibleHumans <= 0) return Infinity
+  return Math.max(1, Math.max(seatedHumans, eligibleHumans) / eligibleHumans)
+}
+
+/**
+ * The server spikes for a holder who did not choose (and for bots). Its draw
+ * is over every possible target, drinkers or not: it lands (true) with chance
+ * drinkTargets / allTargets. A miss dissolves the pill, so the one other 3D
+ * player is not the forced victim every time.
+ */
+export function rollAutoSpikeLands(drinkTargets: number, allTargets: number, random: () => number = Math.random): boolean {
+  if (drinkTargets <= 0) return false
+  if (allTargets <= drinkTargets) return true
+  return random() < drinkTargets / allTargets
+}
+
+/** The held pill goes away unused (auto-spike draw missed): the next one is scheduled as normal. */
+export function dissolveHeldMushroom(table: MushroomTable, handNumber: number, random: () => number = Math.random): string | null {
+  const mushroom = table.mushroom
+  if (!mushroom || mushroom.status !== 'held') return null
+  table.mushroom = null
+  scheduleNextMushroom(table, handNumber, random)
+  return mushroom.holderId
+}
+
+/** The hand a new mushroom is due at, for the given stretch. */
+export function getMushroomDueHand(table: MushroomTable, stretch = 1): number {
+  const anchor = Math.min(table.scheduledAtHand ?? 0, table.nextSpawnHand)
+  const gap = Math.max(0, table.nextSpawnHand - anchor)
+  if (!Number.isFinite(stretch)) return Infinity
+  return anchor + Math.round(gap * Math.max(1, stretch))
 }
 
 /** True while a mushroom is in someone's pocket, in someone's glass, or being tripped on. */
@@ -107,28 +177,42 @@ export function isMushroomActive(table: MushroomTable): boolean {
 }
 
 /**
- * Call when a hand starts. Gives the mushroom to a random seated player when
- * it is due. Needs at least one human (the whole point is friends pranking
- * friends); humans are favoured when bots are seated too. Returns the new
- * holder's id, or null.
+ * Call when a hand starts. Gives the mushroom to a random eligible player
+ * when it is due. Needs at least one human (the whole point is friends
+ * pranking friends) and at least two eligible players (someone to hold it,
+ * someone to spike); humans are favoured when bots are seated too. The gap
+ * stretches when few of the seated humans are eligible (`seatedHumanCount`,
+ * see getMushroomSpawnStretch). Never the same holder twice in a row while
+ * anyone else is eligible. Returns the new holder's id, or null.
  */
 export function maybeSpawnMushroom(
   table: MushroomTable,
   handNumber: number,
   candidates: readonly MushroomCandidate[],
-  random: () => number = Math.random
+  random: () => number = Math.random,
+  options: { seatedHumanCount?: number } = {}
 ): string | null {
-  if (isMushroomActive(table) || handNumber < table.nextSpawnHand) {
+  if (isMushroomActive(table) || candidates.length < 2) {
     return null
   }
   const humans = candidates.filter(candidate => !candidate.isBot)
   if (humans.length === 0) {
     return null
   }
-  const bots = candidates.filter(candidate => candidate.isBot)
-  const pool = bots.length === 0 || random() < MUSHROOM_HUMAN_HOLDER_CHANCE ? humans : bots
+  const stretch = getMushroomSpawnStretch(options.seatedHumanCount ?? humans.length, humans.length)
+  if (handNumber < getMushroomDueHand(table, stretch)) {
+    return null
+  }
+  const fresh = candidates.filter(candidate => candidate.id !== table.lastHolderId)
+  const pickable = fresh.length > 0 ? fresh : candidates
+  const freshHumans = pickable.filter(candidate => !candidate.isBot)
+  const freshBots = pickable.filter(candidate => candidate.isBot)
+  const pool = freshHumans.length === 0
+    ? freshBots
+    : freshBots.length === 0 || random() < MUSHROOM_HUMAN_HOLDER_CHANCE ? freshHumans : freshBots
   const holder = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]!
   table.mushroom = { status: 'held', holderId: holder.id, sinceHand: handNumber, suggestedVictimId: null, autoSpikeAt: null }
+  table.lastHolderId = holder.id
   return holder.id
 }
 
@@ -136,12 +220,14 @@ export function maybeSpawnMushroom(
 export function giveMushroom(table: MushroomTable, holderId: string, handNumber: number) {
   table.trip = null
   table.mushroom = { status: 'held', holderId, sinceHand: handNumber, suggestedVictimId: null, autoSpikeAt: null }
+  table.lastHolderId = holderId
 }
 
 /**
  * Keeps the holder's pre-selected victim valid: picks a random eligible
- * target when there is none (bots prefer humans), drops one who left. Returns
- * true when the suggestion changed.
+ * target when there is none (bots prefer humans), drops one who left. Never
+ * the last victim while anyone else could take it. Returns true when the
+ * suggestion changed.
  */
 export function refreshSuggestedVictim(
   table: MushroomTable,
@@ -151,7 +237,9 @@ export function refreshSuggestedVictim(
 ): boolean {
   const mushroom = table.mushroom
   if (!mushroom || mushroom.status !== 'held') return false
-  const targets = eligible.filter(candidate => candidate.id !== mushroom.holderId)
+  const allTargets = eligible.filter(candidate => candidate.id !== mushroom.holderId)
+  const freshTargets = allTargets.filter(candidate => candidate.id !== table.lastVictimId)
+  const targets = freshTargets.length > 0 ? freshTargets : allTargets
   if (mushroom.suggestedVictimId && targets.some(candidate => candidate.id === mushroom.suggestedVictimId)) {
     return false
   }
@@ -207,14 +295,31 @@ export function expireStaleMushroom(
 
 export type SpikeResult = { ok: true } | { ok: false; reason: string }
 
-/** Why `spikerId` can't spike `victimId` right now, or null. Seat / fun-mode checks belong to the caller. */
-export function getSpikeBlockReason(table: MushroomTable, spikerId: string, victimId: string): string | null {
+/**
+ * Why `spikerId` can't spike `victimId` right now, or null. Seat / fun-mode
+ * checks belong to the caller. `eligibleIds` (everyone who could be spiked)
+ * turns on the no-repeat rule: the last victim is off limits while someone
+ * else is there.
+ */
+export function getSpikeBlockReason(
+  table: MushroomTable,
+  spikerId: string,
+  victimId: string,
+  eligibleIds?: readonly string[]
+): string | null {
   const mushroom = table.mushroom
   if (!mushroom || mushroom.status !== 'held' || mushroom.holderId !== spikerId) {
     return "You don't have a pill."
   }
   if (spikerId === victimId) {
     return 'Taking your own pill is not the prank.'
+  }
+  if (
+    eligibleIds &&
+    table.lastVictimId === victimId &&
+    eligibleIds.some(id => id !== spikerId && id !== victimId)
+  ) {
+    return 'They got the last pill. Pick someone else.'
   }
   return null
 }
@@ -229,6 +334,7 @@ export function spikeWater(
   const reason = getSpikeBlockReason(table, spikerId, victimId)
   if (reason) return { ok: false, reason }
   table.mushroom = { status: 'spiked', spikerId, spikerNickname, victimId, sinceHand: handNumber }
+  table.lastVictimId = victimId
   return { ok: true }
 }
 

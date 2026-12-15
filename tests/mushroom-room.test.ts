@@ -139,7 +139,7 @@ afterEach(() => {
 })
 
 describe('mushroom (pill) rules', () => {
-  it('spawns every ~30 hands, only one at a time, and only for someone who can drink', () => {
+  it('spawns every ~60 hands, only one at a time, and only for someone who can drink', () => {
     const table = createMushroomTable(() => 0.5)
     expect(table.nextSpawnHand).toBe(MUSHROOM_SPAWN_EVERY_HANDS)
     const low = createMushroomTable(() => 0)
@@ -147,10 +147,11 @@ describe('mushroom (pill) rules', () => {
 
     const candidates = [{ id: 'a', isBot: false }, { id: 'b', isBot: false }]
     expect(maybeSpawnMushroom(table, 10, candidates, () => 0)).toBeNull()
-    expect(maybeSpawnMushroom(table, 30, [{ id: 'bot', isBot: true }], () => 0)).toBeNull()
-    expect(maybeSpawnMushroom(table, 30, candidates, () => 0)).toBe('a')
+    expect(maybeSpawnMushroom(table, MUSHROOM_SPAWN_EVERY_HANDS, [{ id: 'bot', isBot: true }], () => 0)).toBeNull()
+    expect(maybeSpawnMushroom(table, MUSHROOM_SPAWN_EVERY_HANDS - 1, candidates, () => 0)).toBeNull()
+    expect(maybeSpawnMushroom(table, MUSHROOM_SPAWN_EVERY_HANDS, candidates, () => 0)).toBe('a')
     // Exactly one: nothing else spawns while it exists.
-    expect(maybeSpawnMushroom(table, 90, candidates, () => 0)).toBeNull()
+    expect(maybeSpawnMushroom(table, 3 * MUSHROOM_SPAWN_EVERY_HANDS, candidates, () => 0)).toBeNull()
   })
 })
 

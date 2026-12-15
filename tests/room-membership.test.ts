@@ -558,12 +558,11 @@ describe('host succession', () => {
 
     send(table.server, table.host.connection, { type: 'leave_room' })
     expect(internals.data.hostId).toBeNull()
-    vi.advanceTimersByTime(120_000)
-    // Nobody left to run the table: it stops dealing.
-    expect(internals.data.gameState.phase).toBe('between_hands')
-    const handNumber = internals.data.gameState.handNumber
-    vi.advanceTimersByTime(120_000)
-    expect(internals.data.gameState.handNumber).toBe(handNumber)
+    // The last person left for good: the bots go too and the table starts fresh.
+    expect(internals.data.gameState.players).toEqual([])
+    expect(internals.data.gameState.handNumber).toBe(0)
+    vi.advanceTimersByTime(240_000)
+    expect(internals.data.gameState.handNumber).toBe(0)
 
     const back = joinPlayer(table.server, table.room, 'conn-ann-back', 'Ann')
     expect(internals.data.hostId).toBe(back.playerId)
@@ -753,7 +752,9 @@ describe('chip conservation under random membership churn', () => {
             connByName[name] = null
           }
         } else if (roll < 0.62 && conn) {
-          send(table.server, conn, { type: 'leave_room' })
+          // A lone leaver wipes the table (covered in room-reset-table); here
+          // they just close the tab, so the chip books stay one table.
+          if ([...table.room.getConnections()].length > 1) send(table.server, conn, { type: 'leave_room' })
           disconnect(table.server, table.room, conn)
           connByName[name] = null
         } else if (roll < 0.7 && conn) {

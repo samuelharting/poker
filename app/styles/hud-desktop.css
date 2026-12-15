@@ -491,18 +491,6 @@
     rotate: x 4deg;
   }
 
-  /* The sideways 'peel' style has its own table perspective. */
-  .table-scene[data-desktop-three='true'] .own-hand-area .own-card-row[data-peek-style='peel'].is-concealed .own-card-slot {
-    rotate: none;
-  }
-
-  /* Lying sideways (card turned -90deg): the same shadow, turned so it still falls down the screen. */
-  .table-scene[data-desktop-three='true'] .own-hand-area .own-card-row[data-peek-style='peel'].is-concealed:not(.is-peek-open) {
-    --own-card-shadow:
-      -1px 0 1px rgba(0, 0, 0, 0.42),
-      -7px 0 9px -4px rgba(0, 0, 0, 0.5),
-      -24px 0 30px -10px rgba(0, 0, 0, 0.5);
-  }
 
   .table-scene[data-desktop-three='true'] .own-card-slot .card {
     border-radius: 9px;

@@ -1603,6 +1603,8 @@ describe('PokerRoom protocol safety and host-only enforcement', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-03-31T12:00:00.000Z'))
     const { room, server } = createHarness()
+    // Nobody touches the table for 30 minutes here; keep their open tabs counting as people.
+    server.idleSocketStaleMs = 24 * 60 * 60_000
     const host = joinPlayer(server, room, 'host', 'Alice')
     seatPlayer(server, host.connection, 0)
     const guest = joinPlayer(server, room, 'guest', 'Bob')

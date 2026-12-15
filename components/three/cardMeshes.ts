@@ -4,6 +4,7 @@ import {
   getBoardCardFaceTexture,
   getCardFaceTexture,
   getHoleCardFaceTexture,
+  getHoleSideCardFaceTexture,
   type CardSuit,
   type SuitColorMode,
 } from './sceneTextures'
@@ -489,8 +490,10 @@ export interface CardMesh {
   propped: boolean
   /** A community card: printed with the big board index (see getBoardCardFaceTexture). */
   boardPrint: boolean
-  /** The hero's own hole card: printed with a jumbo corner index (see getHoleCardFaceTexture). */
-  holePrint?: boolean
+  /** The hero's own hole card: printed with a jumbo corner index (see getHoleCardFaceTexture); 'side' while he reads it turned sideways (getHoleSideCardFaceTexture). */
+  holePrint?: boolean | 'side'
+  /** The print the face texture was last chosen for (a change of `holePrint` repaints the same face). */
+  printedAs?: boolean | 'side'
   faceMesh: THREE.Mesh
   backMesh: THREE.Mesh
   /** The cut edge of the stock. */
@@ -586,13 +589,14 @@ export function getActiveSuitMode() {
 
 export function setCardFace(card: CardMesh, face: CardFace | null, mode: SuitColorMode = activeSuitMode) {
   const sameFace = card.face?.rank === face?.rank && card.face?.suit === face?.suit
-  if (sameFace && card.suitMode === mode && card.faceMaterial.map) return
+  if (sameFace && card.suitMode === mode && card.faceMaterial.map && card.printedAs === card.holePrint) return
+  card.printedAs = card.holePrint
   card.face = face
   card.suitMode = mode
   card.faceMaterial.map = face
     ? card.boardPrint
       ? getBoardCardFaceTexture(face.rank, face.suit, mode)
-      : card.holePrint ? getHoleCardFaceTexture(face.rank, face.suit, mode) : getCardFaceTexture(face.rank, face.suit, mode)
+      : card.holePrint === 'side' ? getHoleSideCardFaceTexture(face.rank, face.suit, mode) : card.holePrint ? getHoleCardFaceTexture(face.rank, face.suit, mode) : getCardFaceTexture(face.rank, face.suit, mode)
     : getCasinoCardBackTexture()
   const faceUniforms = card.faceMaterial.userData.cardFace as CardFaceUniforms | undefined
   if (faceUniforms) {

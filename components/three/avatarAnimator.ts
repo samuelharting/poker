@@ -304,6 +304,14 @@ export interface AvatarAnimatorState {
   breathPhase: number
   /** -1 sat back (folded) .. +1 leaning in (in a hot pot), eased. */
   involve: number
+  /** Round 12: the actor direction this player has noticed (they react a beat late, each at their own speed). */
+  lookSeenYaw: number
+  lookSeenPitch: number
+  lookPendingYaw: number
+  lookNoticeAt: number
+  /** When this seat last got its hole cards (for the small look-and-square on the deal). */
+  dealtAt: number
+  hadCardsBefore: boolean
   stance: number
   stanceTarget: number
   nextShiftAt: number
@@ -423,6 +431,13 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
     hands: createAvatarHandsState((hash >>> 0) / 0x100000000),
     breathPhase: random(),
     involve: 0,
+    lookSeenYaw: 0,
+    lookSeenPitch: -0.035,
+    lookPendingYaw: 0,
+    lookNoticeAt: 0,
+    dealtAt: Number.NEGATIVE_INFINITY,
+    // True at start: a player who sits down (or a page that loads) mid-hand does not play the deal.
+    hadCardsBefore: true,
     stance: 0,
     stanceTarget: 0,
     nextShiftAt: 2 + random() * 5,
@@ -1046,8 +1061,20 @@ export function computeAvatarTargetPose(
     state.nextGlanceAt = time + 1.4 + state.random() * 3
   }
   const followActor = someoneElseActing && !input.acting
-  const yaw = followActor ? input.lookYaw * 1.2 : state.glanceYaw
-  const pitch = followActor ? input.lookPitch : state.glancePitch
+  // (Round 12, measured over 30 s of real play: when the action moved, every head turned on the
+  // same frame. Now each player notices a beat late, 0.08 to 0.5 s, at their own pace, and some
+  // only half turn.)
+  if (Math.abs(input.lookYaw - state.lookPendingYaw) > 0.04) {
+    state.lookPendingYaw = input.lookYaw
+    state.lookNoticeAt = time + (input.reducedMotion ? 0 : 0.08 + 0.22 * seed + 0.2 * state.random())
+  }
+  if (time >= state.lookNoticeAt) {
+    state.lookSeenYaw = state.lookPendingYaw
+    state.lookSeenPitch = input.lookPitch
+  }
+  const attention = 0.85 + 0.35 * seed
+  const yaw = followActor ? state.lookSeenYaw * 1.2 * attention : state.glanceYaw
+  const pitch = followActor ? state.lookSeenPitch : state.glancePitch
   add(bones.Neck, pitch * 0.35 * motion, yaw * 0.35 * motion, 0)
   add(bones.Head, pitch * 0.65 * motion, yaw * 0.65 * motion, yaw * -0.08 * motion)
   add(bones.Chest, 0, yaw * 0.12 * motion, 0)
@@ -1093,6 +1120,23 @@ export function computeAvatarTargetPose(
     handFrame(pose, 'R', peek, 0, -0.14, 0.08)
     handFrame(pose, 'L', peek * 0.85, 0, -0.14, 0.08)
     pose.cardLift = lifted
+  }
+
+  // 4b. Receiving the hole cards (Round 12): a beat after they land, the eyes drop to them and the
+  // right hand slides over to square them on the felt, then goes back to the rail. Each seat waits
+  // its own beat, so the table does not move as one.
+  if (input.hasCards && !state.hadCardsBefore) state.dealtAt = time + 0.15 + 0.45 * seed
+  state.hadCardsBefore = input.hasCards
+  if (canIdle && input.hasCards && time >= state.dealtAt && time - state.dealtAt < 1.6) {
+    const k = time - state.dealtAt
+    const look = envelope(k, 1.6, 0.3, 0.55) * motion
+    const square = envelope(k - 0.15, 1.2, 0.3, 0.4) * motion
+    add(bones.Head, 0.2 * look, 0, 0)
+    add(bones.Neck, 0.06 * look, 0, 0)
+    add(bones.Chest, 0.04 * look, 0, 0)
+    blendTo(pose.handR, offset(anchors.cards, 0.1, 0.07, 0.2), square * 0.85)
+    handShape(pose, 'R', 'card', square * 0.85)
+    handFrame(pose, 'R', square * 0.85, 0, -0.05, 0.1)
   }
 
   // 5. Personality tells while idle.
@@ -1461,7 +1505,9 @@ export function computeAvatarTargetPose(
           // (Round 11b: less wrist extension; the fingers lie on the top chips instead of 9 cm over them.)
           add(bones.WristR, -0.12, 0, 0, hold)
           pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + 0.1 * reach
-          handShape(pose, 'R', 'flat', hold)
+          // (Round 12: half chip-rest so the fingers curve over the front of the stack, not splayed flat.)
+          handShape(pose, 'R', 'flat', hold * 0.5)
+          handShape(pose, 'R', 'chipRest', hold * 0.5)
           handFrame(pose, 'R', hold, 0.04, -0.04 + 0.08 * push, 0)
         } else {
           add(bones.WristR, -0.2 * push - 0.45 * flick, 0, 0, hold)
@@ -1531,8 +1577,11 @@ export function computeAvatarTargetPose(
         // (Probed on every seat: where the rail sits close to the chips the hands' start was over
         // the rail cushion and the arm solver held them up at its crown. Start just inside it.)
         const behind = Math.min(0.2, anchors.railR[2] - 0.43 - anchors.stack[2])
-        blendTo(pose.handR, offset(anchors.stack, 0.5 - 0.08 * shove + toX * drive, sweepY, behind + toZ * drive), grip * (1 - settle))
-        blendTo(pose.handL, offset(anchors.stack, -0.33 + 0.05 * shove + toX * drive, sweepY, behind + toZ * drive), grip * (1 - settle))
+        // (Round 12: the hands drive mostly straight ahead and the inner hand stays outside the
+        // player's own cards; driving at the bet line took both hands across the cards.)
+        const leftX = Math.max(anchors.stack[0] - 0.33 + 0.05 * shove + 0.3 * toX * drive, anchors.cards[0] + 0.5) - anchors.stack[0]
+        blendTo(pose.handR, offset(anchors.stack, 0.5 - 0.08 * shove + 0.3 * toX * drive, sweepY, behind + toZ * drive), grip * (1 - settle))
+        blendTo(pose.handL, offset(anchors.stack, leftX, sweepY, behind + toZ * drive), grip * (1 - settle))
         add(bones.WristR, -0.25 * shove, 0, 0, 1 - settle)
         add(bones.WristL, -0.25 * shove, 0, 0, 1 - settle)
         pose.fingerCurlR = pose.fingerCurlR * (1 - grip) + 0.35 * grip * (1 - settle)
@@ -1569,19 +1618,21 @@ export function computeAvatarTargetPose(
           anchors.cards[1] + 0.08 + 0.04 * follow,
           anchors.cards[2] + (anchors.board[2] - anchors.cards[2]) * 0.2,
         ]
-        blendTo(pose.handR, offset(anchors.cards, 0.06, 0.05 + 0.1 * cock, 0.1 + 0.1 * cock), reach * (1 - back))
+        // (Round 12: wrist behind the near edge, fingers hooked down onto it, so from across the
+        // table it reads as a pinch of the two cards, not a palm laid on top of them.)
+        blendTo(pose.handR, offset(anchors.cards, 0.06, 0.09 + 0.1 * cock, 0.3 + 0.06 * cock), reach * (1 - back))
         blendTo(pose.handR, toward, flick * (1 - back))
         add(bones.WristR, 0.5 * cock - 0.75 * flick - 0.3 * follow, 0, 0.3 * flick, 1 - back)
         pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + (0.75 - 0.65 * flick) * reach
         // Fingers pinch the cards' edge, then spring open on the toss.
         // (Round 11: thumb on top, fingers under the near edge: a real pinch of the two cards.)
-        handShape(pose, 'R', 'card', 0.45 * reach * (1 - flick) * (1 - back))
-        handShape(pose, 'R', 'pinch', 0.55 * reach * (1 - flick) * (1 - back))
+        // (Round 12: a dedicated shape, index and middle on top, thumb under the near edge.)
+        handShape(pose, 'R', 'foldPinch', reach * (1 - flick) * (1 - back))
         // (Round 10: the release opens the whole hand. The old flick shape left the index out
         // straight with the rest curled, which read as pointing at the pot.)
         handShape(pose, 'R', 'open', flick * (1 - back) * 0.6)
         handShape(pose, 'R', 'chipRest', flick * (1 - back) * 0.3)
-        handFrame(pose, 'R', reach * (1 - back), 0.1, -0.08 + 0.32 * cock - 0.42 * flick, 0.15)
+        handFrame(pose, 'R', reach * (1 - back), 0.1, 0.06 + 0.25 * cock - 0.6 * flick, 0.15)
         // Lean back into the folded-arms rest: section 8 draws it (the same pose the
         // fold state holds afterwards), so the end of the cue hands over without a pop.
         foldHandoff = back
@@ -2018,7 +2069,8 @@ export function computeAvatarTargetPose(
 
   // 9. Big bet elsewhere: hands off the rail, lean back — "whoa".
   const heatElapsed = time - state.heatSince
-  const startle = envelope(heatElapsed, 1.4, 0.14, 0.8) * input.tableHeat * motion
+  // (Round 12: each seat notices the bet in its own beat, so the table does not flinch as one.)
+  const startle = envelope(heatElapsed - (input.reducedMotion ? 0 : 0.06 + 0.3 * seed), 1.4, 0.14, 0.8) * input.tableHeat * motion
   if (startle > 0 && !input.acting && !input.cueActive && !quiet && input.realistic) {
     // Realistic bodies (Round 10): a real player barely moves at a big bet. The chin comes up,
     // a small sit-back and a breath in, a glance at the bettor (gaze), the hands stay put

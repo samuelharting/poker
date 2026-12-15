@@ -6,6 +6,7 @@ import PokerRoom, {
   IDLE_RESET_BOTS_ONLY_MS,
   IDLE_RESET_HELD_MS,
   IDLE_RESET_SLACK_MS,
+  IDLE_SOCKET_STALE_MS,
 } from '@/partykit/room'
 import {
   MockRoom,
@@ -72,8 +73,11 @@ function roomWithStorage(values: Map<string, unknown>, env: Record<string, unkno
   return room
 }
 
-function quietServer(room: MockRoom) {
+function quietServer(room: MockRoom, { staleTabs = false }: { staleTabs?: boolean } = {}) {
   const server = new PokerRoom(room as unknown as Room)
+  // Most tests here model "an open socket is a person". The untouched-tab
+  // rule (IDLE_SOCKET_STALE_MS) has its own tests below.
+  if (!staleTabs) server.idleSocketStaleMs = 365 * 24 * 60 * 60_000
   enableDrinking(server)
   server.autoBeerRandom = () => 1
   const tunable = server as unknown as { botDrinkRandom?: () => number; botPeekRandom?: () => number }
@@ -119,9 +123,10 @@ function expectFreshTable(internals: Internals) {
 }
 
 describe('idle table: constants', () => {
-  it('resets a bots-only table after two minutes and a held table after five', () => {
+  it('resets a bots-only table after two minutes and a held table after ten', () => {
     expect(IDLE_RESET_BOTS_ONLY_MS).toBe(2 * 60_000)
-    expect(IDLE_RESET_HELD_MS).toBe(5 * 60_000)
+    expect(IDLE_RESET_HELD_MS).toBe(10 * 60_000)
+    expect(IDLE_SOCKET_STALE_MS).toBe(10 * 60_000)
     expect(IDLE_RESET_SLACK_MS).toBeGreaterThan(0)
   })
 
@@ -430,8 +435,13 @@ describe('idle table: bots-only (a) and held (b) thresholds', () => {
       }
       await vi.advanceTimersByTimeAsync(1_000)
     }
+    // A second tab is open while the host leaves (so the "last person left"
+    // wipe does not fire), then it closes too: only bots remain.
+    const otherTab = table.room.addConnection('c-other-tab')
+    table.server.onConnect(otherTab)
     send(table.server, table.host.connection, { type: 'leave_room' })
     disconnect(table.server, table.room, table.host.connection)
+    disconnect(table.server, table.room, otherTab)
     return table
   }
 
@@ -669,9 +679,9 @@ describe('idle table: lazy reset and persistence', () => {
     const secondRoom = roomWithStorage(storage)
     const second = quietServer(secondRoom)
     await second.onStart()
-    await pass(2 * 60_000)
+    await pass(IDLE_RESET_HELD_MS - 4 * 60_000)
     expect(internalsOf(second).data.gameState.players.length).toBe(4)
-    await pass(2 * 60_000)
+    await pass(3 * 60_000)
     expectFreshTable(internalsOf(second))
   })
 
@@ -821,3 +831,117 @@ describe('long-running tables: bounded growth', () => {
 
 // Type-only reference so the helper import stays used if cases are trimmed.
 void (null as unknown as Connection)
+
+describe('idle table: forgotten tabs (owner: "i keep joining old games")', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** The host plays with bots, then leaves; a friend's tab stays open on the rail, untouched. */
+  async function forgottenTab() {
+    const storage = new Map<string, unknown>()
+    const room = roomWithStorage(storage)
+    const server = quietServer(room, { staleTabs: true })
+    await server.onStart()
+    const host = joinPlayer(server, room, 'c-host', 'Host')
+    seatPlayer(server, host.connection)
+    send(server, host.connection, { type: 'add_bots', count: 3 })
+    send(server, host.connection, { type: 'start_game' })
+    const friend = joinPlayer(server, room, 'c-friend', 'Friend')
+    send(server, host.connection, { type: 'set_player_spectator', targetId: friend.playerId, spectator: true })
+    await pass(5_000)
+    send(server, host.connection, { type: 'leave_room' })
+    disconnect(server, room, host.connection)
+    return { room, server, friend, internals: internalsOf(server) }
+  }
+
+  it('an untouched open tab stops counting, and the table starts a new game; the tab lands in the fresh lobby', async () => {
+    vi.useFakeTimers()
+    const { friend, internals } = await forgottenTab()
+    expect(internals.data.gameState.players.length).toBeGreaterThan(0)
+    // Still counts as a person for a while.
+    await pass(IDLE_SOCKET_STALE_MS - 60_000)
+    expect(internals.data.humansPresent).toBe(true)
+    expect(internals.data.gameState.players.length).toBeGreaterThan(0)
+    // Then it stops counting, and the table is held for the usual window.
+    await pass(2 * 60_000)
+    expect(internals.data.humansPresent).toBe(false)
+    expect(internals.data.gameState.players.length).toBeGreaterThan(0)
+    await pass(IDLE_RESET_HELD_MS + IDLE_RESET_SLACK_MS + 10_000)
+    expect(internals.data.gameState.players).toEqual([])
+    expect(internals.data.gameState.handNumber).toBe(0)
+    expect(internals.data.ledger.events).toEqual([])
+    // The open tab is back in the lobby under its own name, with a fresh identity.
+    expect(Object.values(internals.data.playerNicknames)).toEqual(['Friend'])
+    const session = lastMessage(friend.connection, 'private_session')!
+    expect(session.yourId).not.toBe(friend.playerId)
+    expect(lastMessage(friend.connection, 'room_snapshot')!.state.viewerId).toBe(session.yourId)
+    expect(lastMessage(friend.connection, 'action_result')?.message).toMatch(/new game/)
+  })
+
+  it('a tab someone uses (chat, an action) keeps counting', async () => {
+    vi.useFakeTimers()
+    const { server, friend, internals } = await forgottenTab()
+    for (let minute = 0; minute < 30; minute += 5) {
+      await pass(5 * 60_000)
+      send(server, friend.connection, { type: 'table_chat', message: 'still here' })
+    }
+    expect(internals.data.humansPresent).toBe(true)
+    expect(internals.data.gameState.players.length).toBeGreaterThan(0)
+    expect(internals.data.gameState.handNumber).toBeGreaterThan(0)
+  })
+
+  it('someone arriving after the window gets a clean table, even with the old tab still open', async () => {
+    vi.useFakeTimers()
+    const { server, room, internals } = await forgottenTab()
+    await pass(IDLE_SOCKET_STALE_MS + IDLE_RESET_HELD_MS + 60_000)
+    // (The timer already reset it; arriving now finds a fresh table either way.)
+    const sam = joinPlayer(server, room, 'c-sam', 'Sam')
+    const snapshot = lastMessage(sam.connection, 'room_snapshot')!.state
+    expect(snapshot.players).toEqual([])
+    expect(snapshot.handNumber).toBe(0)
+    expect(internals.data.gameState.players).toEqual([])
+  })
+
+  it('a seated player at a dealing table counts without touching anything until the turn clock marks them away', async () => {
+    vi.useFakeTimers()
+    const storage = new Map<string, unknown>()
+    const room = roomWithStorage(storage)
+    const server = quietServer(room, { staleTabs: true })
+    await server.onStart()
+    const host = joinPlayer(server, room, 'c-host', 'Host')
+    seatPlayer(server, host.connection)
+    send(server, host.connection, { type: 'add_bots', count: 3 })
+    send(server, host.connection, { type: 'start_game' })
+    const internals = internalsOf(server)
+    // Never acts: times out, is marked away within a couple of hands, then the tab goes stale.
+    await pass(IDLE_SOCKET_STALE_MS + IDLE_RESET_HELD_MS + 3 * 60_000)
+    expect(internals.data.gameState.players).toEqual([])
+    expect(Object.values(internals.data.playerNicknames)).toEqual(['Host'])
+  })
+})
+
+describe('table status for the landing page', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('reports seats without counting as a person, and an expired empty table reads as empty', async () => {
+    vi.useFakeTimers()
+    const { room, server, host } = await liveTable()
+    const status = server.getPublicStatus()
+    expect(status).toMatchObject({ seated: 4, humans: 1, inHand: true })
+    disconnect(server, room, host.connection)
+    vi.clearAllTimers()
+    vi.setSystemTime(Date.now() + IDLE_RESET_HELD_MS + 60_000)
+    // The idle timer was lost (an evicted Durable Object): the status read resets it lazily.
+    expect(server.getPublicStatus()).toEqual({ seated: 0, humans: 0, connected: 0, inHand: false, handNumber: 0 })
+  })
+
+  it('does not reset a table someone is connected to', async () => {
+    vi.useFakeTimers()
+    const { server } = await liveTable()
+    vi.setSystemTime(Date.now() + IDLE_RESET_HELD_MS * 3)
+    expect(server.getPublicStatus().seated).toBe(4)
+  })
+})

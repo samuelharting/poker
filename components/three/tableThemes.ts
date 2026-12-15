@@ -1,22 +1,20 @@
 /**
- * Table themes: whole-room looks the local player can pick in Settings.
+ * The 3D room's look: the basement home game. The owner kept this one room and
+ * dropped the other themes, so there is no picker any more; the id plumbing
+ * stays (one id) so a stored preference from an older build reads back safely.
  *
- * A theme is pure data (colours, light levels, texture recipes, which lounge
+ * A theme is pure data (colours, light levels, texture recipes, which base-room
  * decor stays, which prop set to build). themeApply.ts turns the data into a
- * scene change in place, and themeProps.ts builds the prop groups. Nothing
- * here touches three.js or the network: the choice is local to one browser and
- * never leaves it, so the PartyKit protocol is untouched.
- *
- * The "lounge" theme is the original room. Its values mirror the constants in
- * DesktopPokerRoom3D.tsx and sceneLighting.ts (tests/table-themes.test.ts keeps
- * them in step), so picking it restores the shipped look exactly.
+ * scene change in place over the base room DesktopPokerRoom3D builds, and
+ * themeProps.ts builds the prop groups. Nothing here touches three.js or the
+ * network: the PartyKit protocol is untouched.
  */
 
-export type TableThemeId = 'lounge' | 'highroller' | 'basement' | 'rooftop'
+export type TableThemeId = 'basement'
 
-export const TABLE_THEME_IDS: readonly TableThemeId[] = ['lounge', 'highroller', 'basement', 'rooftop']
-export const DEFAULT_TABLE_THEME: TableThemeId = 'lounge'
-/** What a player sees before they ever pick a theme. The lounge stays the base scene. */
+export const TABLE_THEME_IDS: readonly TableThemeId[] = ['basement']
+export const DEFAULT_TABLE_THEME: TableThemeId = 'basement'
+/** What every player sees: the basement is the only room. */
 export const INITIAL_TABLE_THEME: TableThemeId = 'basement'
 
 /** localStorage key for the local player's choice. */
@@ -26,7 +24,7 @@ export function isTableThemeId(value: unknown): value is TableThemeId {
   return typeof value === 'string' && (TABLE_THEME_IDS as readonly string[]).includes(value)
 }
 
-/** Anything that is not a known theme id falls back to the lounge. */
+/** Anything that is not a known theme id (including removed ones like 'rooftop') falls back to the basement. */
 export function normalizeTableTheme(value: unknown): TableThemeId {
   return isTableThemeId(value) ? value : DEFAULT_TABLE_THEME
 }
@@ -96,16 +94,9 @@ export interface FeltPalette {
 }
 
 export type ThemeTextureKind =
-  | 'highroller-floor'
-  | 'highroller-wall'
-  | 'highroller-wainscot'
-  | 'highroller-ceiling'
   | 'basement-paneling'
   | 'basement-floor'
   | 'basement-ceiling'
-  | 'rooftop-skyline'
-  | 'rooftop-glass'
-  | 'rooftop-floor'
 
 /** A change to one existing material. Anything left out keeps the lounge value. */
 export interface SurfaceSpec {
@@ -146,7 +137,7 @@ export interface NeonSpec {
   intensity: number
 }
 
-export type ThemePropsId = 'highroller' | 'basement' | 'rooftop'
+export type ThemePropsId = 'basement'
 
 export interface ShellSpec {
   floor: SurfaceSpec | null
@@ -163,7 +154,7 @@ export interface ShellSpec {
 export interface TableThemeDef {
   id: TableThemeId
   label: string
-  /** One line for the Settings picker. */
+  /** One line describing the room. */
   blurb: string
   background: string
   fog: { color: string; density: number }
@@ -193,48 +184,7 @@ export interface TableThemeDef {
   props: ThemePropsId | null
 }
 
-const NO_SHELL: ShellSpec = {
-  floor: null,
-  backWall: null,
-  sideWalls: null,
-  wainscot: null,
-  sideWainscot: null,
-  ceiling: null,
-  chairRail: null,
-  pilasters: null,
-}
-
-/** Scene background and fog colour of the original room. */
-export const LOUNGE_BACKGROUND = '#081413'
-
-const LOUNGE: TableThemeDef = {
-  id: 'lounge',
-  label: 'Deco Lounge',
-  blurb: 'The original art deco lounge: emerald felt, brass and a warm key light.',
-  background: LOUNGE_BACKGROUND,
-  fog: { color: LOUNGE_BACKGROUND, density: 0.012 },
-  environmentIntensity: 0.3,
-  lights: {
-    key: { color: '#ffe2b0', intensity: 88 },
-    rimLeft: { color: '#7fb6ff', intensity: 74 },
-    rimRight: { color: '#ffb27f', intensity: 64 },
-    bounce: { color: '#2fbf8a', intensity: 6 },
-    front: { color: '#ffd9b0', intensity: 8 },
-    fill: { sky: '#b9d8ff', ground: '#1a0f08', intensity: 0.34 },
-  },
-  bloom: { scale: 1, threshold: 0.97, radius: 0.32 },
-  cone: { color: '#ffe2b0' },
-  felt: null,
-  rail: null,
-  brass: null,
-  apron: null,
-  shell: NO_SHELL,
-  hide: [],
-  neon: null,
-  props: null,
-}
-
-/** Lounge decor every non-lounge theme drops: it is all warm-teal art deco. */
+/** Base-room decor the basement drops: it is all warm-teal art deco. */
 const LOUNGE_STYLE_DECOR = [
   'framed-poster',
   'gallery-prints',
@@ -246,95 +196,6 @@ const LOUNGE_STYLE_DECOR = [
   'neon-sign',
   'emerald-back-bar',
 ] as const
-
-const HIGH_ROLLER: TableThemeDef = {
-  id: 'highroller',
-  label: 'High Roller',
-  blurb: 'Black marble, gold trim and midnight blue felt under a crystal chandelier.',
-  background: '#07070d',
-  fog: { color: '#07070d', density: 0.012 },
-  environmentIntensity: 0.42,
-  lights: {
-    key: { color: '#fff0d2', intensity: 90 },
-    rimLeft: { color: '#9db8ff', intensity: 66 },
-    rimRight: { color: '#ffc77a', intensity: 72 },
-    bounce: { color: '#3d62e6', intensity: 6.5 },
-    front: { color: '#ffe6c4', intensity: 8 },
-    fill: { sky: '#9aa8d8', ground: '#0a0a10', intensity: 0.3 },
-  },
-  bloom: { scale: 1.0, threshold: 0.96, radius: 0.34 },
-  cone: { color: '#ffe9c0' },
-  felt: {
-    palette: {
-      pool: ['#2250b0', '#16327f', '#0a1642'],
-      line: '246, 208, 122',
-      accent: '246, 214, 140',
-      shade: '2, 8, 40',
-      highlight: '150, 190, 255',
-      label: 'HIGH ROLLER TABLE',
-    },
-    tint: '#c4c4c8',
-    roughness: 0.9,
-    envMapIntensity: 0.4,
-  },
-  rail: { color: '#34343a', roughness: 0.34, clearcoat: 0.55, clearcoatRoughness: 0.25, envMapIntensity: 1.2 },
-  brass: { color: '#f0c466', roughness: 0.7, metalness: 1, envMapIntensity: 0.8 },
-  apron: { color: '#2e2e36', roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08 },
-  shell: {
-    floor: {
-      texture: { kind: 'highroller-floor', repeat: [5, 5] },
-      color: '#ffffff',
-      roughness: 0.22,
-      metalness: 0.12,
-      envMapIntensity: 1,
-      flat: true,
-      clearcoat: 0.6,
-      clearcoatRoughness: 0.12,
-    },
-    backWall: {
-      texture: { kind: 'highroller-wall', repeat: [4, 1.6] },
-      color: '#ffffff',
-      roughness: 0.3,
-      metalness: 0.1,
-      envMapIntensity: 0.9,
-    },
-    sideWalls: {
-      texture: { kind: 'highroller-wall', repeat: [3, 1.6] },
-      color: '#ffffff',
-      roughness: 0.3,
-      metalness: 0.1,
-      envMapIntensity: 0.9,
-    },
-    wainscot: {
-      texture: { kind: 'highroller-wainscot', repeat: [8, 1] },
-      color: '#ffffff',
-      roughness: 0.34,
-      metalness: 0.1,
-      envMapIntensity: 0.8,
-    },
-    sideWainscot: {
-      texture: { kind: 'highroller-wainscot', repeat: [6, 1] },
-      color: '#ffffff',
-      roughness: 0.34,
-      metalness: 0.1,
-      envMapIntensity: 0.8,
-    },
-    ceiling: {
-      texture: { kind: 'highroller-ceiling', repeat: [6, 5] },
-      color: '#ffffff',
-      roughness: 0.6,
-      emissive: '#ffe0a0',
-      emissiveIntensity: 0.16,
-      glowTexture: true,
-    },
-    chairRail: { color: '#f0c466', roughness: 0.35, envMapIntensity: 0.9 },
-    // Black lacquer pilasters and beams under the gold trim.
-    pilasters: { plain: true, color: '#17171d', roughness: 0.22, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1 },
-  },
-  hide: LOUNGE_STYLE_DECOR.filter(name => name !== 'wall-pilasters'),
-  neon: { text: 'HIGH ROLLERS', glow: '#f4b43c', core: '#ffe2a0', intensity: 0.8 },
-  props: 'highroller',
-}
 
 const BASEMENT: TableThemeDef = {
   id: 'basement',
@@ -431,99 +292,8 @@ const BASEMENT: TableThemeDef = {
   props: 'basement',
 }
 
-const ROOFTOP: TableThemeDef = {
-  id: 'rooftop',
-  label: 'Neon Rooftop',
-  blurb: 'A night skyline, magenta and cyan neon, and dark glossy felt.',
-  background: '#05030f',
-  fog: { color: '#0a0620', density: 0.01 },
-  environmentIntensity: 0.38,
-  lights: {
-    key: { color: '#efe4ff', intensity: 86 },
-    rimLeft: { color: '#18dcff', intensity: 74 },
-    rimRight: { color: '#ff30b4', intensity: 74 },
-    bounce: { color: '#6f44ff', intensity: 5 },
-    front: { color: '#ffd8f0', intensity: 8 },
-    fill: { sky: '#6a5cff', ground: '#0a0214', intensity: 0.38 },
-  },
-  bloom: { scale: 1.05, threshold: 0.96, radius: 0.38 },
-  cone: { color: '#d8a8ff' },
-  felt: {
-    palette: {
-      pool: ['#3a2478', '#241450', '#0e0728'],
-      line: '70, 232, 255',
-      accent: '255, 120, 214',
-      shade: '6, 0, 24',
-      highlight: '170, 140, 255',
-      label: 'MIDNIGHT HOLD’EM',
-    },
-    tint: '#d0d0d8',
-    roughness: 0.58,
-    envMapIntensity: 0.9,
-    bumpScale: 0.12,
-  },
-  rail: { color: '#2c2640', roughness: 0.22, clearcoat: 0.9, clearcoatRoughness: 0.12, envMapIntensity: 1.4 },
-  brass: { color: '#14e0ff', roughness: 0.4, metalness: 0.2, emissive: '#10d8ff', emissiveIntensity: 0.9 },
-  apron: { color: '#241f36', roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 },
-  shell: {
-    floor: {
-      texture: { kind: 'rooftop-floor', repeat: [8, 8] },
-      color: '#ffffff',
-      roughness: 0.2,
-      metalness: 0.25,
-      envMapIntensity: 1.1,
-      flat: true,
-      glowTexture: true,
-      emissive: '#ffffff',
-      emissiveIntensity: 0.3,
-      clearcoat: 0.8,
-      clearcoatRoughness: 0.1,
-    },
-    backWall: {
-      texture: { kind: 'rooftop-skyline' },
-      color: '#8a8aa0',
-      roughness: 0.4,
-      metalness: 0,
-      envMapIntensity: 0.4,
-      glowTexture: true,
-      emissive: '#ffffff',
-      emissiveIntensity: 1,
-    },
-    sideWalls: {
-      texture: { kind: 'rooftop-glass', repeat: [4, 1] },
-      color: '#8a8aa8',
-      roughness: 0.3,
-      metalness: 0,
-      envMapIntensity: 0.6,
-      glowTexture: true,
-      emissive: '#ffffff',
-      emissiveIntensity: 0.8,
-    },
-    wainscot: null,
-    sideWainscot: null,
-    ceiling: null,
-    chairRail: null,
-    pilasters: null,
-  },
-  hide: [
-    ...LOUNGE_STYLE_DECOR,
-    'lounge-decor',
-    'art-deco-wall-sconce',
-    'coffered-ceiling',
-    'side-wainscot',
-    'room-wainscot',
-    'room-trim-brass',
-    'room-chair-rail',
-  ],
-  neon: { text: 'NEON NIGHTS', glow: '#ff2fb4', core: '#ff9ae0', intensity: 1.1 },
-  props: 'rooftop',
-}
-
 export const TABLE_THEMES: Readonly<Record<TableThemeId, TableThemeDef>> = {
-  lounge: LOUNGE,
-  highroller: HIGH_ROLLER,
   basement: BASEMENT,
-  rooftop: ROOFTOP,
 }
 
 export function getTableTheme(id: unknown): TableThemeDef {

@@ -4,7 +4,7 @@ import { CHILL_HIDDEN_NAMES } from '@/components/three/sceneMode'
 import { createStageLights } from '@/components/three/sceneLighting'
 import {
   DEFAULT_TABLE_THEME,
-  LOUNGE_BACKGROUND,
+  INITIAL_TABLE_THEME,
   TABLE_THEMES,
   TABLE_THEME_IDS,
   TABLE_THEME_STORAGE_KEY,
@@ -30,17 +30,24 @@ import { buildThemeProps, disposeThemeBuild, THEME_GROUP_NAMES } from '@/compone
 import { THEME_TEXTURE_KINDS } from '@/components/three/themeTextures'
 
 const HEX = /^#[0-9a-f]{6}$/i
+/** Scene background and fog colour of the base room DesktopPokerRoom3D builds before the theme applies. */
+const BASE_ROOM_BACKGROUND = '#081413'
+/** The basement with nothing hidden: stands in for "no theme hides this" in the visibility tests. */
+const HIDES_NOTHING: TableThemeDef = { ...TABLE_THEMES.basement, hide: [] }
 
 function surfaces(theme: TableThemeDef): Array<SurfaceSpec | null> {
   return [...Object.values(theme.shell), theme.rail, theme.brass, theme.apron]
 }
 
 describe('table theme definitions', () => {
-  it('offers the lounge plus at least three more themes, each registered under its own id', () => {
-    expect(TABLE_THEME_IDS[0]).toBe('lounge')
-    expect(TABLE_THEME_IDS.length).toBeGreaterThanOrEqual(4)
-    expect(new Set(TABLE_THEME_IDS).size).toBe(TABLE_THEME_IDS.length)
-    for (const id of TABLE_THEME_IDS) expect(TABLE_THEMES[id].id).toBe(id)
+  it('offers the basement home game as the only room, and it is the default', () => {
+    expect(TABLE_THEME_IDS).toEqual(['basement'])
+    expect(Object.keys(TABLE_THEMES)).toEqual(['basement'])
+    expect(TABLE_THEMES.basement.id).toBe('basement')
+    expect(DEFAULT_TABLE_THEME).toBe('basement')
+    expect(INITIAL_TABLE_THEME).toBe('basement')
+    expect(getTableTheme(undefined).id).toBe('basement')
+    expect(TABLE_THEMES.basement.neon?.text).toBe('HOME GAME')
   })
 
   it('defines every field of every theme', () => {
@@ -80,9 +87,8 @@ describe('table theme definitions', () => {
     }
   })
 
-  it('lets every non-lounge theme carry its own props, neon sign and felt', () => {
+  it('gives the room its own props, neon sign and felt', () => {
     for (const id of TABLE_THEME_IDS) {
-      if (id === 'lounge') continue
       const theme = TABLE_THEMES[id]
       expect(theme.props).not.toBeNull()
       expect(theme.neon).not.toBeNull()
@@ -101,72 +107,24 @@ describe('table theme definitions', () => {
   })
 })
 
-describe('the lounge theme is the shipped look', () => {
-  it('matches the stage light constants', () => {
-    const lights = createStageLights(new THREE.Scene())
-    const lounge = TABLE_THEMES.lounge
-    const pairs: Array<[THREE.Light, { color: string; intensity: number }]> = [
-      [lights.key, lounge.lights.key],
-      [lights.rimLeft, lounge.lights.rimLeft],
-      [lights.rimRight, lounge.lights.rimRight],
-      [lights.bounce, lounge.lights.bounce],
-      [lights.front, lounge.lights.front],
-    ]
-    for (const [light, spec] of pairs) {
-      expect(`#${light.color.getHexString()}`).toBe(spec.color.toLowerCase())
-      expect(light.intensity).toBe(spec.intensity)
-    }
-    expect(`#${lights.fill.color.getHexString()}`).toBe(lounge.lights.fill.sky)
-    expect(`#${lights.fill.groundColor.getHexString()}`).toBe(lounge.lights.fill.ground)
-    expect(lights.fill.intensity).toBe(lounge.lights.fill.intensity)
-  })
-
-  it('matches the scene background, fog, environment and bloom constants', () => {
-    const lounge = TABLE_THEMES.lounge
-    // DesktopPokerRoom3D: background #081413, FogExp2('#081413', 0.012), environmentIntensity 0.3.
-    expect(lounge.background).toBe('#081413')
-    expect(LOUNGE_BACKGROUND).toBe('#081413')
-    expect(lounge.fog).toEqual({ color: '#081413', density: 0.012 })
-    expect(lounge.environmentIntensity).toBe(0.3)
-    // createPostFx: UnrealBloomPass(..., strength, radius 0.32, threshold 0.97); cone colour #ffe2b0.
-    expect(lounge.bloom).toEqual({ scale: 1, threshold: 0.97, radius: 0.32 })
-    expect(lounge.cone.color).toBe('#ffe2b0')
-  })
-
-  it('changes nothing: no patches, no props, no hidden decor', () => {
-    const lounge = TABLE_THEMES.lounge
-    expect(lounge.felt).toBeNull()
-    expect(lounge.rail).toBeNull()
-    expect(lounge.brass).toBeNull()
-    expect(lounge.apron).toBeNull()
-    expect(lounge.neon).toBeNull()
-    expect(lounge.props).toBeNull()
-    expect(lounge.hide).toHaveLength(0)
-    for (const spec of Object.values(lounge.shell)) expect(spec).toBeNull()
-  })
-
-  it('is the default theme', () => {
-    expect(DEFAULT_TABLE_THEME).toBe('lounge')
-    expect(getTableTheme(undefined).id).toBe('lounge')
-  })
-})
-
 describe('theme persistence', () => {
-  it('accepts only known theme ids and falls back to the lounge for anything else', () => {
-    for (const id of TABLE_THEME_IDS) {
-      expect(isTableThemeId(id)).toBe(true)
-      expect(normalizeTableTheme(id)).toBe(id)
-    }
-    for (const bad of ['', 'Basement', 'neon', null, undefined, 3, {}, [], '__proto__', 'constructor']) {
+  it('accepts only the basement and falls back to it for anything else, removed themes included', () => {
+    expect(isTableThemeId('basement')).toBe(true)
+    expect(normalizeTableTheme('basement')).toBe('basement')
+    for (const bad of ['lounge', 'highroller', 'rooftop', '', 'Basement', 'neon', null, undefined, 3, {}, [], '__proto__', 'constructor']) {
       expect(isTableThemeId(bad)).toBe(false)
-      expect(normalizeTableTheme(bad)).toBe('lounge')
+      expect(normalizeTableTheme(bad)).toBe('basement')
     }
   })
 
   it('reads a saved theme and shrugs off bad stored values', () => {
     const store = (value: string | null) => ({ getItem: (key: string) => (key === TABLE_THEME_STORAGE_KEY ? value : null) })
     expect(readStoredTableTheme(store('basement'))).toBe('basement')
-    expect(readStoredTableTheme(store('rooftop'))).toBe('rooftop')
+    // Saved by an older build that still had the other rooms.
+    for (const removed of ['lounge', 'highroller', 'rooftop']) {
+      expect(() => readStoredTableTheme(store(removed))).not.toThrow()
+      expect(readStoredTableTheme(store(removed))).toBe('basement')
+    }
     expect(readStoredTableTheme(store('garbage'))).toBe('basement')
     expect(readStoredTableTheme(store('{"id":"basement"}'))).toBe('basement')
     expect(readStoredTableTheme(store(null))).toBe('basement')
@@ -176,8 +134,8 @@ describe('theme persistence', () => {
   it('never throws when storage is blocked', () => {
     const blocked = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('denied') } }
     expect(readStoredTableTheme(blocked)).toBe('basement')
-    expect(writeStoredTableTheme('highroller', blocked)).toBe(false)
-    expect(writeStoredTableTheme('highroller', null)).toBe(false)
+    expect(writeStoredTableTheme('basement', blocked)).toBe(false)
+    expect(writeStoredTableTheme('basement', null)).toBe(false)
   })
 
   it('round-trips through storage', () => {
@@ -186,14 +144,16 @@ describe('theme persistence', () => {
       getItem: (key: string) => data.get(key) ?? null,
       setItem: (key: string, value: string) => { data.set(key, value) },
     }
-    expect(writeStoredTableTheme('highroller', storage)).toBe(true)
-    expect(data.get(TABLE_THEME_STORAGE_KEY)).toBe('highroller')
-    expect(readStoredTableTheme(storage)).toBe('highroller')
+    data.set(TABLE_THEME_STORAGE_KEY, 'rooftop')
+    expect(readStoredTableTheme(storage)).toBe('basement')
+    expect(writeStoredTableTheme('basement', storage)).toBe(true)
+    expect(data.get(TABLE_THEME_STORAGE_KEY)).toBe('basement')
+    expect(readStoredTableTheme(storage)).toBe('basement')
   })
 })
 
 describe('theme props', () => {
-  it('builds nothing for the lounge', () => {
+  it('builds nothing without a prop set', () => {
     expect(buildThemeProps(null, null)).toBeNull()
   })
 
@@ -218,7 +178,7 @@ describe('theme props', () => {
   })
 
   it('disposes every geometry, material and texture it owns, but not shared sprite geometry', () => {
-    const theme = TABLE_THEMES.highroller
+    const theme = TABLE_THEMES.basement
     const build = buildThemeProps(theme.props, theme.neon)!
     const geometries = new Set<THREE.BufferGeometry>()
     const materials = new Set<THREE.Material>()
@@ -277,8 +237,8 @@ describe('theme props', () => {
 /** A minimal room: the lounge parts the theme layer touches, built by name like createRoom does. */
 function makeHost() {
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(LOUNGE_BACKGROUND)
-  scene.fog = new THREE.FogExp2(LOUNGE_BACKGROUND, 0.012)
+  scene.background = new THREE.Color(BASE_ROOM_BACKGROUND)
+  scene.fog = new THREE.FogExp2(BASE_ROOM_BACKGROUND, 0.012)
   scene.environmentIntensity = 0.3
   const lights = createStageLights(scene)
   const physical = () => new THREE.MeshPhysicalMaterial({ color: '#808080', roughness: 0.8, bumpScale: 0.9 })
@@ -359,16 +319,7 @@ function visibilityOf(scene: THREE.Scene, name: string) {
 }
 
 describe('applying a theme in place', () => {
-  it('does nothing at all for the lounge when no other theme was ever applied', () => {
-    const { host, scene, compile } = makeHost()
-    const before = scene.children.length
-    expect(applyTableTheme(host, 'lounge', { chill: false })).toBeNull()
-    expect(host.theme).toBeNull()
-    expect(scene.children).toHaveLength(before)
-    expect(compile).not.toHaveBeenCalled()
-  })
-
-  it('swaps in a theme, then restores the lounge exactly (materials, lights, fog, visibility)', () => {
+  it('applies the basement over the base room, and disposing restores the base materials', () => {
     const { host, scene, felt } = makeHost()
     const keyColor = host.lights.key.color.getHexString()
     const feltColor = felt.color.getHexString()
@@ -388,63 +339,41 @@ describe('applying a theme in place', () => {
     expect((scene.background as THREE.Color).getHexString()).toBe('0b0705')
     expect(getThemeBloomScale(host)).toBe(TABLE_THEMES.basement.bloom.scale)
 
-    applyTableTheme(host, 'lounge', { chill: false })
-    expect(host.theme?.applied).toBe('lounge')
-    expect(host.lights.key.color.getHexString()).toBe(keyColor)
-    expect(host.lights.key.intensity).toBe(88)
-    expect(host.lights.rimLeft.intensity).toBe(74)
+    disposeTableTheme(host)
+    expect(host.theme).toBeNull()
     expect(felt.color.getHexString()).toBe(feltColor)
+    expect(felt.map).toBeNull()
     expect(floor.color.getHexString()).toBe(floorColor)
     expect(floor.map).toBeNull()
     expect(floor.bumpScale).toBe(0.9)
-    expect(visibilityOf(scene, 'pendant-lamp')).toBe(true)
-    expect(visibilityOf(scene, 'neon-sign')).toBe(true)
     expect(scene.getObjectByName(THEME_GROUP_NAMES.root)).toBeUndefined()
     expect(host.neonMaterials).toHaveLength(0)
-    expect((scene.background as THREE.Color).getHexString()).toBe('081413')
-    expect((scene.fog as THREE.FogExp2).density).toBe(0.012)
-    expect(getThemeBloomScale(host)).toBe(1)
-    const hazeColor = (host.effects.cone.mesh.userData.hazes as THREE.ShaderMaterial[])[0]!.uniforms.color!.value as THREE.Color
-    expect(hazeColor.getHexString()).toBe('ffe2b0')
   })
 
-  it('disposes the old prop group and its textures when switching theme, with no leaked groups', () => {
+  it('frees the prop group and its textures on dispose, with no leaked groups', () => {
     const { host, scene } = makeHost()
-    applyTableTheme(host, 'highroller', { chill: false })
+    applyTableTheme(host, 'basement', { chill: false })
     const first = host.theme!.build!
     const firstTextures = [...first.textures, ...host.theme!.patchTextures]
     expect(firstTextures.length).toBeGreaterThan(2)
+    expect(scene.children.filter(child => child.name === THEME_GROUP_NAMES.root)).toHaveLength(1)
     const spies = firstTextures.map(texture => vi.spyOn(texture, 'dispose'))
 
-    applyTableTheme(host, 'rooftop', { chill: false })
+    disposeTableTheme(host)
 
     for (const spy of spies) expect(spy).toHaveBeenCalled()
     expect(first.group.parent).toBeNull()
-    expect(scene.children.filter(child => child.name === THEME_GROUP_NAMES.root)).toHaveLength(1)
-    expect(host.neonMaterials).toHaveLength(1)
-    expect(host.theme!.build).not.toBe(first)
+    expect(scene.children.filter(child => child.name === THEME_GROUP_NAMES.root)).toHaveLength(0)
   })
 
   it('is cheap and idempotent when the theme is unchanged', () => {
     const { host, compile } = makeHost()
-    applyTableTheme(host, 'rooftop', { chill: false })
+    applyTableTheme(host, 'basement', { chill: false })
     const build = host.theme!.build
     const compiles = compile.mock.calls.length
-    applyTableTheme(host, 'rooftop', { chill: false })
+    applyTableTheme(host, 'basement', { chill: false })
     expect(host.theme!.build).toBe(build)
     expect(compile.mock.calls.length).toBe(compiles)
-  })
-
-  it('shows the lounge decor again when the theme goes back to the lounge', () => {
-    const { host, scene } = makeHost()
-    applyTableTheme(host, 'rooftop', { chill: false })
-    for (const name of TABLE_THEMES.rooftop.hide) {
-      if (scene.getObjectByName(name)) expect(visibilityOf(scene, name)).toBe(false)
-    }
-    applyTableTheme(host, 'lounge', { chill: false })
-    for (const name of THEME_MANAGED_NAMES) {
-      if (scene.getObjectByName(name)) expect(visibilityOf(scene, name)).toBe(true)
-    }
   })
 
   it('does not apply after the scene was disposed', () => {
@@ -452,17 +381,6 @@ describe('applying a theme in place', () => {
     host.disposed = true
     expect(applyTableTheme(host, 'basement', { chill: false })).toBeNull()
     expect(host.theme).toBeNull()
-  })
-
-  it('disposeTableTheme restores the lounge and frees the layer', () => {
-    const { host, scene, felt } = makeHost()
-    const feltColor = felt.color.getHexString()
-    applyTableTheme(host, 'highroller', { chill: false })
-    disposeTableTheme(host)
-    expect(host.theme).toBeNull()
-    expect(felt.map).toBeNull()
-    expect(felt.color.getHexString()).toBe(feltColor)
-    expect(scene.getObjectByName(THEME_GROUP_NAMES.root)).toBeUndefined()
   })
 
   it('parks the temporary-effect layer around the restyle when it offers a hook', () => {
@@ -476,21 +394,18 @@ describe('applying a theme in place', () => {
 })
 
 describe('the chill room and themes together', () => {
-  it('keeps chill decor hidden under a theme and hides theme decor and glows too', () => {
+  it('keeps chill decor hidden under the theme and hides theme decor and glows too', () => {
     const { host, scene } = makeHost()
-    applyTableTheme(host, 'highroller', { chill: true })
+    applyTableTheme(host, 'basement', { chill: true })
     const build = host.theme!.build!
     expect(build.decor.visible).toBe(false)
     expect(build.fx.visible).toBe(false)
-    // Lounge names in both lists stay hidden.
+    // Names in both lists stay hidden.
     expect(visibilityOf(scene, 'framed-poster')).toBe(false)
-    // High Roller keeps the sconces, but the chill room hides them.
-    expect(visibilityOf(scene, 'art-deco-wall-sconce')).toBe(false)
 
-    applyTableTheme(host, 'highroller', { chill: false })
+    applyTableTheme(host, 'basement', { chill: false })
     expect(build.decor.visible).toBe(true)
     expect(build.fx.visible).toBe(true)
-    expect(visibilityOf(scene, 'art-deco-wall-sconce')).toBe(true)
     // The theme still hides what it replaced.
     expect(visibilityOf(scene, 'framed-poster')).toBe(false)
   })
@@ -500,18 +415,18 @@ describe('the chill room and themes together', () => {
     // Hidden by the theme only (the back bar is not in the chill list).
     applyThemeVisibility(scene, TABLE_THEMES.basement, false)
     expect(visibilityOf(scene, 'emerald-back-bar')).toBe(false)
-    applyThemeVisibility(scene, TABLE_THEMES.lounge, true)
+    applyThemeVisibility(scene, HIDES_NOTHING, true)
     expect(visibilityOf(scene, 'emerald-back-bar')).toBe(true)
     // Hidden by chill only.
     expect(visibilityOf(scene, 'lounge-decor')).toBe(false)
-    applyThemeVisibility(scene, TABLE_THEMES.lounge, false)
+    applyThemeVisibility(scene, HIDES_NOTHING, false)
     expect(visibilityOf(scene, 'lounge-decor')).toBe(true)
     // Hidden by both: still hidden until neither wants it hidden.
     applyThemeVisibility(scene, TABLE_THEMES.basement, true)
     expect(visibilityOf(scene, 'framed-poster')).toBe(false)
     applyThemeVisibility(scene, TABLE_THEMES.basement, false)
     expect(visibilityOf(scene, 'framed-poster')).toBe(false)
-    applyThemeVisibility(scene, TABLE_THEMES.lounge, false)
+    applyThemeVisibility(scene, HIDES_NOTHING, false)
     expect(visibilityOf(scene, 'framed-poster')).toBe(true)
   })
 

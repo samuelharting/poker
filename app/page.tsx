@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { TABLE_ROOM_CODE } from '@/lib/roomCode'
 import { JoinForm } from '@/components/landing/JoinForm'
+import { TableStatusLine, useTableStatus } from '@/components/landing/TableStatusLine'
+import { hasGameToJoin, requestStartNewGame, startNewGameNeedsConfirm } from '@/lib/tableStatus'
 import { TablePreview } from '@/components/landing/TablePreview'
 import '@/app/styles/landing.css'
 
@@ -19,6 +21,12 @@ export default function LandingPage() {
   }, [router])
 
   const handleJoin = useCallback(() => {
+    router.push(ROOM_PATH)
+  }, [router])
+  const tableStatus = useTableStatus()
+  const gameToJoin = hasGameToJoin(tableStatus)
+  const handleStartNew = useCallback(() => {
+    requestStartNewGame(TABLE_ROOM_CODE)
     router.push(ROOM_PATH)
   }, [router])
 
@@ -52,7 +60,15 @@ export default function LandingPage() {
               Texas Hold&apos;em for the crew. One table, play money, up to 8 seats.
             </p>
 
-            <JoinForm submitLabel="Take a seat" onJoin={handleJoin} />
+            <TableStatusLine status={tableStatus} />
+            <JoinForm
+              submitLabel={gameToJoin ? 'Join game' : 'Take a seat'}
+              savedLabel={gameToJoin ? name => `Join game as ${name}` : undefined}
+              onJoin={handleJoin}
+              startNew={gameToJoin
+                ? { needsConfirm: startNewGameNeedsConfirm(tableStatus), onStartNew: handleStartNew }
+                : undefined}
+            />
 
             <div className="lp-secondary">
               <button type="button" className="lp-link" onClick={handleInvite}>

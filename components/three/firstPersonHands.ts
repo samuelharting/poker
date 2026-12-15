@@ -124,8 +124,12 @@ export interface PeekCardsSpec {
   pull: number
   /** A corner lift's fold: how far its line turns from straight across the card (rad; a quarter turn halved, the true diagonal, if unset). */
   slant?: number
-  /** The pair turned on the rail as it is looked at (rad, toward the right): a slanted corner fold then runs square to the eye and its index stands upright. */
+  /** The cards turned on the rail as they are looked at (rad; a quarter turn lays them sideways, long edge to the player). */
   turn?: number
+  /** How far the hand that looks turns with them (rad; `turn` if unset). */
+  handTurn?: number
+  /** The two cards' offset toward the far side (card widths, the right card's from the left's): a stagger so both near corners show. */
+  stagger?: number
 }
 /**
  * The gripping hand on the looked-at cards, set in the pair's own frame (metres from the middle of
@@ -159,8 +163,10 @@ export const PEEK_TIMING = { up: 1, down: 0.6, reach: [0, 0.42], slide: [0.3, 0.
  * a left-handed look), and the look's clock (`timing`).
  *  - lift (Thumb lift): the right hand comes over the cards, draws them in a little and its thumb bends
  *    the near ends up; the left stands guard, cupped, its forearm coming in from the near left.
- *  - corner (Corner lift): the cards stay where they lie; the left hand rests on them and its thumb
- *    lifts both near-left corners; the right cups round the far side.
+ *  - corner (shown as "Sideways"): the left hand draws the cards in and turns them a quarter turn,
+ *    long edge to the player, side by side and a little staggered, cups behind them and its thumb
+ *    bends up the near long edge, most at the left corner, where the sideways print (see
+ *    paintSidewaysCardFace) stands upright; the right cups round the far side.
  *  - pickup (Pick up): the right hand picks both cards up by their near edge and turns them up to the
  *    eyes in a small fan, held low and close over the rail; the left stays where it rests.
  */
@@ -175,10 +181,10 @@ export const PEEK_STYLE_SPECS: Record<PeekStyle3D, PeekStyleSpec> = {
   lift: { side: 1, cards: PEEK_CARDS, grip: GRIP, guard: GUARD, timing: PEEK_TIMING },
   corner: {
     side: -1,
-    cards: { curl: 0.3, angle: 2.2, arc: 0.4, twist: 0, shift: 0.78, skew: 0.04, under: 0.92, depth: 0.66, corner: 0.68, top: 1, rise: 0, tilt: 0, fan: 0, pull: 0, slant: 0.35, turn: 0.35 },
-    grip: { right: 0.175, forward: 0.015, up: 0.036, turn: 0.4, lean: 0, dip: 0, lift: 0.04 },
-    guard: { right: -0.07, forward: 0.075, up: 0.05, turn: 0.9, lean: 0.45, dip: 0, fist: 0.5, lift: 0.05 },
-    timing: { up: 0.85, down: 0.5, reach: [0, 0.5], slide: [0.2, 0.5], bend: [0.5, 1], guard: [0.5, 1] },
+    cards: { curl: 0.3, angle: 2.0, arc: 0.4, twist: 0, shift: 1.0, skew: 0.04, under: 0.92, depth: 0.66, corner: 0.62, top: 1, rise: 0, tilt: 0, fan: 0, pull: 0, slant: 1.75, turn: Math.PI / 2, handTurn: 0.2, stagger: 0.25 },
+    grip: { right: 0.17, forward: 0.04, up: 0.05, turn: 0.6, lean: 0, dip: 0, lift: 0.04 },
+    guard: { right: -0.09, forward: 0.09, up: 0.05, turn: 0.9, lean: 0.45, dip: 0, fist: 0.5, lift: 0.05 },
+    timing: { up: 1.05, down: 0.6, reach: [0, 0.4], slide: [0.3, 0.68], bend: [0.62, 1], guard: [0.55, 1] },
   },
   pickup: {
     side: 1,
@@ -293,6 +299,11 @@ export interface FirstPersonHands {
   /** The hands were hidden last frame (they ease back in). */
   wasHidden: boolean
   winnerSince: number
+  /** Pots won and hands lost so far (the reaction styles take turns, so two in a row never match). */
+  wins: number
+  /** When the hero's latest played-out loss showed (scene s; -1 when none). */
+  loserSince: number
+  losses: number
   lastTime: number
   measureAt: number
   /** The glass is in the left hand: when no hand can pitch the cards they leave a deck spot set on the right instead. */
@@ -320,7 +331,7 @@ export interface FirstPersonHands {
    * Development builds only (never read in production): a gesture forced on a fixed clock for
    * capture scripts. It cannot look at the cards: a peek is only ever the real one.
    */
-  debugForce: { cue: ThreeActionCue; elapsedMs: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number; received?: { seconds: number; count: number } } | null
+  debugForce: { cue: ThreeActionCue; elapsedMs: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number; received?: { seconds: number; count: number }; winStyle?: number; loseSeconds?: number; loseStyle?: number } | null
   /** Development builds only (not created in production): live tuning tables and a rebuild of the hand shapes. */
   dev?: Record<string, unknown>
 }
@@ -480,6 +491,9 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     layoutTarget: { dealRightX: DEAL_RIGHT_X, dealLeftX: DEAL_LEFT_X, restRightX: REST_X, restLeftX: -REST_X },
     wasHidden: true,
     winnerSince: -1,
+    wins: 0,
+    loserSince: -1,
+    losses: 0,
     lastTime: 0,
     measureAt: 0,
     realisticPerson: null,
@@ -710,7 +724,8 @@ export function bendCard(card: BendableCard, amount: number, share: number, tune
   const nx = Math.sin(slant)
   const nz = Math.cos(slant)
   const length = diagonal ? tune.corner : CARD_ASPECT * tune.curl
-  const start = diagonal ? (0.5 * nx + (CARD_ASPECT / 2) * nz) - length : CARD_ASPECT / 2 - length
+  // (From the corner that lifts most: the one furthest along the fold's normal.)
+  const start = diagonal ? (0.5 * Math.abs(nx) + (CARD_ASPECT / 2) * Math.abs(nz)) - length : CARD_ASPECT / 2 - length
   const full = Math.max(0.05, tune.angle)
   const radius = (length * tune.arc) / full
   card.geometries.forEach((geometry, which) => {
@@ -1109,7 +1124,7 @@ function applyGrip(hands: FirstPersonHands, time: number) {
   basisY.copy(gripPalm).negate()
   basisZ.copy(gripFingers).negate()
   // The hand turns with the pair when the look turns it (see PeekCardsSpec.turn; before the mirror, the other way round).
-  const turn = (spec.cards.turn ?? 0) * hands.peek.slide * side
+  const turn = (spec.cards.handTurn ?? spec.cards.turn ?? 0) * hands.peek.slide * side
   if (turn !== 0) for (const v of [gripOffset, basisX, basisY, basisZ]) v.applyAxisAngle(railUp, turn)
   // A left-handed look is the right-handed one seen in a mirror across the rail.
   setHandFrame(mesh, gripOrigin, side === -1, reach)
@@ -1483,11 +1498,11 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
       heldQuat.setFromRotationMatrix(cardBasis)
       // (The upper card sits one thickness up and one back: two sheets bent together, never through each other.)
       const upper = index === spec.cards.top ? 1 : 0
-      // (The pair's own across and along: turned with it.)
-      pairX.copy(railRight).multiplyScalar(Math.cos(turn)).addScaledVector(railForward, Math.sin(turn))
-      pairU.crossVectors(pairX, railUp)
+      // (Side by side along the rail, the right one `stagger` further off; the fold's own offset along the cards.)
+      pairU.copy(railRight).multiplyScalar(Math.cos(turn)).addScaledVector(railForward, Math.sin(turn)).cross(railUp)
       heldPos.copy(peekSpot)
-        .addScaledVector(pairX, dir * 0.5 * tune.shift * width)
+        .addScaledVector(railRight, dir * 0.5 * tune.shift * width)
+        .addScaledVector(railForward, dir * 0.5 * (tune.stagger ?? 0) * width)
         .addScaledVector(pairU, -(FOLD_FROM_MIDDLE(spec) + upper * stack * (spec.cards.corner > 0 ? 0 : 1)))
         .addScaledVector(railUp, thick * 0.5 + upper * stack)
       group.position.lerp(heldPos, held)
@@ -1959,6 +1974,9 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     input.elapsedMs = forced.elapsedMs
     input.peeking = false
     input.winnerSeconds = forced.winnerSeconds ?? -1
+    input.winStyle = forced.winStyle ?? 0
+    input.loseSeconds = forced.loseSeconds ?? -1
+    input.loseStyle = forced.loseStyle ?? 0
     input.flickSeconds = forced.flickSeconds ?? -1
   } else {
     const snapshot = getActionPlaybackSnapshot(heroSeat.playback, nowMs)
@@ -1967,8 +1985,12 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     input.pileless = isPileless(input.cue, input.elapsedMs / 1000, frame.time, wager)
     input.peeking = heroSeat.peeking
     if (heroSeat.winner) {
-      if (hands.winnerSince < 0) hands.winnerSince = frame.time
+      if (hands.winnerSince < 0) {
+        hands.winnerSince = frame.time
+        hands.wins += 1
+      }
       input.winnerSeconds = frame.time - hands.winnerSince
+      input.winStyle = hands.wins % 3
     } else {
       hands.winnerSince = -1
       input.winnerSeconds = -1
@@ -2076,6 +2098,19 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   holeShow[0] = hasCards && landed > 0
   holeShow[1] = hasCards && landed > 1
   input.hasCards = hasCards && landed > 1
+  // A played-out loss: someone else took the pot while the hero still held his cards (not after a fold).
+  if (!forced) {
+    let otherWon = false
+    if (!heroSeat.winner) scene.seats.forEach(seat => { if (seat !== heroSeat && seat.winner) otherWon = true })
+    if (otherWon && input.hasCards) {
+      if (hands.loserSince < 0) {
+        hands.loserSince = frame.time
+        hands.losses += 1
+      }
+    } else if (!otherWon) hands.loserSince = -1
+    input.loseSeconds = hands.loserSince >= 0 ? frame.time - hands.loserSince : -1
+    input.loseStyle = hands.losses % 2
+  }
   // A card landing in front of the hero: the left hand settles them (see `received`).
   const shownCount = hasCards ? (gate === 'pending' ? landed : 2) : 0
   if (shownCount > hands.hole.landedCount && gate === 'pending') hands.hole.landedAt = frame.time
@@ -2184,9 +2219,14 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
 function setHoleFaces(hands: FirstPersonHands, on: boolean) {
   const hole = hands.hole
   const show = on && hole.faces.length >= 2
-  if (hole.facesOn === show) return
+  // Read sideways (the corner look, never once they are face up for good), the cards carry the sideways print.
+  const print = show && hands.peek.style === 'corner' && hole.up < 0.001 ? 'side' : true
+  if (hole.facesOn === show && hands.cards[0]?.holePrint === print) return
   hole.facesOn = show
-  hands.cards.forEach((card, index) => setCardFace(card, show ? hole.faces[index]! : null))
+  hands.cards.forEach((card, index) => {
+    card.holePrint = print
+    setCardFace(card, show ? hole.faces[index]! : null)
+  })
 }
 
 const NO_CARDS: ReadonlyArray<CardFace> = []

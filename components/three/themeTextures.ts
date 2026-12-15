@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { drawSuit, type FeltLayout } from './sceneTextures'
-import type { FeltPalette, NeonSpec, ThemeTextureKind } from './tableThemes'
+import type { FeltPalette, ThemeTextureKind } from './tableThemes'
 import { isTexturePaintDeferred, queueTexturePaint, trackAsyncTexturePaint } from './texturePaintQueue'
 
 /**
@@ -767,10 +767,6 @@ export function computeNamedPbrPixels(key: string): BakedPbrPixels | null {
   return recipe ? computePbrPixels(recipe) : null
 }
 
-function isPbrKind(kind: string): kind is PbrKind {
-  return kind in PBR_RECIPES
-}
-
 /**
  * Board edges of the paneling tile as fractions of its width (0 first, 1
  * last): the same layout generatePaneling draws (same seed, same first ten
@@ -940,25 +936,6 @@ export function createThemedFeltTexture(sink: TextureSink, layout: FeltLayout, p
 
 // ---------------------------------------------------------------------------
 // Neon, glints, posters
-
-/** Neon tube lettering in the theme's glow. Transparent background. */
-export function createThemedNeonTexture(sink: TextureSink, spec: Pick<NeonSpec, 'text' | 'glow' | 'core'>) {
-  return paint(sink, 1024, 256, (context) => {
-    context.clearRect(0, 0, 1024, 256)
-    context.textAlign = 'center'
-    context.textBaseline = 'middle'
-    const size = spec.text.length > 11 ? 88 : 104
-    context.font = `800 ${size}px ${displayFont()}`
-    context.shadowColor = spec.glow
-    context.shadowBlur = 22
-    context.strokeStyle = spec.glow
-    context.lineWidth = 7
-    context.strokeText(spec.text, 512, 132)
-    context.shadowBlur = 0
-    context.fillStyle = spec.core
-    context.fillText(spec.text, 512, 132)
-  })
-}
 
 /** A soft four-point star used by the twinkling glints (chandelier crystals, stars). */
 export function createSparkleTexture(sink: TextureSink) {
@@ -1278,321 +1255,26 @@ export function createBasementAtlasNormal(sink: TextureSink) {
 // ---------------------------------------------------------------------------
 // Surfaces
 
-function marbleSlab(
-  context: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  size: number,
-  base: string,
-  vein: string,
-  random: () => number,
-  veins: number,
-  gold = 0
-) {
-  context.save()
-  context.beginPath()
-  context.rect(x, y, size, size)
-  context.clip()
-  context.fillStyle = base
-  context.fillRect(x, y, size, size)
-  for (let cloud = 0; cloud < 14; cloud += 1) {
-    const cx = x + random() * size
-    const cy = y + random() * size
-    const radius = size * (0.12 + random() * 0.3)
-    const blot = context.createRadialGradient(cx, cy, 0, cx, cy, radius)
-    blot.addColorStop(0, `rgba(${vein}, ${0.03 + random() * 0.05})`)
-    blot.addColorStop(1, `rgba(${vein}, 0)`)
-    context.fillStyle = blot
-    context.fillRect(cx - radius, cy - radius, radius * 2, radius * 2)
-  }
-  context.lineCap = 'round'
-  for (let index = 0; index < veins + gold; index += 1) {
-    const isGold = index >= veins
-    let px = x + random() * size
-    let py = y + random() * size
-    let angle = random() * Math.PI * 2
-    const width = isGold ? 1 + random() * 1.4 : 0.6 + random() * 1.8
-    context.strokeStyle = isGold
-      ? `rgba(214, 170, 82, ${0.35 + random() * 0.3})`
-      : `rgba(${vein}, ${0.12 + random() * 0.3})`
-    context.lineWidth = width
-    context.beginPath()
-    context.moveTo(px, py)
-    for (let step = 0; step < 46; step += 1) {
-      angle += (random() - 0.5) * 0.9
-      px += Math.cos(angle) * (size / 38)
-      py += Math.sin(angle) * (size / 38)
-      context.lineTo(px, py)
-    }
-    context.stroke()
-  }
-  context.restore()
-}
+/** Every surface kind is a basement surface baked per pixel as a full PBR set (see PBR_RECIPES). */
+export const THEME_TEXTURE_KINDS = Object.keys(PBR_RECIPES) as ThemeTextureKind[]
 
-function paintHighRollerFloor(context: CanvasRenderingContext2D, width: number, height: number) {
-  const random = seededRandom(0xca51)
-  const half = width / 2
-  const slabs: Array<[number, number, string, string, number]> = [
-    [0, 0, '#0b0b10', '200, 200, 215', 9],
-    [half, 0, '#1b1a22', '215, 205, 190', 8],
-    [0, half, '#1b1a22', '215, 205, 190', 8],
-    [half, half, '#0b0b10', '200, 200, 215', 9],
-  ]
-  for (const [x, y, base, vein, count] of slabs) marbleSlab(context, x, y, half, base, vein, random, count, 2)
-  // Gold grout between the slabs.
-  context.fillStyle = '#b98f3e'
-  context.fillRect(half - 2, 0, 4, height)
-  context.fillRect(0, half - 2, width, 4)
-  context.fillRect(0, 0, width, 3)
-  context.fillRect(0, 0, 3, height)
-}
-
-function paintHighRollerWall(context: CanvasRenderingContext2D, width: number, height: number) {
-  const random = seededRandom(0xb1ac)
-  marbleSlab(context, 0, 0, width, '#0d0d12', '205, 205, 220', random, 16, 3)
-  // A framed panel: double gold line with corner notches.
-  for (const [inset, line, alpha] of [[30, 6, 0.9], [52, 2.5, 0.55]] as const) {
-    context.strokeStyle = `rgba(226, 182, 96, ${alpha})`
-    context.lineWidth = line
-    context.strokeRect(inset, inset, width - inset * 2, height - inset * 2)
-  }
-  context.fillStyle = 'rgba(226, 182, 96, 0.9)'
-  for (const [cx, cy] of [[30, 30], [width - 30, 30], [30, height - 30], [width - 30, height - 30]] as const) {
-    context.beginPath()
-    context.moveTo(cx, cy - 16)
-    context.lineTo(cx + 16, cy)
-    context.lineTo(cx, cy + 16)
-    context.lineTo(cx - 16, cy)
-    context.closePath()
-    context.fill()
-  }
-}
-
-function paintHighRollerWainscot(context: CanvasRenderingContext2D, width: number, height: number) {
-  const random = seededRandom(0x7a1e)
-  const base = context.createLinearGradient(0, 0, 0, height)
-  base.addColorStop(0, '#15151c')
-  base.addColorStop(1, '#0a0a0f')
-  context.fillStyle = base
-  context.fillRect(0, 0, width, height)
-  context.globalAlpha = 0.07
-  for (let index = 0; index < 700; index += 1) {
-    context.fillStyle = random() > 0.5 ? '#fff' : '#000'
-    context.fillRect(random() * width, random() * height, 1 + random() * 2, 1)
-  }
-  context.globalAlpha = 1
-  context.strokeStyle = 'rgba(226, 182, 96, 0.9)'
-  context.lineWidth = 4
-  context.strokeRect(26, 26, width - 52, height - 52)
-  context.strokeStyle = 'rgba(226, 182, 96, 0.45)'
-  context.lineWidth = 2
-  context.strokeRect(40, 40, width - 80, height - 80)
-  context.fillStyle = 'rgba(226, 182, 96, 0.85)'
-  context.beginPath()
-  context.moveTo(width / 2, height / 2 - 22)
-  context.lineTo(width / 2 + 22, height / 2)
-  context.lineTo(width / 2, height / 2 + 22)
-  context.lineTo(width / 2 - 22, height / 2)
-  context.closePath()
-  context.fill()
-}
-
-function paintHighRollerCeiling(context: CanvasRenderingContext2D, width: number, height: number) {
-  context.fillStyle = '#17120d'
-  context.fillRect(0, 0, width, height)
-  context.strokeStyle = 'rgba(226, 182, 96, 0.85)'
-  context.lineWidth = 5
-  context.strokeRect(18, 18, width - 36, height - 36)
-  context.lineWidth = 2
-  context.strokeRect(36, 36, width - 72, height - 72)
-  const glow = context.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, width * 0.3)
-  glow.addColorStop(0, 'rgba(255, 214, 140, 0.6)')
-  glow.addColorStop(1, 'rgba(255, 214, 140, 0)')
-  context.fillStyle = glow
-  context.fillRect(0, 0, width, height)
-}
-
-function paintSkyline(context: CanvasRenderingContext2D, width: number, height: number) {
-  const random = seededRandom(0x5c11)
-  const sky = context.createLinearGradient(0, 0, 0, height)
-  sky.addColorStop(0, '#06031a')
-  sky.addColorStop(0.3, '#150a40')
-  sky.addColorStop(0.5, '#3a1068')
-  sky.addColorStop(0.62, '#8a1f86')
-  sky.addColorStop(0.72, '#ff4f9e')
-  sky.addColorStop(0.79, '#ffa070')
-  sky.addColorStop(1, '#2a0f3f')
-  context.fillStyle = sky
-  context.fillRect(0, 0, width, height)
-  // Stars.
-  for (let star = 0; star < 220; star += 1) {
-    const y = random() * height * 0.5
-    context.fillStyle = `rgba(255, 255, 255, ${0.2 + random() * 0.6})`
-    context.fillRect(random() * width, y, 1 + random() * 1.5, 1 + random() * 1.5)
-  }
-  // Moon.
-  const moonX = width * 0.82
-  const moonY = height * 0.2
-  const moon = context.createRadialGradient(moonX, moonY, 10, moonX, moonY, 150)
-  moon.addColorStop(0, 'rgba(255, 230, 250, 0.55)')
-  moon.addColorStop(1, 'rgba(255, 230, 250, 0)')
-  context.fillStyle = moon
-  context.fillRect(moonX - 150, moonY - 150, 300, 300)
-  context.fillStyle = '#ffe9f6'
-  context.beginPath()
-  context.arc(moonX, moonY, 34, 0, Math.PI * 2)
-  context.fill()
-
-  const horizon = height * 0.8
-  const layers: Array<{ color: string; windows: number; minH: number; maxH: number; minW: number; maxW: number; alpha: number }> = [
-    { color: '#2a1252', windows: 0.55, minH: 0.12, maxH: 0.36, minW: 50, maxW: 120, alpha: 0.5 },
-    { color: '#170a38', windows: 0.7, minH: 0.1, maxH: 0.42, minW: 70, maxW: 160, alpha: 0.75 },
-    { color: '#0a0522', windows: 0.85, minH: 0.06, maxH: 0.3, minW: 90, maxW: 210, alpha: 0.95 },
-  ]
-  const windowColors = ['106, 240, 255', '255, 122, 216', '255, 216, 154', '180, 140, 255']
-  for (const layer of layers) {
-    let x = -40
-    while (x < width) {
-      const w = layer.minW + random() * (layer.maxW - layer.minW)
-      const h = height * (layer.minH + random() * (layer.maxH - layer.minH))
-      context.fillStyle = layer.color
-      context.fillRect(x, horizon - h, w, height - (horizon - h))
-      // Roof details.
-      if (random() > 0.6) {
-        context.fillRect(x + w * 0.4, horizon - h - 22, 5, 22)
-        context.fillStyle = 'rgba(255, 60, 90, 0.95)'
-        context.fillRect(x + w * 0.4 - 1, horizon - h - 26, 7, 5)
-      }
-      // Lit windows on a grid.
-      const cell = 14 + Math.round(layer.alpha * 6)
-      for (let wx = x + 8; wx < x + w - 8; wx += cell) {
-        for (let wy = horizon - h + 10; wy < horizon + 40; wy += cell + 6) {
-          if (random() > layer.windows * 0.5) continue
-          context.fillStyle = `rgba(${windowColors[Math.floor(random() * windowColors.length)]}, ${0.35 + random() * 0.6})`
-          context.fillRect(wx, wy, cell * 0.5, cell * 0.6)
-        }
-      }
-      // A neon billboard now and then.
-      if (layer.alpha > 0.7 && random() > 0.75) {
-        const neon = random() > 0.5 ? '#35e8ff' : '#ff3fb4'
-        context.fillStyle = neon
-        context.shadowColor = neon
-        context.shadowBlur = 24
-        context.fillRect(x + w * 0.2, horizon - h * 0.7, w * 0.6, 12)
-        context.shadowBlur = 0
-      }
-      x += w + random() * 8
-    }
-  }
-  // Street haze at the base of the wall.
-  const haze = context.createLinearGradient(0, horizon - 30, 0, height)
-  haze.addColorStop(0, 'rgba(255, 80, 180, 0)')
-  haze.addColorStop(1, 'rgba(255, 80, 180, 0.28)')
-  context.fillStyle = haze
-  context.fillRect(0, horizon - 30, width, height - horizon + 30)
-}
-
-function paintRooftopGlass(context: CanvasRenderingContext2D, width: number, height: number) {
-  const base = context.createLinearGradient(0, 0, 0, height)
-  base.addColorStop(0, '#0b0826')
-  base.addColorStop(0.7, '#150b3a')
-  base.addColorStop(1, '#3a0f5a')
-  context.fillStyle = base
-  context.fillRect(0, 0, width, height)
-  // Faint skyline glow seen through the glass and diagonal reflections.
-  context.fillStyle = 'rgba(255, 255, 255, 0.045)'
-  for (const x of [0.12, 0.42, 0.7]) {
-    context.beginPath()
-    context.moveTo(width * x, 0)
-    context.lineTo(width * (x + 0.1), 0)
-    context.lineTo(width * (x - 0.1), height)
-    context.lineTo(width * (x - 0.2), height)
-    context.closePath()
-    context.fill()
-  }
-  context.fillStyle = '#05030f'
-  context.fillRect(0, 0, 6, height)
-  context.fillRect(width - 6, 0, 6, height)
-  context.strokeStyle = 'rgba(70, 232, 255, 0.5)'
-  context.lineWidth = 2
-  context.beginPath()
-  context.moveTo(8, 0)
-  context.lineTo(8, height)
-  context.stroke()
-}
-
-function paintRooftopFloor(context: CanvasRenderingContext2D, width: number, height: number) {
-  const random = seededRandom(0x4f10)
-  const half = width / 2
-  context.fillStyle = '#0a0919'
-  context.fillRect(0, 0, width, height)
-  for (const [x, y] of [[0, 0], [half, 0], [0, half], [half, half]] as const) {
-    context.fillStyle = (x + y) % width === 0 ? '#0e0c20' : '#0a0818'
-    context.fillRect(x + 4, y + 4, half - 8, half - 8)
-  }
-  context.globalAlpha = 0.5
-  for (let speck = 0; speck < 1800; speck += 1) {
-    context.fillStyle = random() > 0.5 ? 'rgba(120, 100, 255, 0.12)' : 'rgba(0, 0, 0, 0.3)'
-    context.fillRect(random() * width, random() * height, 1 + random() * 2, 1)
-  }
-  context.globalAlpha = 1
-  // Glowing seams: cyan one way, magenta the other.
-  context.shadowBlur = 6
-  context.shadowColor = '#35e8ff'
-  context.fillStyle = 'rgba(53, 232, 255, 0.7)'
-  context.fillRect(half - 1, 0, 2, height)
-  context.fillRect(0, 0, 2, height)
-  context.shadowColor = '#ff3fb4'
-  context.fillStyle = 'rgba(255, 63, 180, 0.7)'
-  context.fillRect(0, half - 1, width, 2)
-  context.fillRect(0, 0, width, 2)
-  context.shadowBlur = 0
-}
-
-const SURFACE_PAINTERS: Readonly<Record<ThemeTextureKind, {
-  width: number
-  height: number
-  draw: (context: CanvasRenderingContext2D, width: number, height: number) => void
-}>> = {
-  'highroller-floor': { width: 1024, height: 1024, draw: paintHighRollerFloor },
-  'highroller-wall': { width: 1024, height: 1024, draw: paintHighRollerWall },
-  'highroller-wainscot': { width: 512, height: 368, draw: paintHighRollerWainscot },
-  'highroller-ceiling': { width: 512, height: 512, draw: paintHighRollerCeiling },
-  // Basement surfaces are baked per pixel as full PBR sets (see PBR_RECIPES); these entries only register the kinds.
-  'basement-paneling': { width: 1024, height: 1024, draw: () => {} },
-  'basement-floor': { width: 1024, height: 1024, draw: () => {} },
-  'basement-ceiling': { width: 512, height: 512, draw: () => {} },
-  'rooftop-skyline': { width: 2048, height: 896, draw: paintSkyline },
-  'rooftop-glass': { width: 512, height: 512, draw: paintRooftopGlass },
-  'rooftop-floor': { width: 512, height: 512, draw: paintRooftopFloor },
-}
-
-export const THEME_TEXTURE_KINDS = Object.keys(SURFACE_PAINTERS) as ThemeTextureKind[]
-
-/** Paints one themed surface texture (own copy: safe to dispose with the theme). */
+/** One themed surface's colour map (own copy: safe to dispose with the theme). */
 export function createSurfaceTexture(
   sink: TextureSink,
   kind: ThemeTextureKind,
   repeat?: readonly [number, number],
   anisotropy = 8
 ) {
-  if (isPbrKind(kind)) return wrapCanvas(sink, bakePbr(kind, PBR_RECIPES[kind])?.albedo ?? null, { repeat, anisotropy })
-  const painter = SURFACE_PAINTERS[kind]
-  return paint(sink, painter.width, painter.height, painter.draw, { repeat, anisotropy })
+  return wrapCanvas(sink, bakePbr(kind, PBR_RECIPES[kind])?.albedo ?? null, { repeat, anisotropy })
 }
 
-/**
- * A themed surface with its normal and roughness maps when the kind has a PBR
- * recipe (the basement), else just the painted colour map. All textures land
- * in the sink and share one repeat.
- */
+/** A themed surface with its normal and roughness maps. All textures land in the sink and share one repeat. */
 export function createSurfaceSet(
   sink: TextureSink,
   kind: ThemeTextureKind,
   repeat?: readonly [number, number],
   anisotropy = 8
 ): SurfaceSet {
-  if (!isPbrKind(kind)) return { map: createSurfaceTexture(sink, kind, repeat, anisotropy), normalMap: null, roughnessMap: null }
   return wrapSet(sink, bakePbr(kind, PBR_RECIPES[kind]), { repeat, anisotropy })
 }
 

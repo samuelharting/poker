@@ -237,13 +237,14 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
   letter-spacing: 0.03em;
 }
 
-/* The tag hangs half under the box edge, clear of the stack figures. */
+/* The tag hangs under the box edge, clear of the stack figures (the boxes
+   are shorter since 2026-12-14, so it hangs a little lower). */
 html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
-  bottom: -10px;
+  bottom: -14px;
 }
 
 html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat='4'] .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
-  bottom: -9px;
+  bottom: -13px;
 }
 
 html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat > .mobile-seat-status.is-raise > .mobile-seat-action {
@@ -614,7 +615,151 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 }
 
 /* ==========================================================================
-   14. Motion: shorter, nothing that loops on the table
+   14. Seat boxes (2026-12-14, owner: "player icons are too big, especially
+       mine; don't make them change size, the green ring is enough").
+       Every box is smaller and has one fixed size. Turn, acted, all in,
+       folded, low time, winning, Lady Luck: only colours change.
+       Your box is two lines like everyone else's (You / stack). The status
+       that repeats the action band ("Your turn", "Dan to act") is for
+       screen readers only; the rest (your hand's name, won, folded, all in)
+       is a tag above the box, out of flow, so the box never grows.
+       (Lady Luck's badge sits outside the box: pokernow-round2.css.)
+   ========================================================================== */
+
+/* Phones and tablets: opponents about 17% narrower and 14% shorter. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena {
+  --pn-seat-w: clamp(80px, 23.5cqw, 108px);
+  --pn-seat-h: 36px;
+}
+
+html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat {
+  padding-top: 2px;
+  padding-bottom: 3px;
+  row-gap: 0;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat-name-text,
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-hero-seat-name {
+  line-height: 1.1;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) :is(.mobile-edge-seat-stack, .mobile-hero-seat-stack) {
+  font-size: 15px;
+  line-height: 1.1;
+}
+
+/* Top seat: its bet sits a step lower, clear of the lower-hanging action tag. */
+html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat='4'] .mobile-edge-bet-anchor {
+  top: calc(100% + 12px);
+}
+
+/* Wide Chill table (desktop 2D): 180x56 boxes become 150x48. */
+html body .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-arena > .mobile-seat-grid {
+  --pn-seat-w: clamp(100px, 11cqw, 150px);
+  --pn-seat-h: 48px;
+}
+
+html body .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-arena .mobile-edge-seat {
+  padding-top: 5px;
+  padding-bottom: 6px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] :is(.mobile-edge-seat-stack, .mobile-hero-seat-stack) {
+  font-size: 17px;
+  line-height: 1.1;
+}
+
+/* Your box: one fixed size, a step wider than a seat box (it sits alone). */
+html body .room-shell[data-skin='pn'] .table-scene .mobile-poker-field .mobile-hero-seat.mobile-hero-seat {
+  width: calc(var(--pn-seat-w) + 8px);
+  min-width: 0;
+  max-width: none;
+  height: var(--pn-seat-h);
+  padding: 2px 8px 3px 10px;
+  align-content: center;
+}
+
+html body .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-poker-field .mobile-hero-seat.mobile-hero-seat {
+  width: calc(var(--pn-seat-w) + 12px);
+  height: calc(var(--pn-seat-h) + 4px);
+  padding: 4px 12px 5px calc(var(--pn-disc) * 0.4 + 9px);
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-hero-seat .mobile-hero-meta {
+  min-width: 0;
+  line-height: 1.1;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-hero-seat-name {
+  font-size: 14px;
+  line-height: 1.15;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-hero-seat-stack {
+  font-size: 20px;
+}
+
+/* The status the action band already shows: screen readers only. */
+html body .room-shell[data-skin='pn'] .table-scene .mobile-hero-seat .mobile-hero-seat-status[data-quiet='true'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The rest: a tag just above the box. It grows upward, never the box. */
+html body .room-shell[data-skin='pn'] .table-scene .mobile-hero-seat .mobile-hero-seat-status:not([data-quiet='true']) {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: calc(100% + 4px);
+  display: block;
+  width: max-content;
+  max-width: 240px;
+  margin: 0;
+  padding: 2px 8px;
+  overflow: visible;
+  border-radius: 4px;
+  background: rgba(14, 15, 17, 0.92);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1);
+  color: #e9ecef;
+  font: 700 var(--calm-fs-m) / 1.25 var(--font-ui);
+  letter-spacing: 0;
+  text-align: center;
+  text-transform: none;
+  white-space: normal;
+  translate: -50% 0;
+  -webkit-line-clamp: unset;
+}
+
+html body .room-shell[data-skin='pn'] .table-scene .mobile-hero-seat.is-winner .mobile-hero-seat-status:not([data-quiet='true']) {
+  color: var(--calm-gold);
+}
+
+html body .room-shell[data-skin='pn'] .table-scene .mobile-hero-seat .mobile-hero-seat-status.is-all-in {
+  background: var(--calm-danger);
+  box-shadow: 0 0 0 1.5px #17191b;
+  color: #fff;
+  font-size: var(--calm-fs-s);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* A sticky note on your box sits on its top edge, not on a new line. */
+.room-shell[data-skin='pn'] .table-scene .mobile-hero-seat .mobile-hero-meta > .sticky-note-chip {
+  position: absolute;
+  top: -9px;
+  right: 4px;
+  margin: 0;
+}
+
+/* ==========================================================================
+   15. Motion: shorter, nothing that loops on the table
    ========================================================================== */
 
 @media (prefers-reduced-motion: reduce) {

@@ -315,6 +315,12 @@ export interface HeroHandsInput {
   peeking: boolean
   /** Seconds since the hero became a winner (-1 when not). */
   winnerSeconds: number
+  /** Which of the win reactions plays this time (0..2: see poseWin; picked per pot). Unset: 0. */
+  winStyle?: number
+  /** Seconds since the hero lost a hand he played to the end (another seat took the pot; -1 or unset when not). */
+  loseSeconds?: number
+  /** Which loss reaction plays (0..1: see poseLose). Unset: 0. */
+  loseStyle?: number
   /** Seconds since the hero flicked a chip at someone (-1 when not). */
   flickSeconds: number
   /** The hero is dealing by hand: wrist targets already projected to the screen (null when not). */
@@ -474,10 +480,18 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
   } else if (acting && (input.cue === 'call' || input.cue === 'bet' || input.cue === 'raise' || input.cue === 'all_in')) {
     poseWager(e, input, out)
   } else if (input.winnerSeconds >= 0 && input.winnerSeconds < WIN_HOLD_SECONDS + 0.6) {
-    poseWin(input.winnerSeconds, out, anchors)
+    poseWin(input.winnerSeconds, out, anchors, input.winStyle ?? 0)
+  } else if (input.loseSeconds !== undefined && input.loseSeconds >= 0 && input.loseSeconds < LOSE_SECONDS && !looking) {
+    poseIdle(input, out)
+    poseLose(input.loseSeconds, out, input.loseStyle ?? 0)
   } else {
     poseIdle(input, out)
     if (input.received && !looking && !input.leftAway) poseReceive(input.received, out.left, anchors)
+    // Now and then, idle, the left hand squares the cards up again (they stay face down: a nudge, never a lift).
+    else if (!looking && !input.leftAway && input.hasCards !== false) {
+      const square = getIdleSquareSeconds(input.time)
+      if (square >= 0) poseReceive({ seconds: square, count: 2 }, out.left, anchors)
+    }
     // Looking: the free hand comes off the cards and stands beyond them, a wall against the table.
     if (looking && (gripSide === -1 || !input.leftAway)) guardOf(out, gripSide).hold = 1
   }
@@ -764,6 +778,12 @@ function poseIdle(input: HeroHandsInput, out: HeroHandsPose) {
   out.left.x += 0.007 * shift
   out.right.roll += 0.03 * Math.max(0, shift)
   out.left.roll += 0.03 * Math.max(0, -shift)
+  // Off turn, once in a long while, the working hand lifts and lays down one finger (slower and smaller than the turn drum).
+  if (!input.turn) {
+    const lift = getIdleTap(t)
+    out.right.flutter += 0.5 * TURN_FLUTTER * lift
+    out.right.pitch += 0.006 * lift
+  }
   if (input.turn) {
     // Your turn: the working hand shifts a hair toward the chips and, every few seconds,
     // drums two fingers on the rail (tap, tap), the way a player thinking does.
@@ -776,11 +796,98 @@ function poseIdle(input: HeroHandsInput, out: HeroHandsPose) {
   }
 }
 
+/** How long a loss reaction lasts (s): short, over well before the next deal. */
+export const LOSE_SECONDS = 1.7
+
+/**
+ * A win, the quiet way (style 1): the pot raked in, the right hand alone gives one small, tight
+ * pump just off the rail (no arm up in the air) and settles back.
+ */
+function poseWinPump(w: number, right: HandPose) {
+  const up = smooth(w / 0.22) * (1 - smooth((w - 0.32) / 0.38))
+  const curl = smooth(w / 0.15) * (1 - smooth((w - 0.8) / 0.4))
+  right.y += 0.04 * curl + 0.05 * up
+  // Thumb up, pinky side to the felt (the turn that makes a closed hand read as a fist), a short pull in.
+  right.pitch += 0.45 * curl + 0.15 * up
+  right.roll = lerp(right.roll, -0.85, curl)
+  right.yaw = lerp(right.yaw, 0.1, curl)
+  right.fist = lerp(right.fist, 0.95, curl)
+  right.open = right.open * (1 - curl)
+  right.depth = HAND_DEPTH + 0.03 * curl - 0.02 * up
+}
+
+/**
+ * A win, relaxed (style 2): the pot raked in, both hands come up a little off the rail, palms
+ * down, fingers opening out ("that'll do") and lay back down, the left a beat behind.
+ */
+function poseWinPalms(w: number, out: HeroHandsPose) {
+  for (const sign of [1, -1] as const) {
+    const t = w - (sign === 1 ? 0 : 0.12)
+    const lift = smooth(t / 0.35) * (1 - smooth((t - 0.75) / 0.5))
+    const hand = sign === 1 ? out.right : out.left
+    hand.y += 0.03 * lift
+    hand.pitch -= 0.12 * lift
+    hand.fist = lerp(hand.fist, 0, lift)
+    hand.open = Math.max(hand.open, 0.55 * lift)
+  }
+}
+
+/**
+ * A lost hand (the pot went to someone else after the hero played it out). Short and small, never a
+ * gesture at anyone:
+ *  - style 0, deflated: both wrists sag onto the rail, the hands roll out and the fingers go slack,
+ *    then they gather themselves again;
+ *  - style 1, frustrated: the right hand lifts and drops flat on the rail once (a muted slap) and
+ *    its fingers drum the rail for a beat.
+ */
+function poseLose(l: number, out: HeroHandsPose, style: number) {
+  if (style === 1) {
+    const right = out.right
+    const lift = smooth(l / 0.25) * (1 - smooth((l - 0.25) / 0.09))
+    const land = smooth((l - 0.25) / 0.09) * (1 - smooth((l - 0.9) / 0.5))
+    right.y += 0.04 * lift - 0.004 * land
+    right.pitch += 0.28 * lift - 0.06 * land
+    right.fist = lerp(right.fist, 0, Math.max(lift, land))
+    right.open = Math.max(right.open, 0.35 * Math.max(lift, land))
+    const drum = (l > 0.55 && l < 1.15) ? Math.sin(((l - 0.55) / 0.6) * Math.PI * 3) ** 2 * (1 - smooth((l - 0.95) / 0.2)) : 0
+    right.flutter += TURN_FLUTTER * 0.8 * drum
+    return
+  }
+  const sag = smooth(l / 0.45) * (1 - smooth((l - 1.0) / 0.6))
+  for (const sign of [1, -1] as const) {
+    const hand = sign === 1 ? out.right : out.left
+    hand.y -= 0.012 * sag
+    hand.pitch -= 0.14 * sag
+    hand.roll += 0.12 * sag
+    hand.x += 0.008 * sign * sag
+    hand.fist = lerp(hand.fist, 0, sag)
+    hand.open = Math.max(hand.open, 0.2 * sag)
+  }
+}
+
+/**
+ * Idle card squaring: once every IDLE_SQUARE_EVERY seconds (offset, and on its own clock so it
+ * never lines up with the breath, the finger re-seat or the turn tap) the left hand gives the
+ * resting hole cards the same little push it gives a card just dealt. Seconds into it, or -1.
+ */
+export const IDLE_SQUARE_EVERY = 18.7
+export function getIdleSquareSeconds(time: number): number {
+  const phase = (((time + 9.4) % IDLE_SQUARE_EVERY) + IDLE_SQUARE_EVERY) % IDLE_SQUARE_EVERY
+  return phase < RECEIVE_SECONDS ? phase : -1
+}
+
 /** A slow bump (0..1..0 over about 2.4 s) once every `every` seconds, offset by `at`: idle fingers re-seating. */
 export function settle(time: number, every: number, at: number): number {
   const phase = (((time + at) % every) + every) % every
   const d = phase / 2.4
   return d >= 1 ? 0 : Math.sin(d * Math.PI) ** 2
+}
+
+/** The off-turn idle tap: one slow lift (0..1..0 over 0.5 s) every IDLE_TAP_EVERY seconds. */
+export const IDLE_TAP_EVERY = 23.9
+export function getIdleTap(time: number): number {
+  const phase = (((time + 4.2) % IDLE_TAP_EVERY) + IDLE_TAP_EVERY) % IDLE_TAP_EVERY
+  return phase < 0.5 ? Math.sin((phase / 0.5) * Math.PI) ** 2 : 0
 }
 
 /**
@@ -1155,7 +1262,7 @@ function mixHand(hand: HandPose, rest: HandPose, weight: number) {
   hand.bird = lerp(rest.bird, hand.bird, weight)
 }
 
-function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors) {
+function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors, style = 0) {
   // First the pot: both hands go out to meet the chips as they slide in beside the stack, cup
   // round them and draw them home (the payout lands about 0.7 to 1.1 s in).
   const gather = smooth(w / HERO_RAKE.meetAt) * (1 - smooth((w - WIN_GATHER_SECONDS + 0.2) / 0.3))
@@ -1198,6 +1305,14 @@ function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors) {
   }
   w -= WIN_GATHER_SECONDS - 0.15
   if (w <= 0) return
+  if (style === 1) {
+    poseWinPump(w, out.right)
+    return
+  }
+  if (style === 2) {
+    poseWinPalms(w, out)
+    return
+  }
   // Both fists up and pumping, then they come back down. The hands are not mirror
   // images: the right is the lead (higher, tighter, quicker), the left follows a
   // beat behind and a little looser, each punching up and easing back down with

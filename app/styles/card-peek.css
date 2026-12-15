@@ -11,9 +11,8 @@
  * small overshoot), down in ~150ms with a soft settle. Freshly dealt cards get
  * .is-peek-open: the back flips all the way off for the first few seconds.
  *
- * The reveal style is swappable: OwnHand puts data-peek-style on the card row
- * (curl is the default and is what the rules below draw). Another style only
- * needs overrides scoped to .own-card-row[data-peek-style='<name>'].
+ * 2D has one look, a plain flip (data-peek-style='flip', block near the end).
+ * The curl rules below are only a fallback for a row without the attribute.
  */
 
 .own-card-row.is-concealed {
@@ -164,8 +163,7 @@
 }
 
 /* Just dealt: the backs flip all the way off so the cards read face-up. */
-.own-card-row.is-peek-open .own-card-cover,
-[data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='curl'].is-peek-open .own-card-cover {
+.own-card-row.is-peek-open .own-card-cover {
   transform: rotateX(100deg);
 }
 
@@ -253,15 +251,6 @@
   transform: translateY(-5px) scale(1.03);
 }
 
-/* The phone cards only carry the top-left index, so the quick squeeze lifts far enough to show it. */
-[data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='curl'].is-peeking .own-card-cover {
-  transform: rotateX(50deg);
-}
-
-[data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='curl'].is-peek-held .own-card-cover {
-  transform: rotateX(60deg);
-}
-
 [data-layout='2d'] .mobile-hero-lane .own-card-row.is-peek-held .own-card-peek-body {
   transform: translateY(-8px) scale(1.045);
 }
@@ -314,370 +303,58 @@
 }
 
 /* ==========================================================================
-   Peek styles. The rules above draw the corner curl; each block below
-   restyles the same elements for one data-peek-style. Shared timing: up in
-   ~200-230ms with a small overshoot, down in ~150ms.
+   The one 2D look (owner, 2026-12-14: "just have the one normal one where it
+   just flips, nothing fancy"). OwnHand always sets data-peek-style='flip'.
+   Tap or hold: each card turns over its long edge, face up; let go and it
+   turns back. No pop, no lift, no glint, no shade, no hover tease.
+   (The corner curl rules above are only the fallback for a row without the
+   attribute.) Up: back turns away in 100ms, face turns in over 110ms.
    ========================================================================== */
-
-/* Shared light layer: spin glints across it, wipe sweeps it along the edge. */
-.own-card-row[data-peek-style] .own-card-peek-body::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  border-radius: var(--own-card-radius, 12px);
-  background: linear-gradient(
-    90deg,
-    rgba(255, 250, 228, 0) 0 41%,
-    rgba(255, 250, 228, 0.95) 50%,
-    rgba(255, 250, 228, 0) 59% 100%
-  );
-  background-size: 200% 100%;
-  background-position: 100% 0;
-  mix-blend-mode: screen;
-  opacity: 0;
-  pointer-events: none;
-}
-
-/* Every style but the curl: no corner curl, and a gentle lift on hover. */
-.own-card-row[data-peek-style]:not([data-peek-style='curl']) .own-card-cover-curl {
+.own-card-row[data-peek-style='flip'] .own-card-peek-body {
   transform: none !important;
 }
 
-@media (hover: hover) {
-  .own-card-row.is-concealed[data-peek-style]:not([data-peek-style='curl']):not(.is-peeking):hover .own-card-peek-body {
-    transform: translateY(-3px);
-  }
+.own-card-row[data-peek-style='flip'] .own-card-cover-curl {
+  transform: none !important;
 }
 
-.own-card-row[data-peek-style]:not([data-peek-style='curl']).is-peeking .own-card-slot-right .own-card-cover {
-  transition-delay: 30ms;
+.own-card-row[data-peek-style='flip'] :is(.own-card-cover-sheen, .own-card-peek-shade) {
+  display: none;
 }
 
-/* (3) Quick spin: a fast flip over the long edge with a little pop. ------ */
-.own-card-row[data-peek-style='spin'] .own-card-peek-face {
+.own-card-row[data-peek-style='flip'] .own-card-cover {
+  transform-origin: 50% 50%;
+  transform: none;
+  transition: transform 100ms ease-out 100ms;
+}
+
+.own-card-row[data-peek-style='flip'] .own-card-peek-face {
   transform: rotateY(-90deg);
-  transition: transform 70ms cubic-bezier(0.5, 0, 1, 0.6);
+  transition: transform 100ms ease-in;
 }
 
-.own-card-row[data-peek-style='spin'] .own-card-cover {
-  transform: none;
-  transition: transform 80ms cubic-bezier(0, 0.5, 0.4, 1.3) 70ms;
-}
-
-.own-card-row[data-peek-style='spin'].is-peeking .own-card-cover {
+.own-card-row[data-peek-style='flip']:is(.is-peeking, .is-peek-held, .is-peek-open) .own-card-cover {
   transform: rotateY(90deg);
-  transition: transform 90ms cubic-bezier(0.5, 0, 1, 0.6);
+  transition: transform 100ms ease-in;
 }
 
-.own-card-row[data-peek-style='spin'].is-peeking .own-card-peek-face {
+.own-card-row[data-peek-style='flip']:is(.is-peeking, .is-peek-held, .is-peek-open) .own-card-peek-face {
   transform: none;
-  transition: transform 130ms cubic-bezier(0.2, 1.55, 0.4, 1) 90ms;
-}
-
-.own-card-row[data-peek-style='spin'].is-peeking .own-card-slot-right .own-card-peek-face {
-  transition-delay: 120ms;
-}
-
-.own-card-row[data-peek-style='spin'].is-peeking .own-card-peek-body {
-  transform: translateY(-8px) scale(1.06);
-}
-
-.own-card-row[data-peek-style='spin'].is-peeking .own-card-peek-body::after {
-  animation: peek-spin-glint 260ms ease-out 110ms both;
-}
-
-.own-card-row[data-peek-style='spin'] .own-card-peek-shade {
-  display: none;
-}
-
-@keyframes peek-spin-glint {
-  0% { background-position: 100% 0; opacity: 0; }
-  35% { opacity: 0.7; }
-  100% { background-position: 0 0; opacity: 0; }
-}
-
-/* (4) Slide reveal: the back slides up and away off the face. ----------- */
-.own-card-row[data-peek-style='slide'] .own-card-cover {
-  transition:
-    transform 150ms cubic-bezier(0.35, 1.25, 0.6, 1),
-    opacity 120ms ease;
-}
-
-.own-card-row[data-peek-style='slide'].is-peeking .own-card-cover {
-  transform: translate(36%, -40%) rotate(7deg);
-  box-shadow: 0 14px 22px rgba(0, 0, 0, 0.45);
-  transition:
-    transform 200ms cubic-bezier(0.25, 1.4, 0.4, 1),
-    opacity 120ms ease;
-}
-
-.own-card-row[data-peek-style='slide'].is-peek-held .own-card-cover {
-  transform: translate(52%, -56%) rotate(10deg);
-}
-
-.own-card-row[data-peek-style='slide'].is-peek-open .own-card-cover {
-  transform: translate(80%, -90%) rotate(14deg);
-  opacity: 0;
-}
-
-.own-card-row[data-peek-style='slide'].is-peeking .own-card-slot-left .own-card-cover {
-  transform: translate(-36%, -40%) rotate(-7deg);
-}
-
-.own-card-row[data-peek-style='slide'].is-peek-held .own-card-slot-left .own-card-cover {
-  transform: translate(-52%, -56%) rotate(-10deg);
-}
-
-.own-card-row[data-peek-style='slide'].is-peek-open .own-card-slot-left .own-card-cover {
-  transform: translate(-80%, -90%) rotate(-14deg);
-}
-
-.own-card-row[data-peek-style='slide'].is-peeking .own-card-peek-shade {
-  opacity: 0.22;
-}
-
-/* (6) Light wipe: a bright sweep wipes the back away. -------------------- */
-.own-card-row[data-peek-style='wipe'] .own-card-cover {
-  clip-path: inset(0 0 0 0 round var(--own-card-radius, 12px));
-  transition: clip-path 150ms cubic-bezier(0.4, 0, 0.6, 1);
-}
-
-.own-card-row[data-peek-style='wipe'].is-peeking .own-card-cover {
-  transform: none;
-  clip-path: inset(0 0 0 100% round var(--own-card-radius, 12px));
-  transition: clip-path 210ms cubic-bezier(0.55, 0, 0.3, 1);
-}
-
-.own-card-row[data-peek-style='wipe'].is-peeking .own-card-slot-right .own-card-cover,
-.own-card-row[data-peek-style='wipe'].is-peeking .own-card-slot-right .own-card-peek-body::after {
-  transition-delay: 40ms;
-  animation-delay: 40ms;
-}
-
-.own-card-row[data-peek-style='wipe'].is-peeking .own-card-peek-body::after {
-  animation: peek-wipe-bar 210ms cubic-bezier(0.55, 0, 0.3, 1) both;
-}
-
-.own-card-row[data-peek-style='wipe'].is-peeking .own-card-peek-body {
-  transform: translateY(-6px) scale(1.03);
-}
-
-.own-card-row[data-peek-style='wipe'] .own-card-peek-shade {
-  display: none;
-}
-
-@keyframes peek-wipe-bar {
-  0% { background-position: 100% 0; opacity: 0; }
-  12% { opacity: 1; }
-  82% { opacity: 1; }
-  100% { background-position: 0 0; opacity: 0; }
-}
-
-/* (7) Peel up: the cards lie sideways, face-down, like a real player's. A
-   peek lifts the near (bottom) edge toward you, hinged on the far edge, so the
-   corner index shows underneath; letting go lays the card back down.
-   The turn wrapper rotates the card -90deg, which puts the card's top-left
-   index at the near-left corner and its left edge nearest you. Inside that
-   turned frame the cover lifts with rotateY about its right edge (the far
-   edge on screen); the body's perspective origin sits below the cards, where
-   your eye is, so the lifted edge reads as coming up toward you. ---------- */
-.own-card-row[data-peek-style='peel'].is-concealed {
-  --peel-w: 110px;
-  --peel-h: 154px;
-}
-
-[data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='peel'].is-concealed {
-  --peel-w: var(--hero-card-w);
-  --peel-h: var(--hero-card-h);
-}
-
-/* Room for the landscape footprint, so the sideways cards never overlap. */
-.own-card-row[data-peek-style='peel'].is-concealed .own-card-slot {
-  margin-inline: calc((var(--peel-h) - var(--peel-w)) / 2);
-}
-
-.own-card-row[data-peek-style='peel'].is-concealed .own-card-slot,
-.own-card-row[data-peek-style='peel'].is-concealed .own-card-slot:hover,
-[data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='peel'].is-concealed .own-card-slot {
-  transform: none;
-}
-
-.own-card-row[data-peek-style='peel'] .own-card-peek-body {
-  perspective: 640px;
-  perspective-origin: 50% 160%;
-}
-
-.own-card-row[data-peek-style='peel'] .own-card-peek-turn {
-  transition: transform 240ms cubic-bezier(0.3, 1.2, 0.5, 1);
-}
-
-/* Lying sideways, bottom-aligned with where the upright card stood. */
-.own-card-row[data-peek-style='peel'].is-concealed:not(.is-peek-open) .own-card-peek-turn {
-  transform: translateY(calc((var(--peel-h) - var(--peel-w)) / 2)) rotate(-90deg);
-}
-
-.own-card-row[data-peek-style='peel'] .own-card-cover {
-  transform-origin: 100% 50%;
-  transition:
-    transform 160ms cubic-bezier(0.35, 1.25, 0.6, 1),
-    opacity 200ms ease;
-}
-
-.own-card-row[data-peek-style='peel'].is-peeking:not(.is-peek-open) .own-card-cover {
-  transform: rotateY(30deg);
-  transition:
-    transform 210ms cubic-bezier(0.25, 1.35, 0.4, 1),
-    opacity 200ms ease;
-}
-
-.own-card-row[data-peek-style='peel'].is-peek-held:not(.is-peek-open) .own-card-cover {
-  transform: rotateY(42deg);
-}
-
-.own-card-row[data-peek-style='peel'].is-peeking:not(.is-peek-held) .own-card-slot-right .own-card-cover {
-  transition-delay: 50ms;
-}
-
-/* Just dealt: upright and face-up; the backs fade on as the cards lie down. */
-.own-card-row[data-peek-style='peel'].is-peek-open .own-card-cover {
-  transform: none;
-  opacity: 0;
-}
-
-@media (hover: hover) {
-  .own-card-row.is-concealed[data-peek-style='peel']:not(.is-peeking):hover .own-card-cover {
-    transform: rotateY(7deg);
-  }
-}
-
-/* The sheen catches the lifted near edge; the shadow pools under the hinge. */
-.own-card-row[data-peek-style='peel'] .own-card-cover-sheen {
-  background: linear-gradient(
-    270deg,
-    rgba(255, 255, 255, 0) 30%,
-    rgba(255, 244, 214, 0.34) 80%,
-    rgba(255, 255, 255, 0.58) 100%
-  );
-}
-
-.own-card-row[data-peek-style='peel'] .own-card-peek-shade {
-  background: linear-gradient(270deg, rgba(20, 8, 4, 0.6) 0%, rgba(20, 8, 4, 0.2) 40%, transparent 72%);
-}
-
-.own-card-row[data-peek-style='peel'].is-peeking .own-card-peek-shade {
-  opacity: 0.5;
-}
-
-.own-card-row[data-peek-style='peel'].is-peek-open .own-card-peek-shade {
-  opacity: 0;
-}
-
-/* Sideways cards do not also pop up when you look; a small lift reads better. */
-.own-card-row[data-peek-style='peel'].is-peeking .own-card-peek-body,
-[data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='peel'].is-peeking .own-card-peek-body {
-  transform: translateY(-4px);
-}
-
-.own-card-row[data-peek-style='peel'].is-peek-held .own-card-peek-body,
-[data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='peel'].is-peek-held .own-card-peek-body {
-  transform: translateY(-6px);
-}
-
-/* The settings preview pair is landscape too, so it shrinks a little more. */
-.peek-style-preview > .own-card-row[data-peek-style='peel'] {
-  transform: translate(-50%, -50%) scale(0.36);
+  transition: transform 110ms ease-out 100ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* Still lying sideways (layout, not motion); the back just fades. */
-  .own-card-row[data-peek-style='peel'] .own-card-peek-turn {
-    transition: none;
-  }
-}
-
-/* Settings preview: a small pair that loops the chosen style. */
-.settings-rule-row.peek-style-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-}
-
-.peek-style-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.peek-style-options {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--line-soft);
-  border-radius: 18px;
-  background: var(--c-ink-950);
-}
-
-.peek-style-options .settings-pill {
-  white-space: nowrap;
-}
-
-.peek-style-preview {
-  position: relative;
-  flex: none;
-  width: 132px;
-  height: 92px;
-  pointer-events: none;
-}
-
-/* The real in-game cards, scaled down, so the preview matches the table. */
-.peek-style-preview > .own-card-row {
-  position: absolute;
-  left: 50%;
-  top: 58%;
-  transform: translate(-50%, -50%) scale(0.42);
-}
-
-.peek-style-preview .own-card-row {
-  display: flex;
-  gap: 6px;
-}
-
-.peek-style-preview .own-card-slot,
-.peek-style-preview .own-card-slot:hover {
-  transform: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .own-card-row[data-peek-style] .own-card-peek-body,
-  .own-card-row[data-peek-style] .own-card-peek-face,
-  .own-card-row[data-peek-style] .own-card-cover {
+  .own-card-row[data-peek-style='flip'] :is(.own-card-cover, .own-card-peek-face) {
     transform: none !important;
-    clip-path: none !important;
   }
 
-  .own-card-row[data-peek-style] .own-card-cover {
+  .own-card-row[data-peek-style='flip'] .own-card-cover {
     transition: opacity 150ms ease !important;
   }
 
-  .own-card-row[data-peek-style].is-peeking .own-card-cover {
+  .own-card-row[data-peek-style='flip']:is(.is-peeking, .is-peek-held, .is-peek-open) .own-card-cover {
     opacity: 0;
   }
-
-  .own-card-row[data-peek-style] .own-card-peek-body::after {
-    animation: none !important;
-  }
-}
-
-/* Mobile curl: the deal reveal still flips the backs all the way off. */
-[data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='curl'].is-peek-open.is-peeking .own-card-cover {
-  transform: rotateX(100deg);
-}
-
-[data-layout='2d'] .peek-style-preview > .own-card-row {
-  transform: translate(-50%, -50%) scale(0.32);
 }
 
 /* Folded mid-hand: the cards slide off the bottom of the screen and come back

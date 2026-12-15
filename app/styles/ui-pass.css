@@ -111,12 +111,8 @@
     line-height: 1.3;
   }
 
-  /* Turn: a solid, unmistakable state. */
-  .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-target {
-    /* A touch larger than its neighbours (same depth scaling as the base rule). */
-    transform: scale(calc((0.78 + var(--seat-depth, 1) * 0.22) * var(--acting-boost, 1.07)));
-  }
-
+  /* Turn: colour only (ring and arrow). The plate never grows on its turn
+     (owner, 2026-12-14: "the green ring around them is enough"). */
   .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-panel {
     position: relative;
     border-color: rgba(160, 240, 210, 0.95);
@@ -151,29 +147,6 @@
     background: #74e8bd;
     box-shadow: 0 0 12px rgba(116, 232, 189, 0.7);
     animation: ui-acting-arrow 1.3s ease-in-out infinite;
-  }
-
-  /* The ACTING chip: solid, larger, with a live dot. */
-  .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-meta small {
-    max-width: 110px;
-    padding: 3px 9px 3px 8px;
-    background: var(--c-sky-400);
-    color: #04121c;
-    font-size: 10.5px;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    box-shadow: 0 0 10px rgba(116, 232, 189, 0.55);
-  }
-
-  .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-meta small::before {
-    content: '';
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    margin-right: 5px;
-    border-radius: 50%;
-    background: #04121c;
-    vertical-align: 1px;
   }
 
   .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-topline strong {
@@ -657,10 +630,6 @@
   }
 
   /* The plates are shrunk here, so the plate-side additions are sized up to stay legible. */
-  .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-target {
-    transform: scale(calc((0.78 + var(--seat-depth, 1) * 0.22) * 0.76 * var(--acting-boost, 1.07)));
-  }
-
   .desktop-3d-stage .cinematic-seat .cinematic-seat-bet {
     padding: 2px 10px 3px;
     font-size: 18px;
@@ -749,7 +718,8 @@
      loop measures each plate and keeps neighbours apart. */
   .desktop-3d-stage .cinematic-seat .cinematic-seat-panel,
   .desktop-3d-stage .cinematic-seat .cinematic-seat-panel:has(.cinematic-seat-in-bet) {
-    min-width: 120px;
+    /* One width with or without a bet or status chip (calm-ui.css 168px). */
+    min-width: 168px;
     max-width: 236px;
   }
 
@@ -1443,10 +1413,6 @@
   font-size: 12.5px;
 }
 
-.peek-style-preview {
-  zoom: 0.55;
-}
-
 .settings-field {
   gap: 3px;
 }
@@ -2036,10 +2002,6 @@
 
   .settings-modal .peek-style-head {
     gap: 8px;
-  }
-
-  .settings-modal .peek-style-preview {
-    zoom: 0.45;
   }
 
   .settings-modal .peek-style-options {

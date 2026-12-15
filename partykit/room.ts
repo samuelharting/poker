@@ -19,7 +19,7 @@ import {
   canPlayerRaise,
   createInitialGameState,
   foldLeavingPlayer,
-  isBettingClosed,
+  isHandTabled,
   processAction,
   resolveRunItTwiceDecision,
   runRabbitHunt,
@@ -79,6 +79,8 @@ import {
 import {
   clearMushrooms,
   createMushroomTable,
+  dissolveHeldMushroom,
+  rollAutoSpikeLands,
   drinkSpikedWater,
   endTripIfOver,
   expireStaleMushroom,
@@ -363,9 +365,20 @@ export const IDLE_RESET_BOTS_ONLY_MS = 2 * 60_000
 /**
  * Same, for a table that still holds human seats or entries (phones asleep, a
  * wifi drop, a refresh): everything is kept this long for the people who may
- * come back. Never applies while anyone is connected.
+ * come back. Then the next person to arrive starts a fresh game. Never
+ * applies while anyone is here (see IDLE_SOCKET_STALE_MS).
  */
-export const IDLE_RESET_HELD_MS = 5 * 60_000
+export const IDLE_RESET_HELD_MS = 10 * 60_000
+/**
+ * An open tab nobody has touched for this long stops counting as a person,
+ * unless its player is seated, has chips and is not away (the turn clock
+ * marks a missing player away after a couple of hands). Before this, one
+ * forgotten tab (a laptop left open, a friend on the rail) kept the table and
+ * its old stacks alive forever, so people kept landing in yesterday's game.
+ */
+export const IDLE_SOCKET_STALE_MS = 10 * 60_000
+/** Messages a client sends by itself (on connect / reconnect): not a sign that someone is there. */
+const AUTOMATIC_CLIENT_MESSAGES: ReadonlySet<string> = new Set(['join_room', 'set_drink_capable', 'update_avatar'])
 /**
  * The idle timer fires this long after the boundary, and the reset only runs
  * when the idle time is strictly greater than the window: someone who comes
@@ -478,6 +491,14 @@ export default class PokerRoom implements PartyServer {
    */
   idleResetBotsOnlyMs = IDLE_RESET_BOTS_ONLY_MS
   idleResetHeldMs = IDLE_RESET_HELD_MS
+  /** How long an untouched tab still counts as a person (see IDLE_SOCKET_STALE_MS). */
+  idleSocketStaleMs = IDLE_SOCKET_STALE_MS
+  /** Last time each socket did something a person does (connect, act, chat...). */
+  private connActiveAt = new Map<string, number>()
+  /** Re-checks presence when the last untouched tab is due to stop counting. */
+  private stalePresenceTimer: ReturnType<typeof setTimeout> | null = null
+  /** When the last hand was dealt (a seat only proves someone is there while hands are dealt). */
+  private lastHandStartedAt = 0
   /** How each player's current hand ended early (fold, timeout, left...), for the hand history. */
   private handForensics: {
     handNumber: number
@@ -606,6 +627,9 @@ export default class PokerRoom implements PartyServer {
         ? Math.min(savedSeenAt, Date.now())
         : Date.now()
       this.data.humansPresent = false
+      // The pill is not saved: count its next one from the restored hand, not
+      // hand 0 (else a restart drops one on the very next hand).
+      this.mushrooms = createMushroomTable(this.mushroomRandom, this.data.gameState.handNumber ?? 0)
       this.finalizeState()
       this.syncActionTimer()
       // Timers died with the old instance: re-arm a pending run-it-twice vote
@@ -655,16 +679,85 @@ export default class PokerRoom implements PartyServer {
   private countLiveHumanConnections(ignoreConnId?: string): number {
     try {
       let count = 0
-      for (const conn of Array.from(this.room.getConnections())) {
-        if (conn.id === ignoreConnId || conn.id === this.closingConnId) continue
-        const readyState = (conn as { readyState?: number }).readyState
-        if (readyState === 2 || readyState === 3) continue
+      const now = Date.now()
+      for (const conn of this.getOpenConnections(ignoreConnId)) {
+        if (!this.isConnectionPresent(conn.id, now)) continue
         count += 1
       }
       return count
     } catch {
       return 1
     }
+  }
+
+  /** Open sockets (not closing, not closed). */
+  private getOpenConnections(ignoreConnId?: string): Connection[] {
+    return Array.from(this.room.getConnections()).filter(conn => {
+      if (conn.id === ignoreConnId || conn.id === this.closingConnId) return false
+      const readyState = (conn as { readyState?: number }).readyState
+      return readyState !== 2 && readyState !== 3
+    })
+  }
+
+  /**
+   * Is someone really behind this socket? Yes while its player sits at the
+   * table with chips and is not away, or while the tab was used in the last
+   * idleSocketStaleMs. Unknown sockets count (a wrong yes only delays a reset).
+   */
+  private isConnectionPresent(connId: string, now = Date.now()): boolean {
+    if (this.isSeatedPresent(connId)) return true
+    const activeAt = this.connActiveAt.get(connId)
+    return activeAt === undefined || now - activeAt <= this.idleSocketStaleMs
+  }
+
+  /**
+   * A seat proves someone is there while hands are being dealt: a player who
+   * stops acting is marked away by the turn clock within a couple of hands.
+   * At a table where nothing has been dealt for a while, a seat alone does
+   * not count (the tab's own activity does).
+   */
+  private isSeatedPresent(connId: string): boolean {
+    const playerId = this.data.connectionToPlayer[connId]
+    if (!playerId || this.data.playerToConnection[playerId] !== connId || this.isBotPlayer(playerId)) return false
+    const player = this.getPlayer(playerId)
+    if (!player || player.stack + player.totalInPot <= 0 || this.data.membership.awayIds[playerId]) return false
+    return this.data.gameState.phase === 'in_hand' || Date.now() - this.lastHandStartedAt <= this.idleSocketStaleMs
+  }
+
+  /** A person did something on this socket. */
+  private noteConnectionActive(connId: string) {
+    this.connActiveAt.set(connId, Date.now())
+  }
+
+  /**
+   * When only untouched tabs keep the table "occupied", wake up the moment the
+   * last of them stops counting, so the idle clock starts on time.
+   */
+  private scheduleStalePresenceCheck() {
+    if (this.stalePresenceTimer) clearTimeout(this.stalePresenceTimer)
+    this.stalePresenceTimer = null
+    const open = this.getOpenConnections()
+    if (open.length === 0) return
+    let lapseAt = 0
+    for (const conn of open) {
+      const activeAt = this.connActiveAt.get(conn.id)
+      const activeLapse = activeAt === undefined ? Infinity : activeAt + this.idleSocketStaleMs
+      // A seat counts while a hand is live (the next hand re-checks), else until hands have stopped a while.
+      const seatLapse = !this.isSeatedPresent(conn.id)
+        ? 0
+        : this.data.gameState.phase === 'in_hand' ? Infinity : this.lastHandStartedAt + this.idleSocketStaleMs
+      lapseAt = Math.max(lapseAt, activeLapse, seatLapse)
+    }
+    if (!Number.isFinite(lapseAt) || lapseAt <= Date.now()) return
+    this.stalePresenceTimer = setTimeout(() => {
+      this.stalePresenceTimer = null
+      try {
+        this.syncPresence()
+        if (this.hasTableState()) this.schedulePersist()
+      } catch (error) {
+        console.warn('Presence check failed.', error)
+      }
+    }, Math.min(lapseAt - Date.now() + 50, 24 * 60 * 60_000))
   }
 
   private hasLiveHuman(): boolean {
@@ -797,8 +890,11 @@ export default class PokerRoom implements PartyServer {
       } else {
         this.data.lastHumanSeenAt = Date.now()
       }
+      this.scheduleStalePresenceCheck()
       return
     }
+    if (this.stalePresenceTimer) clearTimeout(this.stalePresenceTimer)
+    this.stalePresenceTimer = null
     this.beginIdleCountdown()
   }
 
@@ -809,6 +905,7 @@ export default class PokerRoom implements PartyServer {
    * means no reset.
    */
   private noteHumanArrived(conn: Connection) {
+    this.noteConnectionActive(conn.id)
     try {
       if (
         this.countLiveHumanConnections(conn.id) === 0 &&
@@ -841,10 +938,14 @@ export default class PokerRoom implements PartyServer {
    */
   private resetTable(
     arrivingConnId?: string,
-    options: { force?: boolean; afterReset?: () => void } = {}
+    options: { force?: boolean; afterReset?: () => void; notice?: string } = {}
   ): boolean {
-    // `force` is only for the host's explicit reset (handleResetTable).
+    // `force` is only for a player's explicit "New game" (handleResetTable).
     if (!options.force && this.countLiveHumanConnections(arrivingConnId) > 0) return false
+    // Tabs still open (untouched ones on an idle reset, everyone on a New
+    // game) are put back in the lobby under their own name, not left bound to
+    // players that no longer exist.
+    const readmit = this.collectReadmits(arrivingConnId)
 
     this.safely(() => this.clearAutoFold())
     this.safely(() => this.clearAutoStart())
@@ -871,6 +972,8 @@ export default class PokerRoom implements PartyServer {
     this.safely(() => this.clearBotSpikeTimer())
     this.safely(() => {
       if (this.autoBeerTimer) clearInterval(this.autoBeerTimer)
+      if (this.stalePresenceTimer) clearTimeout(this.stalePresenceTimer)
+      this.stalePresenceTimer = null
     })
     this.autoBeerTimer = null
 
@@ -906,8 +1009,9 @@ export default class PokerRoom implements PartyServer {
       void storage?.delete?.(ROOM_STORAGE_KEY)?.catch?.(() => {})
     })
 
-    // Forced reset: connected people are put back in the lobby before anyone
-    // is told, so every client gets one consistent fresh state.
+    // Connected people are put back in the lobby before anyone is told, so
+    // every client gets one consistent fresh state.
+    this.safely(() => this.readmitAfterReset(readmit))
     if (options.afterReset) this.safely(options.afterReset)
 
     // A normal fresh state for anyone who is connected (nobody should be).
@@ -920,20 +1024,19 @@ export default class PokerRoom implements PartyServer {
         if (this.persistTimeout) clearTimeout(this.persistTimeout)
         this.persistTimeout = null
       })
+      // Untouched tabs re-admitted to the lobby keep their (stale) clock.
+      this.safely(() => this.scheduleStalePresenceCheck())
+    }
+    const notice = options.notice ?? 'Everyone had left, so the table started a new game. Take a seat to play.'
+    for (const entry of readmit) {
+      this.safely(() => this.sendActionResult(entry.conn, notice))
     }
     return true
   }
 
-  /**
-   * Host-only manual reset. Allowed with humans connected because the host
-   * asked. Everyone connected is re-admitted as a lobby player (same nickname
-   * and look, fresh identity and reconnect token, nothing seated); the host
-   * stays host. Watchers without a player entry stay connected as watchers.
-   */
-  private handleResetTable(conn: Connection) {
-    const hostId = this.requireGameCreator(conn, 'reset the table')
-    if (!hostId) return
-
+  /** Every open socket bound to a human, to be re-admitted after a reset (host first). */
+  private collectReadmits(ignoreConnId?: string) {
+    const hostId = this.data.hostId
     const readmit: Array<{
       conn: Connection
       nickname: string
@@ -941,10 +1044,13 @@ export default class PokerRoom implements PartyServer {
       wasHost: boolean
     }> = []
     for (const [connId, playerId] of Object.entries(this.data.connectionToPlayer)) {
+      if (connId === ignoreConnId || connId === this.closingConnId) continue
       if (this.isBotPlayer(playerId) || this.data.playerToConnection[playerId] !== connId) continue
       const live = this.room.getConnection(connId)
       const nickname = this.data.playerNicknames[playerId]
       if (!live || !nickname) continue
+      const readyState = (live as { readyState?: number }).readyState
+      if (readyState === 2 || readyState === 3) continue
       readmit.push({
         conn: live,
         nickname,
@@ -953,28 +1059,74 @@ export default class PokerRoom implements PartyServer {
       })
     }
     readmit.sort((a, b) => Number(b.wasHost) - Number(a.wasHost))
+    return readmit
+  }
 
+  /** Same nickname and look, fresh identity and reconnect token, nothing seated; the old host stays host. */
+  private readmitAfterReset(readmit: ReturnType<PokerRoom['collectReadmits']>) {
+    for (const entry of readmit) {
+      const playerId = generateId()
+      this.bindConnection(entry.conn, playerId)
+      this.data.reconnectTokens[playerId] = generateReconnectToken()
+      this.data.playerNicknames[playerId] = entry.nickname
+      this.data.playerProfiles[playerId] = {
+        email: entry.profile?.email ?? '',
+        venmoUsername: entry.profile?.venmoUsername ?? '',
+        avatar: entry.profile?.avatar,
+      }
+      this.data.membership.joinedAt[playerId] = Date.now()
+      this.ensureStats(entry.nickname)
+      if (!this.data.hostId) this.data.hostId = playerId
+    }
+  }
+
+  /**
+   * "New game": any seated player (or the host) can wipe the table back to a
+   * fresh one, with people connected. Mid-hand it needs `confirmMidHand` (the
+   * client asks first; the hand is abandoned, nobody wins it). Everyone
+   * connected is re-admitted as a lobby player (same nickname and look, fresh
+   * identity and reconnect token, nothing seated); the host stays host.
+   * Watchers without a player entry stay connected as watchers.
+   */
+  private handleResetTable(conn: Connection, confirmMidHand = false) {
+    const playerId = this.data.connectionToPlayer[conn.id]
+    if (!playerId || this.isBotPlayer(playerId)) {
+      this.sendActionFailed(conn, 'Join the room before you start a new game')
+      return
+    }
+    const seated = this.getPlayer(playerId)
+    // Anyone who joined may start over (OPTIONS "New game", the landing
+    // "Start new game" choice): the client always asks first.
+    if (this.data.gameState.phase === 'in_hand' && !confirmMidHand) {
+      this.sendActionFailed(conn, 'A hand is being played. Confirm to end it and start a new game.')
+      return
+    }
+    const nickname = this.data.playerNicknames[playerId] ?? seated?.nickname ?? 'Someone'
     this.resetTable(undefined, {
       force: true,
-      afterReset: () => {
-        for (const entry of readmit) {
-          const playerId = generateId()
-          this.bindConnection(entry.conn, playerId)
-          this.data.reconnectTokens[playerId] = generateReconnectToken()
-          this.data.playerNicknames[playerId] = entry.nickname
-          this.data.playerProfiles[playerId] = {
-            email: entry.profile?.email ?? '',
-            venmoUsername: entry.profile?.venmoUsername ?? '',
-            avatar: entry.profile?.avatar,
-          }
-          this.data.membership.joinedAt[playerId] = Date.now()
-          this.ensureStats(entry.nickname)
-          if (!this.data.hostId) this.data.hostId = playerId
-        }
-      },
+      notice: `${nickname} started a new game. Take a seat to play.`,
     })
-    for (const entry of readmit) {
-      this.sendActionResult(entry.conn, 'The host reset the table. Take a seat to play again.')
+  }
+
+  /**
+   * What the landing page shows before anyone joins ("Game in progress: 4
+   * players" / "Table is empty"). An HTTP read, never a socket, so it never
+   * counts as a person. A table that has sat empty past its idle window is
+   * reset first, so the line matches what the next person will find.
+   */
+  getPublicStatus(): { seated: number; humans: number; connected: number; inHand: boolean; handNumber: number } {
+    try {
+      if (!this.hasLiveHuman() && this.isIdleExpired() && this.hasTableState()) this.resetTable()
+    } catch (error) {
+      console.warn('Status reset check failed.', error)
+    }
+    const players = this.data.gameState.players
+    return {
+      seated: players.length,
+      humans: players.filter(player => !this.isBotPlayer(player.id)).length,
+      connected: this.countLiveHumanConnections(),
+      inHand: this.data.gameState.phase === 'in_hand',
+      handNumber: this.data.gameState.handNumber,
     }
   }
 
@@ -989,6 +1141,11 @@ export default class PokerRoom implements PartyServer {
     if (!msg) {
       this.sendError(sender, 'Invalid message format')
       return
+    }
+    if (!AUTOMATIC_CLIENT_MESSAGES.has(msg.type)) {
+      this.noteConnectionActive(sender.id)
+      // An untouched tab that wakes up counts again right away.
+      if (this.data.humansPresent === false && this.hasLiveHuman()) this.syncPresence()
     }
 
     try {
@@ -1031,10 +1188,10 @@ export default class PokerRoom implements PartyServer {
           this.handleUpdateSettings(sender, msg)
           break
         case 'leave_room':
-          this.handleLeave(sender)
+          this.handleLeave(sender, msg.startNewGame === true)
           break
         case 'reset_table':
-          this.handleResetTable(sender)
+          this.handleResetTable(sender, msg.confirmMidHand === true)
           break
         case 'rebuy':
           this.handleRebuy(sender)
@@ -1130,6 +1287,7 @@ export default class PokerRoom implements PartyServer {
       } catch (error) {
         console.warn('Could not update table presence.', error)
       }
+      this.connActiveAt.delete(conn.id)
       this.closingConnId = null
     }
   }
@@ -1949,7 +2107,13 @@ export default class PokerRoom implements PartyServer {
     }
   }
 
-  private handleLeave(conn: Connection) {
+  /**
+   * Leave for good. "Leave and start a new game" wipes the table for
+   * everyone (the leaver is not put back in the lobby). When the leaver was
+   * the last person here, the table is wiped anyway, so the next visit starts
+   * a fresh game instead of rejoining the old one.
+   */
+  private handleLeave(conn: Connection, startNewGame = false) {
     const playerId = this.data.connectionToPlayer[conn.id]
     if (!playerId) {
       return
@@ -1957,7 +2121,18 @@ export default class PokerRoom implements PartyServer {
 
     this.cancelDisconnectedHostTransfer(playerId)
     this.sendActionResult(conn)
+    if (startNewGame && !this.isBotPlayer(playerId)) {
+      const nickname = this.data.playerNicknames[playerId] ?? 'Someone'
+      this.resetTable(conn.id, {
+        force: true,
+        notice: `${nickname} left and started a new game. Take a seat to play.`,
+      })
+      return
+    }
     this.evictPlayer(playerId)
+    // Only when the leaver is truly alone (no other tab open at all, used or
+    // not): then nobody can be wiped out from under them.
+    if (!this.isBotPlayer(playerId) && this.getOpenConnections(conn.id).length === 0 && this.resetTable(conn.id)) return
     this.broadcastState()
   }
 
@@ -3474,7 +3649,12 @@ export default class PokerRoom implements PartyServer {
     const spiker = this.getPlayer(spikerId)
     const target = this.getPlayer(targetId)
     if (!spiker || !target) return { ok: false, reason: 'That player is not at the table' }
-    const blocked = getSpikeBlockReason(this.mushrooms, spikerId, targetId)
+    const blocked = getSpikeBlockReason(
+      this.mushrooms,
+      spikerId,
+      targetId,
+      this.getMushroomEligible().map(candidate => candidate.id)
+    )
     if (blocked) return { ok: false, reason: blocked }
     if (!this.isDrinkCapable(target)) {
       return { ok: false, reason: `${target.nickname} can't order drinks on their device.` }
@@ -3567,18 +3747,39 @@ export default class PokerRoom implements PartyServer {
       this.sendMushroomEvent({ kind: 'lost' }, [expired.holderId])
     }
     // Only desktop players (drink-capable) can hold or receive it; bots can too.
+    // Humans count when they are here (connected, not away). The gap stretches
+    // by all such humans over the eligible ones, so a few 3D players among
+    // many 2D players do not get it every time (lib/mushroom.ts).
+    const isPresentHuman = (player: { id: string; isConnected: boolean }) => (
+      player.isConnected && !this.data.membership.awayIds[player.id]
+    )
+    const seatedHumanCount = this.data.gameState.players
+      .filter(player => !this.isBotPlayer(player.id) && isPresentHuman(player))
+      .length
     const holderId = maybeSpawnMushroom(
       this.mushrooms,
       handNumber,
       this.getMushroomEligible().filter(candidate => {
         const player = this.getPlayer(candidate.id)
-        return Boolean(player && (player.isConnected || candidate.isBot))
+        return Boolean(player && (candidate.isBot || isPresentHuman(player)))
       }),
-      this.mushroomRandom
+      this.mushroomRandom,
+      { seatedHumanCount }
     )
     if (holderId) {
       this.sendMushroomEvent({ kind: 'found' }, [holderId])
     }
+  }
+
+  /** The auto-spike draw over every possible target (drinkers or not) lands on a drinker. */
+  private autoSpikeDrawLands(holderId: string): boolean {
+    const isPresentHuman = (player: { id: string; isConnected: boolean }) => (
+      !this.isBotPlayer(player.id) && player.isConnected && !this.data.membership.awayIds[player.id]
+    )
+    const others = this.data.gameState.players.filter(player => player.id !== holderId)
+    const drinkTargets = others.filter(player => this.isDrinkCapable(player) && (this.isBotPlayer(player.id) || isPresentHuman(player))).length
+    const allTargets = others.filter(player => this.isBotPlayer(player.id) ? this.isDrinkCapable(player) : isPresentHuman(player)).length
+    return rollAutoSpikeLands(drinkTargets, allTargets, this.mushroomRandom)
   }
 
   /** Seated players who can drink (desktop clients and bots). */
@@ -3615,7 +3816,12 @@ export default class PokerRoom implements PartyServer {
     this.botSpikeTimer = setTimeout(() => {
       this.botSpikeTimer = null
       const due = getDueAutoSpike(this.mushrooms, Date.now())
-      if (due) {
+      if (due && !this.autoSpikeDrawLands(due.holderId)) {
+        // The server's draw landed on someone who cannot drink (a 2D player):
+        // the pill dissolves, so the few 3D players are not hit every time.
+        const holderId = dissolveHeldMushroom(this.mushrooms, this.data.gameState.handNumber, this.mushroomRandom)
+        if (holderId) this.sendMushroomEvent({ kind: 'lost' }, [holderId])
+      } else if (due) {
         const result = this.spikeWaterFor(due.holderId, due.victimId)
         if (!result.ok) {
           // The pick became invalid: choose again on the next sync.
@@ -4248,6 +4454,7 @@ export default class PokerRoom implements PartyServer {
 
   /** Call after startHand: remember who was dealt in for the missed-hand check. */
   private recordDealtIn() {
+    this.lastHandStartedAt = Date.now()
     this.data.membership.dealtIn = this.data.gameState.players
       .filter(player => player.holeCards.length === 2)
       .map(player => player.id)
@@ -4435,9 +4642,13 @@ export default class PokerRoom implements PartyServer {
     )
     // Spectators see every live hand plus win odds (friends-only table, so
     // the broadcast view wins over strict anti-collusion).
+    // A pending run-it-twice vote is decided blind: while it runs nobody (not
+    // the voters, not the rail, not a busted player) gets another player's
+    // cards or odds. They flip once the vote is settled.
+    const runItTwiceVoting = this.data.gameState.runItTwice?.status === 'voting'
     const spectatorCanSeeLiveHands =
-      isSpectatorViewer && !viewerIsLiveInHand && this.data.gameState.phase === 'in_hand'
-    const bettingClosed = isBettingClosed(this.data.gameState)
+      isSpectatorViewer && !viewerIsLiveInHand && this.data.gameState.phase === 'in_hand' && !runItTwiceVoting
+    const bettingClosed = isHandTabled(this.data.gameState)
     const isCardRevealWindow = this.data.gameState.phase === 'in_hand' || (
       this.data.gameState.phase === 'between_hands' && Boolean(this.data.gameState.winners?.length)
     )
@@ -4447,7 +4658,9 @@ export default class PokerRoom implements PartyServer {
           (request.requesterId === playerId || request.targetId === playerId)
         ))
       : []
-    const permittedHoleCardPlayerIds = spectatorCanSeeLiveHands
+    const permittedHoleCardPlayerIds = runItTwiceVoting
+      ? []
+      : spectatorCanSeeLiveHands
       ? this.data.gameState.players.map(player => player.id)
       : currentCardRevealRequests
           .filter(request => request.requesterId === playerId && request.status === 'approved')

@@ -555,19 +555,6 @@
   color: var(--c-ember-300);
 }
 
-/* Card peek style row ------------------------------------------------------ */
-.sm-peek-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.sm-dialog .sm-peek-row .peek-style-preview {
-  flex: none;
-  zoom: 0.5;
-}
-
 /* Read-only rules (non-hosts) ---------------------------------------------- */
 .sm-summary {
   margin: 0;
@@ -807,4 +794,103 @@
   .sm-main > .settings-footer.sm-savebar {
     padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
   }
+}
+
+/* New game (any seated player): header button + confirm strip ------------ */
+.sm-new-game-confirm {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--c-ink-950) 55%, transparent);
+}
+
+.sm-new-game-title {
+  margin: 0;
+  color: var(--c-text-1);
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.sm-new-game-help {
+  margin: 0;
+  max-width: 60ch;
+  color: var(--c-text-2);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+@media (max-width: 560px) {
+  .sm-new-game-confirm {
+    padding: 12px 16px;
+  }
+}
+
+/* Leave the game: Leave / Leave and start a new game / Cancel. */
+.leave-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(8, 9, 11, 0.62);
+}
+
+.leave-dialog {
+  width: min(420px, 100%);
+  padding: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: #1b1d20;
+  color: #f4f5f6;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+}
+
+.leave-dialog-title {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 750;
+}
+
+.leave-dialog-text {
+  margin: 0 0 16px;
+  color: #b3b8be;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.leave-dialog-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.leave-dialog-btn {
+  min-height: 46px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: transparent;
+  color: #f4f5f6;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.leave-dialog-btn.is-primary {
+  border-color: transparent;
+  background: #3fbf6a;
+  color: #08150c;
+}
+
+.leave-dialog-btn.is-reset {
+  border-color: #d9a441;
+  color: #f2c46b;
+}
+
+.leave-dialog-btn:focus-visible {
+  outline: 2px solid #3fbf6a;
+  outline-offset: 2px;
 }

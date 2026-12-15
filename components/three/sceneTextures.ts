@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { getSuitInk, type SuitColorMode } from '@/lib/suitColors'
 import { isTexturePaintDeferred, queueTexturePaint } from './texturePaintQueue'
-import { CARD_FACE_LAYOUTS, paintCardFace, type CardFaceLayout } from './cardFaceArt'
+import { CARD_FACE_LAYOUTS, paintCardFace, paintSidewaysCardFace, type CardFaceLayout } from './cardFaceArt'
 
 /**
  * Canvas-painted textures for the stylized desktop room. Everything is drawn at
@@ -191,7 +191,7 @@ export function drawSuit(
 const CARD_FACE_CACHE_LIMIT = 40
 const cardFaceRecency: string[] = []
 
-function cardFaceTexture(key: string, rank: string, suit: CardSuit, mode: SuitColorMode, layout: CardFaceLayout) {
+function cardFaceTexture(key: string, rank: string, suit: CardSuit, mode: SuitColorMode, layout: CardFaceLayout, paint = paintCardFace) {
   const at = cardFaceRecency.indexOf(key)
   if (at >= 0) cardFaceRecency.splice(at, 1)
   cardFaceRecency.push(key)
@@ -201,7 +201,7 @@ function cardFaceTexture(key: string, rank: string, suit: CardSuit, mode: SuitCo
     textureCache.delete(old)
   }
   return cachedCanvasTexture(key, CARD_TEXTURE_WIDTH, CARD_TEXTURE_HEIGHT, (context, width, height) => {
-    paintCardFace(context, width, height, rank, suit, getSuitInk(suit, mode), layout)
+    paint(context, width, height, rank, suit, getSuitInk(suit, mode), layout)
   }, { fontFree: true, anisotropy: 16 })
 }
 
@@ -232,6 +232,11 @@ export const HOLE_PRINT_STRIP = 0.36
 /** The hero's own hole cards: the deck's peek index, suit beside rank, all of it inside the lifted strip. */
 export function getHoleCardFaceTexture(rank: string, suit: CardSuit, mode: SuitColorMode = 'two') {
   return cardFaceTexture(`card-hole-face-${mode}-${rank}-${suit}`, rank, suit, mode, CARD_FACE_LAYOUTS.hole)
+}
+
+/** The hero's hole card printed for the Sideways peek (see paintSidewaysCardFace). */
+export function getHoleSideCardFaceTexture(rank: string, suit: CardSuit, mode: SuitColorMode = 'two') {
+  return cardFaceTexture(`card-hole-side-face-${mode}-${rank}-${suit}`, rank, suit, mode, CARD_FACE_LAYOUTS.hole, paintSidewaysCardFace)
 }
 
 /** Stylized ruby card back with a cream frame, lattice and brass medallion. */

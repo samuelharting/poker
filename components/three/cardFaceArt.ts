@@ -772,6 +772,35 @@ export function paintCardFace(
   context.restore()
 }
 
+/**
+ * The hero's hole card as he reads it turned sideways (the Sideways peek): the same print as
+ * the hole face (see CARD_FACE_LAYOUTS.hole) laid out across the card turned a quarter turn, so
+ * its index stands upright along a long edge, in the corner the thumb bends up (and, turned
+ * round, in the opposite one). Only that edge is ever seen: the rest is plain stock (a pip
+ * there would show half cut off under the index).
+ */
+export function paintSidewaysCardFace(
+  context: Ctx,
+  width: number,
+  height: number,
+  rank: string,
+  suit: CardArtSuit,
+  ink: string,
+  layout: CardFaceLayout = CARD_FACE_LAYOUTS.hole
+) {
+  paintStock(context, width, height)
+  // Landscape: the card's length runs across, its width down (in card widths: height / width by 1).
+  const u = width
+  context.save()
+  context.translate(width, 0)
+  context.rotate(Math.PI / 2)
+  drawIndex(context, u, rank, suit, ink, layout)
+  context.translate(height, width)
+  context.rotate(Math.PI)
+  drawIndex(context, u, rank, suit, ink, layout)
+  context.restore()
+}
+
 // ---------------------------------------------------------------------------
 // The back: one design for every card.
 // ---------------------------------------------------------------------------

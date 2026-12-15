@@ -1,11 +1,10 @@
 // GPU resource leak probe for the desktop 3D room (dev server only: it needs
-// the dev-only __pokerRuntime handle and window.__pokerSetTableTheme).
+// the dev-only __pokerRuntime handle).
 //
 // With a full table mid-hand it records renderer.info (geometries, textures,
 // programs) and then checks that each of these returns to that baseline:
 //   1. quality tier 0 -> 1 -> 2 -> 0 (render targets, shadow map, AO buffers)
-//   2. theme basement -> lounge -> basement (theme props and patched textures)
-//   3. a full scene rebuild (dispose + create): the disposed renderer must hold
+//   2. a full scene rebuild (dispose + create): the disposed renderer must hold
 //      nothing, and the new scene must match the old one.
 // It also counts shader links during each step (a tier change should link none).
 //
@@ -96,10 +95,6 @@ const setTier = async want => {
   }, want)
   await sleep(3500)
 }
-const setTheme = async id => {
-  await page.evaluate(theme => window.__pokerSetTableTheme(theme), id)
-  await sleep(6000)
-}
 
 const report = { room: roomId }
 report.baseline = { ...(await snapshot()), heapMb: await heap() }
@@ -115,17 +110,7 @@ for (const tier of [1, 2, 1, 0]) {
 report.tiers = tiers
 report.afterTiers = await snapshot()
 
-// 2. Theme away and back, twice.
-const themes = []
-for (const theme of ['lounge', 'basement', 'lounge', 'basement']) {
-  await setTheme(theme)
-  const after = await snapshot()
-  themes.push({ theme, geometries: after.geometries, textures: after.textures, programs: after.programs })
-}
-report.themes = themes
-report.afterThemes = { ...(await snapshot()), heapMb: await heap() }
-
-// 3. Full rebuild (the path a lost context or a black frame takes), twice.
+// 2. Full rebuild (the path a lost context or a black frame takes), twice.
 const rebuilds = []
 for (let round = 0; round < 2; round += 1) {
   await page.evaluate(() => {

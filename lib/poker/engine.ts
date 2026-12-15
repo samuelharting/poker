@@ -930,8 +930,11 @@ export function advanceRound(state: InternalGameState): InternalGameState {
 
 /** How long each beat of a paced all-in runout holds before the next card. */
 export const ALL_IN_RUNOUT_TABLED_MS = 1_900
-/** After a run-it-twice vote the hands have already been on their backs a while. */
-export const ALL_IN_RUNOUT_AFTER_VOTE_MS = 900
+/**
+ * Hold after a declined (or timed out) run-it-twice vote. The hands stay face
+ * down during the vote, so they flip only now: the full tabled beat.
+ */
+export const ALL_IN_RUNOUT_AFTER_VOTE_MS = ALL_IN_RUNOUT_TABLED_MS
 export const ALL_IN_RUNOUT_FLOP_MS = 2_300
 export const ALL_IN_RUNOUT_TURN_MS = 2_300
 export const ALL_IN_RUNOUT_RIVER_MS = 1_700
@@ -986,6 +989,15 @@ export function isBettingClosed(state: ClosableState): boolean {
     return false
   }
   return actionable.every(player => player.bet >= state.currentBet)
+}
+
+/**
+ * True when the live hands are face up for the whole table: betting is closed
+ * and no run-it-twice vote is pending. The players decide on running it twice
+ * blind; the cards flip once the vote is settled (yes, no or timed out).
+ */
+export function isHandTabled(state: ClosableState): boolean {
+  return isBettingClosed(state) && state.runItTwice?.status !== 'voting'
 }
 
 /**
@@ -1588,8 +1600,9 @@ export function toTableState(
   )
 
   // Standard all-in etiquette: once betting is closed every live hand is
-  // tabled for the whole table (players and spectators alike).
-  const isTabledRunout = isBettingClosed(state)
+  // tabled for the whole table (players and spectators alike), but only after
+  // a run-it-twice vote is settled: nobody decides having seen the cards.
+  const isTabledRunout = isHandTabled(state)
   const isTabledHand = (player: InternalPlayer): boolean => (
     isTabledRunout &&
     player.holeCards.length === 2 &&

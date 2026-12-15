@@ -17,7 +17,7 @@ export const SHOWDOWN_AUTO_START_BUFFER_MS = 400
 // Run it twice is a paced show that every screen (2D, 3D) and the server's
 // next-hand hold read from one timeline (getRunItTwiceTimeline), measured
 // from showdownAt (the moment both players said yes):
-//   intro -> run 1 street by street -> run 1 winner -> run 2 the same -> summary.
+//   intro (the hands flip face up: the vote was blind) -> run 1 street by street -> run 1 winner -> run 2 the same -> summary.
 export const RUN_IT_TWICE_INTRO_MS = 800
 /** "Run 2" lights up this long before its first card lands. */
 export const RUN_IT_TWICE_RUN_LEAD_MS = 400
@@ -346,11 +346,22 @@ export function getShowdownMinimumDurationMs(
   return getShowdownTiming(participantCount, options).totalDurationMs + SHOWDOWN_AUTO_START_BUFFER_MS
 }
 
+/**
+ * Run it twice: the vote is blind, so the hands flip here, right after the
+ * accept, all inside the intro beat, before Run 1's first card lands.
+ */
+export const RUN_IT_TWICE_REVEAL_START_MS = 120
+export const RUN_IT_TWICE_REVEAL_STEP_MS = 120
+
 export function getShowdownRevealOffsets(
-  participantIds: readonly string[]
+  participantIds: readonly string[],
+  options: { runItTwice?: boolean } = {}
 ): ShowdownRevealOffset[] {
   const uniqueParticipantIds = normalizeParticipantIds(participantIds)
-  const timing = getShowdownTiming(uniqueParticipantIds.length)
+  const showTiming = getShowdownTiming(uniqueParticipantIds.length)
+  const timing = options.runItTwice
+    ? { revealStartMs: RUN_IT_TWICE_REVEAL_START_MS, revealStepMs: RUN_IT_TWICE_REVEAL_STEP_MS }
+    : showTiming
   const offsets: ShowdownRevealOffset[] = []
 
   for (const playerId of uniqueParticipantIds) {
@@ -409,7 +420,7 @@ export function getShowdownPresentation(
     Number.isFinite(input.runItTwiceSharedCardCount)
     ? getRunItTwiceProgress(getRunItTwiceTimeline(input.runItTwiceSharedCardCount), elapsedMs)
     : null
-  const revealOffsets = isShowdown ? getShowdownRevealOffsets(participantIds) : []
+  const revealOffsets = isShowdown ? getShowdownRevealOffsets(participantIds, { runItTwice: runItTwice !== null }) : []
   const revealedCardCounts: Record<string, 0 | 1 | 2> = {}
 
   for (const playerId of participantIds) {

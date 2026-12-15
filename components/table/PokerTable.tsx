@@ -161,7 +161,8 @@ interface PokerTableProps {
   onPeekCards?: (peeking: boolean) => void
   onCloseSettings: () => void
   onLeaveGame?: () => void
-  onResetTable?: () => void
+  /** New game: wipe the table back to a fresh one (any seated player; mid-hand needs the confirm). */
+  onResetTable?: (options?: { confirmMidHand?: boolean }) => void
   onSendChat?: (message: string) => void
   onSendTargetChat?: (targetId: string, message: string) => void
   onSendEmote: (emote: string) => void
@@ -907,6 +908,7 @@ function MobileHeroSeat({
   status,
   odds,
   statusIsHand = false,
+  statusQuiet = false,
   isHandLive = false,
   companion = null,
 }: {
@@ -918,6 +920,12 @@ function MobileHeroSeat({
   odds?: SeatOddsView
   /** The status line is your hand's name ("Two Pair, Aces and Tens"), not a game status. */
   statusIsHand?: boolean
+  /**
+   * The status repeats what the action band says ("Your turn", "Dan to act"):
+   * screen readers only. The box is always two lines (You / stack) and keeps one
+   * size; your turn shows as the green ring alone.
+   */
+  statusQuiet?: boolean
   /** A hand is running (the ALL IN tag only shows while it is). */
   isHandLive?: boolean
   /**
@@ -958,7 +966,12 @@ function MobileHeroSeat({
         <div className="mobile-hero-seat-stack">
           {formatAmount(displayStack)}
         </div>
-        <div className={`mobile-hero-seat-status ${statusIsHand ? 'is-hand' : ''} ${isAllInLive ? 'is-all-in' : ''}`}>{status}</div>
+        <div
+          className={`mobile-hero-seat-status ${statusIsHand ? 'is-hand' : ''} ${isAllInLive ? 'is-all-in' : ''}`}
+          data-quiet={statusQuiet && !isAllInLive ? 'true' : undefined}
+        >
+          {status}
+        </div>
       </div>
       {player.bet > 0 && (
         <MobileBetIndicator
@@ -2372,6 +2385,15 @@ export function PokerTable({
     !(betweenHands && showWinnerResults && myWinnerAmount > 0) &&
     !(betweenHands && runItTwiceWon > 0)
   )
+  // Statuses the action band already says ("Your turn", "Dan to act", "Waiting",
+  // "Hand over", "Showdown"): kept for screen readers only, so your box stays two
+  // lines (You / stack) and never changes size. The rest (your hand's name, won,
+  // folded, all in, out of chips, reconnecting) shows as a tag above the box.
+  const mobileHeroStatusQuiet = !heroSeatShowsHand && isConnected && (
+    betweenHands
+      ? isPayoutPending || !((showWinnerResults && myWinnerAmount > 0) || runItTwiceWon > 0 || isBustedViewer)
+      : isMyTurn || (me?.status !== 'folded' && me?.status !== 'all_in')
+  )
   const othersCanRespond = canAnyOpponentRespond(state.players, yourId)
   const actionButtonDescriptors = useMemo(
     () => buildActionButtonDescriptors({
@@ -3033,6 +3055,7 @@ export function PokerTable({
                   isWinner={betweenHands && showWinnerHighlights && myWinnerAmount > 0}
                   status={heroSeatShowsHand && ownHandDescription ? ownHandDescription : mobileHeroStatus}
                   statusIsHand={heroSeatShowsHand}
+                  statusQuiet={mobileHeroStatusQuiet}
                   odds={handOddsView?.byPlayer.get(visibleOwnPlayer.id)}
                   isHandLive={isInHand}
                   companion={<CompanionBadge companion={presentedCompanion} playerId={visibleOwnPlayer.id} placement="hero" canMute />}
@@ -3323,6 +3346,7 @@ export function PokerTable({
           isConnected={isConnected}
           suitColorMode={suitColorMode}
           sceneMode={sceneMode}
+          showThreePeekStyle={shouldRenderDesktopThree}
           soundMuted={soundMuted}
           soundVolume={soundVolume}
           avatarCustomization={avatarCustomization}
@@ -4431,6 +4455,7 @@ export function SettingsModal({
   isConnected,
   suitColorMode,
   sceneMode = 'classic',
+  showThreePeekStyle = false,
   soundMuted = false,
   soundVolume = 0.65,
   avatarCustomization = DEFAULT_PLAYER_AVATAR_CUSTOMIZATION,
@@ -4462,6 +4487,8 @@ export function SettingsModal({
   turnTimeoutWarning?: string | null
   suitColorMode: 'two' | 'four'
   sceneMode?: SceneMode
+  /** The 3D table is on: show the 3D card peek setting (2D has none, it always flips). */
+  showThreePeekStyle?: boolean
   soundMuted?: boolean
   soundVolume?: number
   avatarCustomization?: PlayerAvatarCustomization
@@ -4488,8 +4515,8 @@ export function SettingsModal({
   onAdjustPlayerStack: (targetId: string, amount: number) => void
   onSetPlayerSpectator: (targetId: string, spectator: boolean) => void
   onLeaveGame?: () => void
-  /** Host only: wipe the table back to a fresh one (the host confirms first). */
-  onResetTable?: () => void
+  /** New game: wipe the table back to a fresh one (the player confirms first). */
+  onResetTable?: (options?: { confirmMidHand?: boolean }) => void
   onFeedback: (message: string, tone?: FeedbackTone) => void
 }) {
   type NumericDraftValue = number | ''
@@ -4698,7 +4725,7 @@ export function SettingsModal({
     { id: 'avatar', label: 'My avatar', group: 'you' },
     { id: 'rules', label: isHost ? 'Game rules' : 'Table rules', host: isHost, group: 'table' },
     { id: 'players', label: `Players (${state.lobbyPlayers.length})`, host: isHost, group: 'table' },
-    ...(isHost ? [{ id: 'table' as const, label: 'Table tools', host: true, group: 'table' as const }] : []),
+    ...(isHost && !smallScreen ? [{ id: 'table' as const, label: 'Table tools', host: true, group: 'table' as const }] : []),
     { id: 'ledger', label: 'Leaderboard', group: 'table' },
   ]
   const currentTab = tabs.some(tab => tab.id === activeTab) ? activeTab : 'view'
@@ -4804,6 +4831,8 @@ export function SettingsModal({
 
   const me = state.players.find(player => player.id === yourId) ??
     state.lobbyPlayers.find(player => player.id === yourId)
+  // New game: anyone who joined (the host, players, the rail). The server checks the same.
+  const canStartNewGame = isHost || Boolean(me && !me.isBot)
 
   const panelHead = (title: string, intro: string) => (
     <div className="sm-panel-head">
@@ -4840,6 +4869,17 @@ export function SettingsModal({
             <div className="sm-subtitle">{isHost ? 'You are the host of this table' : 'Your settings for this table'}</div>
           </div>
           <div className="sm-header-actions">
+            {canStartNewGame && (
+              <button
+                type="button"
+                className="btn-subtle sm-new-game"
+                aria-expanded={confirmingReset}
+                onClick={() => setConfirmingReset(current => !current)}
+                disabled={!isConnected}
+              >
+                New game
+              </button>
+            )}
             <button
               type="button"
               className="btn-subtle btn-subtle-danger sm-leave"
@@ -4853,6 +4893,33 @@ export function SettingsModal({
             </button>
           </div>
         </div>
+
+        {canStartNewGame && confirmingReset && (
+          <div className="sm-new-game-confirm" role="alertdialog" aria-labelledby="new-game-confirm-title">
+            <p id="new-game-confirm-title" className="sm-new-game-title">Start a new game?</p>
+            <p className="sm-new-game-help">
+              This resets chips and seats for everyone.
+              {state.phase === 'in_hand' ? ' The hand being played stops now and nobody wins it.' : ''}
+              {' '}Hand count, bots, scores, drinks and the pill start over too. Everyone picks a seat again.
+            </p>
+            <div className="sm-inline">
+              <button
+                type="button"
+                className="btn-subtle btn-subtle-danger"
+                disabled={!isConnected}
+                onClick={() => {
+                  setConfirmingReset(false)
+                  onResetTable({ confirmMidHand: state.phase === 'in_hand' })
+                }}
+              >
+                {state.phase === 'in_hand' ? 'End this hand and start over' : 'Yes, start a new game'}
+              </button>
+              <button type="button" className="btn-subtle" onClick={() => setConfirmingReset(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="sm-body">
           <nav className="sm-rail" aria-label="Table menu sections">
@@ -4911,7 +4978,7 @@ export function SettingsModal({
                           onChange={onSetSuitColorMode}
                         />
                       </SettingRow>
-                      <PeekStylePicker />
+                      {showThreePeekStyle && <PeekStylePicker />}
                     </div>
                   </section>
                   <section className="sm-group">
@@ -5239,50 +5306,6 @@ export function SettingsModal({
                       </div>
                     </section>
                   )}
-                  <section className="sm-group sm-danger">
-                    <h3 className="sm-group-title">Start over</h3>
-                    <div className="sm-card">
-                      <SettingRow
-                        label="Reset table"
-                        help="Clears every seat, bot, stack and the leaderboard, then puts everyone back in the lobby."
-                      >
-                        <div className="sm-inline">
-                          {confirmingReset ? (
-                            <>
-                              <span className="settings-save-status" role="status">Are you sure?</span>
-                              <button
-                                type="button"
-                                className="btn-subtle btn-subtle-danger"
-                                disabled={!isConnected}
-                                onClick={() => {
-                                  setConfirmingReset(false)
-                                  onResetTable()
-                                }}
-                              >
-                                Yes, reset table
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-subtle"
-                                onClick={() => setConfirmingReset(false)}
-                              >
-                                Cancel
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn-subtle btn-subtle-danger"
-                              disabled={!isConnected}
-                              onClick={() => setConfirmingReset(true)}
-                            >
-                              Reset table
-                            </button>
-                          )}
-                        </div>
-                      </SettingRow>
-                    </div>
-                  </section>
                 </>
               )}
 

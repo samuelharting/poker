@@ -18,6 +18,9 @@ const COPY_FILES = [
   'components/landing/JoinForm.tsx',
   'components/landing/JoinGate.tsx',
   'components/landing/TablePreview.tsx',
+  'components/landing/TableStatusLine.tsx',
+  'components/table/LeaveGameDialog.tsx',
+  'lib/tableStatus.ts',
 ]
 
 describe('landing page and join gate', () => {

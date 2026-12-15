@@ -132,6 +132,8 @@ describe('3D peek styles', () => {
     expect(DEFAULT_PEEK_STYLE_3D).toBe('lift')
     expect(normalizePeekStyle3D('nope')).toBe('lift')
     expect(normalizePeekStyle3D('pickup')).toBe('pickup')
+    // The stored id stays 'corner' (saved picks keep working); the look is the sideways one.
+    expect(PEEK_STYLE_3D_LABELS.corner.name).toBe('Sideways')
     for (const style of PEEK_STYLES_3D) {
       const label = PEEK_STYLE_3D_LABELS[style]
       expect(label.name.length).toBeGreaterThan(0)

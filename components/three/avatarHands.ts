@@ -42,6 +42,7 @@ export const HAND_SHAPES = [
   'rub',
   'clap',
   'chipRest',
+  'foldPinch',
 ] as const
 
 export type HandShapeId = (typeof HAND_SHAPES)[number]
@@ -105,6 +106,9 @@ const SHAPE_TABLE: Record<HandShapeId, Float32Array> = {
   clap: shape(F(4, 0, -14, 4, 4), F(0, 8, 8, 4, 0), F(0, 8, 8, 4, 0), F(0, 10, 10, 5, 0), F(0, 12, 12, 6, 1)),
   // Fingers draped over a chip stack: relaxed but a little more spread.
   chipRest: shape(F(26, 12, -18, 20, 22), F(0, 32, 46, 22, 4), F(0, 38, 54, 26, 1), F(2, 44, 60, 28, 3), F(4, 50, 64, 30, 6)),
+  // (Round 12) Picking up the two cards to fold: index and middle lie almost flat on top of the
+  // cards, the thumb opposed and tucked under the near edge, ring and pinky curled out of the way.
+  foldPinch: shape(F(46, 26, 8, 14, 6), F(0, 26, 18, 8, 2), F(0, 30, 24, 12, 0), F(2, 52, 62, 30, 2), F(4, 60, 70, 34, 4)),
 }
 
 /** Legacy 0..1 curl: 0 = the relaxed hand, ~0.55 = a loose fist, 1 = a tight fist. */

@@ -44,6 +44,7 @@ describe('hero hands resting on the rail', () => {
     const knuckles = REAL_REST.curls.map(curl => curl[0])
     expect(new Set(knuckles).size).toBe(4)
     expect(Math.max(...knuckles)).toBe(knuckles[3])
+    // The owner approved the near-flat rest and rejected a clenched one: keep the curl a whisper.
     expect(REST_FIST_LEFT).toBeLessThanOrEqual(0.08)
     expect(REST_FIST_RIGHT).toBeLessThanOrEqual(0.08)
   })

@@ -1043,35 +1043,8 @@
   to { opacity: 1; transform: translate(-50%, 0); }
 }
 
-/* The look: the pair lifts and fans a touch while the backs wipe away.
-   Up in 220ms (wipe 190ms, right card 30ms behind), down in 150ms. */
-.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='wipe'].is-peeking .own-card-cover {
-  transition: clip-path 190ms cubic-bezier(0.55, 0, 0.3, 1);
-}
-
-.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='wipe'].is-peeking .own-card-peek-body::after {
-  animation-duration: 190ms;
-}
-
-.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='wipe'].is-peeking .own-card-slot-right .own-card-cover,
-.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-card-row[data-peek-style='wipe'].is-peeking .own-card-slot-right .own-card-peek-body::after {
-  transition-delay: 30ms;
-  animation-delay: 30ms;
-}
-
-.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-card-row.is-peeking .own-card-slot-left .own-card-peek-body {
-  transform: translateY(-7px) rotate(-3deg) scale(1.04);
-  transition: transform 190ms cubic-bezier(0.2, 1.5, 0.4, 1);
-}
-
-.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-card-row.is-peeking .own-card-slot-right .own-card-peek-body {
-  transform: translateY(-7px) rotate(3deg) scale(1.04);
-  transition: transform 190ms cubic-bezier(0.2, 1.5, 0.4, 1) 30ms;
-}
-
-.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-card-row.is-peeking .own-card-peek-face .card {
-  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(242, 201, 76, 0.35);
-}
+/* (The old wipe timing and the lift-and-fan pop lived here; 2D now has one
+   plain flip with no pop, card-peek.css.) */
 
 @media (prefers-reduced-motion: reduce) {
   .room-shell[data-skin='pn'] .mobile-edge-seat.is-acting,
@@ -2127,16 +2100,8 @@
   font-weight: 700;
 }
 
-/* ---- Round 5: your box's line ("Maximilian Longname to act") stays inside
-   the box and wraps to two lines instead of running past its edge. */
-.room-shell[data-skin='pn'] .mobile-hero-seat .mobile-hero-seat-status:not(.is-hand, .is-all-in) {
-  display: -webkit-box;
-  min-width: 0;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
+/* (Round 5's two-line wrap of your box's status is gone: "Dan to act" is now
+   screen-reader only and the rest is a tag above the box, phone-calm.css 14.) */
 
 /* ---- Round 5: tall table result card. A long winner name wraps onto a
    second line instead of being cut ("Maximilian Longn...", "Alexandria wi...").
@@ -2318,32 +2283,50 @@
   margin: -10px 0 0 -10px;
 }
 
-/* ---- Lady Luck on your own box: on its top-left corner, so she never sits
-   over the name of the player beside you. Her mute button tucks under her. ---- */
+/* ---- Lady Luck on your own box: just outside its left end, her mute button
+   beside her, so neither covers "You" and the box keeps its size
+   (2026-12-14). The wide Chill table has your initials disc on that end,
+   so there she stands off the right end. ---- */
 .room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .mobile-hero-seat > .lady-luck-badge.is-hero {
+  --ll-size: 20px;
   position: absolute;
   grid-area: auto;
   z-index: 6;
-  top: -11px;
-  left: -11px;
-  right: auto;
+  top: 50%;
+  left: auto;
+  right: calc(100% + 4px);
   bottom: auto;
   margin: 0;
   transform: none;
+  translate: 0 -50%;
 }
 
 .room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .mobile-hero-seat > .lady-luck-badge.is-hero .lady-luck-mute.is-mini {
-  left: calc(100% - 8px);
-  top: calc(100% - 8px);
-  translate: 0 0;
-  width: 18px;
-  height: 18px;
-  font-size: 10px;
+  left: auto;
+  right: calc(100% + 3px);
+  top: 50%;
+  translate: 0 -50%;
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
   line-height: 1;
 }
 
-.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .mobile-hero-seat:has(> .lady-luck-badge) {
-  padding-left: 22px;
+/* 44px tap area round the small mute button. */
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .mobile-hero-seat > .lady-luck-badge.is-hero .lady-luck-mute.is-mini::before {
+  content: '';
+  position: absolute;
+  inset: -12px;
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'][data-chill-wide='true'] .mobile-hero-seat > .lady-luck-badge.is-hero {
+  right: auto;
+  left: calc(100% + 4px);
+}
+
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'][data-chill-wide='true'] .mobile-hero-seat > .lady-luck-badge.is-hero .lady-luck-mute.is-mini {
+  right: auto;
+  left: calc(100% + 3px);
 }
 
 /* ---- Raise sizing on a phone: thumb-sized steps, presets and slider.

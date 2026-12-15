@@ -554,7 +554,7 @@ export function createStylizedTable(): TableArt {
     clearcoatRoughness: 0.2,
   })
   // Short apron tucked under the top, dark underside and a two-pedestal base (tableStructure.ts).
-  const base = createTableBase(woodMaterial, brassMaterial, RAIL_WIDTH, FELT_TOP_Y, sweepAroundEllipse)
+  const base = createTableBase(woodMaterial, RAIL_WIDTH, FELT_TOP_Y, sweepAroundEllipse)
   group.add(base.apron, ...base.parts)
 
   return { group, feltMaterial, brassMaterial }

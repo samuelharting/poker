@@ -712,8 +712,8 @@ export function realisticHoldShape(shapes: readonly HandPoseSpec[]): HandPoseSpe
  * rises in two steps so it never folds through the palm). Angles as in HandPoseSpec.
  */
 export const REAL_FLIP = {
-  /** Index, ring and little finger: a tight fist, curled a little more than the plain one so the knuckles stand. */
-  curls: [[1.55, 1.75, 1.05], [0.04, 0.06, 0.03], [1.6, 1.75, 1.05], [1.65, 1.7, 1.0]] as Array<[number, number, number]>,
+  /** Index, ring and little finger: a tight fist, folded right down into the palm (half folded they read as claws beside the raised finger). */
+  curls: [[1.9, 1.95, 1.25], [0.04, 0.06, 0.03], [1.95, 1.95, 1.25], [1.95, 1.9, 1.2]] as Array<[number, number, number]>,
   half: [0.8, 0.95, 0.5] as [number, number, number],
   /** Fingers closed up; the middle one stands straight between them. */
   spreads: [0.02, 0, -0.01, -0.03] as [number, number, number, number],
@@ -834,7 +834,7 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
       float hRefLum = max(dot(uHandBackRef * uAvatarSkinTone, hLumW), 0.002);
       float hLum = max(dot(diffuseColor.rgb, hLumW), 0.0001);
       float hBack = smoothstep(-0.5, 0.1, normalize(vHandN).y);
-      hPale = uPaleFix * smoothstep(1.08, 1.45, hLum / hRefLum) * hBack * (1.0 - smoothstep(0.3, 0.55, hNail)) * (1.0 - smoothstep(-0.045, -0.03, vHandP.z));
+      hPale = uPaleFix * smoothstep(1.02, 1.3, hLum / hRefLum) * hBack * (1.0 - smoothstep(0.3, 0.55, hNail)) * (1.0 - smoothstep(-0.045, -0.03, vHandP.z));
       // To the back of the hand's own colour (its texture detail kept as a little of its brightness).
       vec3 hBackTone = uHandBackRef * uAvatarSkinTone * (0.9 + 0.2 * clamp(hLum / hRefLum - 1.0, 0.0, 1.0));
       diffuseColor.rgb = mix(diffuseColor.rgb, hBackTone, hPale);
@@ -920,10 +920,12 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     // The colour is this person's own skin (uHandSkinRef, linear) turned a little pinker. A fixed
     // pale pink was the cause of the white nails: written as if it were a display colour, it is far
     // paler than skin once the lights are on it, and it did not follow the person's skin tone.
-    vec3 hNailBed = uHandSkinRef * vec3(1.0, 0.8, 0.84) * uAvatarSkinTone;
+    // (Between the palm's colour and the back of the hand's: on a dark hand the palm reference alone
+    // drew the nails, and any texel the bake missed, as bright orange flecks over the knuckles.)
+    vec3 hNailBed = mix(uHandSkinRef, uHandBackRef, 0.45) * vec3(1.0, 0.84, 0.88) * uAvatarSkinTone;
     diffuseColor.rgb = mix(diffuseColor.rgb, hNailBed, hNail);
     float hTip = hNail * smoothstep(2.8, 2.9, hU) * clamp(vHandCrease.y, 0.0, 1.0);
-    diffuseColor.rgb = mix(diffuseColor.rgb, hNailBed * vec3(1.25, 1.3, 1.3), hTip * 0.3);
+    diffuseColor.rgb = mix(diffuseColor.rgb, hNailBed * vec3(1.15, 1.18, 1.18), hTip * 0.25);
     // Pores, faded by their own screen footprint.
     vec3 hQ = hP * 720.0;
     float hFine = 1.0 - smoothstep(0.2, 0.7, length(fwidth(hQ)));
@@ -941,7 +943,7 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     normal = avatarBump(normal, hWeave.yzw * (1500.0 * 0.00005 * hWFine) * hCloth, hP);
     // Skin is not evenly shiny: oilier patches, drier knuckles; a nail is smooth with a soft gloss.
     float hRough = clamp(0.4 + 0.24 * hM + 0.1 * hKnuckle - 0.06 * hWrinkle.x * hKnuckle, 0.3, 0.9);
-    roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough + 0.2 * hFold, 0.46, hNail), hSkin);
+    roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough + 0.2 * hFold, 0.62, hNail), hSkin);
     // Occlusion: deep red-brown between fingers, neutral on cloth.
     float hShut = 1.0 - hOpen;
     hShut = hShut * (1.35 - 0.35 * hShut);
@@ -1150,7 +1152,7 @@ function applyHandDetail(material: THREE.MeshStandardMaterial, source: Realistic
       // Light bleeding through thin skin: a warm red edge where the hand turns away from the eye.
       .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.62, 0.19, 0.08) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2) * handSkin * handOpen * 0.7;\n#include <opaque_fragment>')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-realistic-v20'
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v22'
   material.needsUpdate = true
 }
 

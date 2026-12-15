@@ -501,6 +501,14 @@ export class PersonalChipStack {
     )
   }
 
+  /** Any chip still mid drop-in or mid leave. */
+  private hasPendingMotion() {
+    for (let index = 0; index < this.state.length; index += 1) {
+      if (this.state[index] === ARRIVING || this.state[index] === LEAVING) return true
+    }
+    return false
+  }
+
   /** Snaps every chip to its final state (reduced motion). */
   settle() {
     this.chips.forEach((chip, index) => {
@@ -524,7 +532,13 @@ export class PersonalChipStack {
    */
   update(time: number, delta: number, reducedMotion: boolean, group: THREE.Object3D, sparkles: StackSparkles | null) {
     const glinting = this.leader && !reducedMotion && this.layout.total > 0
-    if (time > this.busyUntil && !glinting) return
+    if (time > this.busyUntil && !glinting) {
+      // The drop-in window can pass with no frames drawn (the room holds its
+      // frames while shaders link at load, or a background tab): chips still
+      // marked arriving or leaving would then stay hidden for good. Snap them.
+      if (this.hasPendingMotion()) this.settle()
+      return
+    }
     if (reducedMotion) {
       this.settle()
       return

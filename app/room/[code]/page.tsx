@@ -5,7 +5,7 @@ import { normalizeSceneMode, type SceneMode } from '@/components/three/sceneMode
 import { readStoredTableTheme } from '@/components/three/tableThemes'
 import { setTableTheme } from '@/components/three/useTableTheme'
 import { useThreeFallback } from '@/components/three/threeFallback'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { PokerTable } from '@/components/table/PokerTable'
 import { TwoDToolbar } from '@/components/ui/TwoDToolbar'
 import { RoomHud } from '@/components/ui/RoomHud'
@@ -40,6 +40,8 @@ import { FunLayer } from '@/components/table/FunLayer'
 import { MembershipLayer } from '@/components/ui/MembershipLayer'
 import { LedgerLayer } from '@/components/ui/LedgerLayer'
 import type { LedgerC2SMessage } from '@/components/table/LedgerPanel'
+import { LeaveGameDialog } from '@/components/table/LeaveGameDialog'
+import { takeStartNewGameRequest } from '@/lib/tableStatus'
 
 const ignoreFeedback = () => {}
 
@@ -82,7 +84,7 @@ export default function RoomPage() {
   }
 
   if (!profile) {
-    return <JoinGate onJoin={setProfile} />
+    return <JoinGate onJoin={setProfile} roomCode={code} />
   }
 
   return <GameRoom roomCode={code} profile={profile} />
@@ -135,15 +137,38 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
     sendMessage({ type: 'set_drink_capable', capable: !isTwoDLayout })
   }, [isConnected, isTwoDLayout, sendMessage, yourId])
 
+  // Leave: a small dialog with "Leave" and "Leave and start a new game".
+  const [leaveDialogOpen, setLeaveDialogOpen] = useState(false)
   const handleLeaveGame = useCallback(() => {
-    if (!window.confirm('Leave this game and return home?')) {
-      return
-    }
-
-    sendMessage({ type: 'leave_room' })
+    setSettingsOpen(false)
+    setLeaveDialogOpen(true)
+  }, [])
+  const leaveNow = useCallback((startNewGame: boolean) => {
+    setLeaveDialogOpen(false)
+    sendMessage(startNewGame ? { type: 'leave_room', startNewGame: true } : { type: 'leave_room' })
     clearStoredReconnectToken(roomCode)
     window.setTimeout(() => window.location.assign('/'), 100)
   }, [roomCode, sendMessage])
+  const closeLeaveDialog = useCallback(() => setLeaveDialogOpen(false), [])
+  // Nobody else connected: the server starts a fresh table when you go.
+  const lastPersonHere = useMemo(() => {
+    if (!tableState) return false
+    const others = new Set<string>()
+    for (const player of tableState.players) {
+      if (player.id !== yourId && !player.isBot && player.isConnected) others.add(player.id)
+    }
+    for (const player of tableState.lobbyPlayers) {
+      if (player.id !== yourId && !player.isBot && player.isConnected) others.add(player.id)
+    }
+    return others.size === 0
+  }, [tableState, yourId])
+
+  // Landing "Start new game": once this tab has joined, ask the server once.
+  useEffect(() => {
+    if (!yourId || !isConnected) return
+    if (!takeStartNewGameRequest(roomCode)) return
+    sendMessage({ type: 'reset_table', fromLobby: true, confirmMidHand: true })
+  }, [isConnected, roomCode, sendMessage, yourId])
 
   const seatedMe = tableState?.players.find(player => player.id === yourId)
   const lobbyMe = tableState?.lobbyPlayers.find(player => player.id === yourId)
@@ -156,8 +181,8 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
     sendMessage({ type: 'set_player_spectator', targetId: yourId, spectator: true })
   }, [sendMessage, yourId])
 
-  const handleResetTable = useCallback(() => {
-    sendMessage({ type: 'reset_table' })
+  const handleResetTable = useCallback((options?: { confirmMidHand?: boolean }) => {
+    sendMessage(options?.confirmMidHand ? { type: 'reset_table', confirmMidHand: true } : { type: 'reset_table' })
   }, [sendMessage])
 
   useEffect(() => {
@@ -306,6 +331,7 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
           isAway={Boolean(seatedMe?.isAway)}
           isConnected={isConnected}
           onLeaveSeat={handleLeaveSeat}
+          onLeaveGame={handleLeaveGame}
           onToggleAway={() => sendMessage({ type: 'set_sitting_out', sittingOut: !seatedMe?.isAway })}
           soundMuted={soundPreferences.muted}
           onToggleSound={() => updateSoundPreferences({ muted: !soundPreferences.muted })}
@@ -453,6 +479,14 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
         isTwoDLayout={isTwoDLayout}
         settingsOpen={settingsOpen}
         onSendLedgerMessage={handleLedgerMessage}
+      />
+
+      <LeaveGameDialog
+        open={leaveDialogOpen}
+        lastPerson={lastPersonHere}
+        onLeave={() => leaveNow(false)}
+        onLeaveAndReset={() => leaveNow(true)}
+        onCancel={closeLeaveDialog}
       />
 
       <MembershipLayer

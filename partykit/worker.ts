@@ -63,6 +63,19 @@ export class Main extends Server<Env> {
   onAlarm() {
     this.table().onAlarm()
   }
+
+  /** GET /parties/main/<room>: a tiny public status for the landing page (no socket, no presence). */
+  onRequest(request: Request): Response {
+    const headers = {
+      'content-type': 'application/json',
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, OPTIONS',
+      'cache-control': 'no-store',
+    }
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
+    if (request.method !== 'GET') return new Response('{"error":"method"}', { status: 405, headers })
+    return new Response(JSON.stringify(this.table().getPublicStatus()), { headers })
+  }
 }
 
 export default {

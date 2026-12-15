@@ -7,7 +7,7 @@ import clsx from 'clsx'
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PlayingCard } from '@/components/ui/PlayingCard'
 import { EmojiGlyph } from '@/components/ui/EmojiGlyph'
-import { usePeekStyle, type PeekStyle } from '@/lib/peekStyle'
+import { DEFAULT_PEEK_STYLE } from '@/lib/peekStyle'
 
 interface OwnHandProps {
   cards: Card[]
@@ -40,11 +40,6 @@ interface OwnHandProps {
   /** Sender of a targeted emote, shown as "Name →". */
   socialEmoteFrom?: string
   showCardsControl?: React.ReactNode
-  /**
-   * Which reveal animation the cards use (card-peek.css). Defaults to the
-   * player's saved preference from Settings.
-   */
-  peekStyle?: PeekStyle
   /**
    * Desktop 3D table: epoch ms at which each hole card lands in the 3D deal
    * (the room hides the hero's own seat, so this tray stands in for it). The
@@ -369,11 +364,8 @@ export function OwnHand({
   socialEmoteTargeted = false,
   socialEmoteFrom,
   showCardsControl = null,
-  peekStyle: peekStyleProp,
   dealLandsAt,
 }: OwnHandProps) {
-  const [savedPeekStyle] = usePeekStyle()
-  const peekStyle = peekStyleProp ?? savedPeekStyle
   const canPeek = concealed && cards.length > 0 && !tucked
   const handKey = cards.map(card => `${card.rank}${card.suit}`).join('-')
   // How long each card still has to land. Frozen per deal so a re-render after
@@ -498,6 +490,8 @@ export function OwnHand({
           peekMode === 'held' && 'is-peek-held',
           peekMode === 'deal' && 'is-peek-open'
         )}
+        // One look in 2D: a plain flip (card-peek.css). No other styles.
+        data-peek-style={DEFAULT_PEEK_STYLE}
         {...(canPeek
           ? {
               role: 'button',
@@ -505,7 +499,6 @@ export function OwnHand({
               'aria-pressed': peeking,
               'aria-label': 'Look at your cards (hold to keep looking)',
               'data-peek': peekMode,
-              'data-peek-style': peekStyle,
             }
           : {})}
         {...pointerHandlers}

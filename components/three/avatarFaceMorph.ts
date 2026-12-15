@@ -75,7 +75,9 @@ export function createFaceMorphFrame(): FaceMorphFrame {
 
 const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value)
 /** Gaze angle (radians) that maps to a full ARKit look shape. */
-const LOOK_FULL = 0.55
+// (Round 12: 0.55 left the eyes pinned in the corners whenever the gaze sat near its limit, a
+// sideways stare. Real eyes rarely hold far off centre.)
+const LOOK_FULL = 0.72
 
 /** Target weights from the frame (no smoothing: the channels are already springs). */
 export function writeFaceMorphs(rig: FaceMorphRig, frame: FaceMorphFrame) {
@@ -102,7 +104,8 @@ export function writeFaceMorphs(rig: FaceMorphRig, frame: FaceMorphFrame) {
   w[SHAPE_INDEX.AK_03_BrowInnerUp] = clamp01(innerUp)
   for (const s of [L, R] as const) {
     const down = Math.max(0, -frame.browInner[s]) * 0.85 + Math.max(0, -frame.browOuter[s]) * 0.4 + frame.furrow * 0.45
-    w[SHAPE_INDEX[s === L ? 'AK_01_BrowDownLeft' : 'AK_02_BrowDownRight']] = clamp01(down)
+    // (Round 12: the Rocketbox brow-down shape is strong; at full scale a resting face read as a scowl.)
+    w[SHAPE_INDEX[s === L ? 'AK_01_BrowDownLeft' : 'AK_02_BrowDownRight']] = clamp01(down * 0.7)
     w[SHAPE_INDEX[s === L ? 'AK_04_BrowOuterUpLeft' : 'AK_05_BrowOuterUpRight']] = clamp01(frame.browOuter[s])
   }
   // Gaze (ARKit "in" is toward the nose: for the left (+x) eye that is looking toward -x).

@@ -8,6 +8,7 @@ import {
   isMultiColourFace,
   paintCardBack,
   paintCardFace,
+  paintSidewaysCardFace,
 } from '@/components/three/cardFaceArt'
 import { HOLE_PRINT_STRIP } from '@/components/three/sceneTextures'
 
@@ -113,5 +114,11 @@ describe('the printed deck', () => {
     }
     const { context } = fakeContext()
     expect(() => paintCardBack(context, 256, 358)).not.toThrow()
+    // The sideways print (the Sideways peek) carries the same index, twice, and nothing else in ink.
+    for (const rank of ['A', 'T', '7', 'K']) {
+      const side = fakeContext()
+      paintSidewaysCardFace(side.context, 256, 358, rank, 'clubs', '#111417')
+      expect(side.texts.join('')).toBe(rank === 'T' ? '1010' : rank + rank)
+    }
   })
 })

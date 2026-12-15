@@ -1,7 +1,7 @@
 import { afterEach, describe, it, vi } from 'vitest'
 import type { Connection } from 'partykit/server'
 import { AUTO_FOLD_GRACE_MS } from '@/partykit/room'
-import { isBettingClosed, toTableState } from '@/lib/poker/engine'
+import { isHandTabled, toTableState } from '@/lib/poker/engine'
 import { calculateMinRaise } from '@/lib/poker/betting'
 import type { Card, HandHistoryEntry, InternalGameState, InternalPlayer, TableState } from '@/lib/poker/types'
 import type { LedgerSnapshot } from '@/lib/poker/ledger'
@@ -588,7 +588,10 @@ function runFuzz(seed: number, targetHands: number) {
       } else if (roll < 0.785) {
         if (human.conn) {
           opKind = `leave:${human.playerId}`
-          op(human.conn, { type: 'leave_room' })
+          // The last tab leaving for good wipes the table (room-reset-table
+          // tests cover that); here a lone leaver just closes the tab, so the
+          // hand invariants keep one table to follow.
+          if ([...room.getConnections()].length > 1) op(human.conn, { type: 'leave_room' })
           disconnect(server, room, human.conn)
           human.conn = null
         }
@@ -690,7 +693,7 @@ function runFuzz(seed: number, targetHands: number) {
 
         // Nobody else's cards are public mid-hand, except tabled hands once betting is closed.
         const publicView = toTableState(state, '')
-        const tabled = isBettingClosed(state)
+        const tabled = isHandTabled(state)
         for (const seat of publicView.players) {
           const internal = state.players.find(candidate => candidate.id === seat.id)!
           const visible = (seat.holeCards?.length ?? 0) > 0
@@ -880,7 +883,8 @@ function runFuzz(seed: number, targetHands: number) {
       for (const player of dealtPlayers) {
         const outcome = outcomes.get(player.id)
         if (!outcome) fail(`hand ${handNumber} history has no outcome for ${player.nickname}`)
-        const expectedResult = player.status === 'folded' ? 'folded' : won.has(player.id) ? 'won' : 'lost'
+        // A "win" of 0 chips (a hand where nobody had put a chip in) reads as lost, like the history says.
+        const expectedResult = player.status === 'folded' ? 'folded' : (won.get(player.id) ?? 0) > 0 ? 'won' : 'lost'
         if (outcome!.result !== expectedResult) fail(`hand ${handNumber}: ${player.nickname} recorded as ${outcome!.result}, really ${expectedResult}`)
         if (outcome!.stake !== player.totalInPot) fail(`hand ${handNumber}: ${player.nickname} stake ${outcome!.stake}, really ${player.totalInPot}`)
         const exit = expectedExits.get(handNumber)?.get(player.id)

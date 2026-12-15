@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  ALL_IN_RUNOUT_TABLED_MS,
   advanceAllInRunout,
   createInitialGameState,
   isBettingClosed,
+  isHandTabled,
   processAction,
+  resolveRunItTwiceDecision,
   startHand,
   toTableState,
 } from '@/lib/poker/engine'
@@ -145,7 +148,7 @@ describe('paced all-in runout', { timeout: 30_000 }, () => {
     expect(advanceAllInRunout(state)).toBe(state)
   })
 
-  it('tables both hands while two humans vote on running it twice', () => {
+  it('keeps both hands face down while two humans vote on running it twice, then tables them', () => {
     const state = createInitialGameState('ODDS')
     addPlayer(state, 'alice', 0)
     addPlayer(state, 'bob', 1)
@@ -154,8 +157,17 @@ describe('paced all-in runout', { timeout: 30_000 }, () => {
     hand = processAction(hand, hand.actingPlayerId!, 'call')
     expect(hand.runItTwice?.status).toBe('voting')
     expect(isBettingClosed(hand)).toBe(true)
+    expect(isHandTabled(hand)).toBe(false)
     const view = toTableState(hand, 'alice')
-    expect(view.players.find(player => player.id === 'bob')!.holeCards).toHaveLength(2)
+    expect(view.players.find(player => player.id === 'bob')!.holeCards).toBeUndefined()
+    expect(view.players.find(player => player.id === 'alice')!.holeCards).toHaveLength(2)
+    expect(toTableState(hand, '').players.every(player => player.holeCards === undefined)).toBe(true)
+
+    // Declined: the hands flip now, and hold a full tabled beat before the next card.
+    const declined = resolveRunItTwiceDecision(hand, false)
+    expect(isHandTabled(declined)).toBe(true)
+    expect(toTableState(declined, 'alice').players.find(player => player.id === 'bob')!.holeCards).toHaveLength(2)
+    expect(declined.allInRunout!.nextStreetAt - Date.now()).toBeGreaterThan(ALL_IN_RUNOUT_TABLED_MS - 200)
   })
 })
 

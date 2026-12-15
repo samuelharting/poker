@@ -38,6 +38,17 @@ export function findSnapshotProblems(state: TableState, truth?: InternalGameStat
     problems.push(`rabbit hunt makes a ${board.length + state.rabbitCards.length}-card board`)
   }
 
+  // A run-it-twice vote is decided blind: no other player's cards or odds.
+  if (state.runItTwice?.status === 'voting') {
+    for (const player of state.players) {
+      if (player.id !== state.viewerId && (player.holeCards?.length ?? 0) > 0) {
+        problems.push(`${player.nickname}'s cards are visible during the run it twice vote`)
+      }
+      if (player.equityPercent !== undefined) problems.push(`${player.nickname} has odds during the run it twice vote`)
+    }
+    if (state.handOdds) problems.push('broadcast odds during the run it twice vote')
+  }
+
   if (runItTwice) {
     if (runBoards.length !== 2) problems.push(`run it twice with ${runBoards.length} boards`)
     runBoards.forEach((run, index) => {

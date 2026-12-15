@@ -627,7 +627,7 @@ function createSeededRandom(seed: number) {
 function getStatusLabel(player: ThreePlayerView): string {
   if (player.awayLabel) return player.awayLabel
   if (player.isOutOfHand) return 'Folded'
-  if (player.isActing) return 'Acting'
+  // No "Acting" pill on the plate's turn: it grew the plate. The ring shows the turn.
   return player.statusAction ?? ''
 }
 
@@ -2646,7 +2646,7 @@ function captureWagerPoses(wager: WagerRuntime, count: number) {
  */
 function planWagerMotion(wager: WagerRuntime, resting: number, count: number) {
   const style = getWagerStyle(wager)
-  const duration = getWagerPushSeconds(style, wager.motionProfile.wagerIntensity)
+  const duration = getWagerPushSeconds(style, wager.motionProfile.wagerIntensity) * (wager.handPushed ? 1 : OPPONENT_PUSH_STRETCH)
   // The hero's hand pushes the whole pile (it rides the pile's trailing edge). Otherwise only the
   // new chips go in; a pile that cannot grow has its top third or so put in again.
   const firstNew = wager.handPushed
@@ -2758,14 +2758,19 @@ function animateWagerSweep(wager: WagerRuntime, potPosition: THREE.Vector3, elap
 }
 
 /** How far along the betting line an opponent's pushed pile is: carried by the hand for its reach (to 0.6 of the push), then let go to slide on and slow down. */
+// (Round 12, measured in real play: the pile is carried for the hand's whole push (about 0.52 s)
+// and then slides on for as long again, instead of shooting a metre in a tenth of a second.)
+const OPPONENT_PUSH_STRETCH = 1.6
+const OPPONENT_CARRY_SHARE = 0.5
+
 function getOpponentPushAlong(progress: number, length: number) {
   const share = THREE.MathUtils.clamp(0.5 / Math.max(length, 0.01), 0.2, 0.6)
-  if (progress < 0.6) {
-    const x = progress / 0.6
+  if (progress < OPPONENT_CARRY_SHARE) {
+    const x = progress / OPPONENT_CARRY_SHARE
     // (Eases in and leaves the hand still moving, so the let-go reads as a shove, not a stop and a jump.)
     return share * x * x * (2 - x)
   }
-  const x = Math.min(1, (progress - 0.6) / 0.4)
+  const x = Math.min(1, (progress - OPPONENT_CARRY_SHARE) / (1 - OPPONENT_CARRY_SHARE))
   return share + (1 - share) * (1 - (1 - x) * (1 - x))
 }
 
@@ -2791,7 +2796,7 @@ function animateWagers(runtime: SceneRuntime, time: number, reducedMotion: boole
     const { wagerIntensity } = wager.motionProfile
     const wagerStyle = getWagerStyle(wager)
     const elapsed = time - wager.startedAt
-    const duration = getWagerPushSeconds(wagerStyle, wagerIntensity)
+    const duration = getWagerPushSeconds(wagerStyle, wagerIntensity) * (wager.handPushed ? 1 : OPPONENT_PUSH_STRETCH)
     const progress = THREE.MathUtils.clamp(elapsed / duration, 0, 1)
     // A pushed stack rides this path from the player's stack to the betting spot: a shove never
     // leaves the felt, a slide is carried just clear of it, and the hero's pile stays low so the
@@ -3669,11 +3674,15 @@ function animateSeat(
       if (inf && seat.blingJawIdx !== undefined) {
         if (!seat.passedOut) {
           // Subtle confident lip-part bias so the iced-out diamond/gold grillz flash cleanly at the table.
-          inf[seat.blingJawIdx] = Math.max(inf[seat.blingJawIdx] ?? 0, 0.13)
-          if (seat.blingUpperLipL !== undefined) inf[seat.blingUpperLipL] = Math.max(inf[seat.blingUpperLipL] ?? 0, 0.18)
-          if (seat.blingUpperLipR !== undefined) inf[seat.blingUpperLipR] = Math.max(inf[seat.blingUpperLipR] ?? 0, 0.18)
-          if (seat.blingLowerLipL !== undefined) inf[seat.blingLowerLipL] = Math.max(inf[seat.blingLowerLipL] ?? 0, 0.11)
-          if (seat.blingLowerLipR !== undefined) inf[seat.blingLowerLipR] = Math.max(inf[seat.blingLowerLipR] ?? 0, 0.11)
+          // (Round 12: it comes and goes on each player's own slow rhythm; a mouth held open all the
+          // time read as a slack stare.)
+          const lipPhase = time * 0.21 + seat.animator.seed * 17
+          const part = reducedMotion ? 0.6 : THREE.MathUtils.smoothstep(Math.sin(lipPhase) + 0.35 * Math.sin(lipPhase * 2.3 + 1), -0.2, 0.7)
+          inf[seat.blingJawIdx] = Math.max(inf[seat.blingJawIdx] ?? 0, 0.13 * part)
+          if (seat.blingUpperLipL !== undefined) inf[seat.blingUpperLipL] = Math.max(inf[seat.blingUpperLipL] ?? 0, 0.18 * part)
+          if (seat.blingUpperLipR !== undefined) inf[seat.blingUpperLipR] = Math.max(inf[seat.blingUpperLipR] ?? 0, 0.18 * part)
+          if (seat.blingLowerLipL !== undefined) inf[seat.blingLowerLipL] = Math.max(inf[seat.blingLowerLipL] ?? 0, 0.11 * part)
+          if (seat.blingLowerLipR !== undefined) inf[seat.blingLowerLipR] = Math.max(inf[seat.blingLowerLipR] ?? 0, 0.11 * part)
         }
         jawOpen = inf[seat.blingJawIdx] ?? 0
       }
@@ -3888,10 +3897,12 @@ function getFoldTossPose(seat: SeatRuntime, t: number, restY: number): FoldTossP
   let heldZ = restZ
   if (wrist) {
     seat.root.worldToLocal(wrist.getWorldPosition(foldWrist))
-    // Cards pinched under the fingertips, a little ahead of and below the wrist.
+    // Cards pinched at their near edge: the thumb under it, index and middle on top.
+    // (Round 12: the card centre used to sit just ahead of the wrist, so the whole hand lay
+    // over the cards and read as a palm on top, not a pinch.)
     heldX = foldWrist.x - 0.04
-    heldY = Math.max(restY, foldWrist.y - 0.07)
-    heldZ = foldWrist.z - 0.1
+    heldY = Math.max(restY, foldWrist.y - 0.11)
+    heldZ = foldWrist.z - 0.36
   }
   if (t < FOLD_RELEASE_AT) {
     const grip = THREE.MathUtils.smoothstep(t, 0.17, 0.27)
@@ -3899,7 +3910,7 @@ function getFoldTossPose(seat: SeatRuntime, t: number, restY: number): FoldTossP
     pose.position[1] = restY + (heldY - restY) * grip
     pose.position[2] = restZ + (heldZ - restZ) * grip
     // Near edge lifts as they come up off the felt.
-    pose.rotation[0] = -0.35 * grip
+    pose.rotation[0] = -0.2 * grip
     pose.rotation[1] = 0
     pose.rotation[2] = 0.08 * grip
     pose.fade = 0

@@ -1044,13 +1044,16 @@ describe('first-person hands: the looked-at cards are really bent', () => {
   }
   const read = (card: ReturnType<typeof strip>) => Array.from(card.geometries[0]!.getAttribute('position').array as Float32Array)
 
-  it('every bent look lifts the whole printed index of the hole cards, rank and suit', () => {
+  it('every bent look lifts the whole printed index of the hole cards, rank and suit (Sideways: its own print, along the long edge)', () => {
     // The index corner, in the card's own space (face down: +x is the card's left, +z its near end).
     const hole = CARD_FACE_LAYOUTS.hole
     const across = hole.indexLeft + hole.indexWidth + hole.suitGap + hole.suitSize + 0.01
     const down = hole.indexTop + Math.max(hole.capHeight, hole.suitSize) + 0.01
     for (const style of ['lift', 'corner'] as const) {
-      const corners = [[0.5 - across, DEPTH / 2 - down], [0.5 - across, DEPTH / 2], [0.5, DEPTH / 2 - down]]
+      // (Sideways, the print is laid along the card: the index runs along the long edge from the corner that lifts most.)
+      const corners = style === 'lift'
+        ? [[0.5 - across, DEPTH / 2 - down], [0.5 - across, DEPTH / 2], [0.5, DEPTH / 2 - down]]
+        : [[0.5 - down, -DEPTH / 2 + across], [0.5, -DEPTH / 2 + across], [0.5 - down, -DEPTH / 2]]
       const points = corners.flatMap(([x, z]) => [x!, 0, z!])
       const geometry = new THREE.BufferGeometry()
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))

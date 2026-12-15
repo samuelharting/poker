@@ -4,7 +4,6 @@ import type { LightCone } from './sceneEffects'
 import type { PostFx, StageLights } from './sceneLighting'
 import { FELT_LAYOUT } from './tableArt'
 import {
-  DEFAULT_TABLE_THEME,
   TABLE_THEMES,
   THEME_MANAGED_NAMES,
   type SurfaceSpec,
@@ -456,12 +455,10 @@ function removeBuild(host: ThemeHost, state: ThemeState) {
 
 /**
  * Applies `id` to the room. Cheap and idempotent when the theme is unchanged
- * (only the chill room's visibility is refreshed). The lounge, when nothing
- * else was ever applied, touches nothing at all.
+ * (only the chill room's visibility is refreshed).
  */
 export function applyTableTheme(host: ThemeHost, id: TableThemeId, options: ThemeApplyOptions): ThemeState | null {
   if (host.disposed) return host.theme
-  if (!host.theme && id === DEFAULT_TABLE_THEME) return null
   const def = TABLE_THEMES[id]
   const state = host.theme ?? createState()
   host.theme = state

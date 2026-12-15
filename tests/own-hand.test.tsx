@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { Card } from '@/lib/poker/types'
 import { OwnHand } from '@/components/table/OwnHand'
-import { DEFAULT_PEEK_STYLE, PEEK_STYLES, PEEK_STYLE_LABELS, normalizePeekStyle } from '@/lib/peekStyle'
+import { DEFAULT_PEEK_STYLE, PEEK_STYLES, PEEK_STYLES_3D, normalizePeekStyle, normalizePeekStyle3D } from '@/lib/peekStyle'
 
 describe('OwnHand strength badge', () => {
   it('shows the hand readout without coaching-style label text', () => {
@@ -114,19 +114,21 @@ describe('OwnHand peeking (live hand)', () => {
     expect(markup).not.toContain('Tap to peek')
   })
 
-  it('tags the card row with a swappable reveal style (light wipe by default)', () => {
-    expect(renderToStaticMarkup(<OwnHand cards={cards} isActing={false} concealed />)).toContain('data-peek-style="wipe"')
-    expect(renderToStaticMarkup(<OwnHand cards={cards} isActing={false} concealed peekStyle="wipe" />)).toContain('data-peek-style="wipe"')
-  })
-
-  it('offers the sideways peel-up style alongside the others, keeping light wipe as the default', () => {
-    expect(PEEK_STYLES).toEqual(['wipe', 'curl', 'spin', 'slide', 'peel'])
-    expect(DEFAULT_PEEK_STYLE).toBe('wipe')
-    expect(PEEK_STYLE_LABELS.peel.name).toBe('Peel up')
-    expect(normalizePeekStyle('peel')).toBe('peel')
-    const markup = renderToStaticMarkup(<OwnHand cards={cards} isActing={false} concealed peekStyle="peel" />)
-    expect(markup).toContain('data-peek-style="peel"')
-    expect(markup).toContain('own-card-peek-turn')
+  it('2D has a single look: a plain flip, whatever was saved before', () => {
+    expect(PEEK_STYLES).toEqual(['flip'])
+    expect(DEFAULT_PEEK_STYLE).toBe('flip')
+    // Old saved 2D styles (and junk) all fall back to the flip.
+    for (const old of ['wipe', 'curl', 'spin', 'slide', 'peel', 'lift', '', null, undefined, 7]) {
+      expect(normalizePeekStyle(old)).toBe('flip')
+    }
+    // The 3D choice is its own setting and is untouched by the 2D change.
+    expect(PEEK_STYLES_3D).toContain('lift')
+    expect(normalizePeekStyle3D('pickup')).toBe('pickup')
+    expect(normalizePeekStyle3D('wipe')).not.toBe('wipe')
+    const markup = renderToStaticMarkup(<OwnHand cards={cards} isActing={false} concealed />)
+    expect(markup).toContain('data-peek-style="flip"')
+    expect(markup.match(/data-peek-style="/g)).toHaveLength(1)
+    // Face down until you look: the back is drawn, the cover sits over the face.
     expect(markup).toContain('own-card-cover-back')
   })
 

@@ -84,6 +84,7 @@ export function RunItTwicePrompt({
           <h2 id="run-it-twice-title">Run it twice?</h2>
           <p id="run-it-twice-description">
             Two boards, half the pot on each. Both players must say yes.
+            {' '}Cards stay face down until you both decide.
           </p>
         </div>
         <span

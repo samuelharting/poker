@@ -22,6 +22,7 @@ export function JoinForm({
   savedLabel = name => `Sit down as ${name}`,
   rememberSaved = true,
   onJoin,
+  startNew,
 }: {
   /** Button text for a new name. */
   submitLabel: string
@@ -30,6 +31,12 @@ export function JoinForm({
   /** Offer the remembered name as a one-tap join (the gate only shows when there is none). */
   rememberSaved?: boolean
   onJoin: (profile: PlayerProfile) => void
+  /**
+   * A game is running or left over: also offer "Start new game". When other
+   * people are here it asks first (one step), because it resets the table for
+   * everyone.
+   */
+  startNew?: { needsConfirm: boolean; onStartNew: (profile: PlayerProfile) => void }
 }) {
   const inputId = useId()
   const hintId = useId()
@@ -42,6 +49,7 @@ export function JoinForm({
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [confirmingNew, setConfirmingNew] = useState(false)
 
   useEffect(() => {
     const stored = loadStoredPlayerProfile()
@@ -68,7 +76,7 @@ export function JoinForm({
 
   const useSaved = Boolean(savedName) && !editing
 
-  const handleSubmit = useCallback(() => {
+  const enter = useCallback((go: (profile: PlayerProfile) => void) => {
     if (busy) return
     const result = validatePlayerProfile(profile)
     if (!result.ok) {
@@ -80,8 +88,25 @@ export function JoinForm({
     setBusy(true)
     saveStoredPlayerProfile(result.profile)
     try { sessionStorage.setItem('poker_nickname', result.profile.nickname) } catch { /* blocked storage */ }
-    onJoin(result.profile)
-  }, [busy, onJoin, profile])
+    go(result.profile)
+  }, [busy, profile])
+  const handleSubmit = useCallback(() => enter(onJoin), [enter, onJoin])
+  const handleStartNew = useCallback(() => {
+    if (!startNew) return
+    if (startNew.needsConfirm && !confirmingNew) {
+      // Check the name first, so the confirm is the last step.
+      const result = validatePlayerProfile(profile)
+      if (!result.ok) {
+        setError(result.error)
+        inputRef.current?.focus()
+        return
+      }
+      setConfirmingNew(true)
+      return
+    }
+    setConfirmingNew(false)
+    enter(startNew.onStartNew)
+  }, [confirmingNew, enter, profile, startNew])
 
   const startEditing = useCallback(() => {
     setEditing(true)
@@ -150,6 +175,27 @@ export function JoinForm({
       <button ref={submitRef} type="submit" className="lp-primary" disabled={busy} aria-busy={busy || undefined}>
         {useSaved ? savedLabel(savedName) : submitLabel}
       </button>
+
+      {startNew && !confirmingNew && (
+        <button type="button" className="lp-start-new" disabled={busy} onClick={handleStartNew}>
+          Start new game
+        </button>
+      )}
+      {startNew && confirmingNew && (
+        <div className="lp-start-new-confirm" role="alertdialog" aria-labelledby={`${inputId}-new`} data-start-new-confirm>
+          <p id={`${inputId}-new`} className="lp-start-new-text">
+            Start a new game? This resets chips and seats for everyone.
+          </p>
+          <div className="lp-start-new-actions">
+            <button type="button" className="lp-start-new is-confirm" disabled={busy} onClick={handleStartNew}>
+              Yes, start a new game
+            </button>
+            <button type="button" className="lp-start-new" onClick={() => setConfirmingNew(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       <p id={hintId} className="lp-hint">
         Use the same name each time. Your stats follow your name.

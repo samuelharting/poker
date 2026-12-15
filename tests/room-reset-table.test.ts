@@ -3,6 +3,7 @@ import type { Room } from 'partykit/server'
 import PokerRoom, { STATE_VERSION } from '@/partykit/room'
 import {
   MockRoom,
+  disconnect,
   joinPlayer,
   lastMessage,
   messagesOf,
@@ -10,7 +11,7 @@ import {
   send,
 } from './helpers/roomHarness'
 
-/** Host-only manual reset, and versioned saves. */
+/** New game (anyone who joined), leave and start a new game, and versioned saves. */
 
 vi.setConfig({ testTimeout: 60_000 })
 
@@ -26,6 +27,7 @@ interface Internals {
       currentBet: number
     }
     hostId: string | null
+    connectionToPlayer?: Record<string, string>
     playerNicknames: Record<string, string>
     reconnectTokens: Record<string, string>
     spectatorIds: Record<string, true>
@@ -74,23 +76,60 @@ async function liveTable(storage = new Map<string, unknown>()) {
   return { storage, room, server, host, guest, internals: internalsOf(server) }
 }
 
-describe('host-only reset_table', () => {
+describe('new game (reset_table)', () => {
   afterEach(() => {
     vi.useRealTimers()
   })
 
-  it('refuses a reset from anyone but the host and leaves the table alone', async () => {
+  it('mid-hand it needs the confirm, and leaves the table alone without it', async () => {
     vi.useFakeTimers()
     const { server, guest, internals } = await liveTable()
     const hand = internals.data.gameState.handNumber
     expect(hand).toBeGreaterThan(0)
+    expect(internals.data.gameState.phase).toBe('in_hand')
 
     send(server, guest.connection, { type: 'reset_table' })
 
-    expect(lastMessage(guest.connection, 'action_failed')?.message).toMatch(/Only the game creator/)
+    expect(lastMessage(guest.connection, 'action_failed')?.message).toMatch(/hand is being played/)
     expect(internals.data.gameState.handNumber).toBe(hand)
     expect(internals.data.gameState.players.length).toBe(4)
     expect(internals.data.playerNicknames[guest.playerId]).toBe('Guest')
+  })
+
+  it('any seated player (not only the host) can start a new game, and everyone is told who did', async () => {
+    vi.useFakeTimers()
+    const { server, host, guest, internals } = await liveTable()
+    send(server, guest.connection, { type: 'reset_table', confirmMidHand: true })
+    expect(internals.data.gameState.players).toEqual([])
+    expect(internals.data.gameState.handNumber).toBe(0)
+    expect(Object.values(internals.data.playerNicknames).sort()).toEqual(['Guest', 'Host'])
+    // The host stays host.
+    expect(lastMessage(host.connection, 'private_session')?.isHost).toBe(true)
+    for (const person of [host, guest]) {
+      expect(lastMessage(person.connection, 'action_result')?.message).toBe('Guest started a new game. Take a seat to play.')
+    }
+  })
+
+  it('anyone who joined can start a new game, even from the rail or the landing page (fromLobby)', async () => {
+    vi.useFakeTimers()
+    const { server, room, host, internals } = await liveTable()
+    const rail = joinPlayer(server, room, 'c-rail', 'Rail')
+    send(server, host.connection, { type: 'set_player_spectator', targetId: rail.playerId, spectator: true })
+    // The landing page "Start new game" choice: joined, never seated, already confirmed.
+    send(server, rail.connection, { type: 'reset_table', fromLobby: true, confirmMidHand: true })
+    expect(internals.data.gameState.players).toEqual([])
+    expect(internals.data.gameState.handNumber).toBe(0)
+    expect(lastMessage(host.connection, 'action_result')?.message).toBe('Rail started a new game. Take a seat to play.')
+    expect(Object.values(internals.data.playerNicknames).sort()).toEqual(['Guest', 'Host', 'Rail'])
+  })
+
+  it('landing "Start new game" mid-hand without the confirm leaves the hand alone', async () => {
+    vi.useFakeTimers()
+    const { server, room, internals } = await liveTable()
+    const visitor = joinPlayer(server, room, 'c-visitor', 'Visitor')
+    send(server, visitor.connection, { type: 'reset_table', fromLobby: true })
+    expect(lastMessage(visitor.connection, 'action_failed')?.message).toMatch(/hand is being played/)
+    expect(internals.data.gameState.players.length).toBe(4)
   })
 
   it('refuses a reset from a socket that never joined', async () => {
@@ -109,7 +148,7 @@ describe('host-only reset_table', () => {
     await vi.advanceTimersByTimeAsync(2_000)
     expect(internals.data.gameState.phase).toBe('in_hand')
 
-    send(server, host.connection, { type: 'reset_table' })
+    send(server, host.connection, { type: 'reset_table', confirmMidHand: true })
 
     const data = internals.data
     expect(data.gameState.players).toEqual([])
@@ -149,9 +188,10 @@ describe('host-only reset_table', () => {
     vi.useFakeTimers()
     const { server, host, internals } = await liveTable()
     await vi.advanceTimersByTimeAsync(2_000)
-    send(server, host.connection, { type: 'reset_table' })
+    send(server, host.connection, { type: 'reset_table', confirmMidHand: true })
     await vi.advanceTimersByTimeAsync(2_000)
-    expect(vi.getTimerCount()).toBe(0)
+    // Only the presence check (when these open tabs stop counting) is left.
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(1)
 
     await vi.advanceTimersByTimeAsync(60 * 60_000)
     expect(Object.keys(internals.data.playerNicknames).length).toBe(2)
@@ -165,7 +205,7 @@ describe('host-only reset_table', () => {
     const before = JSON.parse(storage.get(STORAGE_KEY) as string)
     expect(before.gameState.players.length).toBe(4)
 
-    send(server, host.connection, { type: 'reset_table' })
+    send(server, host.connection, { type: 'reset_table', confirmMidHand: true })
     await vi.advanceTimersByTimeAsync(2_000)
 
     const after = JSON.parse(storage.get(STORAGE_KEY) as string)
@@ -177,7 +217,7 @@ describe('host-only reset_table', () => {
     vi.useFakeTimers()
     const { server, host, guest, internals } = await liveTable()
     await vi.advanceTimersByTimeAsync(2_000)
-    send(server, host.connection, { type: 'reset_table' })
+    send(server, host.connection, { type: 'reset_table', confirmMidHand: true })
 
     seatPlayer(server, host.connection)
     seatPlayer(server, guest.connection)
@@ -209,10 +249,56 @@ describe('host-only reset_table', () => {
     const { server, room, host } = await liveTable()
     const watcher = room.addConnection('c-watch')
     server.onConnect(watcher)
-    send(server, host.connection, { type: 'reset_table' })
+    send(server, host.connection, { type: 'reset_table', confirmMidHand: true })
     const snapshot = lastMessage(watcher, 'room_snapshot')
     expect(snapshot?.state.players).toEqual([])
     expect(snapshot?.state.viewerId).toBe('')
+  })
+})
+
+describe('leaving', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('"Leave and start a new game" wipes the table; the leaver is not put back in the lobby', async () => {
+    vi.useFakeTimers()
+    const { server, host, guest, internals } = await liveTable()
+    send(server, guest.connection, { type: 'leave_room', startNewGame: true })
+    expect(internals.data.gameState.players).toEqual([])
+    expect(internals.data.gameState.handNumber).toBe(0)
+    expect(Object.values(internals.data.playerNicknames)).toEqual(['Host'])
+    expect(internals.data.connectionToPlayer?.['c-guest']).toBeUndefined()
+    expect(lastMessage(host.connection, 'action_result')?.message).toBe('Guest left and started a new game. Take a seat to play.')
+  })
+
+  it('a plain Leave keeps the game going when someone else is still here', async () => {
+    vi.useFakeTimers()
+    const { server, guest, internals } = await liveTable()
+    const hand = internals.data.gameState.handNumber
+    send(server, guest.connection, { type: 'leave_room' })
+    expect(internals.data.gameState.handNumber).toBe(hand)
+    expect(Object.values(internals.data.playerNicknames)).toContain('Host')
+    expect(Object.values(internals.data.playerNicknames)).not.toContain('Guest')
+    expect(internals.data.gameState.players.length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('the last person to leave gets a fresh table, so nobody rejoins the old game', async () => {
+    vi.useFakeTimers()
+    const { server, room, host, guest, internals, storage } = await liveTable()
+    send(server, guest.connection, { type: 'leave_room' })
+    disconnect(server, room, guest.connection)
+    expect(internals.data.gameState.handNumber).toBeGreaterThan(0)
+    send(server, host.connection, { type: 'leave_room' })
+    expect(internals.data.gameState.players).toEqual([])
+    expect(internals.data.gameState.handNumber).toBe(0)
+    expect(internals.data.playerNicknames).toEqual({})
+    expect(internals.data.ledger.events).toEqual([])
+    expect(internals.data.handHistory).toEqual([])
+    expect(storage.has(STORAGE_KEY)).toBe(false)
+    // The next visitor walks into an empty table.
+    const next = joinPlayer(server, room, 'c-next', 'Next')
+    expect(lastMessage(next.connection, 'room_snapshot')?.state.players).toEqual([])
   })
 })
 

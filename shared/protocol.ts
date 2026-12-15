@@ -96,9 +96,19 @@ export type C2SMessage =
     /** Dollars per chip for the settle-up. */
     chipValue?: number
   }
-  | { type: 'leave_room' }
-  /** Host only: wipe the table to a fresh one (connected players are put back in the lobby). */
-  | { type: 'reset_table' }
+  /**
+   * Leave for good. `startNewGame` also wipes the table for everyone first
+   * ("Leave and start a new game"). The last person to leave always gets a
+   * fresh table, so nobody rejoins an old game.
+   */
+  | { type: 'leave_room'; startNewGame?: boolean }
+  /**
+   * Start a new game: any seated player (or the host). Wipes the table back to
+   * a fresh one. Mid-hand it needs `confirmMidHand` (the hand is abandoned).
+   * `fromLobby`: the landing page "Start new game" choice, open to anyone who
+   * joined (the client asks first when other people are here).
+   */
+  | { type: 'reset_table'; confirmMidHand?: boolean; fromLobby?: boolean }
   /** Buy back in for one full buy-in (the table's starting stack). `amount` is ignored. */
   | { type: 'rebuy'; amount?: number }
   /** Host: show everyone the end-of-night settle-up card. */
@@ -348,10 +358,14 @@ export function parseC2S(raw: string): C2SMessage | null {
       }
 
       case 'leave_room':
-        return { type }
+        return parsed.startNewGame === true ? { type, startNewGame: true } : { type }
 
-      case 'reset_table':
-        return { type }
+      case 'reset_table': {
+        const reset: { type: 'reset_table'; confirmMidHand?: boolean; fromLobby?: boolean } = { type }
+        if (parsed.confirmMidHand === true) reset.confirmMidHand = true
+        if (parsed.fromLobby === true) reset.fromLobby = true
+        return reset
+      }
 
       case 'rebuy':
         return { type }

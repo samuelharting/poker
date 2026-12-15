@@ -12,7 +12,8 @@ test('landing: an empty name is refused and nothing scrolls sideways', async ({ 
     await page.goto(appUrl, { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { name: 'Poker Night', level: 1 })).toBeVisible({ timeout: 60_000 })
 
-    const primary = page.getByRole('button', { name: 'Take a seat' })
+    // "Join game" when table 1 already has a game going (then "Start new game" sits under it).
+    const primary = page.getByRole('button', { name: /^(Take a seat|Join game)$/ })
     await expect(async () => {
       await primary.click()
       await expect(page.locator('.entry-error')).toHaveText('Please enter your nickname', { timeout: 1_000 })
@@ -43,7 +44,7 @@ test('gate: a table link with no saved name asks for one, seats you, and the nam
 
     // The name is remembered on this device: the landing page offers a one-tap return.
     await page.goto(appUrl, { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('button', { name: `Sit down as ${name}` })).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByRole('button', { name: new RegExp(`^(Sit down|Join game) as ${name}$`) })).toBeVisible({ timeout: 60_000 })
     await page.getByRole('button', { name: 'Change name' }).click()
     await expect(page.getByLabel('Your nickname')).toBeFocused()
     await expect(page.getByLabel('Your nickname')).toHaveValue(name)

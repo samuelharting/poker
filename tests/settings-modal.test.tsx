@@ -137,43 +137,60 @@ describe('SettingsModal', () => {
     expect(onLeaveGame).toHaveBeenCalledOnce()
   })
 
-  it('shows Reset table only to the host, behind an Are you sure step', () => {
+  it('shows New game to any seated player, behind a confirm step', () => {
     const onResetTable = vi.fn()
-    const hostView = renderModal(makeProps({ isHost: true, onResetTable }))
-    openTab(hostView.root, 'table')
+    const seatedGuest = { id: 'hero', nickname: 'Hero', stack: 1_000, bet: 0, totalInPot: 0, status: 'waiting', isDealer: false, isSB: false, isBB: false, showCards: 'none', isConnected: true, seatIndex: 0, hasActedThisRound: false } as TableState['players'][number]
+    const view = renderModal(makeProps({ isHost: false, onResetTable, state: makeTableState({ players: [seatedGuest] }) }))
 
     act(() => {
-      findButton(hostView.root, 'Reset table').props.onClick()
+      findButton(view.root, 'New game').props.onClick()
     })
     expect(onResetTable).not.toHaveBeenCalled()
-    expect(nodeText(hostView.root)).toContain('Are you sure?')
+    expect(nodeText(view.root)).toContain('Start a new game?')
+    expect(nodeText(view.root)).toContain('This resets chips and seats for everyone.')
+    expect(nodeText(view.root)).toContain('Hand count, bots, scores, drinks and the pill start over too.')
 
     act(() => {
-      findButton(hostView.root, 'Cancel').props.onClick()
+      findButton(view.root, 'Cancel').props.onClick()
     })
     expect(onResetTable).not.toHaveBeenCalled()
-    expect(findButton(hostView.root, 'Reset table')).toBeTruthy()
+    expect(nodeText(view.root)).not.toContain('Start a new game?')
 
     act(() => {
-      findButton(hostView.root, 'Reset table').props.onClick()
+      findButton(view.root, 'New game').props.onClick()
     })
     act(() => {
-      findButton(hostView.root, 'Yes, reset table').props.onClick()
+      findButton(view.root, 'Yes, start a new game').props.onClick()
     })
-    expect(onResetTable).toHaveBeenCalledOnce()
-    expect(findButton(hostView.root, 'Reset table')).toBeTruthy()
-
-    act(() => hostView.unmount())
-    renderer = null
-    const guestView = renderModal(makeProps({ isHost: false, onResetTable }))
-    expect(guestView.root.findAll(node => node.props['data-tab'] === 'table')).toHaveLength(0)
-    expect(guestView.root.findAllByType('button').some(button => nodeText(button).includes('Reset table'))).toBe(false)
+    expect(onResetTable).toHaveBeenCalledWith({ confirmMidHand: false })
   })
 
-  it('disables Reset table while disconnected', () => {
+  it('mid-hand, New game says the hand ends and sends the confirm', () => {
+    const onResetTable = vi.fn()
+    const seated = { id: 'hero', nickname: 'Hero', stack: 980, bet: 20, totalInPot: 20, status: 'active', isDealer: false, isSB: false, isBB: true, showCards: 'none', isConnected: true, seatIndex: 0, hasActedThisRound: false } as TableState['players'][number]
+    const view = renderModal(makeProps({ isHost: false, onResetTable, state: makeTableState({ phase: 'in_hand', players: [seated] }) }))
+    act(() => {
+      findButton(view.root, 'New game').props.onClick()
+    })
+    expect(nodeText(view.root)).toContain('The hand being played stops now and nobody wins it.')
+    act(() => {
+      findButton(view.root, 'End this hand and start over').props.onClick()
+    })
+    expect(onResetTable).toHaveBeenCalledWith({ confirmMidHand: true })
+  })
+
+  it('shows New game to a watcher who joined but is not seated, and hides it from a socket that never joined', () => {
+    const watcher = { id: 'hero', nickname: 'Hero', stack: 0, status: 'spectating', isConnected: true, isSeated: false } as TableState['lobbyPlayers'][number]
+    const joined = renderModal(makeProps({ isHost: false, state: makeTableState({ lobbyPlayers: [watcher] }) }))
+    expect(joined.root.findAllByType('button').some(button => nodeText(button) === 'New game')).toBe(true)
+    expect(joined.root.findAll(node => node.props['data-tab'] === 'table')).toHaveLength(0)
+    const stranger = renderModal(makeProps({ isHost: false }))
+    expect(stranger.root.findAllByType('button').some(button => nodeText(button) === 'New game')).toBe(false)
+  })
+
+  it('disables New game while disconnected', () => {
     const view = renderModal(makeProps({ isHost: true, isConnected: false }))
-    openTab(view.root, 'table')
-    expect(findButton(view.root, 'Reset table').props.disabled).toBe(true)
+    expect(findButton(view.root, 'New game').props.disabled).toBe(true)
   })
 
   it('lets numeric settings be cleared before typing replacement values', () => {
@@ -474,6 +491,20 @@ describe('SettingsModal', () => {
       option('3d').props.onClick()
     })
     expect(onSetSceneMode).toHaveBeenLastCalledWith('classic')
+  })
+
+  it('has no 2D card peek setting; the 3D peek choice shows only on the 3D table', () => {
+    const peekOptions = (view: ReactTestRenderer) =>
+      view.root.findAll(node => node.type === 'button' && node.props['data-peek-style-3d-option'] !== undefined)
+    const twoD = renderModal(makeProps({ sceneMode: 'chill' }))
+    expect(peekOptions(twoD)).toHaveLength(0)
+    expect(nodeText(twoD.root)).not.toContain('Light wipe')
+    expect(nodeText(twoD.root)).not.toContain('look at your cards')
+    act(() => {
+      twoD.update(<SettingsModal {...makeProps({ sceneMode: 'classic', showThreePeekStyle: true })} />)
+    })
+    expect(peekOptions(twoD).length).toBeGreaterThanOrEqual(3)
+    expect(nodeText(twoD.root)).toContain('How you look at your cards in 3D')
   })
 
   it('updates local sound preferences without saving table settings', () => {

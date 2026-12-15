@@ -82,18 +82,27 @@ describe('broadcast all-in odds in the room', { timeout: 30_000 }, () => {
     }
 
     act(setup, 'call')
-    // Two humans heads-up: the run-it-twice vote opens with the hands tabled.
+    // Two humans heads-up: the run-it-twice vote opens blind. No cards, no odds, even on the rail.
     expect(setup.internals.data.gameState.runItTwice?.status).toBe('voting')
+    for (const viewer of [shover, caller, rail]) {
+      const view = snapshot(viewer.connection)
+      expect(view.handOdds).toBeUndefined()
+      for (const player of view.players) {
+        if (player.id !== viewer.playerId) expect(player.holeCards).toBeUndefined()
+        expect(player.equityPercent).toBeUndefined()
+      }
+    }
+
+    send(server, shover.connection, { type: 'run_it_twice_vote', vote: 'no' })
+    expect(setup.internals.data.gameState.phase).toBe('in_hand')
+    expect(setup.internals.data.gameState.allInRunout).toBeDefined()
+    // Settled: now the hands are tabled for everyone, with odds.
     for (const viewer of [shover, caller, rail]) {
       const view = snapshot(viewer.connection)
       expect(view.handOdds?.mode).toBe('all_in')
       expect(view.handOdds?.boardCount).toBe(0)
       expect(view.players.every(player => player.holeCards?.length === 2)).toBe(true)
     }
-
-    send(server, shover.connection, { type: 'run_it_twice_vote', vote: 'no' })
-    expect(setup.internals.data.gameState.phase).toBe('in_hand')
-    expect(setup.internals.data.gameState.allInRunout).toBeDefined()
 
     const seenBoards: number[] = []
     const computationsBefore = getHandOddsComputationCount()

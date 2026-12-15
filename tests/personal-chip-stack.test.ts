@@ -155,6 +155,17 @@ describe('PersonalChipStack', () => {
     expect(shown()).toBe(stack.count)
   })
 
+  it('still shows the stack when no frame ran during the drop-in (load hold, hidden tab)', () => {
+    const chips = makeChips(PERSONAL_STACK_MAX_CHIPS)
+    const stack = new PersonalChipStack(chips, 0.044, 0.042)
+    const group = new THREE.Group()
+    stack.sync(START, START, 0)
+    // The first frame after the sync comes long after the drop-in window closed.
+    stack.update(30, 0.016, false, group, null)
+    expect(chips.filter(chip => chip.visible).length).toBe(stack.count)
+    expect(stack.count).toBeGreaterThan(0)
+  })
+
   it('stacks a little differently for every player (no cloned stacks)', () => {
     const placements = [3, 11, 29].map(seed => {
       const chips = makeChips(PERSONAL_STACK_MAX_CHIPS + 12)
