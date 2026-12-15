@@ -1,5 +1,5 @@
 import React from 'react'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -36,8 +36,43 @@ describe('landing page and join gate', () => {
     // Secondary things stay quiet: one text link and a collapsed "How it works".
     expect(markup).toContain('>Invite a friend</button>')
     expect(markup).toMatch(/<details class="lp-about"><summary>How it works<\/summary>/)
-    // No 3D on the landing page.
+    // No 3D on the landing page: stills of the room, sized up front so nothing shifts.
     expect(markup).not.toMatch(/<canvas/)
+    const images = markup.match(/<img [^>]*>/g) ?? []
+    expect(images).toHaveLength(2)
+    for (const image of images) {
+      expect(image).toContain('width="1600"')
+      expect(image).toContain('height="1000"')
+      expect(image).toMatch(/srcset="\/landing\/room-\w+-640\.webp 640w, [^"]+1440w"/i)
+    }
+  })
+
+  it('keeps the hero stills light: every size exists and the largest pair is under 400 KB', () => {
+    let largestPair = 0
+    for (const width of [640, 960, 1440]) {
+      let pair = 0
+      for (const name of ['room-turn', 'room-flop']) {
+        const file = join(root, 'public', 'landing', `${name}-${width}.webp`)
+        const size = statSync(file).size
+        expect(size, file).toBeGreaterThan(5_000)
+        pair += size
+      }
+      largestPair = Math.max(largestPair, pair)
+    }
+    expect(largestPair).toBeLessThan(400 * 1024)
+  })
+
+  it('stops the hero motion for reduced motion', () => {
+    const css = readFileSync(join(root, 'app', 'styles', 'landing.css'), 'utf8')
+    const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'))
+    expect(reduced).toMatch(/\.lp-shot-img\.is-base,[\s\S]*animation: none !important/)
+    // Only transform and opacity are animated.
+    const keyframes = css.match(/@keyframes lp-[\w-]+ \{[\s\S]*?\n\}/g) ?? []
+    expect(keyframes.length).toBeGreaterThanOrEqual(5)
+    for (const block of keyframes) {
+      const props = [...block.matchAll(/([a-z-]+):/g)].map(match => match[1])
+      for (const prop of props) expect(['transform', 'opacity']).toContain(prop)
+    }
   })
 
   it('keeps the form hidden until the saved name is read, so nothing jumps', () => {
