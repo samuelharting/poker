@@ -138,8 +138,9 @@
     animation: ui-acting-pool 1.3s ease-in-out infinite;
   }
 
-  /* Pointer: the plate's tail becomes a bold mint arrow at the player. */
+  /* Owner asked (2026-12-15) to remove the mint diamond under the acting plate. */
   .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-target::after {
+    display: none !important;
     bottom: -9px;
     width: 14px;
     height: 14px;
