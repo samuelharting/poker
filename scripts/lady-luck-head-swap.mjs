@@ -326,6 +326,8 @@ export function faceShape(s = FACE_PATCH.shape, ft = FACE_FEATURES) {
     dr += s.chinForward * g(a, b + 34, 7, 3.5) - s.chinTuck * g(a, b + 41, 9, 3.5)
     // Eyes: the eye and its lids scale up about the pupil (a more open, larger eye; the painted eye scales with it).
     for (const eye of Object.values(ft.eyes)) {
+      // Tear trough filled (a smooth smiling lower lid, no bag groove).
+      dr += s.troughFill * g(a - eye.a + Math.sign(eye.a) * 0.8, b - 2.2, 4.5, 1.1)
       const w = g(a - eye.a, b - 5.9, 6.5, 3.6)
       da += (a - eye.a) * s.eyeOpen[0] * w
       db += (b - 5.9) * s.eyeOpen[1] * w
@@ -381,8 +383,8 @@ export const FACE_PATCH = {
   /** Likeness corrections (see faceShape): mouth-corner slide [out, up] (deg), cheek lift (deg) and fill (m),
    *  nose tip push (m), nose narrowing (share of a), eye scale-up [wide, tall] (share), inner brow lift (deg),
    *  upper lip thinning (deg), brow drop and extra drop at the arch (deg, minus = down), chin front
-   *  forward and chin underside tuck, upper lip and philtrum forward, nostril wings back (m). */
-  shape: { smile: [0, 0], cheekLift: 0, cheekFill: 0.0025, noseTip: -0.003, noseNarrow: 0, eyeOpen: [0.16, 0.03], browInner: 0.8, upperLip: 1.5, browDrop: 0, browFlatten: -0.3, chinForward: 0.003, chinTuck: 0.004, lipForward: 0.002, philtrumForward: 0.003, wingsBack: 0.001 },
+   *  forward and chin underside tuck, upper lip and philtrum forward, nostril wings back, tear trough fill (m). */
+  shape: { smile: [0, 0], cheekLift: 0, cheekFill: 0.0025, noseTip: -0.003, noseNarrow: 0, eyeOpen: [0.16, 0.03], browInner: 0.8, upperLip: 1.5, browDrop: 0, browFlatten: -0.3, chinForward: 0.003, chinTuck: 0.004, lipForward: 0.002, philtrumForward: 0.003, wingsBack: 0.001, troughFill: 0.0012 },
   /** Colour of the dark inside of the mouth (sRGB). */
   mouthDark: [70, 30, 30],
   textureSize: 2048,

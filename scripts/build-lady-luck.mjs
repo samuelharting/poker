@@ -19,6 +19,8 @@
 //      python scripts/blender/lady-luck-face-eyepass.py <out>/face_color_delit.png <out>/face_color_eyes.png
 //      python scripts/blender/lady-luck-face-skin.py <out>/face_color_eyes.png <out>/face_orm.png \
 //        <out>/face_color_skin.png <out>/face_orm_skin.png
+//      then run lady-luck-face-maps.py once more on a copy of <out> whose face_color_delit.png is
+//      face_color_skin.png (the normal map then follows the finished paint; keep its face_normal.png only)
 //      then face_color_skin.png -> evelyn-face-color.webp (q90), face_normal.png -> evelyn-face-normal.webp (q90),
 //      face_orm_skin.png at 1024 -> evelyn-face-orm.webp (lossless). --face-finish <prefix> uses other files,
 //      --no-face-finish ships the composed texture. These face assets come from the owner's private photo:

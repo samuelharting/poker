@@ -45,6 +45,48 @@ w = (np.maximum(cheek, nose) * keep)[:, :, None]
 lum = bgr.mean(axis=2, keepdims=True) / 255.0
 rose = ROSE[::-1][None, None, :] * np.clip(lum * 1.25, 0, 1.15)
 bgr = bgr * (1 - w) + rose * w
+
+# Eye finish (after the eye pass): smoother lower lids (no dark bag crease), softer outer lash wing, a soft
+# upper-lid crease, a lighter iris and a small catchlight. Eye landmarks as in lady-luck-face-eyepass.py.
+N = img.shape[0]
+PD = N / 104.5
+def blur(x, deg): return cv2.GaussianBlur(x, (0, 0), max(deg * PD, 0.3))
+def sstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t)
+soft = blur(bgr, 1.2)
+for inner, outer, iris_a in ((9.4, 19.3, 13.35), (-9.75, -19.3, -13.86)):
+    t = (A - inner) / (outer - inner)
+    tc = np.clip(t, 0, 1)
+    up = 4.75 + 2.4 * np.clip(np.sin(np.pi * tc), 0, 1) ** 0.8           # upper lid edge
+    lo = 4.45 - 0.15 * np.sin(np.pi * tc)                  # lower lid edge
+    span = sstep(-0.1, 0.08, t) * (1 - sstep(0.95, 1.12, t))
+    # 1. lower lid: lift the dark bag crease toward the cheek level (lighten only)
+    bag = np.exp(-0.5 * ((B - (lo - 2.0)) / 1.2) ** 2) * span * sstep(lo - 0.2, lo - 0.6, B)
+    lift = np.maximum(bgr, soft)
+    k = (0.85 * bag)[:, :, None]
+    bgr = bgr * (1 - k) + lift * k
+    # 2. outer lash wing: lift the darkest pixels past the outer third, just above the lid line
+    wing = sstep(0.62, 0.8, t) * (1 - sstep(1.0, 1.15, t)) * np.exp(-0.5 * ((B - up - 0.1) / 0.55) ** 2)
+    dark = 1 - sstep(0.25, 0.5, bgr.mean(axis=2) / 255.0)
+    k = (0.45 * wing * dark)[:, :, None]
+    bgr = bgr * (1 - k) + soft * k
+    # 3. upper lid crease: a soft fold line above the lid
+    crease_b = up + 1.45 + 0.25 * np.sin(np.pi * tc)
+    crease = np.exp(-0.5 * ((B - crease_b) / 0.32) ** 2) * sstep(0.1, 0.25, t) * (1 - sstep(0.85, 0.97, t))
+    bgr = bgr * (1 - 0.16 * crease[:, :, None]) * np.array([1.0, 0.985, 0.97], np.float32)[None, None, :] ** crease[:, :, None]
+    # 4. iris lighter and a smaller catchlight
+    r = np.hypot(A - iris_a, B - 5.86)
+    open_eye = sstep(-0.05, 0.05, up - B) * sstep(-0.05, 0.05, B - lo)
+    ring = sstep(0.75, 1.0, r) * (1 - sstep(2.0, 2.25, r)) * open_eye
+    bright = bgr.mean(axis=2)
+    catch = (bright > 185) * (r < 2.3) * open_eye
+    # keep only a small catchlight round the brightest spot
+    yy, xx = np.unravel_index(np.argmax(np.where(catch > 0, bright, -1)), bright.shape)
+    core = np.exp(-0.5 * (np.hypot(A - A[yy, xx], B - B[yy, xx]) / 0.38) ** 2) if catch.any() else np.zeros_like(r)
+    irisblur = blur(bgr, 0.35)
+    k = (0.7 * catch * (1 - core))[:, :, None]
+    bgr = bgr * (1 - k) + np.minimum(bgr, irisblur) * k
+    bgr = bgr * (1 + 0.14 * ring[:, :, None])
 img[:, :, :3] = np.clip(bgr, 0, 255).astype(img.dtype)
 cv2.imwrite(COLOR_OUT, img)
 
