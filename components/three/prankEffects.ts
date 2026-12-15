@@ -33,11 +33,19 @@ import {
   CHIP_TOTAL_SECONDS,
   getCheersRaise,
   getPunchChairBack,
+  getPunchBeatTime,
+  getPunchGestureSeconds,
+  getPunchImpactAt,
+  getPunchWalkSecondsForLength,
+  planPunchWalkWorld,
+  type PunchWalk,
   getShotLocalTime,
   getShotTotalSeconds,
-  PUNCH_GESTURE_SECONDS,
   PUNCH_IMPACT_AT,
+  PUNCH_IMPACT_HOLD_END,
+  PUNCH_WINDUP_END,
   PUNCH_TARGET_REACT_SECONDS,
+  PUNCH_CONTACT_LAG,
   PUNCH_TOTAL_SECONDS,
   SHOT_ARRIVE_AT,
   SHOT_DOWN_AT,
@@ -81,9 +89,12 @@ export interface SeatPrankInput {
   cheersRaise: number
   bonkElapsed: number | null
   chipFlick: { elapsed: number; target: Vec3 } | null
-  punch: { elapsed: number; target: Vec3; targetId: string } | null
+  /** elapsed: real seconds; beat: the PUNCH_* clock (paused while a far-seat puncher walks). */
+  punch: { elapsed: number; beat: number; target: Vec3; targetId: string; walk: PunchWalk | null } | null
   punchedElapsed: number | null
   punchedSide: number
+  /** Where the puncher's head is, in the punched seat's space (for the glare back). */
+  punchedFrom: [number, number, number] | null
   chairBack: number
 }
 
@@ -133,6 +144,56 @@ interface PunchPrank {
   fromHero: boolean
   toHero: boolean
   peripheral: boolean
+  /** The far-seat walk round the table (null: a side step will do); planned on first use. */
+  walk?: PunchWalk | null
+}
+
+const walkA = new THREE.Vector3()
+const walkB = new THREE.Vector3()
+const walkC = new THREE.Vector3()
+
+/**
+ * Round 11: a far target is reached by getting up and hustling round the outside of the
+ * table, behind the other chairs. Planned once per punch (the seats do not move), in the
+ * puncher's seat space. The hero never walks (first person), and nobody walks to the hero.
+ */
+function ensurePunchWalk(punch: PunchPrank, seats: ReadonlyMap<string, PrankSeat>): PunchWalk | null {
+  if (punch.walk !== undefined) return punch.walk
+  const sender = seats.get(punch.fromId)
+  const target = seats.get(punch.targetId)
+  if (!sender || !target || !sender.avatar) return null
+  punch.walk = null
+  if (punch.fromHero || punch.toHero || sender.isHero || target.isHero) return null
+  sender.root.getWorldPosition(walkA)
+  target.root.getWorldPosition(walkB)
+  const others: Array<[number, number]> = []
+  for (const other of seats.values()) {
+    if (other === sender || other === target) continue
+    other.root.getWorldPosition(walkC)
+    others.push([walkC.x, walkC.z])
+  }
+  const plan = planPunchWalkWorld([walkA.x, walkA.z], [walkB.x, walkB.z], others)
+  if (!plan) return null
+  const y = walkA.y
+  const toLocal = (x: number, z: number): [number, number] => {
+    const v = sender.root.worldToLocal(walkB.set(x, y, z))
+    return [v.x, v.z]
+  }
+  const path = plan.path.map(([x, z]) => toLocal(x, z))
+  const lengths = [0]
+  for (let i = 1; i < path.length; i += 1) {
+    lengths.push(lengths[i - 1]! + Math.hypot(path[i]![0] - path[i - 1]![0], path[i]![1] - path[i - 1]![1]))
+  }
+  const total = lengths[lengths.length - 1]!
+  const spot = toLocal(plan.spot[0], plan.spot[1])
+  const ahead = toLocal(plan.spot[0] + Math.cos(plan.facing), plan.spot[1] + Math.sin(plan.facing))
+  const spotYaw = Math.atan2(-(ahead[0] - spot[0]), -(ahead[1] - spot[1]))
+  punch.walk = { seconds: getPunchWalkSecondsForLength(total), path, lengths, total, spot, spotYaw }
+  return punch.walk
+}
+
+function punchWalkSeconds(punch: PunchPrank): number {
+  return punch.walk?.seconds ?? 0
 }
 
 interface Pop {
@@ -157,6 +218,9 @@ export interface PrankRuntime {
   shots: Map<string, ShotPrank>
   flicks: Map<string, FlickPrank>
   punches: Map<string, PunchPrank>
+  bursts: { group: THREE.Group; startedAt: number }[]
+  burstWarmed: boolean
+  lastTime: number
   pops: Pop[]
   flashes: Array<{ element: HTMLElement; removeAt: number }>
   seen: Set<string>
@@ -164,6 +228,8 @@ export interface PrankRuntime {
   heroPunch: { startedAt: number; targetId: string } | null
   firstPerson: FirstPersonShot
   firstPersonPunch: FirstPersonPunch
+  /** The puncher's fist flying at the hero's view when the hero is the target. */
+  incomingPunch: FirstPersonPunch
   shake: { startedAt: number; strength: number; duration: number }
   /** Chip hit you: head snaps back, then you glare at whoever threw it. */
   glare: { startedAt: number; yaw: number; pitch: number; cancelledAt?: number; cancelFrom?: number }
@@ -483,12 +549,20 @@ export interface FirstPersonPunch {
   root: THREE.Group
   fist: PunchFist | null
   colorKey: string
+  /** Built and drawn once (invisibly small) at load, so its shader never compiles mid-punch. */
+  warmed: boolean
 }
 
-const FP_PUNCH_DURATION = 1.48
+const FP_PUNCH_DURATION = PUNCH_IMPACT_HOLD_END + 0.75
 const FP_PUNCH_HAND_SCALE = 1.05
 /** Hand space -> fist frame (same rotZ(-pi/2) as GLASS_FRAME): thumb +Y, knuckles -Z, forearm +Z. */
 const FP_PUNCH_FRAME = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2)
+
+/**
+ * The punch fist thumb: wrapped across the outside of the index and middle fingers. (The
+ * shared realistic fist bends the thumb back, which reads as a thumbs-up when punching.)
+ */
+const PUNCH_FIST_THUMB: { yaw: [number, number, number]; curl: [number, number, number] } = { yaw: [0.15, -0.62, -0.42], curl: [0.34, 0.7, 0.85] }
 
 function createPunchFist(skin: THREE.ColorRepresentation, sleeve: THREE.ColorRepresentation): PunchFist {
   const colors: HandColors = {
@@ -504,7 +578,7 @@ function createPunchFist(skin: THREE.ColorRepresentation, sleeve: THREE.ColorRep
     const realShapes = realisticHandShapes(shapes)
     geometry = buildRealisticHandGeometry(
       realistic.source,
-      [realShapes[0]!, realShapes[1]!],
+      [realShapes[0]!, { ...realShapes[1]!, thumb: PUNCH_FIST_THUMB }],
       realisticShapeReference(shapes),
       realistic.occlusion
     )
@@ -560,7 +634,7 @@ function createFirstPersonPunch(camera: THREE.Camera): FirstPersonPunch {
   root.visible = false
   root.renderOrder = 11
   camera.add(root)
-  return { root, fist: null, colorKey: '' }
+  return { root, fist: null, colorKey: '', warmed: false }
 }
 
 function buildFirstPersonPunch(fp: FirstPersonPunch, skinColor: string, sleeveColor: string, realisticKey: string) {
@@ -576,8 +650,9 @@ function buildFirstPersonPunch(fp: FirstPersonPunch, skinColor: string, sleeveCo
 }
 
 const FP_PUNCH_OFF = new THREE.Vector3(0.55, -1.15, -0.58)
-const FP_PUNCH_READY = new THREE.Vector3(0.48, -0.36, -0.48)
-const FP_PUNCH_COCK = new THREE.Vector3(0.56, -0.42, -0.38)
+const FP_PUNCH_READY = new THREE.Vector3(0.46, -0.45, -0.34)
+// (Lower right but inside the view, clear of the action panel in the corner.)
+const FP_PUNCH_COCK = new THREE.Vector3(0.36, -0.5, -0.3)
 const FP_PUNCH_WITHDRAW = new THREE.Vector3(0.55, -1.20, -0.58)
 const FP_PUNCH_SHOULDER = new THREE.Vector3(0.88, -1.25, -0.18)
 const punchAt = {
@@ -597,6 +672,19 @@ const easeOutQuart = (value: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0,
 function updateFirstPersonPunch(runtime: PrankRuntime, frame: PrankFrame, renderHeight: number, tanHalf: number) {
   const fp = runtime.firstPersonPunch
   const heroPunch = runtime.heroPunch
+  // Warm-up: the first punch used to freeze the page for seconds while the fist's
+  // shader compiled. Build it as soon as the real hand is loaded and draw it once, tiny.
+  if (!fp.warmed && !heroPunch) {
+    const realisticKey = getActiveRealisticHand()?.person
+    if (realisticKey) {
+      buildFirstPersonPunch(fp, frame.heroColors.skin, frame.heroColors.sleeve, realisticKey)
+      fp.root.visible = true
+      fp.root.scale.setScalar(0.0001)
+      fp.root.position.set(0, 0, -0.5)
+      fp.warmed = true
+      return
+    }
+  }
   if (!heroPunch || frame.reducedMotion) {
     fp.root.visible = false
     if (heroPunch && frame.time - heroPunch.startedAt > FP_PUNCH_DURATION) runtime.heroPunch = null
@@ -637,7 +725,8 @@ function updateFirstPersonPunch(runtime: PrankRuntime, frame: PrankFrame, render
   shotAnchor(FP_PUNCH_OFF, runtime.camera, punchAt.off)
   shotAnchor(FP_PUNCH_READY, runtime.camera, punchAt.ready)
   shotAnchor(FP_PUNCH_COCK, runtime.camera, punchAt.cock)
-  punchAt.hitAnchor.set(tx, ty, -0.68)
+  // Close enough that the fist reads big over the face (it covers the target, never the near plane).
+  punchAt.hitAnchor.set(tx, ty, -0.36)
   shotAnchor(punchAt.hitAnchor, runtime.camera, punchAt.hit)
   punchAt.recoil.lerpVectors(punchAt.hit, punchAt.cock, 0.18)
   shotAnchor(FP_PUNCH_WITHDRAW, runtime.camera, punchAt.withdraw)
@@ -652,36 +741,46 @@ function updateFirstPersonPunch(runtime: PrankRuntime, frame: PrankFrame, render
   let roll = 0.15
   let aimWeight = 0
   let cockPitch = 0
-  if (elapsed < 0.28) {
-    // 1. Raise & clench from bottom-right.
-    const u = easeOutCubic(elapsed / 0.28)
+  // Round 11 timing, matched to the third-person punch: up and clenched at the lower
+  // right edge of the view, a visible wind-up (pulled back and down, knuckles turned
+  // in), a fast drive at the face, a short hold on contact, recoil, then away.
+  const raiseEnd = 0.4
+  const driveEnd = PUNCH_IMPACT_AT - 0.03
+  if (elapsed < raiseEnd) {
+    const u = easeOutCubic(elapsed / raiseEnd)
     pos.lerpVectors(punchAt.off, punchAt.ready, u)
     roll = 0.15
-    aimWeight = 0.2 * smooth(elapsed / 0.28)
-  } else if (elapsed < 0.56) {
-    // 2. Cock / coil back with a slight wrist cock.
-    const u = smooth((elapsed - 0.28) / 0.28)
+    aimWeight = 0.2 * smooth(elapsed / raiseEnd)
+  } else if (elapsed < PUNCH_WINDUP_END) {
+    const u = smooth((elapsed - raiseEnd) / (PUNCH_WINDUP_END - raiseEnd))
     pos.lerpVectors(punchAt.ready, punchAt.cock, u)
-    roll = 0.15 + 0.12 * u
+    // A small settle in the cocked fist (never a rigid freeze).
+    pos.y += 0.006 * Math.sin(elapsed * 9) * u
+    roll = 0.15 + 0.2 * u
     aimWeight = 0.2 + 0.3 * u
-    cockPitch = -0.14 * u
-  } else if (elapsed < PUNCH_IMPACT_AT) {
-    // 3. Explosive straight punch directly into the target's face, pronating into the hit.
-    const u = easeOutQuart((elapsed - 0.56) / (PUNCH_IMPACT_AT - 0.56))
+    cockPitch = -0.18 * u
+  } else if (elapsed < driveEnd) {
+    // Accelerates into the face: fastest at contact.
+    const x = (elapsed - PUNCH_WINDUP_END) / (driveEnd - PUNCH_WINDUP_END)
+    const u = x * x * (2 - x * 0.6) / 1.4
     pos.lerpVectors(punchAt.cock, punchAt.hit, u)
-    roll = 0.27 + 0.88 * u
+    roll = 0.35 + 0.8 * u
     aimWeight = 0.5 + 0.5 * u
-    cockPitch = -0.14 * (1 - u)
-  } else if (elapsed < 0.94) {
-    // 4. Sharp impact recoil back along the strike line.
-    const u = easeOutCubic((elapsed - PUNCH_IMPACT_AT) / (0.94 - PUNCH_IMPACT_AT))
+    cockPitch = -0.18 * (1 - u)
+  } else if (elapsed < PUNCH_IMPACT_HOLD_END) {
+    // Contact: hold on the face for a few frames.
+    pos.copy(punchAt.hit)
+    roll = 1.15
+    aimWeight = 1
+  } else if (elapsed < PUNCH_IMPACT_HOLD_END + 0.2) {
+    const u = easeOutCubic((elapsed - PUNCH_IMPACT_HOLD_END) / 0.2)
     pos.lerpVectors(punchAt.hit, punchAt.recoil, u)
     roll = 1.15 - 0.2 * u
     aimWeight = 1 - 0.15 * u
     cockPitch = 0.08 * Math.sin(u * Math.PI)
   } else {
-    // 5. Smooth withdrawal out bottom-right.
-    const u = smooth((elapsed - 0.94) / (FP_PUNCH_DURATION - 0.94))
+    const start = PUNCH_IMPACT_HOLD_END + 0.2
+    const u = smooth((elapsed - start) / (FP_PUNCH_DURATION - start))
     pos.lerpVectors(punchAt.recoil, punchAt.withdraw, u)
     roll = 0.95 * (1 - u)
     aimWeight = 0.85 * (1 - u)
@@ -695,6 +794,63 @@ function updateFirstPersonPunch(runtime: PrankRuntime, frame: PrankFrame, render
   if (fp.fist) {
     fp.fist.hull.width.value = (getHullWidth(1.5, renderHeight, -pos.z, tanHalf) * HAND_SCALE) / Math.max(1e-4, fp.fist.scale)
   }
+}
+
+/** The last stretch of a punch at the hero, seen from their seat: the fist comes out of the puncher's
+ * direction and grows toward the middle of the view, stopping well short of the lens, as the flash hits. */
+const INCOMING_LEAD = 0.22
+const INCOMING_TAIL = 0.14
+const incomingAt = { from: new THREE.Vector3(), to: new THREE.Vector3(), anchor: new THREE.Vector3() }
+function updateIncomingPunch(runtime: PrankRuntime, frame: PrankFrame) {
+  const fp = runtime.incomingPunch
+  let active: PunchPrank | null = null
+  if (!fp.warmed) {
+    const person = getActiveRealisticHand()?.person
+    if (person) {
+      buildFirstPersonPunch(fp, frame.heroColors.skin, frame.heroColors.sleeve, person)
+      fp.colorKey = `incoming|${person}`
+      fp.warmed = true
+    }
+  }
+  for (const punch of runtime.punches.values()) {
+    if (!punch.toHero || punch.fromHero) continue
+    const since = frame.time - punch.startedAt - getPunchImpactAt(punchWalkSeconds(punch))
+    if (since >= -INCOMING_LEAD && since <= INCOMING_TAIL) active = punch
+  }
+  if (!active || frame.reducedMotion) {
+    fp.root.visible = false
+    return
+  }
+  const realisticKey = getActiveRealisticHand()?.person ?? 'drawn'
+  const sender = frame.seats.get(active.fromId)
+  const key = `incoming|${realisticKey}`
+  if (fp.colorKey !== key || !fp.fist) buildFirstPersonPunch(fp, frame.heroColors.skin, frame.heroColors.sleeve, realisticKey)
+  fp.colorKey = key
+  // Start where the puncher is on screen.
+  let sx = 0.4
+  let sy = 0.25
+  if (sender) {
+    headWorld(sender, scratch, -0.05)
+    scratchB.copy(scratch).project(runtime.camera)
+    if (Number.isFinite(scratchB.x) && scratchB.z < 1) {
+      sx = THREE.MathUtils.clamp(scratchB.x, -0.9, 0.9)
+      sy = THREE.MathUtils.clamp(scratchB.y, -0.4, 0.7)
+    }
+  }
+  const since = frame.time - active.startedAt - getPunchImpactAt(punchWalkSeconds(active))
+  const u = THREE.MathUtils.clamp((since + INCOMING_LEAD) / INCOMING_LEAD, 0, 1)
+  const fly = u * u
+  incomingAt.anchor.set(sx, sy, -2.4)
+  shotAnchor(incomingAt.anchor, runtime.camera, incomingAt.from)
+  incomingAt.anchor.set(0.04, 0.06, -0.42)
+  shotAnchor(incomingAt.anchor, runtime.camera, incomingAt.to)
+  fp.root.position.lerpVectors(incomingAt.from, incomingAt.to, fly)
+  // Knuckles toward the viewer, a little turned in like a real cross.
+  fp.root.rotation.order = 'YXZ'
+  fp.root.rotation.set(0.1, Math.PI + 0.25 * sx, 0.35)
+  const fade = since > 0 ? 1 - since / INCOMING_TAIL : 1
+  fp.root.scale.setScalar(Math.max(0.001, fade))
+  fp.root.visible = true
 }
 
 // ---------------------------------------------------------------------------
@@ -800,8 +956,12 @@ export function createPrankRuntime(
     seen: new Set(),
     heroShot: null,
     heroPunch: null,
+    bursts: [],
+    burstWarmed: false,
+    lastTime: 0,
     firstPerson: createFirstPersonShot(camera),
     firstPersonPunch: createFirstPersonPunch(camera),
+    incomingPunch: createFirstPersonPunch(camera),
     shake: { startedAt: Number.NEGATIVE_INFINITY, strength: 0, duration: 0 },
     glare: { startedAt: Number.NEGATIVE_INFINITY, yaw: 0, pitch: 0 },
     createChip,
@@ -928,7 +1088,7 @@ export function queueSeatPop(runtime: PrankRuntime, id: string, playerId: string
 /** Animator input for one seat this frame. */
 export function getSeatPrankInput(runtime: PrankRuntime, seat: PrankSeat, time: number, seats: ReadonlyMap<string, PrankSeat>): SeatPrankInput | null {
   let input: SeatPrankInput | null = null
-  const ensure = () => (input ??= { shotElapsed: null, cheersRaise: 0, bonkElapsed: null, chipFlick: null, punch: null, punchedElapsed: null, punchedSide: 1, chairBack: 0 })
+  const ensure = () => (input ??= { shotElapsed: null, cheersRaise: 0, bonkElapsed: null, chipFlick: null, punch: null, punchedElapsed: null, punchedSide: 1, punchedFrom: null, chairBack: 0 })
   for (const shot of runtime.shots.values()) {
     if (shot.targetId !== seat.playerId) continue
     const elapsed = time - shot.startedAt
@@ -952,15 +1112,18 @@ export function getSeatPrankInput(runtime: PrankRuntime, seat: PrankSeat, time: 
   }
   for (const punch of runtime.punches.values()) {
     const elapsed = time - punch.startedAt
-    if (punch.fromId === seat.playerId && !seat.passedOut && elapsed >= 0 && elapsed <= PUNCH_GESTURE_SECONDS) {
+    const walk = ensurePunchWalk(punch, seats)
+    const walkSeconds = walk?.seconds ?? 0
+    if (punch.fromId === seat.playerId && !seat.passedOut && elapsed >= 0 && elapsed <= getPunchGestureSeconds(walkSeconds)) {
       headWorld(seats.get(punch.targetId), scratch)
       const local = seat.root.worldToLocal(scratch.clone())
       const entry = ensure()
-      entry.punch = { elapsed, target: [local.x, local.y, local.z], targetId: punch.targetId }
-      entry.chairBack = Math.max(entry.chairBack, getPunchChairBack(elapsed))
+      entry.punch = { elapsed, beat: getPunchBeatTime(elapsed, walkSeconds), target: [local.x, local.y, local.z], targetId: punch.targetId, walk }
+      entry.chairBack = Math.max(entry.chairBack, getPunchChairBack(elapsed, walkSeconds))
     }
     if (punch.targetId === seat.playerId) {
-      const sinceImpact = elapsed - PUNCH_IMPACT_AT
+      // (The rendered fist arrives a frame or two after the pose asks for it.)
+      const sinceImpact = elapsed - getPunchImpactAt(walkSeconds) - PUNCH_CONTACT_LAG
       if (sinceImpact >= 0 && sinceImpact <= PUNCH_TARGET_REACT_SECONDS) {
         const entry = ensure()
         entry.punchedElapsed = sinceImpact
@@ -970,6 +1133,7 @@ export function getSeatPrankInput(runtime: PrankRuntime, seat: PrankSeat, time: 
           const local = seat.root.worldToLocal(scratch.clone())
           // Sender on target's left (local.x < 0) snaps head to target's right (side = 1), and vice versa.
           entry.punchedSide = local.x >= 0 ? -1 : 1
+          entry.punchedFrom = [local.x, local.y, local.z]
         }
       }
     }
@@ -1216,6 +1380,96 @@ function updateFlick(runtime: PrankRuntime, flick: FlickPrank, frame: PrankFrame
   chip.scale.setScalar(baseScale * (elapsed > fadeFrom ? Math.max(0.001, 1 - (elapsed - fadeFrom) / 0.5) : 1))
 }
 
+/** A dark-edged, slightly blurred vignette that eases in and out over ~1.6 s after the hero is punched. */
+function addDazedVignette(runtime: PrankRuntime) {
+  const element = document.createElement('div')
+  element.className = 'prank-hit-flash is-dazed'
+  element.setAttribute('aria-hidden', 'true')
+  element.style.background = 'radial-gradient(ellipse at 50% 46%, transparent 38%, rgba(40, 10, 30, 0.55) 78%, rgba(10, 0, 10, 0.85) 100%)'
+  element.style.opacity = '0'
+  runtime.host.append(element)
+  const life = 1.7
+  if (typeof element.animate === 'function') {
+    element.animate(
+      [{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 0.75, offset: 0.45 }, { opacity: 0.85, offset: 0.6 }, { opacity: 0 }],
+      { duration: life * 1000, easing: 'ease-out', fill: 'forwards' }
+    )
+  }
+  runtime.flashes.push({ element, removeAt: runtime.lastTime + life })
+}
+
+const BURST_LIFE = 0.42
+let burstTexture: THREE.Texture | null = null
+/** A drawn four-point star with a soft glow (canvas, made once). */
+function getBurstTexture() {
+  if (burstTexture) return burstTexture
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 64
+  const g = canvas.getContext('2d')
+  if (g) {
+    const glow = g.createRadialGradient(32, 32, 0, 32, 32, 30)
+    glow.addColorStop(0, 'rgba(255, 250, 220, 0.9)')
+    glow.addColorStop(0.35, 'rgba(255, 220, 140, 0.35)')
+    glow.addColorStop(1, 'rgba(255, 200, 120, 0)')
+    g.fillStyle = glow
+    g.fillRect(0, 0, 64, 64)
+    g.fillStyle = 'rgba(255, 255, 240, 1)'
+    g.beginPath()
+    for (let k = 0; k < 8; k += 1) {
+      const a = (k * Math.PI) / 4
+      const rr = k % 2 === 0 ? 30 : 6
+      g.lineTo(32 + Math.cos(a) * rr, 32 + Math.sin(a) * rr)
+    }
+    g.closePath()
+    g.fill()
+  }
+  burstTexture = new THREE.CanvasTexture(canvas)
+  return burstTexture
+}
+
+/** Six small stars that fly out from the hit point and fade, plus one bright flash star. */
+function spawnPunchBurst(runtime: PrankRuntime, at: THREE.Vector3, time: number, size = 1) {
+  const group = new THREE.Group()
+  group.userData.k = size
+  group.position.copy(at)
+  const texture = getBurstTexture()
+  for (let k = 0; k < 7; k += 1) {
+    const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false, depthTest: false })
+    const sprite = new THREE.Sprite(material)
+    const a = (k / 6) * Math.PI * 2 + 0.4
+    sprite.userData.dir = k === 0 ? new THREE.Vector3() : new THREE.Vector3(Math.cos(a), Math.sin(a) * 0.8 + 0.2, Math.sin(a * 1.7) * 0.3)
+    sprite.userData.size = k === 0 ? 0.28 : 0.07 + 0.03 * ((k * 37) % 3)
+    sprite.renderOrder = 12
+    group.add(sprite)
+  }
+  runtime.scene.add(group)
+  runtime.bursts.push({ group, startedAt: time })
+}
+
+function updateBursts(runtime: PrankRuntime, time: number) {
+  runtime.bursts = runtime.bursts.filter(burst => {
+    const age = time - burst.startedAt
+    if (age > BURST_LIFE) {
+      burst.group.removeFromParent()
+      for (const child of burst.group.children) ((child as THREE.Sprite).material as THREE.Material).dispose()
+      return false
+    }
+    const u = age / BURST_LIFE
+    const out = 1 - Math.pow(1 - u, 3)
+    for (const child of burst.group.children) {
+      const sprite = child as THREE.Sprite
+      const dir = sprite.userData.dir as THREE.Vector3
+      const size = sprite.userData.size as number
+      sprite.position.copy(dir).multiplyScalar(0.22 * out)
+      const flashStar = dir.lengthSq() === 0
+      sprite.scale.setScalar((burst.group.userData.k as number) * size * (flashStar ? 1 + 0.6 * u : 1 - 0.5 * u))
+      ;(sprite.material as THREE.SpriteMaterial).opacity = flashStar ? Math.max(0, 1 - u * 2.2) : 1 - u
+    }
+    return true
+  })
+}
+
 function updatePunch(runtime: PrankRuntime, punch: PunchPrank, frame: PrankFrame) {
   const { time } = frame
   const elapsed = time - punch.startedAt
@@ -1225,18 +1479,30 @@ function updatePunch(runtime: PrankRuntime, punch: PunchPrank, frame: PrankFrame
     if (punch.fromHero) runtime.heroPunch = null
     return
   }
-  if (elapsed > PUNCH_TOTAL_SECONDS) {
+  const walkSeconds = ensurePunchWalk(punch, frame.seats)?.seconds ?? 0
+  if (elapsed > PUNCH_TOTAL_SECONDS + 2 * walkSeconds) {
     runtime.punches.delete(punch.id)
     return
   }
-  if (!punch.impacted && elapsed >= PUNCH_IMPACT_AT) {
+  if (!punch.impacted && elapsed >= getPunchImpactAt(walkSeconds)) {
     punch.impacted = true
     countOnHost(runtime, 'popsPunch')
-    // Only the punched player gets a hit flash + camera shake; the puncher's
-    // camera stays completely stationary (no shake, glare, or kick).
+    // Only the punched player gets a hit flash and a short dazed vignette. No camera
+    // shake or kick at all (the owner gets motion sick): the hit is drawn, not felt.
     if (punch.toHero && !punch.fromHero) {
       addFlash(runtime, 'bonk', time, { x: 0.5, y: 0.42 }, punch.peripheral)
-      startShake(runtime, time, punch.peripheral ? 0.35 : 1.5, punch.peripheral ? 0.25 : 0.5)
+      if (!punch.peripheral) addDazedVignette(runtime)
+    }
+    // A small drawn burst at the point of contact (stars and dust, no emoji).
+    if (!punch.toHero) {
+      const target = frame.seats.get(punch.targetId)
+      if (target && sender) {
+        headWorld(target, scratch, 0.02)
+        headWorld(sender, scratchB, 0.02)
+        scratchB.sub(scratch).setY(0).normalize()
+        scratch.addScaledVector(scratchB, 0.12)
+        spawnPunchBurst(runtime, scratch, time)
+      }
     }
   }
 }
@@ -1310,12 +1576,22 @@ function getGlareAmount(glare: PrankRuntime['glare'], time: number, heroActing: 
 export function updatePranks(runtime: PrankRuntime, frame: PrankFrame): PrankCameraKick {
   for (const shot of Array.from(runtime.shots.values())) updateShot(runtime, shot, frame)
   for (const flick of Array.from(runtime.flicks.values())) updateFlick(runtime, flick, frame)
+  runtime.lastTime = frame.time
+  if (!runtime.burstWarmed) {
+    // Draw one invisible-small burst at load so its texture and shader are ready before the first hit.
+    runtime.burstWarmed = true
+    runtime.camera.getWorldDirection(scratch)
+    scratch.multiplyScalar(2).add(runtime.camera.getWorldPosition(scratchB))
+    spawnPunchBurst(runtime, scratch, frame.time, 0.0001)
+  }
   for (const punch of Array.from(runtime.punches.values())) updatePunch(runtime, punch, frame)
+  updateBursts(runtime, frame.time)
   updatePops(runtime, frame)
   const renderHeight = frame.height * (typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 1.35))
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(runtime.camera.fov / 2))
   const headTilt = updateFirstPersonShot(runtime, frame.time, frame.heroColors, renderHeight, tanHalf)
   updateFirstPersonPunch(runtime, frame, renderHeight, tanHalf)
+  updateIncomingPunch(runtime, frame)
   if (frame.reducedMotion) return headTilt > 0 ? { ...NO_KICK, headTilt } : NO_KICK
   const glareEase = getGlareAmount(runtime.glare, frame.time, Boolean(frame.heroActing))
   const glareYaw = runtime.glare.yaw * glareEase
@@ -1343,6 +1619,8 @@ export function disposePrankRuntime(runtime: PrankRuntime) {
   runtime.shots.clear()
   runtime.flicks.clear()
   runtime.punches.clear()
+  for (const burst of runtime.bursts) burst.group.removeFromParent()
+  runtime.bursts = []
   runtime.heroPunch = null
   runtime.pops.forEach(pop => pop.element.remove())
   runtime.flashes.forEach(flash => flash.element.remove())
@@ -1360,4 +1638,7 @@ export function disposePrankRuntime(runtime: PrankRuntime) {
   disposePunchFist(fpPunch.fist)
   fpPunch.fist = null
   fpPunch.root.removeFromParent()
+  disposePunchFist(runtime.incomingPunch.fist)
+  runtime.incomingPunch.fist = null
+  runtime.incomingPunch.root.removeFromParent()
 }

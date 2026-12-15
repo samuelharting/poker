@@ -24,13 +24,25 @@ import {
   PUNCH_FOLLOW_END,
   PUNCH_GESTURE_SECONDS,
   PUNCH_IMPACT_AT,
+  PUNCH_IMPACT_HOLD_END,
+  PUNCH_LAND_REACH,
+  PUNCH_SHAKE_END,
+  PUNCH_SHAKE_START,
   PUNCH_SIT_END,
+  PUNCH_SIT_START,
   PUNCH_STAND_END,
   PUNCH_STAND_START,
   PUNCH_TARGET_DAZED_END,
+  PUNCH_TARGET_GLARE_START,
   PUNCH_TARGET_IMPACT_SECONDS,
   PUNCH_TARGET_REACT_SECONDS,
   PUNCH_WINDUP_END,
+  PUNCH_WINDUP_START,
+  getPunchBeatTime,
+  getPunchGestureSeconds,
+  getPunchWalkProgress,
+  PUNCH_WALK_BACK_AT,
+  type PunchWalk,
   SHOT_ARRIVE_AT,
   SHOT_DOWN_AT,
   SHOT_MOUTH_AT,
@@ -135,6 +147,12 @@ export interface AvatarPose {
   headFollow: number
   /** 0..1 how far the avatar has stood up from their chair (e.g. throwing a punch). */
   stand: number
+  /** Walking (the far-seat punch): the leg cycle phase in radians (not smoothed). */
+  strideAngle: number
+  /** Walking: how far each thigh swings (radians, 0 when not walking; not smoothed). */
+  strideSwing: number
+  /** Walking: 0..1 how tightly the body and hands follow the target (a fast walk must not lag). */
+  walkLock: number
   /** True when the pose was not smoothed (reduced motion, first frame): the arm solve must not smooth either. */
   instant: boolean
 }
@@ -189,11 +207,13 @@ export interface AvatarAnimatorInput {
   /** They are flicking a chip at another seat: seconds elapsed and the target (seat space). */
   chipFlick?: { elapsed: number; target: Vec3 } | null
   /** They are standing up and punching another seat: seconds elapsed and the target head (seat space). */
-  punch?: { elapsed: number; target: Vec3 } | null
+  punch?: { elapsed: number; target: Vec3; walk?: PunchWalk | null } | null
   /** They were punched in the face: seconds since impact. */
   punchedElapsed?: number | null
   /** Direction the punched head snaps (+1 right when hit from left, -1 left when hit from right). */
   punchedSide?: number
+  /** Where the puncher's head is (seat space), for the glare back. */
+  punchedFrom?: Vec3 | null
   /**
    * The dealer's deal in progress (see dealerDeal.getDealerPose): hand targets,
    * wrist / head offsets and a finger mix for pitching cards. Null / absent
@@ -258,6 +278,9 @@ export interface AvatarAnimatorState {
   /** Realistic winners: which beat follows the rake (see pickRealWinBeat), and the last one, never repeated. */
   realWinBeat: number
   lastRealWinBeat: number
+  /** Punch: the target jaw, latched when the drive starts so the fist does not chase the snapping head. */
+  punchAim: Vec3
+  punchAimLatched: boolean
   nextBigIdleAt: number
   bigIdleStartedAt: number
   /** 0 stretch, 1 hands behind head, 2 knuckle crack, 3 chip spin, 4 chip riffle, 5 hand on the cards, 6 look round the room, 7 fix hat / glasses / scratch head. */
@@ -382,6 +405,8 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
     winFlair: 0,
     realWinBeat: 0,
     lastRealWinBeat: -1,
+    punchAim: [0, 0, 0],
+    punchAimLatched: false,
     nextBigIdleAt: 8 + random() * 18,
     bigIdleStartedAt: Number.NEGATIVE_INFINITY,
     bigIdleKind: 0,
@@ -440,6 +465,9 @@ function emptyPose(handShapeR: HandTarget = NEUTRAL_HAND_TARGET, handShapeL: Han
     stackGrip: 0,
     headFollow: 0,
     stand: 0,
+    strideAngle: 0,
+    strideSwing: 0,
+    walkLock: 0,
     instant: false,
   }
 }
@@ -813,6 +841,9 @@ function resetPose(pose: AvatarPose, shapeR: HandTarget, shapeL: HandTarget): Av
   pose.stackGrip = 0
   pose.headFollow = 0
   pose.stand = 0
+  pose.strideAngle = 0
+  pose.strideSwing = 0
+  pose.walkLock = 0
   pose.instant = false
   return pose
 }
@@ -1373,7 +1404,9 @@ export function computeAvatarTargetPose(
         // a lean that grows with the size of the bet, and big raises bring
         // the second hand in too.
         const isCall = input.cue === 'call'
-        const big = clamp01(input.wagerIntensity)
+        const isRaise = input.cue === 'raise'
+        // (Round 11: a raise always reads bigger and more assertive than a bet of the same size.)
+        const big = clamp01(input.wagerIntensity + (isRaise ? 0.3 : 0))
         const antic = envelope(t, 0.28, 0.1, 0.14) * motion
         const reach = smoothStep(t / 0.2)
         const push = smoothStep((t - 0.25) / 0.55)
@@ -1390,12 +1423,12 @@ export function computeAvatarTargetPose(
         const toBetX = anchors.betSpot[0] - grabbed[0]
         const toBetZ = anchors.betSpot[2] - grabbed[2]
         const toBetLength = Math.hypot(toBetX, toBetZ) || 1
-        const pushDistance = Math.min(toBetLength * 0.8, isCall ? 0.32 : 0.4 + 0.14 * big)
+        const pushDistance = Math.min(toBetLength * 0.85, isCall ? 0.32 : 0.4 + 0.2 * big)
         const travel = pushDistance / toBetLength
         const path: Vec3 = [
           grabbed[0] + toBetX * travel * push,
           // Once clear of the stack, down toward the felt as the chips slide out.
-          grabbed[1] - lift * smoothStep((push - 0.45) / 0.45) + (isCall ? 0 : Math.sin(push * Math.PI) * 0.05) + 0.07 * release,
+          grabbed[1] - lift * smoothStep((push - 0.45) / 0.45) + (isCall ? 0 : Math.sin(push * Math.PI) * (0.05 + 0.05 * big)) + 0.07 * release,
           grabbed[2] + toBetZ * travel * push + 0.05 * release,
         ]
         blendTo(pose.handR, path, hold)
@@ -1413,7 +1446,7 @@ export function computeAvatarTargetPose(
           handShape(pose, 'R', 'open', hold * release * 0.55)
           handFrame(pose, 'R', hold, 0.05, -0.08 + 0.22 * release, 0)
         }
-        const twoHands = isCall ? 0 : smoothStep((big - 0.5) / 0.25)
+        const twoHands = isCall ? 0 : smoothStep((big - 0.45) / 0.25)
         if (twoHands > 0) {
           const fromL = offset(anchors.stack, -0.26, 0.04 + 0.5 * lift + 0.06 * antic, 0.06)
           const pathL: Vec3 = [
@@ -1428,10 +1461,15 @@ export function computeAvatarTargetPose(
           handFrame(pose, 'L', hold * twoHands, -0.05, -0.05 + 0.15 * release, 0)
         }
         const drive = Math.sin(clamp01((t - 0.2) / 0.66) * Math.PI)
-        const lean = isCall ? 0.12 : 0.16 + 0.2 * big
+        const lean = isCall ? 0.12 : 0.16 + 0.2 * clamp01(input.wagerIntensity)
         add(bones.Chest, -0.06 * antic + lean * drive * (1 - back) + 0.03 * flick, 0.05 * drive * (1 - twoHands), 0)
+        // A raise commits from the hips too (the chest alone tops out).
+        if (isRaise) add(bones.Torso, 0.08 * drive * (1 - back), 0, 0)
         add(bones.Head, 0.04 * push * (1 - back) - 0.05 * antic, 0, 0)
-        pose.bodyPosition[2] -= (isCall ? 0.04 : 0.06 + 0.08 * big) * drive
+        pose.bodyPosition[2] -= (isCall ? 0.04 : 0.06 + 0.12 * big) * drive
+        // Shoulders square and lift a touch as a big bet goes in.
+        add(bones.ShoulderR, 0, 0, -0.06 * big * drive)
+        add(bones.ShoulderL, 0, 0, 0.06 * big * drive)
         if (input.cue === 'raise') {
           // Confident: chin up and a little head tilt as the chips land.
           add(bones.Head, -0.14 * release * (1 - back * 0.5), 0.1 * release * (1 - back), 0.06 * release * (1 - back))
@@ -1461,19 +1499,23 @@ export function computeAvatarTargetPose(
         const drive = shove * 0.88
         // Wide enough to start outside the block's right-hand columns.
         const spread = 0.38 - 0.24 * shove
-        const sweepY = 0.04 + 0.06 * gather + 0.03 * Math.sin(shove * Math.PI)
+        // (Round 11: the stack is heavy: the arms rise a little over it and drive down and out.)
+        const sweepY = 0.04 + 0.06 * gather + 0.06 * Math.sin(shove * Math.PI)
         blendTo(pose.handR, offset(anchors.stack, spread + toX * drive, sweepY, 0.06 + toZ * drive), grip * (1 - settle))
         blendTo(pose.handL, offset(anchors.stack, -spread - 0.08 + toX * drive, sweepY, 0.06 + toZ * drive), grip * (1 - settle))
         add(bones.WristR, -0.25 * shove, 0, 0, 1 - settle)
         add(bones.WristL, -0.25 * shove, 0, 0, 1 - settle)
         pose.fingerCurlR = pose.fingerCurlR * (1 - grip) + 0.35 * grip * (1 - settle)
         pose.fingerCurlL = pose.fingerCurlL * (1 - grip) + 0.35 * grip * (1 - settle)
-        // Hands spread wide around the stack, claw in, then flat to sweep it forward.
+        // Hands spread wide around the stack, claw in, then cup behind it and drive it
+        // forward on their little-finger edges, palms toward each other (Round 11: how
+        // real players shove; a flat palm-down hand read as knuckles on the rail).
         for (const side of ['R', 'L'] as const) {
           handShape(pose, side, 'open', gather * 0.8)
           handShape(pose, side, 'grab', grip * (1 - shove) * (1 - settle))
-          handShape(pose, side, 'flat', shove * (1 - settle))
-          handFrame(pose, side, grip * (1 - settle), 0.15, -0.05 + 0.1 * shove, 0)
+          handShape(pose, side, 'cup', 0.7 * shove * (1 - settle))
+          handShape(pose, side, 'flat', 0.3 * shove * (1 - settle))
+          handFrame(pose, side, grip * (1 - settle), 0.15 + 0.2 * shove, -0.05 + 0.1 * shove, 0.95 * shove)
         }
         // Lunge with the shove, chin up and hold.
         add(bones.Chest, (0.34 * shove + 0.06 * slam) * (1 - settle), 0, 0)
@@ -1651,13 +1693,19 @@ export function computeAvatarTargetPose(
         break
       }
       case 4: { // riffle a few chips beside the stack: quick wrist rolls, eyes on the table now and then
-        const riffle = Math.sin(elapsed * 17 + seed * 5) * motion
-        const bob = Math.abs(Math.sin(elapsed * 8.5 + seed)) * motion
+        // (Round 11: riffles come in short runs of two or three with a pause to square the
+        // chips; the roll is in the fingers, the wrist only rocks with it. The old constant
+        // wrist waggle read as a twitch.)
+        const cycle = (elapsed + seed * 0.7) % 1.5
+        const run = envelope(cycle, 0.85, 0.12, 0.18) * motion
+        const riffle = Math.sin(elapsed * 15 + seed * 5) * run
+        const bob = Math.abs(Math.sin(elapsed * 7.5 + seed)) * run * 0.5
         // Along the front (player's side) of the block, on the felt, the hand
         // turned to lie parallel to the chips: a hand deliberately at the stack.
         blendTo(pose.handR, offset(anchors.stack, -0.04, 0.03 + 0.04 * bob, input.realistic ? 0.02 : 0.24), w)
         pose.stackGrip = Math.max(pose.stackGrip, w)
-        add(bones.WristR, 0.15, 0.45 * riffle, 0.2 * riffle, w)
+        add(bones.WristR, 0.15 + 0.05 * run, 0.14 * riffle, 0.08 * riffle, w)
+        pose.handShapeR.drum = Math.max(pose.handShapeR.drum, 0.85 * run * w)
         add(bones.Chest, 0.08, 0.04, 0, w)
         pose.fingerCurlR = pose.fingerCurlR * (1 - w) + (0.45 + 0.1 * bob) * w
         handShape(pose, 'R', 'pinch', w)
@@ -1685,8 +1733,10 @@ export function computeAvatarTargetPose(
         const look = input.realistic ? 0.6 : 1
         add(bones.Neck, -0.03, 0.22 * sweep * look, 0, w)
         add(bones.Head, -0.06, 0.42 * sweep * look, -0.04 * sweep, w)
-        add(bones.Chest, 0, 0.12 * sweep, 0, w)
-        add(bones.Torso, 0, 0.05 * sweep, 0, w)
+        // (Round 11: the shoulders follow the head a beat later, so the turn is not one rigid block.)
+        const lag = Math.sin(clamp01((elapsed - 0.25) / (BIG_IDLE_SECONDS[6] ?? 3.4)) * Math.PI * 2 + (seed > 0.5 ? Math.PI : 0)) * motion
+        add(bones.Chest, 0, 0.12 * lag, 0, w)
+        add(bones.Torso, 0, 0.05 * lag, 0, w)
         break
       }
       case 8: { // restack: pinch the top chip or two off the stack and set them on a short pile beside it, back and forth
@@ -2853,157 +2903,313 @@ export function computeAvatarTargetPose(
     add(bones.Head, 0.14 * rub, 0.06 * Math.sin(b * 5) * rub * motion, -0.08 * rub)
   }
 
-  // 18b. Punch (sender): stands up as the chair pushes back, leans out over the
-  // rail, cocks the right fist by the shoulder, drives it straight at the
-  // target's face, retracts, and sits back down.
+  // 18b. Punch (sender), Round 11: a readable beat instead of a blur. Both hands push
+  // on the rail as the chair scrapes back and the puncher rises; they square up to the
+  // target and coil (shoulders turned away, a tight fist by the cheek, the other hand up
+  // as a loose guard). Then the drive: hips first, then the shoulder, the fist straight
+  // to the jaw in about 0.13 s; it rests there for a moment, follows through, comes
+  // back, and the hand gets a satisfied shake before they sit down. A neighbour is
+  // reached with a side step and a lean, and the fist lands on the near jaw (aim latched
+  // when the drive starts, so it does not chase the snapping head). A far seat cannot be
+  // reached from behind the rail: the puncher leans over the table, the left hand
+  // planted on the rail, and throws the full-length punch at them.
+  if (!input.punch) state.punchAimLatched = false
   if (input.punch && !input.passedOut) {
-    const { elapsed: e, target } = input.punch
-    if (e >= 0 && e <= PUNCH_GESTURE_SECONDS) {
-      const stand = smoothStep((e - PUNCH_STAND_START) / (PUNCH_STAND_END - PUNCH_STAND_START)) *
-        (1 - smoothStep((e - PUNCH_FOLLOW_END) / (PUNCH_SIT_END - PUNCH_FOLLOW_END)))
-      const lean = smoothStep((e - 0.34) / 0.28) * (1 - smoothStep((e - 0.96) / 0.44))
-      const dx = target[0] - anchors.shoulderR[0]
-      const dz = target[2] - anchors.shoulderR[2]
-      const turn = Math.max(-1.35, Math.min(1.35, Math.atan2(-dx, -dz)))
+    const raw = input.punch.elapsed
+    const walk = input.punch.walk ?? null
+    const walkSeconds = walk?.seconds ?? 0
+    // The beat clock (PUNCH_* times) stops while they walk to a far target and back.
+    const e = getPunchBeatTime(raw, walkSeconds)
+    // Where they are standing: home (the seat), on the walk, or at the spot beside the
+    // target. The beat below is built as if their seat were there (frame O, yaw psi),
+    // then turned and moved into seat space at the end.
+    // (Reduced motion: no travel; the puncher stays up at the seat while the beat clock waits.)
+    const frame = walk && !input.reducedMotion ? getPunchWalkFrame(walk, raw) : null
+    const target = frame ? toWalkFrame(input.punch.target, frame) : input.punch.target
+    if (frame && frame.away > 0) {
+      // Away from the seat the resting hands (on the own rail) mean nothing: start from
+      // hands hanging at the sides.
+      blendTo(pose.handR, [0.24, anchors.shoulderR[1] - 0.2, 0.02], frame.away)
+      blendTo(pose.handL, [-0.24, anchors.shoulderL[1] - 0.2, 0.02], frame.away)
+      pose.cardLift = Math.min(pose.cardLift, 1 - frame.away)
+    }
+    if (raw >= 0 && raw <= getPunchGestureSeconds(walkSeconds)) {
+      const up = smoothStep((e - PUNCH_STAND_START) / (PUNCH_STAND_END - PUNCH_STAND_START))
+      const down = smoothStep((e - PUNCH_SIT_START) / (PUNCH_SIT_END - PUNCH_SIT_START))
+      const stand = up * (1 - down)
+      if (e < PUNCH_WINDUP_END || !state.punchAimLatched) {
+        state.punchAim[0] = target[0]
+        state.punchAim[1] = target[1]
+        state.punchAim[2] = target[2]
+        state.punchAimLatched = e >= PUNCH_WINDUP_END
+      }
+      const aim = state.punchAim
+      const sh = anchors.shoulderR
+      const dx = aim[0] - sh[0]
+      const dz = aim[2] - sh[2]
       const hDist = Math.hypot(dx, dz) || 1
-      // Lunge directly toward the target's face (adjacent seats lean sideways + slightly forward;
-      // far across-table seats lean boldly forward over the rail).
-      const lungeMag = Math.min(0.95, Math.max(0.50, hDist * 0.42))
-      const lungeX = Math.max(-0.95, Math.min(0.95, (dx / hDist) * lungeMag))
-      const lungeZ = Math.max(-0.68, Math.min(0.10, (dz / hDist) * lungeMag - 0.16))
+      const hx = dx / hDist
+      const hz = dz / hDist
+      const near = hDist <= PUNCH_LAND_REACH
+      const turn = Math.max(-1.35, Math.min(1.35, Math.atan2(-dx, -dz)))
+      // The target point is the head anchor (eye height); the jaw is lower, on the near cheek.
+      const jaw: Vec3 = [aim[0] - hx * 0.08, aim[1] - 0.11, aim[2] - hz * 0.08]
 
+      // Timing curves.
+      const coil = smoothStep((e - PUNCH_WINDUP_START) / (PUNCH_WINDUP_END - PUNCH_WINDUP_START)) *
+        (1 - smoothStep((e - PUNCH_WINDUP_END) / 0.08))
+      const driveEnd = PUNCH_IMPACT_AT - 0.03
+      const driveT = clamp01((e - PUNCH_WINDUP_END) / (driveEnd - PUNCH_WINDUP_END))
+      // Accelerates all the way in (fastest at contact), like a real punch.
+      const thrust = driveT * driveT * (2 - driveT * 0.6) / 1.4
+      const hipDrive = smoothStep((e - (PUNCH_WINDUP_END - 0.05)) / 0.12)
+      const chestDrive = smoothStep((e - PUNCH_WINDUP_END) / 0.12)
+      const hold = e >= driveEnd && e < PUNCH_IMPACT_HOLD_END ? 1 : 0
+      const follow = smoothStep((e - PUNCH_IMPACT_HOLD_END) / (PUNCH_FOLLOW_END - PUNCH_IMPACT_HOLD_END))
+      const shakeW = envelope(e - PUNCH_SHAKE_START, PUNCH_SHAKE_END - PUNCH_SHAKE_START, 0.14, 0.22) * motion
+      // In toward the target while standing and punching; back over the seat before sitting.
+      const engage = smoothStep((e - 0.4) / (PUNCH_WINDUP_END - 0.4)) *
+        (1 - smoothStep((e - PUNCH_SHAKE_START) / (PUNCH_SIT_START + 0.25 - PUNCH_SHAKE_START)))
+      const drive = Math.max(hipDrive * (1 - follow * 0.7), 0)
+
+      // Facing and twist: the body squares up, the coil turns the shoulders away
+      // (right shoulder back), the drive turns them through (right shoulder forward).
+      const lean = near ? 1 : 1.45
+      blendAxis(pose.bodyRotation, 1, turn * 0.35, stand)
+      blendAxis(bones.Torso, 1, turn * 0.25, stand)
+      blendAxis(bones.Chest, 1, turn * 0.2, stand)
+      blendAxis(bones.Neck, 1, turn * 0.1, stand)
+      blendAxis(bones.Head, 1, turn * 0.1, stand)
+      const twistT = -0.2 * coil + 0.2 * hipDrive * (1 - follow * 0.6)
+      const twistC = -0.3 * coil + 0.32 * chestDrive * (1 - follow * 0.6)
+      add(bones.Torso, (0.16 + 0.04 * drive) * lean * engage, twistT, 0)
+      add(bones.Chest, (0.2 + 0.07 * drive) * lean * engage, twistC, 0)
+      // The head stays on the target while the shoulders turn under it.
+      add(bones.Neck, -0.08 * lean * engage, -0.45 * (twistT + twistC), 0)
+      add(bones.Head, -0.1 * lean * engage, -0.4 * (twistT + twistC), 0)
+      add(bones.ShoulderR, 0, 0, 0.1 * coil - 0.06 * chestDrive * (1 - follow))
       pose.stand = stand
-      pose.bodyPosition[0] += lungeX * lean
-      pose.bodyPosition[1] += 0.42 * stand
-      pose.bodyPosition[2] += lungeZ * lean
 
-      // Coil right during wind-up, snap-twist left through the punch.
-      const coil = smoothStep((e - 0.38) / (PUNCH_WINDUP_END - 0.38)) * (1 - smoothStep((e - PUNCH_WINDUP_END) / 0.12))
-      const twist = smoothStep((e - PUNCH_WINDUP_END) / (PUNCH_IMPACT_AT - PUNCH_WINDUP_END)) * (1 - smoothStep((e - 0.92) / 0.38))
-      const spineTwist = -0.36 * coil + 0.34 * twist
+      // Where the right shoulder will be at impact (seat space): the anchor turned
+      // with the body, pushed forward by the lean. The side step puts it about one
+      // forearm-and-a-bit short of the jaw, so the arm lands bent, never stretched.
+      const yawImpact = turn * 0.8 + 0.12
+      const cy = Math.cos(yawImpact)
+      const sy = Math.sin(yawImpact)
+      const shImpX = sh[0] * cy + sh[2] * sy
+      const shImpZ = -sh[0] * sy + sh[2] * cy
+      const leanShift = 0.55 * Math.sin((0.2 + 0.27) * lean)
+      let stepX: number
+      let stepZ: number
+      if (near) {
+        stepX = jaw[0] - hx * 0.5 - shImpX - hx * leanShift
+        stepZ = jaw[2] - hz * 0.5 - shImpZ - hz * leanShift
+        // Never crowd them: the hips stay a good step away from the target's head.
+        const gapX = aim[0] - stepX
+        const gapZ = aim[2] - stepZ
+        const gap = Math.hypot(gapX, gapZ)
+        if (gap < 0.85) {
+          stepX -= (gapX / (gap || 1)) * (0.85 - gap)
+          stepZ -= (gapZ / (gap || 1)) * (0.85 - gap)
+        }
+      } else {
+        stepX = hx * 0.3
+        stepZ = -0.3
+      }
+      // A walker already stands beside the target, in the gap between two chairs: no side
+      // step (it would put them on the target's chair).
+      if (walk) {
+        stepX = 0
+        stepZ = 0
+      }
+      // The hips stay behind the rail; a side step of up to a chair's width.
+      stepX = Math.max(-1.7, Math.min(1.7, stepX))
+      stepZ = Math.max(-0.32, Math.min(0.25, stepZ))
+      pose.bodyPosition[0] += stepX * engage + 0.05 * hx * drive * engage
+      pose.bodyPosition[1] += 0.42 * stand - 0.03 * drive * engage
+      pose.bodyPosition[2] += stepZ * engage + 0.05 * hz * drive * engage
 
-      // Distribute yaw cleanly across body/spine/neck/head (shares sum to 1.00).
-      blendAxis(pose.bodyRotation, 1, turn * 0.32, stand)
-      blendAxis(bones.Torso, 1, turn * 0.24, stand)
-      blendAxis(bones.Chest, 1, turn * 0.22, stand)
-      blendAxis(bones.Neck, 1, turn * 0.11, stand)
-      blendAxis(bones.Head, 1, turn * 0.11, stand)
-
-      // Forward lean-over lives in Torso + Chest (legs stay grounded vertically);
-      // gentle counter-pitch avoids fighting the global Chest->Head lift clamp.
-      add(bones.Torso, 0.22 * lean, spineTwist * 0.7, 0)
-      add(bones.Chest, 0.28 * lean, spineTwist, 0)
-      add(bones.Neck, -0.10 * lean, -spineTwist * 0.5, 0)
-      add(bones.Head, -0.08 * lean, -spineTwist * 0.85, 0)
-
-      // Live right shoulder in seat-local space (body translation + spine forward pitch + yaw).
-      const bodyYaw = pose.bodyRotation[1] + bones.Torso[1] * 0.5
-      const shYaw = pose.bodyRotation[1] + bones.Torso[1] + bones.Chest[1]
-      const rX = anchors.shoulderR[0]
-      const leanFwd = 0.34 * lean
-      const shX = pose.bodyPosition[0] + rX * Math.cos(shYaw) - leanFwd * Math.sin(bodyYaw)
-      const shY = anchors.shoulderR[1] + pose.bodyPosition[1] - 0.06 * lean
-      const shZ = anchors.shoulderR[2] + pose.bodyPosition[2] - rX * Math.sin(shYaw) - leanFwd * Math.cos(bodyYaw)
-
-      const tx = target[0] - shX
-      const ty = target[1] + 0.06 - shY
-      const tz = target[2] - shZ
+      // The live right shoulder this frame (same turn and lean model).
+      const yawNow = pose.bodyRotation[1] + bones.Torso[1] + bones.Chest[1]
+      const pitchNow = Math.max(0, bones.Torso[0] + bones.Chest[0])
+      const cn = Math.cos(yawNow)
+      const sn = Math.sin(yawNow)
+      const fwdNow = 0.55 * Math.sin(pitchNow)
+      const fx0 = -Math.sin(pose.bodyRotation[1] + bones.Torso[1])
+      const fz0 = -Math.cos(pose.bodyRotation[1] + bones.Torso[1])
+      const shX = pose.bodyPosition[0] + sh[0] * cn + sh[2] * sn + fx0 * fwdNow
+      const shY = sh[1] + pose.bodyPosition[1] - 0.55 * (1 - Math.cos(pitchNow))
+      const shZ = pose.bodyPosition[2] - sh[0] * sn + sh[2] * cn + fz0 * fwdNow
+      const tx = jaw[0] - shX
+      const ty = jaw[1] - shY
+      const tz = jaw[2] - shZ
       const dist = Math.hypot(tx, ty, tz) || 1
       const ux = tx / dist
       const uy = ty / dist
       const uz = tz / dist
       const horiz = Math.hypot(ux, uz) || 1
-      const rightX = -uz / horiz
-      const rightZ = ux / horiz
+      const rx = -uz / horiz
+      const rz = ux / horiz
       const aimPitch = Math.atan2(ty, Math.hypot(tx, tz))
 
-      // Right arm: cock back beside live shoulder -> drive straight into face -> quick guard retract.
-      const armActive = smoothStep((e - 0.26) / 0.14) * (1 - smoothStep((e - 1.15) / 0.45))
-      const thrust = smoothStep((e - PUNCH_WINDUP_END) / (PUNCH_IMPACT_AT - PUNCH_WINDUP_END))
-      const retract = smoothStep((e - (PUNCH_IMPACT_AT + 0.08)) / (1.16 - (PUNCH_IMPACT_AT + 0.08)))
+      // Fist: cocked by the right cheek, then straight down the line to the jaw (the
+      // wrist stops a fist's length short, so the knuckles touch the face), a short
+      // follow-through, back to a guard, then low in front for the shake.
+      const cock: Vec3 = [shX - ux * 0.04 + rx * 0.05, shY + 0.1, shZ - uz * 0.04 + rz * 0.05]
+      const reachLen = near ? Math.max(0.2, dist - 0.075) : Math.min(0.56, dist - 0.075)
+      const hit: Vec3 = [shX + ux * reachLen, shY + uy * reachLen, shZ + uz * reachLen]
+      const guard: Vec3 = [shX + ux * 0.16 + rx * 0.06, shY - 0.1, shZ + uz * 0.16 + rz * 0.06]
+      const fwdX = -Math.sin(pose.bodyRotation[1])
+      const fwdZ = -Math.cos(pose.bodyRotation[1])
+      // In front of the own belly, a little to the right (never out on the target).
+      const low: Vec3 = [shX + fwdX * 0.18 - 0.04 * fwdZ, shY - 0.34, shZ + fwdZ * 0.18 + 0.04 * fwdX]
+      const fist: Vec3 = [
+        cock[0] + (hit[0] - cock[0]) * thrust,
+        cock[1] + (hit[1] - cock[1]) * thrust,
+        cock[2] + (hit[2] - cock[2]) * thrust,
+      ]
+      if (e >= driveEnd) {
+        // Through the jaw a few centimetres, then back to the guard.
+        const through = Math.sin(clamp01((e - PUNCH_IMPACT_HOLD_END) / 0.14) * Math.PI) * 0.035
+        const back = smoothStep((e - PUNCH_IMPACT_HOLD_END) / (PUNCH_FOLLOW_END - PUNCH_IMPACT_HOLD_END))
+        for (let k = 0; k < 3; k += 1) fist[k] = hit[k]! + [ux, uy, uz][k]! * through + (guard[k]! - hit[k]!) * back
+      }
+      const toLow = smoothStep((e - PUNCH_FOLLOW_END + 0.05) / 0.3)
+      for (let k = 0; k < 3; k += 1) fist[k] = fist[k]! + (low[k]! - fist[k]!) * toLow
+      if (shakeW > 0) {
+        // A loose, satisfied shake: the forearm bobs, the wrist flaps.
+        fist[1] += 0.025 * Math.sin(e * 24) * shakeW
+        fist[0] += 0.015 * Math.sin(e * 24 + 1.1) * shakeW
+      }
 
-      const cockedX = shX - ux * 0.16 + rightX * 0.10
-      const cockedY = shY - 0.02
-      const cockedZ = shZ - uz * 0.16 + rightZ * 0.10
-      const reach = Math.min(0.98, Math.max(0.72, dist - 0.10))
-      const hitX = shX + ux * reach
-      const hitY = shY + uy * reach
-      const hitZ = shZ + uz * reach
-      const guardX = shX + ux * 0.42 + rightX * 0.08
-      const guardY = shY - 0.08
-      const guardZ = shZ + uz * 0.42 + rightZ * 0.08
+      // Rising: both hands press on the rail to push up from the chair.
+      const pushUp = envelope(e - 0.02, 0.62, 0.14, 0.2)
+      const rightArm = smoothStep((e - 0.5) / 0.16) * (1 - smoothStep((e - (PUNCH_SHAKE_END - 0.1)) / 0.4))
+      // The fist is closed from the cock (well before the drive) to the end of the follow-through.
+      const fistOn = smoothStep((e - 0.52) / 0.12) * (1 - smoothStep((e - (PUNCH_FOLLOW_END + 0.05)) / 0.18))
+      if (pushUp > 0) {
+        const press = pushUp * (1 - rightArm)
+        blendTo(pose.handR, offset(anchors.railR, 0.02, 0.02, -0.06), press)
+        blendTo(pose.handL, offset(anchors.railL, -0.02, 0.02, -0.06), pushUp)
+        handShape(pose, 'R', 'flat', press)
+        handShape(pose, 'L', 'flat', pushUp)
+        handFrame(pose, 'R', press, 0.1, -0.15, 0)
+        handFrame(pose, 'L', pushUp, -0.1, -0.15, 0)
+      }
+      blendTo(pose.handR, fist, rightArm)
+      pose.elbowOut = Math.max(pose.elbowOut, 0.6 * coil + 0.15 * fistOn)
+      pose.fingerCurlR = pose.fingerCurlR * (1 - fistOn) + fistOn
+      handShape(pose, 'R', 'fist', fistOn)
+      // After the follow-through the fingers open and shake loose.
+      // (Relaxed and soft, not a claw: the loose shape's curled tips read as a claw when shaken.)
+      handShape(pose, 'R', 'loose', rightArm * (1 - fistOn) * (1 - shakeW) * 0.6)
+      handShape(pose, 'R', 'relaxed', rightArm * (1 - fistOn) * (0.4 + 0.6 * shakeW))
+      if (shakeW > 0) pose.fingerCurlR = pose.fingerCurlR * (1 - shakeW) + 0.1 * shakeW
+      pose.handShapeR.speed = 1 + 1.6 * thrust * (1 - follow)
+      // Knuckles lead: a vertical fist at the cheek turns over flat (palm down) by the hit;
+      // the wrist stays straight in line with the forearm.
+      const rollIn = 1.35 * (1 - 0.9 * thrust * (1 - follow))
+      handFrame(pose, 'R', rightArm * (1 - shakeW), turn, aimPitch * 0.6, rollIn)
+      if (shakeW > 0) add(bones.WristR, 0.45 * Math.sin(e * 24) * shakeW, 0, 0.2 * Math.sin(e * 24 + 0.8) * shakeW)
 
-      let fx = cockedX + (hitX - cockedX) * thrust
-      let fy = cockedY + (hitY - cockedY) * thrust
-      let fz = cockedZ + (hitZ - cockedZ) * thrust
-      const rMix = retract * 0.85
-      fx += (guardX - fx) * rMix
-      fy += (guardY - fy) * rMix
-      fz += (guardZ - fz) * rMix
-
-      blendTo(pose.handR, [fx, fy, fz], armActive)
-      pose.elbowOut = Math.max(pose.elbowOut, 0.7 * coil)
-      pose.fingerCurlR = pose.fingerCurlR * (1 - armActive) + armActive
-      handShape(pose, 'R', 'fist', armActive)
-      pose.handShapeR.speed = 1 + 1.6 * thrust * (1 - retract)
-      const rollIn = 1.35 * (1 - 0.85 * thrust * (1 - retract))
-      handFrame(pose, 'R', armActive, turn, aimPitch * 0.5, rollIn)
-
-      // Left arm braces on the table rail for balance while leaning over.
-      const brace = smoothStep((e - 0.18) / 0.22) * (1 - smoothStep((e - 1.35) / 0.55))
-      blendTo(pose.handL, offset(anchors.railL, -0.06, 0.04, -0.14), brace)
-      pose.fingerCurlL = pose.fingerCurlL * (1 - brace) + 0.15 * brace
-      handShape(pose, 'L', 'open', brace * 0.75)
-      handFrame(pose, 'L', brace, 0.05, -0.12, 0)
+      // Left hand: near, a loose guard by the chin that tucks back as the right goes out;
+      // far, planted on the rail toward the target for the lean over the table.
+      const leftOn = smoothStep((e - 0.5) / 0.2) * (1 - smoothStep((e - PUNCH_SHAKE_START) / 0.45))
+      if (near) {
+        const lyaw = pose.bodyRotation[1] + bones.Torso[1]
+        const lfx = -Math.sin(lyaw)
+        const lfz = -Math.cos(lyaw)
+        const lrx = Math.cos(lyaw)
+        const lrz = -Math.sin(lyaw)
+        const tuck = chestDrive * (1 - follow)
+        const guardL: Vec3 = [
+          pose.bodyPosition[0] + lfx * (0.3 - 0.1 * tuck) - lrx * 0.08,
+          anchors.chin[1] + pose.bodyPosition[1] - 0.12 - 0.06 * tuck,
+          pose.bodyPosition[2] + lfz * (0.3 - 0.1 * tuck) - lrz * 0.08,
+        ]
+        blendTo(pose.handL, guardL, leftOn)
+        pose.fingerCurlL = pose.fingerCurlL * (1 - leftOn) + 0.6 * leftOn
+        handShape(pose, 'L', 'loose', leftOn)
+        handFrame(pose, 'L', leftOn, -0.2, 0.9, 1.2)
+        pose.elbowOut = Math.max(pose.elbowOut, 0.2 * leftOn)
+      } else {
+        const plant: Vec3 = offset(anchors.railL, Math.max(-0.1, Math.min(0.35, 0.3 * hx)), 0.02, -0.1)
+        blendTo(pose.handL, plant, leftOn)
+        pose.fingerCurlL = pose.fingerCurlL * (1 - leftOn) + 0.08 * leftOn
+        handShape(pose, 'L', 'flat', leftOn * 0.8)
+        handFrame(pose, 'L', leftOn, 0.15, -0.2, 0)
+      }
+      // A satisfied look while shaking the hand out: chin up a touch, a small nod.
+      add(bones.Head, -0.06 * shakeW + 0.05 * Math.max(0, Math.sin((e - PUNCH_SHAKE_START) * 9)) * shakeW, 0, 0)
+      add(bones.Chest, -0.05 * shakeW, 0, 0)
+      // Cards stay flat on the felt while they are up.
+      pose.cardLift = Math.min(pose.cardLift, 1 - up)
+      if (frame) applyPunchWalk(pose, bones, anchors, frame, motion)
     }
   }
 
-  // 18c. Punched in the face (target): violent head snap back, knocked into the
-  // chair, then a groggy dazed wobble while rubbing the jaw before recovering.
+  // 18c. Punched in the face (target), Round 11: the head snaps away from the fist and
+  // the torso follows a beat later; the chair rocks back and settles with a small
+  // bounce; the hands fly up open. Then a dazed wobble with a hand rubbing the hit
+  // jaw, and a glare back at the puncher before settling. Held cards drop flat at once.
   if (input.punchedElapsed !== null && input.punchedElapsed !== undefined && input.punchedElapsed >= 0 && !input.passedOut) {
     const t = input.punchedElapsed
     if (t <= PUNCH_TARGET_REACT_SECONDS) {
       const side = input.punchedSide !== undefined ? (input.punchedSide < 0 ? -1 : 1) : (seed < 0.5 ? 1 : -1)
-      // Phase 1: sharp directional head snap-back & arm flinch.
-      // side = +1 snaps head right (nose toward +X: negative yaw, positive roll); side = -1 snaps left.
-      const snap = pulse(t, 0, 0.06, PUNCH_TARGET_IMPACT_SECONDS - 0.04)
-      add(bones.Head, -0.72 * snap, -side * 0.48 * snap, side * 0.36 * snap)
-      add(bones.Neck, -0.24 * snap, -side * 0.16 * snap, 0)
-      add(bones.Chest, -0.22 * snap, 0, 0)
-      add(bones.Torso, -0.1 * snap, 0, 0)
+      const snap = pulse(t, 0, 0.05, PUNCH_TARGET_IMPACT_SECONDS - 0.05)
+      const body = pulse(t, 0.02, 0.07, 0.55)
+      // (Mostly turned away and tipped, only a little back: a straight-up chin read as a broken neck.)
+      add(bones.Head, -0.4 * snap, -side * 0.72 * snap, side * 0.42 * snap)
+      add(bones.Neck, -0.12 * snap, -side * 0.24 * snap, side * 0.1 * snap)
+      add(bones.Chest, -0.24 * body, -side * 0.18 * body, side * 0.12 * body)
+      add(bones.Torso, -0.12 * body, -side * 0.06 * body, side * 0.1 * body)
       add(bones.ShoulderR, 0, 0, 0.16 * snap)
       add(bones.ShoulderL, 0, 0, -0.16 * snap)
-      pose.bodyPosition[2] += 0.14 * snap
-      add(pose.handR, 0.14 * snap, 0.18 * snap, 0.08 * snap)
-      add(pose.handL, -0.14 * snap, 0.18 * snap, 0.08 * snap)
-      handShape(pose, 'R', 'open', snap * 0.8)
-      handShape(pose, 'L', 'open', snap * 0.8)
+      // The chair rocks back and comes down with a little bounce.
+      const rock = 0.16 * body + 0.035 * Math.sin(clamp01((t - 0.3) / 1.1) * Math.PI * 3) * Math.exp(-1.6 * t)
+      pose.bodyPosition[2] += rock
+      pose.bodyPosition[0] += side * 0.05 * body
+      pose.bodyRotation[2] += -side * 0.05 * body
+      const flinch = pulse(t, 0.02, 0.06, 0.5)
+      add(pose.handR, 0.12 * flinch, 0.2 * flinch, 0.1 * flinch)
+      add(pose.handL, -0.12 * flinch, 0.2 * flinch, 0.1 * flinch)
+      handShape(pose, 'R', 'open', flinch * 0.8)
+      handShape(pose, 'L', 'open', flinch * 0.8)
+      pose.cardLift = Math.min(pose.cardLift, 1 - smoothStep(t / 0.06))
 
-      // Phase 2 & 3: groggy dazed wobble, then smooth recovery to seated idle.
+      // Dazed: a slow, shrinking wobble.
       const daze = smoothStep((t - 0.35) / 0.3) *
-        (1 - smoothStep((t - PUNCH_TARGET_DAZED_END) / (PUNCH_TARGET_REACT_SECONDS - PUNCH_TARGET_DAZED_END)))
+        (1 - smoothStep((t - PUNCH_TARGET_DAZED_END) / 0.5))
       if (daze > 0.001) {
-        const circle = t * 4.8
-        add(
-          bones.Head,
-          (0.18 + Math.sin(circle) * 0.14) * daze,
-          Math.cos(circle * 0.8) * 0.22 * daze,
-          Math.sin(circle * 0.9) * 0.24 * daze
-        )
-        add(bones.Neck, 0.05 * daze, Math.cos(circle * 0.8 - 0.4) * 0.08 * daze, Math.sin(circle * 0.9 - 0.4) * 0.09 * daze)
-        add(bones.Torso, 0.04 * daze, 0, Math.sin(circle * 0.45) * 0.09 * daze)
+        const circle = t * 4.2
+        const fade = 1 - 0.4 * clamp01((t - 0.6) / 1.6)
+        add(bones.Head, (0.14 + Math.sin(circle) * 0.11 * fade) * daze, Math.cos(circle * 0.8) * 0.18 * fade * daze, Math.sin(circle * 0.9) * 0.2 * fade * daze)
+        add(bones.Neck, 0.05 * daze, Math.cos(circle * 0.8 - 0.4) * 0.07 * daze, Math.sin(circle * 0.9 - 0.4) * 0.08 * daze)
+        add(bones.Torso, 0.04 * daze, 0, Math.sin(circle * 0.45) * 0.08 * daze)
         pose.bodyPosition[1] -= 0.04 * daze
       }
-      const rub = smoothStep((t - 0.55) / 0.3) * (1 - smoothStep((t - 2.05) / 0.45))
+      // The hand on the side that was hit comes up and rubs the jaw.
+      const rub = smoothStep((t - 0.6) / 0.3) * (1 - smoothStep((t - 2.15) / 0.45))
       if (rub > 0.001) {
-        // Place the wrist outside the right jawline & in front of the face (-Z is forward) so fingertips
-        // gently cup the sore lower jaw/cheek without ever clipping into the eye or nose.
-        const jawSpot: Vec3 = offset(anchors.chin, 0.20 + Math.cos(t * 7) * 0.014, -0.13 + Math.sin(t * 7) * 0.012, -0.09)
-        blendTo(pose.handR, jawSpot, rub)
+        const hitRight = side < 0
+        const s = hitRight ? 1 : -1
+        const jawSpot: Vec3 = offset(anchors.chin, s * (0.2 + Math.cos(t * 7) * 0.012), -0.13 + Math.sin(t * 7) * 0.012, -0.09)
+        blendTo(hitRight ? pose.handR : pose.handL, jawSpot, rub)
         pose.headFollow = Math.max(pose.headFollow, rub)
-        pose.fingerCurlR = pose.fingerCurlR * (1 - rub) + 0.32 * rub
-        handShape(pose, 'R', 'rub', rub)
-        handFrame(pose, 'R', rub, 0.45, 0.72, 1.15)
+        if (hitRight) pose.fingerCurlR = pose.fingerCurlR * (1 - rub) + 0.32 * rub
+        else pose.fingerCurlL = pose.fingerCurlL * (1 - rub) + 0.32 * rub
+        handShape(pose, hitRight ? 'R' : 'L', 'rub', rub)
+        handFrame(pose, hitRight ? 'R' : 'L', rub, s * 0.45, 0.72, s * 1.15)
+      }
+      // The glare: chin down, eyes and head turned to the puncher, held, then let go.
+      const glare = envelope(t - PUNCH_TARGET_GLARE_START, PUNCH_TARGET_REACT_SECONDS - PUNCH_TARGET_GLARE_START, 0.3, 0.45) * motion
+      if (glare > 0 && input.punchedFrom) {
+        const from = input.punchedFrom
+        const gyaw = Math.max(-1.2, Math.min(1.2, Math.atan2(-from[0], -from[2])))
+        blendAxis(bones.Head, 1, gyaw * 0.55, glare)
+        blendAxis(bones.Neck, 1, gyaw * 0.25, glare)
+        add(bones.Chest, 0, gyaw * 0.15, 0, glare)
+        add(bones.Head, 0.1, 0, 0, glare)
       }
     }
   }
@@ -3289,9 +3495,12 @@ export function computeAvatarTargetPose(
     }
   }
   if (input.punch && !input.passedOut) {
-    pose.bodyPosition[0] = Math.max(-1.05, Math.min(1.05, pose.bodyPosition[0]!))
     pose.bodyPosition[1] = Math.max(-0.3, Math.min(0.65, pose.bodyPosition[1]!))
-    pose.bodyPosition[2] = Math.max(-0.85, Math.min(0.35, pose.bodyPosition[2]!))
+    // (A far-seat punch walks round the table: its path is planned clear of the chairs.)
+    if (!input.punch.walk) {
+      pose.bodyPosition[0] = Math.max(-1.05, Math.min(1.05, pose.bodyPosition[0]!))
+      pose.bodyPosition[2] = Math.max(-0.85, Math.min(0.35, pose.bodyPosition[2]!))
+    }
   } else {
     for (let axis = 0; axis < 3; axis += 1) {
       pose.bodyPosition[axis] = Math.max(-0.3, Math.min(0.3, pose.bodyPosition[axis]!))
@@ -3305,6 +3514,148 @@ export function computeAvatarTargetPose(
   state.handTargetR.curl = clamp01((pose.fingerCurlR - HAND_REST_CURL) / (1 - HAND_REST_CURL))
   state.handTargetL.curl = clamp01((pose.fingerCurlL - HAND_REST_CURL) / (1 - HAND_REST_CURL))
   return pose
+}
+
+interface PunchWalkFrame {
+  /** Frame origin (seat space floor x, z) and yaw. */
+  ox: number
+  oz: number
+  yaw: number
+  /** 0..1 how much the walking body (stride, swinging arms) shows. */
+  walking: number
+  /** 0..1 away from the own seat. */
+  away: number
+  /** Leg cycle phase (radians) and thigh swing amplitude. */
+  phase: number
+  swing: number
+}
+
+const walkFrameScratch: PunchWalkFrame = { ox: 0, oz: 0, yaw: 0, walking: 0, away: 0, phase: 0, swing: 0 }
+
+function wrapAngle(a: number) {
+  let v = a
+  while (v > Math.PI) v -= 2 * Math.PI
+  while (v < -Math.PI) v += 2 * Math.PI
+  return v
+}
+
+/**
+ * Round 11 far-seat punch: where the walking puncher is this moment (seat space). The
+ * path goes out beside the own chair, round behind the other chairs, and in between two
+ * chairs beside the target; back the same way. Eased start and stop; they turn to face
+ * the way they walk and square up to the table at each end.
+ */
+export function getPunchWalkFrame(walk: PunchWalk, raw: number): PunchWalkFrame {
+  const out = walkFrameScratch
+  const p = getPunchWalkProgress(raw, walk.seconds)
+  const back = raw >= PUNCH_WALK_BACK_AT + walk.seconds
+  // Position along the path: a quick start and a quick stop (the hustle), not a crawl.
+  const eased = p * p * (3 - 2 * p) * 0.6 + p * 0.4
+  const s = eased * walk.total
+  const { path, lengths } = walk
+  let i = 1
+  while (i < path.length - 1 && lengths[i]! < s) i += 1
+  const a = path[i - 1]!
+  const b = path[i]!
+  const seg = lengths[i]! - lengths[i - 1]! || 1
+  const t = Math.min(1, Math.max(0, (s - lengths[i - 1]!) / seg))
+  const x = a[0] + (b[0] - a[0]) * t
+  const z = a[1] + (b[1] - a[1]) * t
+  // Facing: the way they are going (path order out, reversed back).
+  const dir = back ? -1 : 1
+  const travelYaw = Math.atan2(-(b[0] - a[0]) * dir, -(b[1] - a[1]) * dir)
+  // Square up at the ends: the own seat faces yaw 0, the spot faces spotYaw.
+  const atHome = 0
+  const startYaw = back ? walk.spotYaw : atHome
+  const endYaw = back ? atHome : walk.spotYaw
+  const leave = smoothStep((back ? 1 - p : p) / 0.22)
+  const arrive = smoothStep(((back ? p : 1 - p)) / 0.18)
+  let yaw = startYaw + wrapAngle(travelYaw - startYaw) * leave
+  yaw = endYaw + wrapAngle(yaw - endYaw) * arrive
+  out.ox = x
+  out.oz = z
+  out.yaw = yaw
+  const moving = p > 0 && p < 1 ? 1 : 0
+  out.walking = moving * smoothStep(Math.min(p, 1 - p) / 0.1)
+  out.away = smoothStep(p / 0.06)
+  // Steps: a whole number of them along the path, at least 5.5 a second (a quick hustle)
+  // and never longer than the legs can stride (a long way round is a comic scurry).
+  const steps = Math.max(2, Math.round(walk.seconds * 5.5), Math.ceil(walk.total / 0.95))
+  const stepLen = walk.total / steps
+  out.phase = Math.PI * (s / (stepLen || 1))
+  out.swing = Math.asin(Math.min(0.6, stepLen / 1.75))
+  return out
+}
+
+/** A seat-space point seen from the walk frame (so the beat can aim as if seated there). */
+function toWalkFrame(v: Vec3, f: PunchWalkFrame): Vec3 {
+  const dx = v[0] - f.ox
+  const dz = v[2] - f.oz
+  const c = Math.cos(f.yaw)
+  const sn = Math.sin(f.yaw)
+  const out = offset(v, 0, 0, 0)
+  out[0] = dx * c - dz * sn
+  out[1] = v[1]
+  out[2] = dx * sn + dz * c
+  return out
+}
+
+function fromWalkFrame(v: Vec3, f: PunchWalkFrame) {
+  const c = Math.cos(f.yaw)
+  const sn = Math.sin(f.yaw)
+  const x = v[0]
+  const z = v[2]
+  v[0] = f.ox + x * c + z * sn
+  v[2] = f.oz - x * sn + z * c
+}
+
+/**
+ * The walking body over the beat pose (both in the walk frame), then the whole pose moved
+ * into seat space: an upright hustle, a little forward lean, arms pumping against the legs,
+ * a small bob on each step. The legs themselves are swung by the renderer from
+ * strideAngle / strideSwing, matched to the distance covered so the feet do not slide.
+ */
+function applyPunchWalk(pose: AvatarPose, bones: Record<AnimatedBone, Vec3>, anchors: AvatarAnchors, f: PunchWalkFrame, motion: number) {
+  const w = f.walking
+  if (w > 0) {
+    const s = Math.sin(f.phase)
+    // The hips ride lowest when the legs are spread, so the feet stay on the floor.
+    const spread = 0.9 * (1 - Math.cos(f.swing * s * motion))
+    pose.stand = Math.max(pose.stand, w)
+    blendAxis(pose.bodyRotation, 1, 0.1 * s * motion, w)
+    blendAxis(pose.bodyRotation, 0, 0, w)
+    pose.bodyPosition[0] += (0 - pose.bodyPosition[0]) * w
+    pose.bodyPosition[1] += (0.42 - 0.02 - 0.85 * spread - pose.bodyPosition[1]) * w
+    pose.bodyPosition[2] += (0 - pose.bodyPosition[2]) * w
+    blendTo(bones.Torso, [0.1, -0.08 * s * motion, 0], w)
+    blendTo(bones.Chest, [0.06, -0.06 * s * motion, 0], w)
+    blendTo(bones.Neck, [-0.06, 0.04 * s * motion, 0], w)
+    blendTo(bones.Head, [-0.06, 0.04 * s * motion, 0], w)
+    // Arms pump opposite the legs (right arm forward with the left leg; the right leg is
+    // forward while sin(phase) > 0).
+    const shY = anchors.shoulderR[1] + 0.42
+    blendTo(pose.handR, [0.22, shY - 0.4 + 0.06 * Math.max(0, s), 0.02 + 0.2 * s * motion], w)
+    blendTo(pose.handL, [-0.22, shY - 0.4 + 0.06 * Math.max(0, -s), 0.02 - 0.2 * s * motion], w)
+    handShape(pose, 'R', 'loose', w)
+    handShape(pose, 'L', 'loose', w)
+    pose.fingerCurlR = pose.fingerCurlR * (1 - w) + 0.55 * w
+    pose.fingerCurlL = pose.fingerCurlL * (1 - w) + 0.55 * w
+    handFrame(pose, 'R', w, 0.25, 0.5, 1.3)
+    handFrame(pose, 'L', w, 0.25, 0.5, 1.3)
+    pose.elbowOut = pose.elbowOut * (1 - w) + 0.1 * w
+    pose.cardLift = Math.min(pose.cardLift, 1 - w)
+  }
+  pose.strideAngle = f.phase
+  pose.strideSwing = f.swing * w * motion
+  pose.walkLock = w
+  if (f.away <= 0 && Math.abs(f.yaw) < 1e-4 && Math.abs(f.ox) + Math.abs(f.oz) < 1e-4) return
+  fromWalkFrame(pose.bodyPosition, f)
+  fromWalkFrame(pose.handR, f)
+  fromWalkFrame(pose.handL, f)
+  pose.bodyRotation[1] += f.yaw
+  // Hand frames are yawed in seat space (mirrored for the left hand).
+  pose.frameR[1] = pose.frameR[1]! + f.yaw
+  pose.frameL[1] = pose.frameL[1]! - f.yaw
 }
 
 function writeChannels(pose: AvatarPose, out: number[]) {
@@ -3495,8 +3846,10 @@ function updateAvatarAnimatorInner(
   // The blackout lands fast (a bonk, not a slow sink).
   const bonking = input.passedOut && input.blackoutElapsed !== null && input.blackoutElapsed !== undefined && input.blackoutElapsed < 1.1
   // Punch strike and impact snap need fast response.
+  // (On the beat clock: a far-seat walker strikes after the walk, not at the raw time.)
+  const punchBeat = input.punch ? getPunchBeatTime(input.punch.elapsed, input.punch.walk?.seconds ?? 0) : 0
   const punchSnap = Boolean(
-    input.punch && input.punch.elapsed >= PUNCH_STAND_END && input.punch.elapsed <= PUNCH_FOLLOW_END
+    input.punch && punchBeat >= PUNCH_WINDUP_END - 0.08 && punchBeat <= PUNCH_IMPACT_HOLD_END + 0.1
   ) || (input.punchedElapsed !== null && input.punchedElapsed !== undefined && input.punchedElapsed >= 0 && input.punchedElapsed < 0.55)
   // The rail slap needs snap too (its strikes are ~0.12s).
   const slapping = Boolean(input.loser) && state.loserStyle === 4
@@ -3534,5 +3887,25 @@ function updateAvatarAnimatorInner(
   const handSpeedMax = input.punch ? 18 : input.flipOff || prankActive ? 9 : input.cueActive || slapping ? 5.5 : 4.2
   limitHandSpeed(springs, values, HAND_R_CHANNEL, handSpeedMax, dt)
   limitHandSpeed(springs, values, HAND_L_CHANNEL, handSpeedMax, dt)
-  return readChannels(values, state)
+  // Walking (far-seat punch): the body and hands follow the path tightly, so the legs'
+  // step cycle (matched to the path) keeps the feet planted instead of sliding.
+  const lock = target.walkLock
+  if (lock > 0) {
+    const lockChannel = (index: number) => {
+      const spring = springs[index]!
+      spring.value += (scratchTarget[index]! - spring.value) * lock
+      values[index] = spring.value
+    }
+    for (let k = 0; k < 3; k += 1) {
+      lockChannel(HAND_R_CHANNEL + k)
+      lockChannel(HAND_L_CHANNEL + k)
+      lockChannel(BODY_CHANNEL_START + k)
+    }
+    lockChannel(BODY_CHANNEL_START + 4)
+  }
+  const pose = readChannels(values, state)
+  pose.strideAngle = target.strideAngle
+  pose.strideSwing = target.strideSwing
+  pose.walkLock = target.walkLock
+  return pose
 }

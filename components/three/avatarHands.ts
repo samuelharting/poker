@@ -76,7 +76,8 @@ const SHAPE_TABLE: Record<HandShapeId, Float32Array> = {
   relaxed: shape(F(20, 8, -24, 14, 16), F(0, 18, 28, 12, 4), F(0, 23, 36, 15, 1), F(2, 28, 42, 18, 3), F(4, 34, 46, 20, 7)),
   flat: shape(F(6, 0, -18, 4, 4), F(0, -2, 0, 0, 0), F(0, -2, 0, 0, 0), F(0, -2, 0, 0, 0), F(0, -2, 0, 0, 1)),
   open: shape(F(0, 0, 10, 0, -4), F(0, -6, -2, 0, 7), F(0, -6, -2, 0, 2), F(0, -6, -2, 0, 5), F(0, -6, -2, 0, 10)),
-  fist: shape(F(15, 10, -50, 55, 55), F(0, 84, 105, 60, 0), F(0, 86, 108, 62, 0), F(4, 88, 106, 60, 0), F(8, 86, 100, 55, 0)),
+  // (Round 11: the thumb wraps across the outside of the index and middle fingers, not beside them.)
+  fist: shape(F(24, 2, -52, 60, 48), F(0, 86, 106, 62, 0), F(0, 86, 108, 62, 0), F(4, 88, 106, 60, 0), F(8, 86, 100, 55, 0)),
   loose: shape(F(30, 10, -40, 40, 40), F(0, 55, 70, 35, 2), F(0, 62, 80, 40, 0), F(3, 68, 85, 42, 0), F(6, 72, 88, 44, 2)),
   // Chip pinch: thumb tip meets index tip, the rest curled out of the way.
   pinch: shape(F(22, 28, -28, 10, 1), F(0, 51, 25, 19, 0), F(0, 55, 65, 30, 0), F(2, 62, 72, 35, 0), F(4, 68, 78, 38, 0)),

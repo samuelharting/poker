@@ -156,7 +156,7 @@ import {
 } from './prankEffects'
 import { popIconSvg } from './popIcons'
 import type { PrankEvent } from '@/lib/pranks'
-import { PUNCH_TARGET_DAZED_END, PUNCH_TARGET_IMPACT_SECONDS, SHOT_DOWN_AT, SHOT_SHUDDER_END } from './prankTimeline'
+import { PUNCH_FOLLOW_END, PUNCH_STAND_END, PUNCH_TARGET_DAZED_END, PUNCH_TARGET_IMPACT_SECONDS, SHOT_DOWN_AT, SHOT_SHUDDER_END } from './prankTimeline'
 import type { DrinkEvent } from '@/lib/drinks'
 import { claimTableSoundRoom, emitDrinkSound, emitHoleDealSound, emitSeatActionSound, emitSweepSound, emitTableSound, emitWagerSound, noteSeatBody } from '@/lib/audio/tableSoundBus'
 import {
@@ -3363,6 +3363,8 @@ interface SeatForce {
   startedAt?: number
   winner?: boolean
   loser?: boolean
+  /** Review: the bet size 0..1 (bigger raises push harder). */
+  wager?: number
 }
 
 function animateSeat(
@@ -3403,7 +3405,7 @@ function animateSeat(
   const actionPoseOptions = {
     actionKey: seat.actionKey,
     playerId: seat.playerId,
-    wagerIntensity: seat.wagerIntensity,
+    wagerIntensity: forced?.wager ?? seat.wagerIntensity,
   }
   const tablePose = getOpponentTableActionPose(
     seat.folded && seat.keepFoldedCardsVisible ? 'ready' : playback.cue,
@@ -3440,7 +3442,7 @@ function animateSeat(
     cueActive: playback.isActive,
     actionKey: seat.actionKey,
     playerId: seat.playerId,
-    wagerIntensity: seat.wagerIntensity,
+    wagerIntensity: forced?.wager ?? seat.wagerIntensity,
     lookYaw: headTurn.yaw,
     lookPitch: headTurn.pitch,
     tableHeat,
@@ -3465,6 +3467,7 @@ function animateSeat(
     punch: prank?.punch ?? null,
     punchedElapsed: prank?.punchedElapsed ?? null,
     punchedSide: prank?.punchedSide,
+    punchedFrom: prank?.punchedFrom ?? null,
     dealing,
     chat: tableChat,
     social: socialFrame && !reducedMotion ? fillSeatSocial(seat, socialFrame, time) : undefined,
@@ -3522,6 +3525,19 @@ function animateSeat(
       applyAvatarBoneOffset(seat, bones.get(`UpperLeg${side}`), -1.45 * sit - 0.06 * stand, 0, (side === 'R' ? 0.06 : -0.06) * sit + (side === 'R' ? 0.04 : -0.04) * stand)
       applyAvatarBoneOffset(seat, bones.get(`LowerLeg${side}`), 1.5 * sit + 0.12 * stand, 0, 0)
     }
+    // Round 11 far-seat punch: a simple step cycle while walking round the table (the animator
+    // matches the phase to the distance covered). Thighs swing opposite; the knee bends as the
+    // leg swings through and stays soft on the planted leg.
+    if (pose.strideSwing > 0.001) {
+      const phase = pose.strideAngle
+      for (const side of ['R', 'L'] as const) {
+        const sign = side === 'R' ? 1 : -1
+        const swing = -pose.strideSwing * Math.sin(phase) * sign
+        const through = Math.max(0, Math.cos(phase) * sign)
+        applyAvatarBoneOffset(seat, bones.get(`UpperLeg${side}`), swing - 0.35 * pose.strideSwing * through, 0, 0)
+        applyAvatarBoneOffset(seat, bones.get(`LowerLeg${side}`), pose.strideSwing * (0.15 + 1.5 * through), 0, 0)
+      }
+    }
     for (const name of ANIMATED_BONES) {
       const offset = poseBones[name]
       applyAvatarBoneOffset(seat, bones.get(name), offset[0], offset[1], offset[2])
@@ -3535,7 +3551,7 @@ function animateSeat(
     if (seat.face) {
       // A bonk or punch impact startles; the shot's burn scrunches the face; punching scowls.
       const bonked = prank?.bonkElapsed !== null && prank?.bonkElapsed !== undefined && prank.bonkElapsed < 1.2
-      const punching = Boolean(prank?.punch && prank.punch.elapsed >= 0.25 && prank.punch.elapsed <= 1.25)
+      const punching = Boolean(prank?.punch && prank.punch.beat >= PUNCH_STAND_END - 0.2 && prank.punch.beat <= PUNCH_FOLLOW_END)
       const punchedImpact = prank?.punchedElapsed !== null && prank?.punchedElapsed !== undefined && prank.punchedElapsed < PUNCH_TARGET_IMPACT_SECONDS
       const punchedDazed = prank?.punchedElapsed !== null && prank?.punchedElapsed !== undefined &&
         prank.punchedElapsed >= PUNCH_TARGET_IMPACT_SECONDS * 0.7 && prank.punchedElapsed < PUNCH_TARGET_DAZED_END

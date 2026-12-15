@@ -576,7 +576,8 @@ describe('punch prank: puncher and target poses', () => {
     )
     const dazeHeadTilt = Math.abs(dazed.bones.Head[1] - idle.bones.Head[1]) + Math.abs(dazed.bones.Head[2] - idle.bones.Head[2])
     expect(dazeHeadTilt).toBeGreaterThan(0.15)
-    expect(dazed.handR[1]).toBeGreaterThan(anchors.railR[1] + 0.3)
+    // (Round 11: the hand on the side that was hit rubs the jaw.)
+    expect(Math.max(dazed.handR[1], dazed.handL[1])).toBeGreaterThan(anchors.railR[1] + 0.3)
     expect(dazed.headFollow).toBeGreaterThan(0.5)
 
     // Directional snap: hit from left (side = 1) snaps head right (-yaw, +roll); hit from right (side = -1) mirrors.
