@@ -115,15 +115,15 @@
      (owner, 2026-12-14: "the green ring around them is enough"). */
   .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-panel {
     position: relative;
-    border-color: rgba(160, 240, 210, 0.95);
+    border-color: rgba(255, 217, 106, 0.95);
     background:
-      linear-gradient(180deg, rgba(116, 232, 189, 0.2), rgba(116, 232, 189, 0.05)),
+      linear-gradient(180deg, rgba(240, 190, 80, 0.2), rgba(240, 190, 80, 0.05)),
       rgba(10, 17, 18, 0.88);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34), 0 0 0 3px rgba(116, 232, 189, 0.32), 0 0 30px rgba(116, 232, 189, 0.5);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34), 0 0 0 3px rgba(240, 190, 80, 0.32), 0 0 30px rgba(240, 190, 80, 0.5);
     animation: ui-acting-ring 1.3s ease-in-out infinite;
   }
 
-  /* Soft mint pool of light under the plate, spilling toward the player. */
+  /* Soft gold pool of light under the plate, spilling toward the player. */
   .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-target::before {
     content: '';
     position: absolute;
@@ -131,7 +131,7 @@
     bottom: -34px;
     width: 150%;
     height: 56px;
-    background: radial-gradient(closest-side, rgba(116, 232, 189, 0.42), rgba(116, 232, 189, 0.12) 60%, rgba(116, 232, 189, 0));
+    background: radial-gradient(closest-side, rgba(240, 190, 80, 0.42), rgba(240, 190, 80, 0.12) 60%, rgba(240, 190, 80, 0));
     transform: translateX(-50%);
     pointer-events: none;
     z-index: -1;
@@ -238,10 +238,10 @@
   @keyframes ui-acting-ring {
     0%,
     100% {
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34), 0 0 0 3px rgba(116, 232, 189, 0.3), 0 0 24px rgba(116, 232, 189, 0.4);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34), 0 0 0 3px rgba(240, 190, 80, 0.3), 0 0 24px rgba(240, 190, 80, 0.4);
     }
     50% {
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34), 0 0 0 6px rgba(116, 232, 189, 0.16), 0 0 40px rgba(116, 232, 189, 0.72);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34), 0 0 0 6px rgba(240, 190, 80, 0.16), 0 0 40px rgba(240, 190, 80, 0.72);
     }
   }
 
