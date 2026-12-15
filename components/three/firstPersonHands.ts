@@ -22,6 +22,7 @@ import {
   type HeroHandsInput,
   type HeroHandsPose,
   HERO_FLIP_OFF_SECONDS,
+  HERO_FLINCH_SECONDS,
   FLIP_POSE,
   getRestY,
 } from './firstPersonHandPose'
@@ -61,6 +62,7 @@ import {
   setActiveRealisticHand,
 } from './firstPersonHandRealistic'
 import { getPokerActionMotionProfile } from './pokerActionPose'
+import { getPunchImpactAt } from './prankTimeline'
 import { DEFAULT_PEEK_STYLE_3D, readPeekStyle3D, type PeekStyle3D } from '@/lib/peekStyle'
 import { FELT_TOP_Y } from './tableArt'
 import type { ThreeActionCue } from './tableViewModel'
@@ -308,7 +310,7 @@ export interface FirstPersonHands {
    * Development builds only (never read in production): a gesture forced on a fixed clock for
    * capture scripts. It cannot look at the cards: a peek is only ever the real one.
    */
-  debugForce: { cue: ThreeActionCue; elapsedMs: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number } } | null
+  debugForce: { cue: ThreeActionCue; elapsedMs: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number } | null
   /** Development builds only (not created in production): live tuning tables and a rebuild of the hand shapes. */
   dev?: Record<string, unknown>
 }
@@ -1645,6 +1647,8 @@ export interface HeroHandsSceneLike {
   pranks: {
     firstPerson: { root: { visible: boolean } }
     flicks: ReadonlyMap<string, { fromHero: boolean; startedAt: number }>
+    /** Punches under way (one thrown at the hero makes the hands flinch as it lands). */
+    punches?: ReadonlyMap<string, { fromHero: boolean; toHero: boolean; startedAt: number; walk?: { seconds: number } | null }>
   }
   /** The dealer's deal in progress (its seat id says who is dealing). */
   dealer: { seatId: string } | null
@@ -1784,8 +1788,13 @@ function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame) {
   hands.layoutTarget.restLeftX = clamp(toNdcX((cardsLeft + cardsRight) / 2 - CARDS_ON_RAIL.restLeftPx * handPx), -0.6, -0.08)
   anchors.trayLeftX = trayLeft < width ? toNdcX(trayLeft) : 2
   anchors.aspect = width / Math.max(1, height)
-  hands.layoutTarget.restRightX = clamp(toNdcX(clamp(trayLeft - 70 * handPx, cardsRight + 72 * handPx, cardsRight + clearance)), 0.12, 0.6)
+  // The right hand rests just left of the chip stack, its fingertips by the stack's near corner
+  // (straight under it, the chips stood on the back of the hand).
+  hands.layoutTarget.restRightX = clamp(toNdcX(clamp(trayLeft - REST_RIGHT_FROM_TRAY_PX * handPx, cardsRight + 72 * handPx, cardsRight + clearance)), 0.12, 0.6)
 }
+
+/** How far left of the action tray the right hand rests (px at an 850 px tall view). */
+export const REST_RIGHT_FROM_TRAY_PX = 100
 
 function projectToNdc(point: THREE.Vector3, camera: THREE.Camera, out: { x: number; y: number }) {
   scratchPoint.copy(point).project(camera)
@@ -2024,6 +2033,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   input.hasCards = hasCards && landed > 1
   input.cardsUp = revealed
   input.leftAway = scene.firstPersonDrink.root.visible || scene.pranks.firstPerson.root.visible
+  input.hitSeconds = forced?.hitSeconds ?? getHeroHitSeconds(scene, frame.time)
   input.flipOff = forced?.flipOff ? setFlipInput(forced.flipOff.seconds, forced.flipOff.x, forced.flipOff.y) : getHeroFlipOff(scene, heroSeat, frame.time, camera)
   if (!frame.reducedMotion && (input.deal || (input.cue !== 'ready' && input.elapsedMs < 3000))) trackPotLabel(hands, frame)
   // The peek style is the player's (lib/peekStyle.ts), read when no look is under way: it never
@@ -2136,6 +2146,17 @@ function setFlipInput(seconds: number, x: number, y: number) {
   flipInput.x = x
   flipInput.y = y
   return flipInput
+}
+
+/** Seconds since a punch thrown at the hero landed (the latest one), or -1: none lately. */
+export function getHeroHitSeconds(scene: Pick<HeroHandsSceneLike, 'pranks'>, time: number): number {
+  let best = -1
+  scene.pranks.punches?.forEach(punch => {
+    if (!punch.toHero || punch.fromHero) return
+    const since = time - punch.startedAt - getPunchImpactAt(punch.walk?.seconds ?? 0)
+    if (since >= 0 && since < HERO_FLINCH_SECONDS && (best < 0 || since < best)) best = since
+  })
+  return best
 }
 
 /**

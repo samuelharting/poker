@@ -313,6 +313,8 @@ export interface HeroHandsInput {
    * where the target's face is on screen (NDC). Null or unset: not.
    */
   flipOff?: { seconds: number; x: number; y: number } | null
+  /** Seconds since a punch thrown at the hero landed (unset or below 0: none): the hands flinch. */
+  hitSeconds?: number
   /** Which hand grips the cards in the look (the peek style decides; the right by default). */
   gripHand?: 1 | -1
   anchors: HeroHandsAnchors
@@ -460,7 +462,39 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
     gripOf(out, gripSide).flutter = 0
   } else guardOf(out, gripSide).hold = 0
   applyFlipOff(input, out, looking && !gripBusy, gripSide)
+  applyFlinch(input.hitSeconds ?? -1, out)
   return out
+}
+
+/** How long the hands' flinch at a punch to the face lasts (s). */
+export const HERO_FLINCH_SECONDS = 1.1
+
+/**
+ * Punched: both hands jerk up off the rail and in toward the body, wrists cocked and fingers
+ * flung open, then sink back and curl a little as they settle. The right leads, the left is a beat
+ * behind, and the fingers trail the wrists. A hand holding the cards keeps them (it only starts).
+ * The view itself never moves.
+ */
+function applyFlinch(seconds: number, out: HeroHandsPose) {
+  if (seconds < 0 || seconds >= HERO_FLINCH_SECONDS) return
+  for (const side of [1, -1] as const) {
+    const hand = side === 1 ? out.right : out.left
+    const t = seconds - (side === 1 ? 0 : 0.05)
+    // A sharp start, a short hold, a slow ease back down.
+    const jerk = smooth(t / 0.09) * (1 - smooth((t - 0.2) / 0.75))
+    // The fingers fly open a hair after the wrist moves, then curl in as the hand settles.
+    const fling = smooth((t - 0.03) / 0.1) * (1 - smooth((t - 0.22) / 0.4))
+    const curl = Math.sin(clamp01((t - 0.35) / 0.6) * Math.PI)
+    const holding = hand.hold > 0.5 ? 0.35 : 1
+    hand.y += 0.07 * jerk * holding
+    hand.x -= side * 0.025 * jerk * holding
+    hand.depth -= 0.035 * jerk * holding
+    hand.pitch += 0.3 * jerk * holding
+    hand.roll -= side * 0.08 * jerk * holding
+    if (hand.hold > 0.5) continue
+    hand.fist = lerp(hand.fist, 0, fling) + 0.14 * curl
+    hand.open = Math.max(hand.open, 0.6 * fling)
+  }
 }
 
 const gripOf = (out: HeroHandsPose, side: 1 | -1) => (side === 1 ? out.right : out.left)
@@ -729,19 +763,20 @@ function poseCheck(e: number, input: HeroHandsInput, hand: HandPose) {
   const knuckle = style === 'knuckle'
   const fingers = style === 'double'
   const lift = smooth(e / 0.15)
-  const back = smooth((e - 0.6) / 0.32)
+  // Down soon after the last rap (a hand left hanging in the air read as a wave, not a knock).
+  const back = smooth((e - 0.52) / 0.3)
   const hold = lift * (1 - back)
   const first = checkRap(e, 0.25)
   const second = knuckle || fingers ? checkRap(e, knuckle ? 0.4 : 0.43) * 0.8 : 0
   const strike = Math.max(first, second)
-  // Hover a hand's height above the spot, wrist cocked up; each rap drops onto the rail.
-  const hover = 0.08 * (1 - strike)
+  // Lift a little off the spot, wrist cocked up; each rap drops onto the rail.
+  const hover = 0.045 * (1 - strike)
   const tapX = anchors.restRightX - 0.03
   const tapY = REST_Y + 0.04
   hand.x = lerp(hand.x, tapX + 0.008 * strike, hold)
-  hand.y = lerp(hand.y, tapY + hover - 0.012 * strike, hold)
+  hand.y = lerp(hand.y, tapY + hover - 0.02 * strike, hold)
   hand.depth = HAND_DEPTH + 0.02 * hold * (1 - strike)
-  hand.pitch = REST_PITCH + (0.24 * (1 - strike) - 0.12 * strike) * hold
+  hand.pitch = REST_PITCH + (0.16 * (1 - strike) - 0.1 * strike) * hold
   hand.yaw = REST_YAW_RIGHT + 0.04 * hold
   hand.roll = lerp(REST_ROLL_RIGHT, -0.01, hold)
   if (fingers) {
@@ -877,10 +912,9 @@ function poseFold(e: number, input: HeroHandsInput, out: HeroHandsPose) {
 }
 
 /**
- * Every push, the all-in shove included, is the right hand's alone. The hero's hole cards lie
- * under the left hand's fingers, so a second hand coming over to the pile had to pass across them
- * (and across the fan when it held them up): the left stays on the cards and presses down on them
- * while the chips go in.
+ * A push is the right hand's; the left stays by the hole cards and presses on them while the
+ * chips go in. All in is the exception: both hands drive the stack in (see poseShoveLeft), the
+ * left riding above the cards on its way over.
  *
  * How much of a shove a wager is: 0 = a lazy slide of a few chips, 1 = the whole stack driven in
  * with a flat hand.
@@ -916,7 +950,12 @@ export const STACK_REACH_MAX_YAW = 0.62
  * instead of pushing at thin air beside it.
  */
 export function getStackReachYaw(wristX: number, anchors: HeroHandsAnchors): number {
-  const across = Math.max(0, anchors.stackX - wristX) * anchors.aspect
+  return getReachYaw(anchors.stackX, wristX, anchors.aspect)
+}
+
+/** How far the fingers turn out (rad) for their tips to lie on something `targetX` (NDC) right of the wrist. */
+export function getReachYaw(targetX: number, wristX: number, aspect: number): number {
+  const across = Math.max(0, targetX - wristX) * aspect
   return Math.min(STACK_REACH_MAX_YAW, Math.atan2(across, HAND_SCREEN_REACH * 1.25))
 }
 
@@ -940,7 +979,9 @@ function poseWager(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   const stackY = Math.min(MAX_REACH_Y, anchors.stackY - STACK_WRIST_BELOW)
   // The push always carries the chips forward a little (never back toward the player,
   // even when the spot projects lower than the stack).
-  const betY = Math.min(MAX_REACH_Y, Math.max(anchors.betY, anchors.stackY + 0.05) - WRIST_BELOW)
+  // At the spot the wrist sits just behind the pile, as on the stack (a little further: the hand is
+  // nearer the lens there): at WRIST_BELOW the fingertips trailed a hand's width under the chips.
+  const betY = Math.min(MAX_REACH_Y, Math.max(anchors.betY, anchors.stackY + 0.05) - STACK_WRIST_BELOW * 1.4)
   const stackX = anchors.stackX + PUSH_SIDE
   const betX = anchors.betX + PUSH_SIDE
   const restX = getRestX(1, anchors)
@@ -950,8 +991,12 @@ function poseWager(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   const trayLimit = Math.max(restX, anchors.trayLeftX - HAND_SCREEN_HALF_W * 0.9)
   let x = lerp(restX, stackX, reach)
   let y = lerp(restY, stackY, reach)
-  // The wrist follows the pile all the way along its path, over the felt where the chips land.
-  x = lerp(x, betX, push)
+  // The wrist follows the pile all the way along its path, over the felt where the chips land: just
+  // right of it, as near as the tray allows (held right of the pile until the tray let it, the hand
+  // stood still while the chips slid away from under it).
+  const pileMid = lerp(anchors.stackX, anchors.betX, push)
+  const pushX = pileMid + Math.min(PUSH_SIDE, Math.max(0, trayLimit - pileMid))
+  x = lerp(x, pushX, smooth(push / 0.08))
   y = lerp(y, betY, push)
   y += Math.sin(push * Math.PI) * lift
   x = lerp(x, restX, back)
@@ -970,16 +1015,25 @@ function poseWager(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   // the spot, and flicks up as they let go.
   const flick = Math.sin(release * Math.PI) * (1 - back)
   hand.pitch = REST_PITCH + 0.08 * away - 0.08 * grab * (1 - push) + 0.14 * push * (1 - back) + 0.16 * flick
-  // The fingers swing out onto the stack to take the chips, then sweep in with them toward the spot.
+  // The fingers swing out onto the stack to take the chips, then stay on the pile as it slides: while
+  // it is still out past where the wrist may go (the action tray), they reach over to where it is
+  // now, and the wrist takes over as it comes within reach.
+  const pileX = pileMid
+  const outPast = smooth((pileX - x) / 0.06) * reach * (1 - back) * (1 - release)
   const onStack = reach * (1 - smooth(push / 0.55)) * (1 - back)
   const sweepYaw = REST_YAW_RIGHT + (0.06 * reach + 0.22 * push) * (1 - back)
-  hand.yaw = lerp(sweepYaw, -getStackReachYaw(Math.min(stackX, trayLimit), anchors), onStack)
+  const reachYaw = -getReachYaw(pileX, x, anchors.aspect)
+  hand.yaw = lerp(lerp(sweepYaw, -getStackReachYaw(Math.min(stackX, trayLimit), anchors), onStack), reachYaw, outPast)
   hand.roll = REST_ROLL_RIGHT - (0.14 * push + 0.1 * onStack) * (1 - back)
   // A few chips are pinched up in curled fingers; a stack is driven in with a flatter, open hand.
   hand.fist = REST_FIST_RIGHT * (1 - away) + grab * (0.55 - 0.3 * shove) * (1 - release)
   hand.open = Math.max(release * (1 - back) * 0.65, 0.35 * shove * grab * (1 - back))
   hand.depth = HAND_DEPTH - (0.04 + 0.02 * shove) * push * (1 - back)
 
+  if (cue === 'all_in' && !input.leftAway) {
+    poseShoveLeft(e, out.left, { pileMid, y: hand.y, depth: hand.depth, push, arriveAt, anchors })
+    return
+  }
   // The left hand stays on the hole cards and takes a little weight through the push; on a shove
   // it presses down on them (a player guards their cards when the whole stack goes in).
   const brace = Math.sin(clamp01(e / (arriveAt + 0.3)) * Math.PI)
@@ -987,6 +1041,38 @@ function poseWager(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   out.left.x += 0.012 * brace * (1 - shove)
   out.left.fist += (0.14 - 0.08 * shove) * brace
   out.left.pitch -= 0.05 * shove * brace
+}
+
+/**
+ * All in: the left hand comes over too, a beat behind the right (it starts later, lands later and
+ * goes home later), cups the pile's other side and drives it in with it. It rides above the hole
+ * cards on the way (they are set down, face down, for any action), never across their faces.
+ */
+function poseShoveLeft(
+  e: number,
+  left: HandPose,
+  pile: { pileMid: number; y: number; depth: number; push: number; arriveAt: number; anchors: HeroHandsAnchors },
+) {
+  const { anchors, push } = pile
+  const join = smooth((e - 0.1) / 0.3)
+  const home = smooth((e - pile.arriveAt - 0.2) / 0.42)
+  const weight = join * (1 - home)
+  const restX = getRestX(-1, anchors)
+  const restY = getRestY(-1)
+  // A palm's width left of the pile's middle, the fingers turned in round it.
+  const x = lerp(restX, pile.pileMid - PUSH_SIDE * 0.95, weight)
+  let y = lerp(restY, pile.y - 0.006, weight)
+  const overCards = (1 - smooth((Math.abs(x - anchors.cardsX) - cardColumn(anchors)) / CARDS_CLEAR_FADE)) * smooth(Math.abs(x - restX) / 0.045)
+  y = lerp(y, Math.max(y, anchors.cardsTopY), overCards)
+  const land = Math.sin(clamp01((e - pile.arriveAt - 0.4) / 0.32) * Math.PI) * home
+  left.x = x
+  left.y = y - 0.01 * land
+  left.depth = lerp(HAND_DEPTH, pile.depth, weight)
+  left.pitch = REST_PITCH_LEFT + (0.06 + 0.12 * push) * weight
+  left.yaw = REST_YAW_LEFT + (0.16 + 0.1 * push) * weight
+  left.roll = REST_ROLL_LEFT - 0.14 * push * weight
+  left.fist = lerp(REST_FIST_LEFT, 0.18, weight)
+  left.open = 0.35 * weight
 }
 
 /** Pulls `hand` back toward `rest` (the pose before the gesture wrote it): weight 1 keeps the gesture. */

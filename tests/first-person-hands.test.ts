@@ -135,7 +135,8 @@ describe('first-person hands: check', () => {
     const reach = pose('check', 0.14, { profile })
     const strike = pose('check', 0.25, { profile })
     const end = pose('check', getHeroGestureSeconds('check', profile) + 0.05, { profile })
-    expect(reach.right.y).toBeGreaterThan(rest.right.y + 0.1)
+    // A small lift (a hand held up high read as a wave, not a knock).
+    expect(reach.right.y).toBeGreaterThan(rest.right.y + 0.07)
     // Cocked back at the wrist before the rap, flexed down on it.
     expect(reach.right.pitch).toBeGreaterThan(strike.right.pitch + 0.2)
     // The rap lands on the rail right of the hole cards (never under the card tray or the pot label).
@@ -201,8 +202,32 @@ describe('first-person hands: wagers', () => {
     }
   })
 
-  it('every bet is the right hand alone: the left never leaves the hole cards, not even for an all-in', () => {
-    for (const cue of ['call', 'raise', 'all_in'] as const) {
+  it('all in takes both hands: the left comes over a beat behind, rides above the cards and goes home', () => {
+    const p = getPokerActionMotionProfile('all_in', { variant: 0, wagerIntensity: 1 })
+    const length = getHeroGestureSeconds('all_in', p)
+    const at = (t: number) => pose('all_in', t, { anchors, profile: p })
+    // It leaves later than the right.
+    expect(Math.abs(at(0.08).left.x - getRestX(-1, anchors))).toBeLessThan(0.01)
+    expect(Math.abs(at(0.08).right.x - getRestX(1, anchors))).toBeGreaterThan(0.002)
+    // Mid push both hands are out on the pile, the left on its far side from the right.
+    const mid = at(0.6)
+    expect(mid.left.x - getRestX(-1, anchors)).toBeGreaterThan(0.15)
+    expect(mid.left.x).toBeLessThan(mid.right.x)
+    expect(mid.left.y).toBeGreaterThan(getRestY(-1) + 0.05)
+    for (let t = 0; t <= length; t += 0.02) {
+      const left = at(t).left
+      // Over the hole cards it rides at or above their top edge.
+      if (Math.abs(left.x - anchors.cardsX) < anchors.cardsHalfW && Math.abs(left.x - getRestX(-1, anchors)) > 0.06) {
+        expect(left.y, t.toFixed(2)).toBeGreaterThanOrEqual(anchors.cardsTopY - 0.02)
+      }
+    }
+    expect(Math.abs(at(length).left.x - getRestX(-1, anchors))).toBeLessThan(0.03)
+    // With the drink in the left hand the right shoves alone.
+    expect(Math.abs(pose('all_in', 0.6, { anchors, profile: p, leftAway: true }).left.x - getRestX(-1, anchors))).toBeLessThan(0.03)
+  })
+
+  it('a bet short of all in is the right hand alone: the left never leaves the hole cards', () => {
+    for (const cue of ['call', 'raise'] as const) {
       const p = getPokerActionMotionProfile(cue, { variant: 0, wagerIntensity: 1 })
       for (let t = 0; t <= getHeroGestureSeconds(cue, p); t += 0.02) {
         const left = pose(cue, t, { anchors, profile: p }).left
@@ -597,7 +622,7 @@ describe('first-person hands: invariants', () => {
         }
       }
     }
-  })
+  }, 20000) // A sweep of every gesture: about 2 s alone, slower under the full parallel run.
 
   it('hands are back at rest when every gesture is over', () => {
     const rest = pose('ready', 99)
@@ -886,7 +911,7 @@ describe('first-person hands: wager size', () => {
   }
   const travel = (frames: HeroHandsPose[], side: 'left' | 'right') => Math.max(...frames.map(f => Math.hypot(f[side].x - frames[0]![side].x, f[side].y - frames[0]![side].y)))
 
-  it('a small bet is pinched up in curled fingers, a shove is driven in with a flatter open hand; the left never comes over', () => {
+  it('a small bet is pinched up in curled fingers, a shove is driven in with a flatter open hand; the left only comes over for all in', () => {
     expect(getWagerShove('call', 0.25)).toBe(0)
     expect(getWagerShove('bet', 0.45)).toBe(0)
     expect(getWagerShove('raise', 0.9)).toBeGreaterThan(0.7)
@@ -895,7 +920,8 @@ describe('first-person hands: wager size', () => {
     const small = run('bet', 0.3)
     const big = run('raise', 1)
     const shove = run('all_in', 1)
-    for (const frames of [small, big, shove]) expect(travel(frames, 'left')).toBeLessThan(0.05)
+    for (const frames of [small, big]) expect(travel(frames, 'left')).toBeLessThan(0.05)
+    expect(travel(shove, 'left')).toBeGreaterThan(0.15)
     const grabAt = Math.round((WAGER_DEPART_SECONDS + 0.02) / 0.02)
     expect(small[grabAt]!.right.fist).toBeGreaterThan(shove[grabAt]!.right.fist + 0.15)
     expect(shove[grabAt]!.right.open).toBeGreaterThan(0.25)
