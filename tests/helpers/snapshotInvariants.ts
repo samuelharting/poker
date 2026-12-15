@@ -1,6 +1,7 @@
 import type { Card, InternalGameState, TableState } from '@/lib/poker/types'
 import { getVisibleOwnHandDescription } from '@/lib/poker/handLabel'
 import { createThreeTableViewModel, getThreeBoardCards, getThreeVisibleCardSlots } from '@/components/three/tableViewModel'
+import { getShownRabbitCards } from '@/lib/poker/rabbitCards'
 import { bestReferenceHand, cardKey } from './bruteForceHand'
 
 /**
@@ -124,7 +125,12 @@ export function findViewModelProblems(state: TableState): string[] {
   const expectedBoard = getThreeBoardCards(state)
   const shownBoard = view.communityCards.map(card => `${card.rank}${card.suit}`).join()
   if (shownBoard !== expectedBoard.map(card => `${card.rank}${card.suit}`).join()) problems.push(`3D board ${shownBoard} differs from the snapshot`)
-  if (state.runItTwice?.status !== 'accepted' && expectedBoard.length !== state.communityCards.length) problems.push('3D board drops cards')
+  const shownRabbit = getShownRabbitCards(state)
+  if (state.runItTwice?.status !== 'accepted' && expectedBoard.length !== state.communityCards.length + shownRabbit.length) problems.push('3D board drops cards')
+  // Rabbit cards are flagged, sit after the played cards, and only show between hands.
+  const flagged = view.communityCards.filter(card => card.rabbit).map(card => `${card.rank}${card.suit}`).join()
+  if (flagged !== shownRabbit.map(card => `${card.rank}${card.suit}`).join()) problems.push(`3D rabbit cards ${flagged} differ from the snapshot`)
+  if (state.phase === 'in_hand' && view.communityCards.some(card => card.rabbit)) problems.push('rabbit cards on the board during a live hand')
   const hero = state.players.find(player => player.id === viewerId)
   const heroCards = view.heroCards.map(card => `${card.rank}${card.suit}`).join()
   if (heroCards !== (hero?.holeCards ?? []).map(card => `${card.rank}${card.suit}`).join()) problems.push('3D hero cards differ from the snapshot')

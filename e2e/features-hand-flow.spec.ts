@@ -62,11 +62,11 @@ async function sizeRaise(player: Player, amount: number, bigBlind: number) {
 
 for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
   test.describe(`hand flow (${viewport} host)`, () => {
-    test('raise, call, check, queued check/fold, bet, fold, show cards, rabbit hunt, auto-deal', async ({ browser }) => {
+    test('raise, call, check, queued check/fold, bet, fold, show cards, rabbit cards on the board, auto-deal', async ({ browser }) => {
       const { host, guest } = await startHeadsUp(browser, viewport, 'Flow', {
         actionTimerSeconds: 60,
         nextHandDelaySeconds: 20,
-        rabbitHunting: false,
+        rabbitHunting: true,
       })
       const players = [host, guest]
       try {
@@ -169,22 +169,23 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
         await waitForSnapshot(loser, (_, tap) => tap.player(winnerSeat.id)?.holeCards === undefined, 'cards mucked')
         await expect(seatRevealedCards(loser, winnerSeat)).toHaveCount(0)
 
-        // Rabbit hunt after a fold before the river.
-        const rabbit = visible(loser.page.getByRole('button', { name: 'Rabbit hunt' })).first()
-        await expect(rabbit).toBeVisible()
-        await rabbit.click()
+        // A fold before the river: the rabbit cards are dealt on the board for
+        // everyone, on their own. Nobody is asked and there is no button.
         await waitForSnapshot(loser, state => (
           // The hunted streets arrive as rabbitCards; the played board is unchanged.
           state.communityCards.length < 5 &&
           state.communityCards.length + (state.rabbitCards?.length ?? 0) === 5 &&
-          String(state.recentActions[0]).startsWith('Rabbit hunt:')
-        ), 'rabbit hunt ran out the river')
-        // Hunted cards were never played: the board keeps its played count and
-        // they show in their own labelled strip instead.
+          state.recentActions.some((line: string) => String(line).startsWith('Rabbit hunt:'))
+        ), 'rabbit cards dealt after the fold')
         const played = loser.tap.snapshot.communityCards.length
-        await expect(loser.page.locator('.community-cards').first()).toHaveAttribute('data-visible-count', String(played))
-        await expect(loser.page.locator('[data-rabbit-hunt="true"]').first().locator('.table-rabbit-card')).toHaveCount(5 - played)
-        await expect(visible(winner.page.getByRole('button', { name: 'Rabbit hunt' }))).toHaveCount(0)
+        for (const player of players) {
+          const board = player.page.locator('.community-cards').first()
+          await expect(board).toHaveAttribute('data-played-count', String(played))
+          await expect(board).toHaveAttribute('data-rabbit-count', String(5 - played))
+          await expect(board.locator('.community-card-slot.is-rabbit')).toHaveCount(5 - played)
+          await expect(player.page.getByRole('button', { name: 'Rabbit hunt' })).toHaveCount(0)
+          await expect(player.page.locator('.rabbit-hunt-dock, .table-rabbit-tag, .mobile-rabbit-tag')).toHaveCount(0)
+        }
 
         // The next hand auto-deals without anyone pressing a button.
         await waitForSnapshot(host, state => state.handNumber === 2 && state.phase === 'in_hand', 'hand #2 auto-dealt', 60_000)

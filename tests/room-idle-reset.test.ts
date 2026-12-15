@@ -665,6 +665,33 @@ describe('idle table: lazy reset and persistence', () => {
       .toBe(20_000)
   })
 
+  it('a saved table turns rabbit hunting on once, then keeps the host setting', async () => {
+    const storage = new Map<string, unknown>()
+    const first = await liveTable(storage)
+    const saved = JSON.parse(storage.get('room-data-v1') as string ?? JSON.stringify((first.server as unknown as { data: unknown }).data)) as Record<string, any>
+    // A table saved before rabbit hunting became the default: off, and no marker.
+    saved.tableSettings.rabbitHuntingEnabled = false
+    saved.gameState.rabbitHuntingEnabled = false
+    delete saved.rabbitDefaultOnApplied
+    storage.set('room-data-v1', JSON.stringify(saved))
+
+    const second = quietServer(roomWithStorage(storage))
+    await second.onStart()
+    type RabbitData = { data: { tableSettings: { rabbitHuntingEnabled: boolean }; gameState: { rabbitHuntingEnabled: boolean }; rabbitDefaultOnApplied?: boolean } }
+    expect((second as unknown as RabbitData).data.tableSettings.rabbitHuntingEnabled).toBe(true)
+    expect((second as unknown as RabbitData).data.gameState.rabbitHuntingEnabled).toBe(true)
+    expect((second as unknown as RabbitData).data.rabbitDefaultOnApplied).toBe(true)
+
+    // The host turned it off after the change: a restart keeps it off.
+    const again = JSON.parse(JSON.stringify(saved)) as Record<string, any>
+    again.rabbitDefaultOnApplied = true
+    storage.set('room-data-v1', JSON.stringify(again))
+    const third = quietServer(roomWithStorage(storage))
+    await third.onStart()
+    expect((third as unknown as RabbitData).data.tableSettings.rabbitHuntingEnabled).toBe(false)
+    expect((third as unknown as RabbitData).data.gameState.rabbitHuntingEnabled).toBe(false)
+  })
+
   it('a restarted empty table resets on its own timer when nobody comes back', async () => {
     vi.useFakeTimers()
     const storage = new Map<string, unknown>()

@@ -1698,7 +1698,7 @@ describe('PokerRoom protocol safety and host-only enforcement', () => {
       bigBlind: 100,
       startingStack: 2_000,
       actionTimerDuration: 5_000,
-      rabbitHuntingEnabled: true,
+      rabbitHuntingEnabled: false,
     })
 
     expect(lastMessage(host.connection, 'action_result')?.message)
@@ -1710,13 +1710,13 @@ describe('PokerRoom protocol safety and host-only enforcement', () => {
     expect(snapshot?.state.bigBlind).toBe(20)
     expect(snapshot?.state.startingStack).toBe(1_000)
     expect(snapshot?.state.actionTimerDuration).toBe(AUTO_FOLD_DELAY)
-    expect(snapshot?.state.rabbitHuntingEnabled).toBe(false)
+    expect(snapshot?.state.rabbitHuntingEnabled).toBe(true)
     expect(snapshot?.state.pendingTableSettings).toMatchObject({
       smallBlind: 50,
       bigBlind: 100,
       startingStack: 2_000,
       actionTimerDuration: 5_000,
-      rabbitHuntingEnabled: true,
+      rabbitHuntingEnabled: false,
     })
 
     const runtime = server as unknown as {
@@ -1734,7 +1734,7 @@ describe('PokerRoom protocol safety and host-only enforcement', () => {
     expect(betweenHands?.state.bigBlind).toBe(100)
     expect(betweenHands?.state.startingStack).toBe(2_000)
     expect(betweenHands?.state.actionTimerDuration).toBe(5_000)
-    expect(betweenHands?.state.rabbitHuntingEnabled).toBe(true)
+    expect(betweenHands?.state.rabbitHuntingEnabled).toBe(false)
     expect(betweenHands?.state.pendingTableSettings).toBeUndefined()
   })
 })
@@ -2137,20 +2137,24 @@ describe('PokerRoom rabbit hunting', () => {
     const guest = joinPlayer(server, room, 'guest', 'Bob')
     seatPlayer(server, guest.connection, 1)
 
+    // On by default; the host can still turn it off.
     const initialSnapshot = lastMessage(host.connection, 'room_snapshot')
-    expect(initialSnapshot?.state.rabbitHuntingEnabled).toBe(false)
+    expect(initialSnapshot?.state.rabbitHuntingEnabled).toBe(true)
 
-    send(server, host.connection, { type: 'update_table_settings', rabbitHuntingEnabled: true })
+    send(server, host.connection, { type: 'update_table_settings', rabbitHuntingEnabled: false })
     expect(lastMessage(host.connection, 'action_result')?.message).toBe('Updated table settings.')
 
     const hostSnapshot = lastMessage(host.connection, 'room_snapshot')
     const guestSnapshot = lastMessage(guest.connection, 'room_snapshot')
 
-    expect(hostSnapshot?.state.rabbitHuntingEnabled).toBe(true)
-    expect(guestSnapshot?.state.rabbitHuntingEnabled).toBe(true)
+    expect(hostSnapshot?.state.rabbitHuntingEnabled).toBe(false)
+    expect(guestSnapshot?.state.rabbitHuntingEnabled).toBe(false)
   })
 
-  it('shows the rabbit-hunted board in room snapshots after a fold-ended hand', () => {
+  it('deals the rabbit cards for everyone by default after a fold-ended hand, with no request and no extra wait', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-03-31T12:00:00.000Z'))
+
     const { room, server } = createHarness()
 
     const alice = joinPlayer(server, room, 'alice-rabbit', 'Alice')
@@ -2159,7 +2163,7 @@ describe('PokerRoom rabbit hunting', () => {
     const bob = joinPlayer(server, room, 'bob-rabbit', 'Bob')
     seatPlayer(server, bob.connection, 1)
 
-    send(server, alice.connection, { type: 'update_table_settings', rabbitHuntingEnabled: true })
+    // No setting is touched: rabbit hunting is on by default.
     send(server, alice.connection, { type: 'start_game' })
 
     const serverAny = server as unknown as {
@@ -2199,6 +2203,31 @@ describe('PokerRoom rabbit hunting', () => {
       { rank: '9', suit: 'hearts' },
     ])
     expect(finalSnapshot?.state.recentActions[0]).toContain('Rabbit hunt:')
+
+    // Everyone gets the same cards; nobody asked for them.
+    const winner = folder === alice ? bob : alice
+    for (const viewer of [alice, bob]) {
+      const seen = lastMessage(viewer.connection, 'room_snapshot')?.state
+      expect(seen?.rabbitCards).toEqual(finalSnapshot?.state.rabbitCards)
+      // The result is the fold win, untouched by the rabbit cards.
+      expect(seen?.winners).toHaveLength(1)
+      expect(seen?.winners?.[0]?.playerId).toBe(winner.playerId)
+      expect(seen?.winners?.[0]?.handDescription).toBeUndefined()
+      expect(seen?.handHistory?.[0]?.board).toEqual([])
+      expect(seen?.handHistory?.[0]?.endedBy).toBe('fold')
+      // Nobody's hole cards are turned over by it.
+      for (const player of seen?.players ?? []) {
+        if (player.id !== viewer.playerId) expect(player.holeCards ?? []).toEqual([])
+      }
+    }
+
+    // The next hand deals after the usual pause, not later.
+    vi.advanceTimersByTime(AUTO_START_DELAY - 1)
+    expect(lastMessage(alice.connection, 'room_snapshot')?.state.phase).toBe('between_hands')
+    vi.advanceTimersByTime(2)
+    const next = lastMessage(alice.connection, 'room_snapshot')?.state
+    expect(next?.phase).toBe('in_hand')
+    expect(next?.rabbitCards).toBeUndefined()
   })
 
   it('lets any joined player manually rabbit hunt after a folded hand', () => {
@@ -2213,6 +2242,8 @@ describe('PokerRoom rabbit hunting', () => {
     const bob = joinPlayer(server, room, 'bob-manual-rabbit', 'Bob')
     seatPlayer(server, bob.connection, 1)
 
+    // With the setting off nothing is dealt on its own; the old request still works.
+    send(server, alice.connection, { type: 'update_table_settings', rabbitHuntingEnabled: false })
     send(server, alice.connection, { type: 'start_game' })
 
     const serverAny = server as unknown as {

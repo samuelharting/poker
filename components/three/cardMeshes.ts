@@ -699,6 +699,8 @@ interface BoardSlot {
   /** Scene time the card started being swept off the felt (-inf while dealt). */
   leavingAt: number
   highlighted: boolean
+  /** A rabbit card (dealt after a fold, never played): it lies a little dimmed. */
+  rabbit: boolean
   /** Face albedo scalar (1 = normal; non-winning board cards dim at showdown). */
   dim: number
   highlightMaterial: THREE.MeshBasicMaterial
@@ -842,6 +844,7 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
       dealtAt: Number.NEGATIVE_INFINITY,
       leavingAt: Number.NEGATIVE_INFINITY,
       highlighted: false,
+      rabbit: false,
       dim: 1,
       highlightMaterial,
       highlightMesh,
@@ -858,9 +861,12 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
   return { group, slots, visibleCount: 0, clearedAt: Number.NEGATIVE_INFINITY, slotOutlines, disposables }
 }
 
+/** Face brightness of rabbit cards: clearly not part of the hand, still easy to read. */
+const BOARD_RABBIT_DIM = 0.38
+
 export function syncBoardRuntime(
   board: BoardRuntime,
-  cards: ReadonlyArray<{ rank: string; suit: CardSuit }>,
+  cards: ReadonlyArray<{ rank: string; suit: CardSuit; rabbit?: boolean }>,
   highlighted: ReadonlyArray<{ rank: string; suit: CardSuit }>,
   now: number,
   /** Scene time new cards may start dealing (e.g. once the bets are swept in). */
@@ -885,6 +891,7 @@ export function syncBoardRuntime(
       }
       slot.key = ''
       slot.highlighted = false
+      slot.rabbit = false
       return
     }
     const key = `${card.rank}${card.suit}`
@@ -900,14 +907,17 @@ export function syncBoardRuntime(
       slot.fromHand = false
       slot.slop = getCardPlacementJitter(`board:${index}:${key}`)
       slot.spinSeed = motionUnit(hashMotionSeed(`board:${index}:${key}`), 1)
-      slot.dim = 1
-      slot.card.faceMaterial.color.setScalar(1)
+      // Rabbit cards are dimmed from the moment they are dealt (the room only
+      // draws while something moves, so a fade after landing might never run).
+      slot.dim = card.rabbit === true ? BOARD_RABBIT_DIM : 1
+      slot.card.faceMaterial.color.setScalar(slot.dim)
       startAt = base
       dealtThisSync += 1
       setCardFace(slot.card, { rank: card.rank, suit: card.suit })
     }
     slot.card.group.visible = true
-    slot.highlighted = highlighted.some(item => item.rank === card.rank && item.suit === card.suit)
+    slot.rabbit = card.rabbit === true
+    slot.highlighted = !slot.rabbit && highlighted.some(item => item.rank === card.rank && item.suit === card.suit)
   })
   board.visibleCount = count
   // When the new cards' deal begins (null when nothing new was dealt).
@@ -1021,7 +1031,9 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
     group.position.y += rim > 0 ? 0.07 : 0
     // Once the winning five are lit, the board cards that are not part of the
     // winning hand step back a little (cheap: one albedo scalar, no new draw).
-    const dimTarget = winnersLit && !slot.highlighted && progress >= 1 ? BOARD_LOSER_DIM : 1
+    const dimTarget = slot.rabbit
+      ? BOARD_RABBIT_DIM
+      : winnersLit && !slot.highlighted && progress >= 1 ? BOARD_LOSER_DIM : 1
     const dim = reducedMotion || Math.abs(dimTarget - slot.dim) < 0.01 ? dimTarget : slot.dim + (dimTarget - slot.dim) * 0.12
     if (dim !== slot.dim) {
       slot.dim = dim

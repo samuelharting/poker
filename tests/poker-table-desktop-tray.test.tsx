@@ -15,7 +15,7 @@ function DesktopPokerRoom3DMock(props: { view: ThreeTableViewModel }) {
 
 vi.mock('next/dynamic', () => ({ default: () => DesktopPokerRoom3DMock }))
 vi.mock('@/components/three/DesktopPokerRoom3D', () => ({ DesktopPokerRoom3D: DesktopPokerRoom3DMock }))
-vi.mock('@/components/table/CommunityCards', () => ({ CommunityCards: () => <div className="community-cards" /> }))
+vi.mock('@/components/table/CommunityCards', () => ({ CommunityCards: ({ rabbitCards = [] }: { rabbitCards?: unknown[] }) => <div className="community-cards" data-rabbit-count={rabbitCards.length || undefined} /> }))
 vi.mock('@/components/table/PotDisplay', () => ({
   PotDisplay: ({ totalPot }: { totalPot: number }) => <div className="pot-display" data-total={totalPot} />,
 }))
@@ -262,7 +262,7 @@ describe('hero hand strength', () => {
       players: [folded, winner],
     }))
     expect(markup).not.toContain('own-hand-strength')
-    expect(markup).toContain('Rabbit hunt, not played')
+    expect(markup).toContain('data-rabbit-count="2"')
   })
 })
 

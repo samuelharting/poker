@@ -368,7 +368,6 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
           onAction={sendAction}
           onStartGame={() => sendMessage({ type: 'start_game' })}
           onAddBots={(count: number) => sendMessage({ type: 'add_bots', count })}
-          onRabbitHunt={() => sendMessage({ type: 'rabbit_hunt' })}
           onRunItTwiceVote={vote => sendMessage({ type: 'run_it_twice_vote', vote })}
           autoStartEnabled={tableState.autoStartEnabled ?? true}
           onSetAutoStart={enabled => sendMessage({ type: 'set_auto_start', enabled })}

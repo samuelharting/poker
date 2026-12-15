@@ -182,10 +182,15 @@ describe('3D view model shows the snapshot untouched', () => {
     expect(view.players.find(player => player.id === 'v')!.visibleCards).toEqual([])
   })
 
-  it('never puts rabbit cards on the 3D board', () => {
+  it('deals rabbit cards onto the 3D board after the played cards, marked as rabbit', () => {
     const folded = table({ phase: 'between_hands', round: null, communityCards: cards('Jd', '4c', '4s'), rabbitCards: cards('Jc', '9h'), players: [hero, villain] })
-    expect(getThreeBoardCards(folded).map(key)).toEqual(['Jdiamonds', '4clubs', '4spades'])
-    expect(createThreeTableViewModel(folded, 'hero').communityCards).toHaveLength(3)
+    expect(getThreeBoardCards(folded).map(key)).toEqual(['Jdiamonds', '4clubs', '4spades', 'Jclubs', '9hearts'])
+    const board = createThreeTableViewModel(folded, 'hero').communityCards
+    expect(board.map(card => Boolean(card.rabbit))).toEqual([false, false, false, true, true])
+    // Never while a hand is live, never after a showdown, never past five cards.
+    expect(getThreeBoardCards({ ...folded, phase: 'in_hand' }).map(key)).toEqual(['Jdiamonds', '4clubs', '4spades'])
+    expect(getThreeBoardCards({ ...folded, round: 'showdown' }).map(key)).toEqual(['Jdiamonds', '4clubs', '4spades'])
+    expect(getThreeBoardCards({ ...folded, rabbitCards: cards('Jc', '9h', '2d') })).toHaveLength(5)
   })
 
   it('a run-it-twice hand: only the shared cards on the main board, both runs handed to the 3D room once each', () => {
@@ -235,7 +240,7 @@ describe('2D table draws exactly the server cards', () => {
     expect(new Set(shown).size).toBe(shown.length)
   })
 
-  it('rabbit cards never sit in a board slot (2D and desktop)', () => {
+  it('rabbit cards sit in the free board slots, marked, with no prompt or separate box (2D and desktop)', () => {
     const social: SocialSnapshot = { active: [], chatLog: [] }
     const state = table({
       phase: 'between_hands', round: null, communityCards: cards('Jd', '4c', '4s'), rabbitCards: cards('Jc', '9h'),
@@ -263,12 +268,17 @@ describe('2D table draws exactly the server cards', () => {
         />
       )
       vi.unstubAllGlobals()
-      // The board element was handed the three played cards only (rabbit cards would make it 5).
-      expect(markup).toContain('class="community-cards" aria-label="Board cards" data-visible-count="3"')
-      expect(markup).not.toMatch(/data-visible-count="[45]"/)
-      expect(markup).toContain('Rabbit hunt, not played')
-      expect(markup).toContain('data-rabbit-hunt="true"')
-      expect(markup).not.toContain('is-unplayed')
+      // Three played cards, then the two rabbit cards in the last two spots.
+      expect(markup).toContain('class="community-cards" aria-label="Board cards" data-visible-count="5" data-played-count="3" data-rabbit-count="2"')
+      expect(markup.match(/data-rabbit="true"/g)).toHaveLength(2)
+      expect(markup.match(/community-rabbit-label/g)).toHaveLength(1)
+      // No grey box, no chips strip, no button.
+      expect(markup).not.toContain('Rabbit hunt, not played')
+      expect(markup).not.toContain('table-rabbit-tag')
+      expect(markup).not.toContain('mobile-rabbit-tag')
+      expect(markup).not.toContain('rabbit-hunt-dock')
+      // The folded hero's hand is never named from rabbit cards.
+      expect(markup).not.toContain('own-hand-strength')
     }
   })
 })

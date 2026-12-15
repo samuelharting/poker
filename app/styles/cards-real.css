@@ -284,3 +284,57 @@
     translate: -50% -50%;
   }
 }
+
+/* ---- Rabbit cards: after a hand ends by a fold, the streets nobody played
+   are dealt into the free board spots like any other card. A light veil and
+   one small "Rabbit" label mark them; they never count for a hand. ---- */
+.community-card-slot.is-rabbit {
+  position: relative;
+}
+
+.room-shell[data-skin='pn'] [data-layout='2d'] .community-card-slot.is-rabbit .card .card-face::after {
+  opacity: 0.62;
+}
+
+.community-rabbit-label {
+  position: absolute;
+  left: 1px;
+  top: calc(100% + 3px);
+  z-index: 4;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 3D table: the cards are dealt on the real felt; this is the only cue. */
+.table-rabbit-label {
+  position: fixed;
+  z-index: 40;
+  left: 50%;
+  top: 56%;
+  translate: -50% 0;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+  pointer-events: none;
+  /* The 3D cards take a moment to be dealt: name them once they are down. */
+  animation: rabbitLabelIn 280ms ease-out 1700ms both;
+}
+
+@keyframes rabbitLabelIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.table-scene[data-layout='2d'] .table-rabbit-label {
+  display: none;
+}

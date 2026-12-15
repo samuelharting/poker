@@ -41,6 +41,7 @@ import { SearchableEmojiPicker } from '@/components/ui/SearchableEmojiPicker'
 import { EmojiGlyph } from '@/components/ui/EmojiGlyph'
 import { GifPicker, GifPopLayer, useShowGifs, type TableGifEvent } from './TableGifs'
 import { getVisibleOwnHandDescription } from '@/lib/poker/handLabel'
+import { getShownRabbitCards } from '@/lib/poker/rabbitCards'
 import { getShowdownRevealMode, isTrueShowdown } from '@/lib/poker/showdown'
 import { describeHandOutcome } from '@/lib/poker/handHistory'
 import { getHandOddsView, type SeatOddsView } from '@/lib/poker/handOddsView'
@@ -127,7 +128,6 @@ interface PokerTableProps {
   ) => void
   onStartGame: () => void
   onAddBots: (count: number) => void
-  onRabbitHunt?: () => void
   onRunItTwiceVote?: (vote: 'yes' | 'no') => void
   autoStartEnabled: boolean
   onSetAutoStart: (enabled: boolean) => void
@@ -419,13 +419,6 @@ const DesktopPokerRoom3D = dynamic<DesktopPokerRoom3DProps>(
 const ALL_IN_ANNOUNCEMENT_MS = 2000
 /** How long a sent action keeps the tray locked if the server never answers. */
 const ACTION_PENDING_TIMEOUT_MS = 2500
-
-const SUIT_GLYPHS: Record<Card['suit'], string> = {
-  hearts: '♥',
-  diamonds: '♦',
-  clubs: '♣',
-  spades: '♠',
-}
 
 /** Desktop tray keyboard shortcuts, shown as tiny key hints on the buttons. */
 const BLIND_TIP_STORAGE_KEY = 'poker:blind-tip-seen'
@@ -1311,40 +1304,6 @@ export function resolveRaiseDraftAmount({
   return Math.max(effectiveMin, Math.min(maxRaise, nextAmount))
 }
 
-/**
- * Rabbit-hunt cards: never played, so never drawn as board cards. A small
- * labelled strip of chips that cannot be mistaken for the real board.
- */
-function RabbitHuntStrip({ cards, className }: { cards: Card[]; className: string }) {
-  return (
-    <div className={className} role="note" data-rabbit-hunt="true">
-      <span className="table-rabbit-tag-title">Rabbit hunt, not played</span>
-      <span className="table-rabbit-tag-cards">
-        {cards.map(card => (
-          <span
-            key={`${card.rank}${card.suit}`}
-            className={`table-rabbit-card is-${card.suit}`}
-            aria-label={`${card.rank === 'T' ? '10' : card.rank} of ${card.suit}`}
-          >
-            <b>{card.rank === 'T' ? '10' : card.rank}</b>
-            <i aria-hidden="true">{SUIT_GLYPHS[card.suit]}</i>
-          </span>
-        ))}
-      </span>
-    </div>
-  )
-}
-
-export function canManualRabbitHunt(state: TableState): boolean {
-  return (
-    state.phase === 'between_hands' &&
-    state.round !== 'showdown' &&
-    Boolean(state.winners?.length) &&
-    state.communityCards.length < 5 &&
-    !state.rabbitCards?.length
-  )
-}
-
 function getWaitingStatusText(
   state: TableState,
   lobbyPlayer: LobbyPlayer | undefined,
@@ -1399,7 +1358,6 @@ export function PokerTable({
   onAction,
   onStartGame,
   onAddBots,
-  onRabbitHunt,
   onRunItTwiceVote = () => {},
   autoStartEnabled,
   onSetAutoStart,
@@ -1724,16 +1682,16 @@ export function PokerTable({
   // the players; those chips already went to the winner, so drop the label.
   const heroTableBetAmount = !isSpectator && me && isInHand ? me.bet : 0
   const showHeroBottomSummary = Boolean(threeTableView && visibleOwnPlayer && !isSpectator)
-  // A rabbit hunt deals the streets nobody played. They arrive separately in
-  // state.rabbitCards, are drawn dimmed after the real board and never feed a
-  // hand-strength label.
+  // After a hand ends by a fold, the streets nobody played (state.rabbitCards)
+  // are dealt into the free board spots, dimmed and labelled "Rabbit". They
+  // never feed a hand-strength label or a winner.
   const rabbitCards = useMemo(
-    () => betweenHands && state.round !== 'showdown' ? state.rabbitCards ?? [] : [],
-    [betweenHands, state.rabbitCards, state.round]
+    () => getShownRabbitCards(state),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state.phase, state.round, state.rabbitCards, state.communityCards, state.runItTwice?.status]
   )
   const rabbitCardCount = rabbitCards.length
-  // The board shows only the cards that were played. Rabbit cards never sit
-  // in a board slot (dimmed or not): they get their own labelled strip.
+  // Hand names only ever use the cards that were played.
   const playedBoardCards = state.communityCards
   const heroWentToShowdown = showdownPresentation.isShowdown &&
     showdownView.participants.some(player => player.id === yourId)
@@ -2280,7 +2238,6 @@ export function PokerTable({
     winnerDisplays.length === 0 ||
     (fundedSeatCount < 2 && (!showdownPresentation.isShowdown || showdownPresentation.complete))
   )
-  const showManualRabbitHunt = canManualRabbitHunt(state) && Boolean(onRabbitHunt)
   const hasVisibleRabbitRunout = rabbitCardCount > 0
 
   // Hold the payout until the showdown presentation reaches it: winners keep
@@ -3032,10 +2989,8 @@ export function PokerTable({
                 <CommunityCards
                   cards={playedBoardCards}
                   highlightedCards={highlightedWinningCards}
+                  rabbitCards={rabbitCards}
                 />
-              )}
-              {hasVisibleRabbitRunout && (
-                <RabbitHuntStrip cards={rabbitCards} className="mobile-rabbit-tag" />
               )}
               <div className="mobile-board-footer">{showdownCinematic}</div>
             </div>
@@ -3176,6 +3131,7 @@ export function PokerTable({
               <CommunityCards
                 cards={playedBoardCards}
                 highlightedCards={highlightedWinningCards}
+                rabbitCards={rabbitCards}
               />
             )}
 
@@ -3188,8 +3144,14 @@ export function PokerTable({
 
             <HeroTableBet amount={heroTableBetAmount} />
 
-            {hasVisibleRabbitRunout && (
-              <RabbitHuntStrip cards={rabbitCards} className="table-rabbit-tag" />
+            {hasVisibleRabbitRunout && threeTableView && !showDesktopWaitingBanner && (
+              <span className="table-rabbit-label" role="note" data-rabbit-hunt="true">
+                {rabbitCardCount >= 5
+                  ? 'Rabbit cards, not played'
+                  : rabbitCardCount === 1
+                    ? 'Last card: rabbit, not played'
+                    : `Last ${rabbitCardCount} cards: rabbit, not played`}
+              </span>
             )}
 
             {showDesktopWaitingBanner && !isBustedViewer && !isRailBusted ? (
@@ -3330,13 +3292,6 @@ export function PokerTable({
           announcement={activeAllInAnnouncement}
         />
       ) : null}
-
-      {showManualRabbitHunt && !settingsOpen && onRabbitHunt && (
-        <RabbitHuntDock
-          isConnected={isConnected}
-          onRabbitHunt={onRabbitHunt}
-        />
-      )}
 
       {settingsOpen && (
         <SettingsModal
@@ -3828,7 +3783,6 @@ function TwoDLogDock({
       '.mobile-betting-panel',
       '.mobile-raise-sizing',
       '.mobile-between-hands-dock',
-      '.rabbit-hunt-dock',
       '.membership-sitout',
     ].join(',')
     const resize = new ResizeObserver(() => schedule())
@@ -5091,7 +5045,7 @@ export function SettingsModal({
                   <section className="sm-group">
                     <h3 className="sm-group-title">House rules</h3>
                     <div className="sm-card">
-                      <SettingRow label="Rabbit hunting" help="On: show the rest of the board after a fold. Off: anyone can tap Rabbit hunt to peek.">
+                      <SettingRow label="Rabbit hunting" help="On: when everyone folds, the cards that would have come are dealt on the board, marked Rabbit. They never change who won.">
                         <SettingSwitch
                           label="Rabbit hunting"
                           checked={draft.rabbitHuntingEnabled}
@@ -5295,7 +5249,7 @@ export function SettingsModal({
                     <section className="sm-group">
                       <h3 className="sm-group-title">Fun</h3>
                       <div className="sm-card">
-                        <SettingRow label="Drinking" help="Beer, water, shots and drunk effects. Off keeps Lady Luck and pranks.">
+                        <SettingRow label="Drinking" help="Beer, water, shots and drunk effects. Off keeps Evelyn and pranks.">
                           <SettingSwitch
                             label="Drinking"
                             checked={state.funModeEnabled !== false}
@@ -5476,31 +5430,6 @@ export function HandHistoryList({
         </li>
       ))}
     </ol>
-  )
-}
-
-function RabbitHuntDock({
-  isConnected,
-  onRabbitHunt,
-}: {
-  isConnected: boolean
-  onRabbitHunt: () => void
-}) {
-  return (
-    <div className="rabbit-hunt-dock" role="region" aria-label="Rabbit hunt controls">
-      <div className="rabbit-hunt-copy">
-        <span className="rabbit-hunt-kicker">Hand ended early</span>
-        <span className="rabbit-hunt-title">Peek at the cards that would have come</span>
-      </div>
-      <button
-        type="button"
-        className="btn-subtle btn-subtle-gold rabbit-hunt-button"
-        disabled={!isConnected}
-        onClick={onRabbitHunt}
-      >
-        Rabbit hunt
-      </button>
-    </div>
   )
 }
 

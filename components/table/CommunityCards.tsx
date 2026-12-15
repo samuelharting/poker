@@ -9,6 +9,11 @@ import { PlayingCard } from '@/components/ui/PlayingCard'
 interface CommunityCardsProps {
   cards: Card[]
   highlightedCards?: Card[]
+  /**
+   * Rabbit cards: the streets nobody played, dealt into the free spots after a
+   * hand that ended by a fold. Marked (dimmed, small label), never highlighted.
+   */
+  rabbitCards?: Card[]
 }
 
 /**
@@ -32,8 +37,14 @@ function prefersReducedMotion(): boolean {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-export function CommunityCards({ cards, highlightedCards = [] }: CommunityCardsProps) {
-  const visibleCount = getVisibleCommunityCardCount(cards)
+const NO_CARDS: Card[] = []
+
+export function CommunityCards({ cards: playedCards, highlightedCards = [], rabbitCards = NO_CARDS }: CommunityCardsProps) {
+  const playedCount = getVisibleCommunityCardCount(playedCards)
+  const rabbitCount = Math.min(rabbitCards.length, 5 - playedCount)
+  const cards = rabbitCount > 0 ? [...playedCards.slice(0, playedCount), ...rabbitCards.slice(0, rabbitCount)] : playedCards
+  // Played cards plus rabbit cards: both are dealt and turned the same way.
+  const visibleCount = playedCount + rabbitCount
   const [revealedCount, setRevealedCount] = useState(visibleCount)
   const [revealingIndexes, setRevealingIndexes] = useState<number[]>([])
   /** Landed face down, waiting for their turn to flip. */
@@ -93,6 +104,8 @@ export function CommunityCards({ cards, highlightedCards = [] }: CommunityCardsP
       className="community-cards"
       aria-label="Board cards"
       data-visible-count={visibleCount}
+      data-played-count={playedCount}
+      data-rabbit-count={rabbitCount > 0 ? rabbitCount : undefined}
     >
       {Array.from({ length: 5 }, (_, i) => {
         const card = cards[i]
@@ -100,6 +113,7 @@ export function CommunityCards({ cards, highlightedCards = [] }: CommunityCardsP
         const isRevealed = i < revealedCount && isBoardCard
         const isAnimating = revealingIndexes.includes(i)
         const isDealt = isBoardCard && dealtIndexes.includes(i)
+        const isRabbit = isBoardCard && i >= playedCount
 
         return (
           <div
@@ -108,15 +122,20 @@ export function CommunityCards({ cards, highlightedCards = [] }: CommunityCardsP
               'community-card-slot',
               (isRevealed || isAnimating || isDealt) && 'is-live',
               isDealt && 'is-dealt',
-              isAnimating && 'is-revealing'
+              isAnimating && 'is-revealing',
+              isRabbit && 'is-rabbit'
             )}
+            data-rabbit={isRabbit ? 'true' : undefined}
           >
+            {isRabbit && i === playedCount && (
+              <span className="community-rabbit-label">Rabbit</span>
+            )}
             <PlayingCard
               card={isBoardCard ? card : undefined}
               faceDown={!isRevealed}
               size="xl"
               className="community-card"
-              highlighted={Boolean(card && highlightedCards.some(
+              highlighted={Boolean(card && !isRabbit && highlightedCards.some(
                 highlighted => highlighted.rank === card.rank && highlighted.suit === card.suit
               ))}
             />

@@ -65,7 +65,7 @@ vi.mock('@/components/three/DesktopPokerRoom3D', () => ({
 }))
 
 vi.mock('@/components/table/CommunityCards', () => ({
-  CommunityCards: () => <div className="community-cards" />,
+  CommunityCards: ({ rabbitCards = [] }: { rabbitCards?: unknown[] }) => <div className="community-cards" data-rabbit-count={rabbitCards.length || undefined} />,
 }))
 
 vi.mock('@/components/table/PotDisplay', () => ({
@@ -214,7 +214,6 @@ describe('PokerTable desktop 3D gate', () => {
         onAction={noop}
         onStartGame={noop}
         onAddBots={noop}
-        onRabbitHunt={noop}
         autoStartEnabled={true}
         onSetAutoStart={noop}
         onUpdateSettings={noop}
@@ -281,7 +280,6 @@ describe('PokerTable desktop 3D gate', () => {
         onAction={noop}
         onStartGame={noop}
         onAddBots={noop}
-        onRabbitHunt={noop}
         autoStartEnabled={true}
         onSetAutoStart={noop}
         onUpdateSettings={noop}
@@ -1442,7 +1440,6 @@ describe('PokerTable table-management controls', () => {
         onAction={noop}
         onStartGame={noop}
         onAddBots={noop}
-        onRabbitHunt={noop}
         autoStartEnabled={true}
         onSetAutoStart={noop}
         onUpdateSettings={noop}
@@ -1461,7 +1458,7 @@ describe('PokerTable table-management controls', () => {
     ))
   }
 
-  it('surfaces a manual rabbit hunt button after fold-ended hands on desktop and mobile', () => {
+  it('never shows a rabbit hunt prompt or button after fold-ended hands on desktop and mobile', () => {
     const state = makeFoldEndedState()
 
     const desktopMarkup = renderTable(state, {
@@ -1473,8 +1470,11 @@ describe('PokerTable table-management controls', () => {
       '(min-width: 1024px)': false,
     })
 
-    expect(desktopMarkup).toContain('Rabbit hunt')
-    expect(mobileMarkup).toContain('Rabbit hunt')
+    for (const markup of [desktopMarkup, mobileMarkup]) {
+      expect(markup).not.toContain('rabbit-hunt-dock')
+      expect(markup).not.toContain('Hand ended early')
+      expect(markup).not.toContain('Rabbit hunt')
+    }
   })
 
   it('shows a clear Reconnecting banner on 2D while the socket is down', () => {
@@ -1551,11 +1551,14 @@ describe('PokerTable table-management controls', () => {
     expect(desktopThreeMarkup).toContain('data-desktop-three="true"')
     expect(desktopThreeMarkup).not.toContain('table-hand-result-summary')
     expect(desktopThreeMarkup).toContain('class="community-cards"')
-    expect(desktopThreeMarkup).toContain('Rabbit hunt, not played')
+    expect(desktopThreeMarkup).toContain('table-rabbit-label')
+    expect(desktopThreeMarkup).toContain('Rabbit cards, not played')
+    expect(desktopThreeMarkup).not.toContain('table-rabbit-tag')
     // 2D keeps the winner line (everyone folded) and labels the unplayed runout.
     expect(mobileMarkup).toContain('mobile-edge-winners')
     expect(mobileMarkup).toContain('Everyone folded')
-    expect(mobileMarkup).toContain('Rabbit hunt, not played')
+    expect(mobileMarkup).toContain('data-rabbit-count="5"')
+    expect(mobileMarkup).not.toContain('mobile-rabbit-tag')
     expect(mobileMarkup).toContain('class="community-cards"')
   })
 

@@ -1,4 +1,5 @@
 import type { Card, LadyLuckCompanionState, SeatPlayer, TableState } from '@/lib/poker/types'
+import { getShownRabbitCards } from '@/lib/poker/rabbitCards'
 import type {
   PlayerAvatarCelebration,
   PlayerAvatarGlassesStyle,
@@ -21,6 +22,8 @@ export interface ThreeCardView {
   rank: string
   suit: Card['suit']
   visible: boolean
+  /** A rabbit card: dealt on the board after a fold, never played. */
+  rabbit?: boolean
 }
 
 export type ThreeAvatarHairStyle = 'crop' | 'side_part' | 'waves' | 'cap'
@@ -477,7 +480,11 @@ export function createThreeTableViewModel(state: TableState, yourId: string): Th
     isHeroTurn: state.actingPlayerId === yourId,
     // A hand run twice: only the shared cards here; the 3D room deals both runs itself
     // (runItTwice below), on the same clock as the 2D Run 1 / Run 2 panel.
-    communityCards: getThreeBoardCards(state).map((card, index) => toThreeCard(card, `board-${index}`, true)),
+    communityCards: getThreeBoardCards(state).map((card, index) => (
+      state.runItTwice?.status !== 'accepted' && index >= state.communityCards.length
+        ? { ...toThreeCard(card, `rabbit-${index}`, true), rabbit: true }
+        : toThreeCard(card, `board-${index}`, true)
+    )),
     heroCards: (heroPlayer?.holeCards ?? []).map((card, index) => toThreeCard(card, `hero-${index}`, true)),
     pot: state.totalPot,
     collectedPot: state.pots.reduce((sum, pot) => sum + pot.amount, 0),
@@ -784,11 +791,17 @@ export function spreadVisualSeats(relativeSeats: number[]): Map<number, number> 
   return mapping
 }
 
-/** The cards the physical 3D board shows: exactly the played board, never rabbit cards. */
-export function getThreeBoardCards(state: Pick<TableState, 'communityCards' | 'runItTwice'>): Card[] {
+/**
+ * The cards the physical 3D board shows: the played board, then (after a hand
+ * that ended by a fold) the rabbit cards in the free spots. Rabbit cards are
+ * never part of anyone's hand.
+ */
+export function getThreeBoardCards(
+  state: Pick<TableState, 'communityCards' | 'runItTwice'> & Partial<Pick<TableState, 'phase' | 'round' | 'rabbitCards'>>
+): Card[] {
   // A hand run twice keeps only the shared cards on the main board (the runs are dealt by the room).
   if (state.runItTwice?.status === 'accepted') return state.communityCards.slice(0, Math.max(0, Math.min(5, state.runItTwice.sharedCardCount ?? 0)))
-  return state.communityCards.slice(0, 5)
+  return [...state.communityCards, ...getShownRabbitCards(state)].slice(0, 5)
 }
 
 function toThreeCard(card: Card, prefix: string, visible: boolean): ThreeCardView {

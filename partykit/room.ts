@@ -220,6 +220,8 @@ interface RoomData {
   drinkDefaultOffApplied?: boolean
   /** Hyper blinds became the default: a saved table switches to it once. */
   hyperDefaultApplied?: boolean
+  /** Rabbit hunting became on by default: a saved table switches it on once; the host can turn it off after. */
+  rabbitDefaultOnApplied?: boolean
 }
 
 /**
@@ -291,7 +293,7 @@ const DEFAULT_SETTINGS: TableSettings = {
   maxPlayers: 8,
   actionTimerDuration: 10000,
   autoStartDelay: 7000,
-  rabbitHuntingEnabled: false,
+  rabbitHuntingEnabled: true,
   sevenTwoRuleEnabled: true,
   sevenTwoBountyPercent: 2,
   sevenTwoBountyMode: 'small_blind',
@@ -532,6 +534,7 @@ export default class PokerRoom implements PartyServer {
           DEFAULT_SETTINGS.actionTimerDuration
         ),
         sevenTwoBountyMode: DEFAULT_SETTINGS.sevenTwoBountyMode,
+        rabbitHuntingEnabled: DEFAULT_SETTINGS.rabbitHuntingEnabled,
       },
       hostId: null,
       connectionToPlayer: {},
@@ -565,6 +568,7 @@ export default class PokerRoom implements PartyServer {
       timerDefaultApplied: DEFAULT_SETTINGS.actionTimerDuration,
       drinkDefaultOffApplied: true,
       hyperDefaultApplied: true,
+      rabbitDefaultOnApplied: true,
     }
   }
 
@@ -618,6 +622,12 @@ export default class PokerRoom implements PartyServer {
         this.data.tableSettings = { ...this.data.tableSettings, blindSchedule: 'hyper', blindsLevelStartedAt: undefined }
         this.data.hyperDefaultApplied = true
       }
+      // Rabbit hunting is now on by default (shown on the board, no prompt): switch a saved table on once.
+      if (!restored.rabbitDefaultOnApplied) {
+        this.data.tableSettings = { ...this.data.tableSettings, rabbitHuntingEnabled: true }
+        this.data.rabbitDefaultOnApplied = true
+      }
+      this.data.gameState.rabbitHuntingEnabled = this.data.tableSettings.rabbitHuntingEnabled
       // Every socket is gone, so nobody is here. If the save was written while
       // humans were connected (or predates this field) the idle clock starts
       // now; a table that was already empty keeps counting from when it emptied.
