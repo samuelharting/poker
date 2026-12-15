@@ -251,7 +251,7 @@ export function CompanionBadge({
   }, [])
 
   if (!mine) return null
-  const label = `Lady Luck is here: ${mine.streak} wins in a row`
+  const label = `Evelyn is here: ${mine.streak} wins in a row`
   const showMute = canMute && !muted && mine.mood !== 'sulk_leave'
 
   return (
@@ -276,8 +276,8 @@ export function CompanionBadge({
         <button
           type="button"
           className="lady-luck-mute is-mini"
-          aria-label="Tell Lady Luck to shut up"
-          title="Tell Lady Luck to shut up"
+          aria-label="Tell Evelyn to shut up"
+          title="Tell Evelyn to shut up"
           onClick={requestLadyLuckMute}
         >
           🤫
@@ -306,7 +306,7 @@ export function CompanionMuteButton({
     <button
       type="button"
       className="lady-luck-mute is-desktop"
-      aria-label="Tell Lady Luck to shut up"
+      aria-label="Tell Evelyn to shut up"
       onClick={requestLadyLuckMute}
     >
       <span aria-hidden="true">🤫</span> Shut up

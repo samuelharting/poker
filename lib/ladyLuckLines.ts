@@ -172,7 +172,7 @@ export function describeLadyLuckChange(
     return {
       key: `${next.id}:leave`,
       kind: 'leave',
-      text: `Lady Luck storms off on ${who(next.ownerId)}. Hmph!`,
+      text: `Evelyn storms off on ${who(next.ownerId)}. Hmph!`,
     }
   }
 
@@ -181,7 +181,7 @@ export function describeLadyLuckChange(
     return {
       key: `${previous.id}:gone`,
       kind: 'leave',
-      text: `Lady Luck ditched ${who(previous.ownerId)}.`,
+      text: `Evelyn ditched ${who(previous.ownerId)}.`,
     }
   }
 
@@ -192,14 +192,14 @@ export function describeLadyLuckChange(
     return {
       key: `${next.id}:switch`,
       kind: 'switch',
-      text: `Lady Luck dumped ${who(previous.ownerId)} for ${target}. ${describeStreak(next)}`,
+      text: `Evelyn dumped ${who(previous.ownerId)} for ${target}. ${describeStreak(next)}`,
     }
   }
 
   return {
     key: `${next.id}:arrive`,
     kind: 'arrive',
-    text: `Lady Luck is all over ${target}. ${describeStreak(next)}`,
+    text: `Evelyn is all over ${target}. ${describeStreak(next)}`,
   }
 }
 
