@@ -14,14 +14,8 @@ export const AVATAR_MODEL_KEYS = [
  * components/three/avatarModelCatalog). Optional: no pick means the table chooses.
  */
 export const AVATAR_PERSON_OPTIONS = [
-  'male-adult-03',
   'male-adult-04',
-  'male-adult-10',
   'male-adult-12',
-  'female-adult-01',
-  'female-adult-09',
-  'female-adult-12',
-  'female-adult-15',
 ] as const
 
 export const AVATAR_HAT_OPTIONS = [

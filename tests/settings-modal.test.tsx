@@ -520,15 +520,15 @@ describe('SettingsModal', () => {
     expect(view.root.findAllByType('button').some(node => nodeText(node).trim() === 'Fedora')).toBe(false)
 
     act(() => {
-      findButton(view.root, 'Tweed blazer').props.onClick()
+      findButton(view.root, 'Platinum Drip').props.onClick()
       findButton(view.root, 'Chip Shuffle').props.onClick()
       findButton(view.root, 'Fist Pump').props.onClick()
     })
 
     expect(onUpdateAvatar).not.toHaveBeenCalled()
-    expect(findButton(view.root, 'Tweed blazer').props['aria-pressed']).toBe(true)
+    expect(findButton(view.root, 'Platinum Drip').props['aria-pressed']).toBe(true)
     expect(view.root.findByProps({ role: 'img' }).props['aria-label']).toContain(
-      'Tweed blazer \u00b7 Chip Shuffle tell \u00b7 Fist Pump win'
+      'Platinum Drip \u00b7 Chip Shuffle tell \u00b7 Fist Pump win'
     )
     expect(nodeText(view.root)).toContain('Previewing unsaved changes.')
 
@@ -539,7 +539,7 @@ describe('SettingsModal', () => {
     expect(onUpdateAvatar).toHaveBeenCalledOnce()
     expect(onUpdateAvatar).toHaveBeenCalledWith({
       ...avatarCustomization,
-      person: 'male-adult-03',
+      person: 'male-adult-04',
       idleTell: 'chip_shuffle',
       celebration: 'fist_pump',
     })
@@ -551,7 +551,7 @@ describe('SettingsModal', () => {
 
     openTab(view.root, 'avatar')
     act(() => {
-      findButton(view.root, 'Pink shirt').props.onClick()
+      findButton(view.root, 'Gold Drip').props.onClick()
     })
     expect(findButton(view.root, 'Save avatar').props.disabled).toBe(false)
 

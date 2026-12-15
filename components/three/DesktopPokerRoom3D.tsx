@@ -44,6 +44,7 @@ import { getArmChain, solveArmIK } from './avatarIK'
 import { updateAvatarHands } from './avatarHands'
 import { solveAvatarArms, type ArmSolveContext } from './avatarBodyArms'
 import { updateHatSecondary } from './avatarBodySecondary'
+import { createAvatarBling, disposeAvatarBling, updateAvatarBling, type AvatarBling } from './avatarBling'
 import { applyAvatarAccessoryFabrics, applyBlink, getBlinkAmount, stylizeAvatar, type StylizedAvatar } from './avatarStyle'
 import { disposeStickyNoteFx, syncStickyNoteFx, type StickyNoteFx } from './stickyNote'
 import { isRealisticAvatarRig } from './avatarRigAdapter'
@@ -410,6 +411,13 @@ interface SeatRuntime {
   avatarBoneOffsets: Map<THREE.Bone, THREE.Euler>
   fallbackAccessories: AvatarAccessorySet
   riggedAccessories: AvatarAccessorySet | null
+  bling: AvatarBling | null
+  blingJawMesh?: THREE.Mesh | null
+  blingJawIdx?: number
+  blingUpperLipL?: number
+  blingUpperLipR?: number
+  blingLowerLipL?: number
+  blingLowerLipR?: number
   appearanceKey: string
   avatarProfile: ThreePlayerView['avatarProfile']
   wagerIntensity: number
@@ -1424,6 +1432,7 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
     avatarBoneOffsets: new Map(),
     fallbackAccessories,
     riggedAccessories: null,
+    bling: null,
     appearanceKey: getAvatarAppearanceKey(profile),
     avatarProfile: profile,
     wagerIntensity: player.wagerIntensity,
@@ -1485,6 +1494,14 @@ function detachRiggedAvatar(seat: SeatRuntime) {
   restoreAvatarBoneOffsets(seat)
   disposeAvatarAccessorySet(seat.riggedAccessories)
   seat.riggedAccessories = null
+  disposeAvatarBling(seat.bling)
+  seat.bling = null
+  seat.blingJawMesh = null
+  seat.blingJawIdx = undefined
+  seat.blingUpperLipL = undefined
+  seat.blingUpperLipR = undefined
+  seat.blingLowerLipL = undefined
+  seat.blingLowerLipR = undefined
   if (seat.avatar) {
     disposeAvatarAssetInstance(seat.avatar, {
       mixer: seat.avatarMixer ?? undefined,
@@ -1552,6 +1569,9 @@ function applySeatFoldVisualState(seat: SeatRuntime) {
   seat.riggedAccessories?.materials.forEach(material => {
     applyFoldTint(material, seat.folded)
   })
+  seat.bling?.materials.forEach(material => {
+    applyFoldTint(material, seat.folded)
+  })
 }
 
 async function requestRiggedAvatar(
@@ -1594,6 +1614,22 @@ async function requestRiggedAvatar(
       { ...seat.avatarProfile, seed: playerId }
     )
     applyAvatarAccessoryFabrics(seat.riggedAccessories)
+    seat.bling = createAvatarBling(avatar.root, avatar.bones, seat.avatarProfile.realisticPerson)
+    if (seat.bling) {
+      avatar.model.traverse(object => {
+        if (seat.blingJawMesh) return
+        const mesh = object as THREE.Mesh
+        const dict = mesh.morphTargetDictionary
+        if (mesh.isMesh && dict && typeof dict['AK_25_JawOpen'] === 'number') {
+          seat.blingJawMesh = mesh
+          seat.blingJawIdx = dict['AK_25_JawOpen']
+          seat.blingUpperLipL = dict['AK_48_MouthUpperUpLeft']
+          seat.blingUpperLipR = dict['AK_49_MouthUpperUpRight']
+          seat.blingLowerLipL = dict['AK_34_MouthLowerDownLeft']
+          seat.blingLowerLipR = dict['AK_35_MouthLowerDownRight']
+        }
+      })
+    }
     avatar.model.traverse(object => {
       const mesh = object as THREE.Mesh
       if (mesh.isMesh) mesh.renderOrder = 2
@@ -3627,6 +3663,23 @@ function animateSeat(
       seed: seat.animator.seed,
     })
     updateHatSecondary(seat.riggedAccessories, bones.get('Head'), delta, reducedMotion)
+    if (seat.bling) {
+      let jawOpen = 0
+      const inf = seat.blingJawMesh?.morphTargetInfluences
+      if (inf && seat.blingJawIdx !== undefined) {
+        if (!seat.passedOut) {
+          // Subtle confident lip-part bias so the iced-out diamond/gold grillz flash cleanly at the table.
+          inf[seat.blingJawIdx] = Math.max(inf[seat.blingJawIdx] ?? 0, 0.13)
+          if (seat.blingUpperLipL !== undefined) inf[seat.blingUpperLipL] = Math.max(inf[seat.blingUpperLipL] ?? 0, 0.18)
+          if (seat.blingUpperLipR !== undefined) inf[seat.blingUpperLipR] = Math.max(inf[seat.blingUpperLipR] ?? 0, 0.18)
+          if (seat.blingLowerLipL !== undefined) inf[seat.blingLowerLipL] = Math.max(inf[seat.blingLowerLipL] ?? 0, 0.11)
+          if (seat.blingLowerLipR !== undefined) inf[seat.blingLowerLipR] = Math.max(inf[seat.blingLowerLipR] ?? 0, 0.11)
+        }
+        jawOpen = inf[seat.blingJawIdx] ?? 0
+      }
+      updateAvatarBling(seat.bling, jawOpen, time)
+      updateHatSecondary(seat.bling.hatSet, bones.get('Head'), delta, reducedMotion)
+    }
 
     if (process.env.NODE_ENV !== 'production') {
       // Development-only live pose tuning: window.__avatarTweak = { Bone: [x, y, z] }.

@@ -82,7 +82,7 @@ for (const { person, head } of seats) {
   console.log(`${person}: ${statSync(file).size} bytes (q${quality})`)
   done.add(person)
 }
-const missing = ['male-adult-03', 'male-adult-04', 'male-adult-10', 'male-adult-12', 'female-adult-01', 'female-adult-09', 'female-adult-12', 'female-adult-15'].filter(id => !done.has(id))
+const missing = ['male-adult-04', 'male-adult-12'].filter(id => !done.has(id))
 if (missing.length) console.warn('Not seated, no portrait:', missing.join(', '))
 await page.evaluate(() => { window.__animQuiet = false })
 await browser.close()

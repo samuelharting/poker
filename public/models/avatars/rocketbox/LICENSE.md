@@ -12,15 +12,9 @@ downloaded on 2026-11-30:
 
 | File | Rocketbox avatar |
 |---|---|
-| `female-adult-01.glb` | Female_Adult_01 |
-| `female-adult-09.glb` | Female_Adult_09 |
-| `female-adult-12.glb` | Female_Adult_12 |
-| `female-adult-15.glb` | Female_Adult_15 |
 | `female-party-01.glb` | Female_Party_01 |
 | `female-party-02.glb` | Female_Party_02 |
-| `male-adult-03.glb` | Male_Adult_03 |
 | `male-adult-04.glb` | Male_Adult_04 |
-| `male-adult-10.glb` | Male_Adult_10 |
 | `male-adult-12.glb` | Male_Adult_12 |
 | `lady-luck.glb` | Female_Party_01 (textures repainted by `scripts/build-lady-luck.mjs`) |
 

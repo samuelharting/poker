@@ -75,25 +75,19 @@ export interface RocketboxAvatarModel {
 }
 
 export const ROCKETBOX_AVATAR_MODELS = {
-  'male-adult-03': { label: 'Tweed blazer', path: '/models/avatars/rocketbox/male-adult-03.glb', gender: 'male' },
-  'male-adult-04': { label: 'Leather jacket', path: '/models/avatars/rocketbox/male-adult-04.glb', gender: 'male' },
-  'male-adult-10': { label: 'Red track jacket', path: '/models/avatars/rocketbox/male-adult-10.glb', gender: 'male' },
-  'male-adult-12': { label: 'Denim jacket', path: '/models/avatars/rocketbox/male-adult-12.glb', gender: 'male' },
-  'female-adult-01': { label: 'Pink shirt', path: '/models/avatars/rocketbox/female-adult-01.glb', gender: 'female' },
-  'female-adult-09': { label: 'Brown cardigan', path: '/models/avatars/rocketbox/female-adult-09.glb', gender: 'female' },
-  'female-adult-12': { label: 'Black hoodie', path: '/models/avatars/rocketbox/female-adult-12.glb', gender: 'female' },
-  'female-adult-15': { label: 'Navy blouse', path: '/models/avatars/rocketbox/female-adult-15.glb', gender: 'female' },
+  'male-adult-04': { label: 'Platinum Drip', path: '/models/avatars/rocketbox/male-adult-04.glb', gender: 'male' },
+  'male-adult-12': { label: 'Gold Drip', path: '/models/avatars/rocketbox/male-adult-12.glb', gender: 'male' },
 } as const satisfies Record<PlayerAvatarPerson, RocketboxAvatarModel>
 
 export type RocketboxAvatarModelId = keyof typeof ROCKETBOX_AVATAR_MODELS
 
 export const ROCKETBOX_MODELS_BY_KEY: Record<RealisticAvatarModelKey, readonly RocketboxAvatarModelId[]> = {
-  business_man: ['male-adult-04', 'female-adult-12'],
-  casual: ['female-adult-01', 'male-adult-10'],
-  hoodie: ['male-adult-10', 'female-adult-09'],
-  worker: ['male-adult-03', 'female-adult-15'],
-  punk: ['female-adult-09', 'male-adult-12'],
-  adventurer: ['female-adult-15', 'male-adult-03'],
+  business_man: ['male-adult-04', 'male-adult-12'],
+  casual: ['male-adult-12', 'male-adult-04'],
+  hoodie: ['male-adult-04', 'male-adult-12'],
+  worker: ['male-adult-12', 'male-adult-04'],
+  punk: ['male-adult-04', 'male-adult-12'],
+  adventurer: ['male-adult-12', 'male-adult-04'],
 }
 
 /** The Quaternius rig the Rocketbox bodies are fitted to (bones, bind rotations, idle clip, seat calibration). */
@@ -116,8 +110,8 @@ export function pickRocketboxModel(key: RealisticAvatarModelKey, seed: string): 
  * a player sits, so each person is unique at the table and stable for the session.
  */
 export const ROCKETBOX_PERSON_BY_SEAT: readonly RocketboxAvatarModelId[] = [
-  'male-adult-03', 'female-adult-01', 'male-adult-04', 'female-adult-09',
-  'male-adult-10', 'female-adult-12', 'male-adult-12', 'female-adult-15',
+  'male-adult-04',
+  'male-adult-12',
 ]
 
 export function rocketboxPersonForSeat(seatIndex: number): RocketboxAvatarModelId {
@@ -191,5 +185,6 @@ export function assignRealisticPeople(players: readonly RealisticSeatClaim[]): M
  * lighter than a cheek in life.
  */
 export const ROCKETBOX_BODY_SKIN_TONE: Record<RocketboxAvatarModelId, readonly [number, number, number]> = {
-  'female-adult-01': [0.678, 0.624, 0.537], 'female-adult-09': [0.626, 0.56, 0.52], 'female-adult-12': [0.56, 0.492, 0.434], 'female-adult-15': [0.631, 0.552, 0.486], 'male-adult-03': [0.8, 0.766, 0.748], 'male-adult-04': [0.608, 0.612, 0.609], 'male-adult-10': [0.616, 0.622, 0.625], 'male-adult-12': [0.534, 0.516, 0.505]
+  'male-adult-04': [0.608, 0.612, 0.609],
+  'male-adult-12': [0.534, 0.516, 0.505],
 }
