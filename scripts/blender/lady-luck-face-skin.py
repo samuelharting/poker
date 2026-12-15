@@ -98,6 +98,19 @@ k = (0.35 * wings)[:, :, None]
 bgr = bgr * (1 - k) + wide * k
 tip = gauss(A, B, 0, -7.6, 2.0, 1.5)
 bgr = bgr * (1 + 0.05 * tip[:, :, None])
+# Nose sides: the bake left them magenta (G/R 0.65 vs 0.72 on the cheek; reads lilac under the cool fill) and
+# darker than the bridge, with a painted alar groove. Seen at a grazing angle in 3/4 those squeeze into a thin
+# dark line along the nose edge. Warm the hue to the cheek and lift the narrow dark dips (lighten only).
+side = (sstep(1.2, 2.4, np.abs(A)) * (1 - sstep(8.5, 10.0, np.abs(A)))
+        * sstep(-11.0, -9.8, B) * (1 - sstep(1.5, 3.0, B)) * (1 - under))
+Y = bgr.mean(axis=2, keepdims=True)
+nose_hue = np.array([0.60, 0.74, 1.0], np.float32) / ((0.60 + 0.74 + 1.0) / 3)   # B, G, R (a touch warm: the fill light is cool)
+holes = sstep(95, 125, Y[:, :, 0])   # keep the nostril openings
+k = (0.9 * side * holes)[:, :, None]
+bgr = bgr * (1 - k) + (Y * nose_hue[None, None, :]) * k
+Y = bgr.mean(axis=2)
+dip = np.minimum(Y - blur(Y, 1.4), 0)
+bgr = bgr - (0.65 * side * holes * dip)[:, :, None]
 img[:, :, :3] = np.clip(bgr, 0, 255).astype(img.dtype)
 cv2.imwrite(COLOR_OUT, img)
 

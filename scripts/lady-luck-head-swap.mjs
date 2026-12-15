@@ -287,7 +287,7 @@ export const FACE_FEATURES = {
     /** The open mouth of her resting smile, measured on the face map: inner edge of the upper lip and of
      *  the lower lip as [|a|, b] points, meeting at the corners. Inside it the teeth are their own layer. */
     open: {
-      top: [[0, -21.0], [1.2, -20.9], [2.2, -20.35], [4, -20.2], [7, -20.1], [9, -20.4], [11, -21.2], [13, -22.6], [14, -23.35], [14.4, -23.9]],
+      top: [[0, -20.6], [1.2, -20.55], [2.2, -20.3], [4, -20.2], [7, -20.1], [9, -20.4], [11, -21.2], [13, -22.6], [14, -23.35], [14.4, -23.9]],
       bottom: [[0, -25.1], [5, -25.0], [10, -24.9], [12.5, -24.75], [13.7, -24.6], [14.4, -23.9]],
     },
   },
