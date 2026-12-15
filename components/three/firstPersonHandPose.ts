@@ -1010,8 +1010,9 @@ export const LOSE_SECONDS = 1.7
  * pump just off the rail (no arm up in the air) and settles back.
  */
 function poseWinPump(w: number, right: HandPose) {
-  const up = smooth(w / 0.22) * (1 - smooth((w - 0.32) / 0.38))
-  const curl = smooth(w / 0.15) * (1 - smooth((w - 0.8) / 0.4))
+  // (The turn to thumb-up takes a third of a second: quicker, the wrist snapped over.)
+  const up = smooth((w - 0.08) / 0.25) * (1 - smooth((w - 0.42) / 0.4))
+  const curl = smooth(w / 0.32) * (1 - smooth((w - 0.85) / 0.45))
   right.y += 0.04 * curl + 0.05 * up
   // Thumb up, pinky side to the felt (the turn that makes a closed hand read as a fist), a short pull in.
   right.pitch += 0.45 * curl + 0.15 * up
@@ -1471,7 +1472,7 @@ function mixHand(hand: HandPose, rest: HandPose, weight: number) {
 function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors, style = 0) {
   // First the pot: both hands go out to meet the chips as they slide in beside the stack, cup
   // round them and draw them home (the payout lands about 0.7 to 1.1 s in).
-  const gather = smooth(w / HERO_RAKE.meetAt) * (1 - smooth((w - WIN_GATHER_SECONDS + 0.2) / 0.3))
+  const gather = smooth(w / HERO_RAKE.meetAt) * (1 - smooth((w - WIN_GATHER_SECONDS + 0.25) / 0.45))
   if (gather > 0) {
     // The chips slide out of the pot and stop in front of the hero (rakeMeet) as the hands arrive and
     // cup round them, one either side; then the hands draw the heap home (rakeHome) and the chips
@@ -1494,8 +1495,10 @@ function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors, style
     // Open on the way out, curled into a scoop once round the chips.
     right.fist = lerp(right.fist, lerp(0.05, 0.42, cup), gather)
     right.open = lerp(right.open, 0.5 * (1 - cup), gather)
-    // The left a beat behind, round the heap's left side, riding above the hole cards on its way.
-    const lag = smooth((w - 0.06) / HERO_RAKE.meetAt)
+    // The left a beat behind, round the heap's left side, riding above the hole cards on its way. It
+    // lets go once the heap is moving and the right hand draws it the rest of the way, so it walks
+    // home over half a second instead of being thrown back when the rake ends.
+    const lag = smooth((w - 0.06) / HERO_RAKE.meetAt) * (1 - smooth((w - 0.8) / 0.6))
     const left = out.left
     const leftRestX = left.x
     const leftX = pileX - RAKE_SIDE * 1.15
@@ -1522,7 +1525,7 @@ function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors, style
   // One controlled "yes": both fists come up a little off the rail, give one firm pull down and in
   // toward the body, hold it a beat and go back down (a row of pumps read as cartoonish, and the
   // owner wants the reactions subtle). The right leads; the left is a beat behind and a little looser.
-  const raise = smooth(w / 0.35) * (1 - smooth((w - (WIN_HOLD_SECONDS - WIN_GATHER_SECONDS + 0.05)) / 0.55))
+  const raise = smooth(w / 0.5) * (1 - smooth((w - (WIN_HOLD_SECONDS - WIN_GATHER_SECONDS + 0.05)) / 0.55))
   for (let index = 0; index < 2; index += 1) {
     const sign: 1 | -1 = index === 0 ? 1 : -1
     const hand = sign === 1 ? out.right : out.left

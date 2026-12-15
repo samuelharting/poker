@@ -434,7 +434,7 @@ export function stepSeatSmoke(state: SeatSmokeState, roster: SmokeRoster, input:
       goal.pinch = (!lipsFirst && t >= 0.42 && t < 1.95) || t >= 3.55 ? 1 : 0
       goal.mouth = (!lipsFirst && t >= 0.85 && t < 1.95) || (t >= 3.35 && t < 4.2) ? 1 : 0
       goal.sLips = (lipsFirst || t >= 1.65) && t < 3.9 ? 1 : 0
-      goal.cup = t >= 1.95 && t < 3.35 ? 1 : 0
+      goal.cup = t >= 2.5 && t < 3.35 ? 1 : 0
       goal.rHome = (t >= 0.5 && t < 1.3) || (t >= 3.4 && t < 4.3) ? 1 : 0
       goal.inHand = t >= 1.05 && t < 4.08 ? 1 : 0
       goal.grip = t >= 0.95 && t < 4.12 ? 1 : 0

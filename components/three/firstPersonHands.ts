@@ -2170,8 +2170,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   // (While looking, the faces also wait for the thumb to have actually started lifting the strip: the
   // bend is last frame's. It only ever delays a face; with reduced motion the look snaps, so they are
   // there on the next frame.)
-  const lifted = hands.peek.bend > 0.001
-  setHoleFaces(hands, hasCards && ((looking && lifted) || revealed))
+  setHoleFaces(hands, holeFacesShown(hasCards, looking, hands.peek.bend, revealed))
   let landed = 2
   const gate = row?.parentElement?.dataset.dealGate
   if (gate === 'pending') landed = row!.querySelectorAll('.own-card-slot.is-landed').length
@@ -2312,6 +2311,16 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     // (Dev: a forced fold sits on a fixed clock, and so does its toss.)
     hole.muckAt = frame.time - cardsTarget.released
   }
+}
+
+/**
+ * THE PEEK RULE, as one decision: the hole cards' faces are painted only while the hero really looks
+ * and the near edge is actually lifted (`bend`, 0..1: a look whose hand has let go, for a punch or a
+ * bet, puts the cards flat and face down again even with the look key still held), or once the hand
+ * is over for the hero (`revealed`). No cards, no faces.
+ */
+export function holeFacesShown(hasCards: boolean, looking: boolean, bend: number, revealed: boolean): boolean {
+  return hasCards && ((looking && bend > 0.001) || revealed)
 }
 
 /** Paints the hole cards' faces on their meshes, or takes them off (the back's art on both sides). */

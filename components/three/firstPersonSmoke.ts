@@ -67,7 +67,7 @@ export const FP_SMOKE_TUNE = {
 /** Whole sequence, seconds. */
 export const FP_SMOKE_SECONDS = 6
 /** The hero's win reaction owns the hands this long first. */
-export const FP_SMOKE_AFTER_WIN = 2.8
+export const FP_SMOKE_AFTER_WIN = 3.4
 const L_LEAVE = 5.2
 const R_LEAVE = 2.05
 
@@ -231,7 +231,7 @@ export function stepFirstPersonSmoke(smoke: FirstPersonSmoke, hands: FirstPerson
   if (hands.winnerSince < 0) smoke.seenWin = -1
   if (smoke.startedAt < 0) {
     const due = time >= smoke.dueAt
-    if (due && time > smoke.dueAt + 5) smoke.dueAt = Number.POSITIVE_INFINITY
+    if (due && time > smoke.dueAt + 40) smoke.dueAt = Number.POSITIVE_INFINITY
     else if ((due || input.force) && !input.reducedMotion && ((!busy.left && !busy.right) || input.force)) {
       smoke.startedAt = time
       smoke.abortAt = Number.POSITIVE_INFINITY

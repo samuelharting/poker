@@ -15,6 +15,7 @@ import {
 } from '@/components/three/firstPersonHandPose'
 import { getPokerActionMotionProfile } from '@/components/three/pokerActionPose'
 import { PUNCH_IMPACT_AT, PUNCH_IMPACT_HOLD_END } from '@/components/three/prankTimeline'
+import { holeFacesShown } from '@/components/three/firstPersonHands'
 
 const TAN = Math.tan((60 * Math.PI) / 360)
 
@@ -146,6 +147,14 @@ describe("the hero's own punch", () => {
     const looking = poseAt(0.5, 0, 0.3, { peeking: true })
     expect(looking.out.cards.held).toBe(0)
     expect(looking.out.right.hold).toBe(0)
+    // The whole punch: neither hand holds the cards or stands guard in a look (the cards lie flat,
+    // so their faces go: see holeFacesShown); the left hand guards them on the rail instead.
+    for (let t = 0; t < HERO_PUNCH_SECONDS; t += 0.05) {
+      const { out } = poseAt(t, 0, 0.3, { peeking: true })
+      expect(out.cards.held).toBe(0)
+      expect(out.right.hold).toBe(0)
+      expect(out.left.hold).toBe(0)
+    }
     const calm = poseAt(PUNCH_IMPACT_AT, 0, 0.3, { reducedMotion: true })
     expect(calm.out.right.punch).toBe(0)
     expect(calm.out.punch.side).toBe(0)
@@ -161,5 +170,16 @@ describe("the hero's own punch", () => {
     expect(across).toBeLessThan(0.8)
     expect(side).toBeLessThan(across)
     expect(side).toBeGreaterThanOrEqual(MIN_HAND_DEPTH)
+  })
+})
+
+describe('the peek rule while punching', () => {
+  it('faces only while really looking with the edge lifted, or once revealed', () => {
+    expect(holeFacesShown(true, true, 0.4, false)).toBe(true)
+    // Look key still held, but the hand let go for the punch and the cards are flat again: face down.
+    expect(holeFacesShown(true, true, 0, false)).toBe(false)
+    expect(holeFacesShown(true, false, 0.4, false)).toBe(false)
+    expect(holeFacesShown(false, true, 0.4, true)).toBe(false)
+    expect(holeFacesShown(true, false, 0, true)).toBe(true)
   })
 })
