@@ -87,6 +87,17 @@ for inner, outer, iris_a in ((9.4, 19.3, 13.35), (-9.75, -19.3, -13.86)):
     k = (0.7 * catch * (1 - core))[:, :, None]
     bgr = bgr * (1 - k) + np.minimum(bgr, irisblur) * k
     bgr = bgr * (1 + 0.14 * ring[:, :, None])
+# Nose finish: the photo's nostril undersides are stretched streaks (they read as a smeared dark outline);
+# smooth them toward the local skin, calm the mauve wings, and give the tip a soft highlight.
+wide = blur(bgr, 2.0)
+under = (np.exp(-0.5 * (A / 6.5) ** 4) * sstep(-13.8, -13.0, B) * (1 - sstep(-10.6, -10.1, B)))
+k = (0.75 * under)[:, :, None]
+bgr = bgr * (1 - k) + np.minimum(wide, blur(bgr, 0.6)) * k
+wings = sides(A, B, 6.3, -9.5, 2.2, 2.2) * (1 - under)
+k = (0.35 * wings)[:, :, None]
+bgr = bgr * (1 - k) + wide * k
+tip = gauss(A, B, 0, -7.6, 2.0, 1.5)
+bgr = bgr * (1 + 0.05 * tip[:, :, None])
 img[:, :, :3] = np.clip(bgr, 0, 255).astype(img.dtype)
 cv2.imwrite(COLOR_OUT, img)
 
