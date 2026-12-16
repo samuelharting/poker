@@ -15,6 +15,7 @@ import {
   type CompanionState,
   getEntranceDuration,
   ENTRANCE_SPIN,
+  GESTURE_DURATIONS,
 } from '@/components/three/companion3D'
 /** Walk-in plus the slow entrance twirl, and a moment to settle. */
 const ENTERED = getEntranceDuration(false) + 0.5
@@ -402,9 +403,9 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
     expect(body.generatedFace).toBe(true)
     expect(body.morphs).toHaveLength(0)
     run(ENTERED)
-    for (const gesture of ['blowKiss', 'wink', 'cheer', 'fan', 'chaChing'] as CompanionGesture[]) {
+    for (const gesture of ['blowKiss', 'wink', 'cheer', 'fan', 'chaChing', 'eyeRoll', 'wave', 'hipSway', 'peekCards'] as CompanionGesture[]) {
       triggerCompanionGesture(runtime, gesture)
-      run(2.5)
+      run(GESTURE_DURATIONS[gesture] + 0.3)
     }
     expectFiniteSkeleton(runtime)
     disposeCompanion(runtime)
@@ -476,10 +477,10 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
   })
 })
 
-const GESTURE_SECONDS: Record<CompanionGesture, number> = {
-  wink: 1.4, fingerGuns: 2, blowKiss: 2.2, hairFlip: 1.9, lean: 3.7, fan: 2.7, chaChing: 2.1,
-  cheekKiss: 3.1, cheer: 2.9, eyeRoll: 2, serve: 3.5, shoulderRub: 4.5,
-}
+/** Each gesture played right through, plus a moment to come back to rest. */
+const GESTURE_SECONDS = Object.fromEntries(
+  Object.entries(GESTURE_DURATIONS).map(([gesture, seconds]) => [gesture, seconds + 0.1])
+) as Record<CompanionGesture, number>
 
 function crownY(body: ReturnType<typeof createCompanionBody>) {
   return getCompanionBodyAnchor(body, 'crown', new THREE.Vector3()).y

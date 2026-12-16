@@ -1136,8 +1136,8 @@ function fingerPoseFor(frame: CompanionBodyFrame, index: 0 | 1): FingerPose {
   switch (gesture) {
     case 'cheer': return FINGER_POSES.fist!
     case 'blowKiss': return FINGER_POSES.pinch!
-    case 'fan': case 'hairFlip': return FINGER_POSES.open!
-    case 'lean': case 'cheekKiss': case 'shoulderRub': return FINGER_POSES.cup!
+    case 'fan': case 'hairFlip': case 'wave': return FINGER_POSES.open!
+    case 'lean': case 'cheekKiss': case 'shoulderRub': case 'peekCards': return FINGER_POSES.cup!
     default: return FINGER_POSES.relaxed!
   }
 }

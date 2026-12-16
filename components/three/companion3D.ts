@@ -99,6 +99,9 @@ export type CompanionGesture =
   | 'eyeRoll'
   | 'serve'
   | 'shoulderRub'
+  | 'wave'
+  | 'hipSway'
+  | 'peekCards'
 
 export interface CompanionRuntime {
   group: THREE.Group
@@ -409,9 +412,9 @@ export function createCompanionRandom(seed: number) {
 }
 
 const FLIRT_GESTURES: readonly CompanionGesture[] = [
-  'wink', 'serve', 'hairFlip', 'shoulderRub', 'blowKiss', 'fingerGuns', 'lean', 'serve', 'cheekKiss', 'shoulderRub', 'fan',
+  'wink', 'serve', 'hairFlip', 'shoulderRub', 'blowKiss', 'fingerGuns', 'lean', 'wave', 'hipSway', 'peekCards', 'cheekKiss', 'shoulderRub', 'fan',
 ]
-const CHEER_GESTURES: readonly CompanionGesture[] = ['fingerGuns', 'chaChing', 'cheer', 'serve', 'hairFlip', 'shoulderRub']
+const CHEER_GESTURES: readonly CompanionGesture[] = ['fingerGuns', 'chaChing', 'cheer', 'serve', 'hairFlip', 'shoulderRub', 'wave', 'hipSway']
 const REDUCED_GESTURES: readonly CompanionGesture[] = ['wink']
 /** Gestures that need a real seat next to her (not for the hero's foreground placement). */
 export const SEAT_ONLY_GESTURES: readonly CompanionGesture[] = ['shoulderRub', 'lean']
@@ -432,22 +435,30 @@ export function pickCompanionGesture(
 }
 
 export const GESTURE_DURATIONS: Record<CompanionGesture, number> = {
-  wink: 1.3,
+  /** Her face is fixed, so this is a coy dip of the head and shoulder toward him. */
+  wink: 1.8,
   /** Now a raised-glass toast (the name is kept for the API). */
-  fingerGuns: 3.2,
-  blowKiss: 2.1,
-  /** Now tucking a curl behind her ear. */
-  hairFlip: 2.2,
-  lean: 3.6,
+  fingerGuns: 3.4,
+  blowKiss: 2.7,
+  /** Now tucking a curl behind her ear, then a small toss of the head. */
+  hairFlip: 2.8,
+  lean: 3.8,
   /** Now a flustered hand-to-chest laugh. */
-  fan: 2.4,
+  fan: 2.8,
   /** Now a shoulder shimmy. */
-  chaChing: 2.2,
-  cheekKiss: 3.0,
-  cheer: 2.4,
-  eyeRoll: 1.9,
-  serve: 3.4,
-  shoulderRub: 4.4,
+  chaChing: 2.4,
+  cheekKiss: 3.4,
+  cheer: 2.6,
+  /** Her face is fixed, so this is a slow "oh, please": head rolls up and away, shoulders drop. */
+  eyeRoll: 2.4,
+  serve: 3.6,
+  shoulderRub: 4.6,
+  /** A little wave of the fingers at her player. */
+  wave: 2.8,
+  /** Sways her hips to music only she hears. */
+  hipSway: 4.4,
+  /** Leans in for a look at her player's cards, a small approving nod, and back up. */
+  peekCards: 3.8,
 }
 
 /** Smooth keyframe interpolation: keys are [u, value] pairs sorted by u. */
@@ -2775,6 +2786,9 @@ function handleState(runtime: CompanionRuntime, input: CompanionUpdateInput) {
       anim.queuedGesture = input.reducedMotion ? null : 'cheer'
       say(anim, 'cheer', 3)
       anim.nextGestureAt = time + GESTURE_DURATIONS.fingerGuns + 0.3
+    } else if (state.mood === 'cheer' && anim.phase === 'entering' && !input.reducedMotion) {
+      // He won again while she was still walking in: she cheers as soon as she has settled.
+      anim.queuedGesture = 'cheer'
     }
   }
 
@@ -2959,11 +2973,32 @@ function buildTargets(runtime: CompanionRuntime, input: CompanionUpdateInput): P
     blendBody(body, 'headRx', body.headRx - 0.06 * settle, 1)
     blendBody(body, 'smile', 1, settle)
     blendBody(body, 'browUp', 0.5, settle)
-    // Twirl: her head and shoulders lead the turn a little, then come back round with her.
-    const twirl = getEntranceSpin(t - anim.phaseStart, reduced) / (Math.PI * 2)
-    const lead = Math.sin(Math.PI * twirl) * side
-    blendBody(body, 'headRy', body.headRy + 0.22 * lead, 1)
-    blendBody(body, 'torRy', body.torRy + 0.1 * lead, 1)
+    // The spin: she draws herself up tall, her head and shoulders lead the turn (and come back
+    // round with her as it slows), her free hand floats off her hip and the tray rides a little
+    // higher. As she comes back round to face him she drops onto one hip with a tilt of the head.
+    const sinceEntrance = t - anim.phaseStart
+    const turning = getEntranceSpinRate(sinceEntrance, reduced)
+    const turned = getEntranceSpin(sinceEntrance, reduced) / (Math.PI * 2)
+    if (turning > 0) {
+      const lead = turning * side
+      blendBody(body, 'headRy', body.headRy + 0.3 * lead, 1)
+      blendBody(body, 'torRy', body.torRy + 0.12 * lead, 1)
+      blendBody(body, 'hipRz', 0.02, turning * 0.8)
+      blendBody(body, 'torRz', 0, turning * 0.8)
+      blendBody(body, 'hipX', 0, turning * 0.8)
+      blendBody(body, 'torRx', -0.02, turning * 0.7)
+      blendBody(body, 'headRx', -0.07, turning * 0.8)
+      blendBody(body, 'headRz', -0.05 * side, turning * 0.8)
+      setArm(into, -0.4, -0.02, 0.1, -1, 0.15, -0.7, 0.25, 0.5)
+      blendArm(arms[GESTURE_ARM], into, turning * 0.9)
+      setArm(into, 0.36, 0.17, 0.2, 1, -0.8, -0.3, 0, 0)
+      blendArm(arms[TRAY_ARM], into, turning)
+    }
+    const finish = keyframe(turned, [[0.84, 0], [0.98, 1]]) * (1 - turning)
+    blendBody(body, 'hipRz', body.hipRz + 0.045 * finish, 1)
+    blendBody(body, 'hipX', body.hipX + 0.012 * finish, 1)
+    blendBody(body, 'headRz', body.headRz - 0.07 * finish, 1)
+    blendBody(body, 'headRx', body.headRx - 0.03 * finish, 1)
   }
 
   // --- Sulky exit: hand on hip, chin up, head turned away, pout, stomp.
@@ -3048,13 +3083,17 @@ function applyGesture(
   switch (gesture.name) {
     case 'wink': {
       // A slow, sure wink at her player: head dips toward him, chin down a touch, smirk.
-      const tilt = keyframe(u, [[0, 0], [0.1, -0.15], [0.32, 1.05], [0.42, 1], [0.8, 1], [1, 0]])
+      const tilt = keyframe(u, [[0, 0], [0.1, -0.1], [0.4, 1], [0.7, 1], [1, 0]])
       const closed = keyframe(u, [[0.3, 0], [0.38, 1], [0.58, 1], [0.68, 0]])
       blink[winkEye] = Math.max(blink[winkEye], closed)
       blink[winkEye === 0 ? 1 : 0] = Math.max(blink[winkEye === 0 ? 1 : 0], closed * 0.18)
       playerToward(tilt, 1)
-      blendBody(body, 'headRz', body.headRz + 0.1 * ps * tilt, 1)
-      blendBody(body, 'headRx', body.headRx + 0.06 * tilt, 1)
+      blendBody(body, 'headRz', body.headRz + 0.13 * ps * tilt, 1)
+      blendBody(body, 'headRx', body.headRx + 0.07 * tilt, 1)
+      // Her near shoulder comes up toward her chin and her weight drops onto the far hip.
+      blendBody(body, 'torRz', body.torRz + 0.05 * ps * tilt, 1)
+      blendBody(body, 'hipRz', body.hipRz + 0.03 * tilt, 1)
+      blendBody(body, 'bob', body.bob - 0.004 * tilt * (reduced ? 0 : 1), 1)
       blendBody(body, 'smile', 1, w)
       blendBody(body, 'browUp', 0.5, w)
       blendBody(body, 'squint', 0.25, w)
@@ -3084,8 +3123,8 @@ function applyGesture(
     }
     case 'blowKiss': {
       // Fingertips to her lips, eyes half closed, then a small open-palm send toward him.
-      const toLips = keyframe(u, [[0, 0], [0.26, 1], [0.48, 1], [0.6, 0]])
-      const send = keyframe(u, [[0.5, 0], [0.64, 1.05], [0.72, 1], [0.86, 1], [1, 0]])
+      const toLips = keyframe(u, [[0, 0], [0.28, 1], [0.46, 1], [0.6, 0]])
+      const send = keyframe(u, [[0.48, 0], [0.68, 1], [0.84, 1], [1, 0]])
       const lips = worldToTorso(rig, mouthWorld().add(new THREE.Vector3(0, -0.01 * scale, 0)), new THREE.Vector3())
       lips.z += 0.07
       setArm(into, lips.x - 0.03, lips.y - 0.15, lips.z + 0.05, -1, -1.2, 0.1, -0.9, -0.2, 1)
@@ -3096,7 +3135,10 @@ function applyGesture(
       blendBody(body, 'smile', 1, send)
       playerToward(Math.max(toLips * 0.5, send), 1)
       blendBody(body, 'headRx', body.headRx + 0.06 * toLips - 0.05 * send, 1)
-      blendBody(body, 'torRx', body.torRx + 0.05 * send, 1)
+      blendBody(body, 'torRx', body.torRx - 0.02 * toLips + 0.07 * send, 1)
+      blendBody(body, 'hipRx', body.hipRx + 0.03 * send, 1)
+      blendBody(body, 'headRz', body.headRz + 0.06 * ps * toLips, 1)
+      blendBody(body, 'hipRz', body.hipRz + 0.025 * send, 1)
       blink[0] = Math.max(blink[0], 0.6 * toLips)
       blink[1] = Math.max(blink[1], 0.6 * toLips)
       if (fireOnce(gesture, 'heart', u > 0.64)) {
@@ -3110,13 +3152,17 @@ function applyGesture(
     }
     case 'hairFlip': {
       // Tucks a curl behind her ear: hand rises along her cheek, slides back, head tilts into it.
-      const lift = keyframe(u, [[0, 0], [0.08, -0.05], [0.32, 1], [0.62, 1], [0.86, 0]])
-      const slide = keyframe(u, [[0.32, 0], [0.55, 1], [0.7, 1]])
+      const lift = keyframe(u, [[0, 0], [0.08, -0.05], [0.32, 1], [0.58, 1], [0.8, 0]])
+      const slide = keyframe(u, [[0.3, 0], [0.56, 1], [0.7, 1]])
+      // As her hand comes away: a small toss of the head, chin up and round, and back.
+      const toss = keyframe(u, [[0.58, 0], [0.74, 1], [0.96, 0]])
       const ear = worldToTorso(rig, headPoint(runtime, -0.17, HEAD_CENTER_Y + 0.02, 0.02 - 0.08 * slide, new THREE.Vector3()), new THREE.Vector3())
       setArm(into, ear.x - 0.01, ear.y - 0.17, ear.z + 0.02, -0.3, -1, 0.4, -0.9, 0.3, 1)
       blendArm(arms[GESTURE_ARM], into, lift)
-      blendBody(body, 'headRz', body.headRz - 0.12 * lift, 1)
-      blendBody(body, 'headRx', body.headRx + 0.05 * lift, 1)
+      blendBody(body, 'headRz', body.headRz - 0.12 * lift + 0.09 * toss, 1)
+      blendBody(body, 'headRx', body.headRx + 0.05 * lift - 0.1 * toss, 1)
+      blendBody(body, 'headRy', body.headRy + 0.14 * toss, 1)
+      blendBody(body, 'torRx', body.torRx - 0.025 * toss, 1)
       playerToward(lift, 1)
       blendBody(body, 'torRz', body.torRz - 0.04 * lift, 1)
       blendBody(body, 'hipRz', body.hipRz + 0.03 * lift, 1)
@@ -3155,13 +3201,15 @@ function applyGesture(
     }
     case 'fan': {
       // Flustered by the winner: hand to her chest, a little laugh, two flutters of the lashes.
-      const up = keyframe(u, [[0, 0], [0.08, -0.06], [0.26, 1.04], [0.34, 1], [0.8, 1], [1, 0]])
-      const laugh = keyframe(u, [[0.28, 0], [0.36, 1], [0.44, 0.3], [0.52, 0.9], [0.62, 0]])
+      const up = keyframe(u, [[0, 0], [0.08, -0.05], [0.3, 1], [0.78, 1], [1, 0]])
+      const laugh = keyframe(u, [[0.28, 0], [0.37, 1], [0.46, 0.3], [0.55, 0.9], [0.68, 0]])
       setArm(into, -0.05, 0.3, 0.27, -1, -1, -0.3, -0.9, 0.2)
       blendArm(arms[GESTURE_ARM], into, up)
       blendBody(body, 'headRx', body.headRx - 0.1 * up + 0.05 * laugh, 1)
       blendBody(body, 'headRz', body.headRz + 0.06 * up, 1)
-      blendBody(body, 'torRx', body.torRx + 0.05 * laugh, 1)
+      blendBody(body, 'torRx', body.torRx - 0.03 * up + 0.07 * laugh, 1)
+      blendBody(body, 'torRz', body.torRz - 0.03 * up, 1)
+      blendBody(body, 'hipRz', body.hipRz + 0.03 * up, 1)
       blendBody(body, 'bob', body.bob - 0.008 * laugh, 1)
       blendBody(body, 'smile', 1, up)
       blendBody(body, 'browUp', 0.9, up)
@@ -3251,8 +3299,8 @@ function applyGesture(
     case 'cheer': {
       // Small and confident: tray lifted a little, a "yes" fist by her chest with two
       // short pumps, a happy bounce through the knees, chin up, open smile, confetti.
-      const up = keyframe(u, [[0, 0], [0.06, -0.08], [0.2, 1.05], [0.28, 1], [0.84, 1], [1, 0]])
-      const pump = keyframe(u, [[0.22, 0], [0.3, 1], [0.38, 0], [0.48, 1], [0.58, 0]])
+      const up = keyframe(u, [[0, 0], [0.07, -0.06], [0.24, 1], [0.82, 1], [1, 0]])
+      const pump = keyframe(u, [[0.22, 0], [0.31, 1], [0.41, 0], [0.51, 1], [0.63, 0]])
       setArm(into, 0.35, 0.17, 0.2, 1, -0.9, -0.3, 0, 0)
       blendArm(arms[TRAY_ARM], into, up)
       setArm(into, -0.165, 0.3 - pump * 0.06, 0.25, -1, -1, -0.4, -0.5, 0.2)
@@ -3271,11 +3319,20 @@ function applyGesture(
       break
     }
     case 'eyeRoll': {
-      const roll = keyframe(u, [[0, 0], [0.2, 1], [0.7, 1], [0.9, 0]])
+      const roll = keyframe(u, [[0, 0], [0.24, 1], [0.7, 1], [1, 0]])
       blendBody(body, 'gazeY', 0.9 * Math.sin(u * Math.PI), roll)
       blendBody(body, 'gazeX', Math.cos(u * Math.PI * 1.6) * 0.8, roll)
-      blendBody(body, 'headRx', -0.1, roll)
-      blendBody(body, 'headRy', -0.25, roll)
+      // Her head rolls up and away from him in one arc, her shoulders drop in a small sigh
+      // and her weight shifts off the near hip.
+      const arc = keyframe(u, [[0.05, 0], [0.4, 1], [0.75, 0.2], [1, 0]])
+      const sigh = keyframe(u, [[0.36, 0], [0.6, 1], [1, 0]])
+      blendBody(body, 'headRx', -0.14 * arc + 0.05 * sigh, roll)
+      blendBody(body, 'headRy', -0.34 * ps, roll)
+      blendBody(body, 'headRz', -0.08 * ps * arc, roll)
+      blendBody(body, 'torRy', body.torRy - 0.1 * ps * roll, 1)
+      blendBody(body, 'torRx', body.torRx + 0.045 * sigh, 1)
+      blendBody(body, 'hipRz', body.hipRz - 0.035 * roll, 1)
+      blendBody(body, 'bob', body.bob - 0.005 * sigh * (reduced ? 0 : 1), 1)
       blendBody(body, 'pout', 0.8, roll)
       blendBody(body, 'smile', 0, roll)
       blendBody(body, 'browAngry', 0.5, roll)
@@ -3345,6 +3402,69 @@ function applyGesture(
       }
       break
     }
+    case 'wave': {
+      // A little wave at her player: hand up by her shoulder, palm out, the forearm rocks from the
+      // elbow while her head tips toward him and her weight settles on one hip.
+      const up = keyframe(u, [[0, 0], [0.07, -0.05], [0.32, 1], [0.76, 1], [1, 0]])
+      const going = keyframe(u, [[0.26, 0], [0.4, 1], [0.7, 1], [0.84, 0]])
+      const swing = Math.sin(elapsed * Math.PI * 2 * 1.9) * going * (reduced ? 0.3 : 1)
+      setArm(into, -0.33 + 0.04 * ps + 0.075 * swing, 0.64 - 0.015 * Math.abs(swing), 0.2, -0.5, -1, -0.25, -0.2, 0.25 + 0.8 * swing)
+      blendArm(arms[GESTURE_ARM], into, up)
+      playerToward(up, 1)
+      blendBody(body, 'headRz', body.headRz + 0.1 * ps * up - 0.025 * swing, 1)
+      blendBody(body, 'headRx', body.headRx - 0.03 * up, 1)
+      blendBody(body, 'torRz', body.torRz - 0.035 * up + 0.012 * swing, 1)
+      blendBody(body, 'hipRz', body.hipRz + 0.035 * up, 1)
+      blendBody(body, 'hipX', body.hipX + 0.008 * up, 1)
+      blendBody(body, 'smile', 1, up)
+      blendBody(body, 'browUp', 0.6, up)
+      break
+    }
+    case 'hipSway': {
+      // Music only she hears: her hips swing side to side over planted feet, her shoulders
+      // answer a beat later the other way, her head a beat after that, her free hand slips
+      // off her hip and swings with it.
+      const on = keyframe(u, [[0, 0], [0.2, 1], [0.78, 1], [1, 0]]) * (reduced ? 0.3 : 1)
+      const beat = elapsed * Math.PI * 2 * 0.62
+      const sway = Math.sin(beat) * on
+      const shoulders = Math.sin(beat - 0.7) * on
+      const head = Math.sin(beat - 1.3) * on
+      const dip = (0.5 - 0.5 * Math.cos(beat * 2)) * on
+      blendBody(body, 'hipX', body.hipX + 0.042 * sway, 1)
+      blendBody(body, 'hipRz', body.hipRz * (1 - 0.6 * on) + 0.115 * sway, 1)
+      blendBody(body, 'hipRy', body.hipRy + 0.05 * shoulders, 1)
+      blendBody(body, 'torRz', body.torRz * (1 - 0.6 * on) - 0.085 * shoulders, 1)
+      blendBody(body, 'torRy', body.torRy - 0.07 * shoulders, 1)
+      blendBody(body, 'headRz', body.headRz + 0.075 * head, 1)
+      blendBody(body, 'headRx', body.headRx - 0.03 * on, 1)
+      blendBody(body, 'bob', body.bob - 0.008 * dip, 1)
+      setArm(into, -0.29 - 0.03 * shoulders, -0.14, 0.05 + 0.07 * shoulders, -1, 0.1, -0.5, 0.1, 0.4)
+      blendArm(arms[GESTURE_ARM], into, on * 0.85)
+      playerToward(on * 0.5, 1)
+      blendBody(body, 'smile', 1, on)
+      break
+    }
+    case 'peekCards': {
+      // Leans in over his shoulder for a look at his cards: a slow bend from the hips, free hand
+      // to her thigh, tray lifted clear and kept level, a small approving nod, then back up.
+      const lean = keyframe(u, [[0, 0], [0.07, -0.04], [0.36, 1], [0.66, 1], [1, 0]])
+      const nod = keyframe(u, [[0.46, 0], [0.54, 1], [0.63, 0]])
+      blendBody(body, 'hipRx', body.hipRx + 0.07 * lean, 1)
+      blendBody(body, 'torRx', body.torRx + 0.2 * lean, 1)
+      blendBody(body, 'torRy', body.torRy + 0.2 * ps * lean, 1)
+      blendBody(body, 'torRz', body.torRz + 0.05 * ps * lean, 1)
+      blendBody(body, 'hipX', body.hipX + 0.014 * ps * lean, 1)
+      blendBody(body, 'headRy', body.headRy + 0.28 * ps * lean, 1)
+      blendBody(body, 'headRx', body.headRx + 0.13 * lean + 0.08 * nod, 1)
+      blendBody(body, 'headRz', body.headRz + 0.06 * ps * lean, 1)
+      setArm(into, -0.15, -0.27, 0.17, -1, 0, -0.5, 0.3, 0.2)
+      blendArm(arms[GESTURE_ARM], into, lean)
+      setArm(into, 0.37, 0.22, 0.14, 1, -0.8, -0.3, 0, 0)
+      blendArm(arms[TRAY_ARM], into, lean)
+      blendBody(body, 'smile', 1, w)
+      blendBody(body, 'browUp', 0.6, lean)
+      break
+    }
   }
 }
 
@@ -3375,22 +3495,39 @@ export function getSurpriseAmount(elapsed: number): number {
 /** Walk-in part of the entrance (seconds). */
 const ENTRANCE_DURATION = 1.9
 /**
- * Entrance twirl (owner: "slowly spin once when she appears"): once she has walked in and
- * squared up, one slow full turn in place, eased in and out, ending facing the same way.
+ * Entrance spin (owner: "make it so Evelyn does a full spin when she appears"): once she has
+ * walked in, squared up and stood still for a beat, one slow full 360 in place, ending facing
+ * the same way. `ramp` is the share of the turn spent easing in (and again easing out); between
+ * the ramps she turns at one steady rate, so her back shows for as long as her front does (a
+ * plain cosine ease whipped through the back half in under half a second and read as a flick).
  * Her feet stay planted and re-step under her (companionRig). The camera never moves.
  */
-export const ENTRANCE_SPIN = { start: 1.5, seconds: 2.3 } as const
+export const ENTRANCE_SPIN = { start: 2.15, seconds: 3.5, ramp: 0.3 } as const
 
-/** Whole entrance (walk-in plus twirl); reduced motion skips the twirl. */
+/** Whole entrance (walk-in plus spin); reduced motion skips the spin. */
 export function getEntranceDuration(reducedMotion: boolean): number {
   return reducedMotion ? ENTRANCE_DURATION : Math.max(ENTRANCE_DURATION, ENTRANCE_SPIN.start + ENTRANCE_SPIN.seconds)
 }
 
-/** Twirl angle (rad, 0 to a full turn) `elapsed` seconds into the entrance. Always 0 with reduced motion. */
+/** Spin angle (rad, 0 to a full turn) `elapsed` seconds into the entrance. Always 0 with reduced motion. */
 export function getEntranceSpin(elapsed: number, reducedMotion: boolean): number {
   if (reducedMotion) return 0
   const u = THREE.MathUtils.clamp((elapsed - ENTRANCE_SPIN.start) / ENTRANCE_SPIN.seconds, 0, 1)
-  return Math.PI * 2 * (0.5 - 0.5 * Math.cos(Math.PI * u))
+  const ramp = ENTRANCE_SPIN.ramp
+  // Integral of the turn rate below: x^3 - x^4 / 2 is the integral of smoothstep.
+  const eased = (x: number) => ramp * (x * x * x - (x * x * x * x) / 2)
+  const half = ramp / 2
+  const travelled = u < ramp ? eased(u / ramp) : u <= 1 - ramp ? half + (u - ramp) : 1 - ramp - eased((1 - u) / ramp)
+  return (Math.PI * 2 * travelled) / (1 - ramp)
+}
+
+/** How fast she is turning (0 still .. 1 the steady middle of the spin) `elapsed` seconds into the entrance. */
+export function getEntranceSpinRate(elapsed: number, reducedMotion: boolean): number {
+  if (reducedMotion) return 0
+  const u = (elapsed - ENTRANCE_SPIN.start) / ENTRANCE_SPIN.seconds
+  if (!(u > 0 && u < 1)) return 0
+  const x = Math.min(u, 1 - u) / ENTRANCE_SPIN.ramp
+  return x >= 1 ? 1 : x * x * (3 - 2 * x)
 }
 const EXIT_DURATION = 1.8
 const FAST_EXIT_DURATION = 0.6
@@ -3559,7 +3696,7 @@ function updateRootTransform(runtime: CompanionRuntime, input: CompanionUpdateIn
       const travel = keyframe(u, [[0, 1], [0.7, 0]])
       offsetSide = travel * 0.9
       spin = -anim.side * 0.5 * keyframe(u, [[0, 1], [0.55, 1], [0.8, 0]])
-      // Then the slow twirl, on round in the direction she squared up in.
+      // Then the slow full spin, on round in the direction she squared up in.
       spin += anim.side * getEntranceSpin(t - anim.phaseStart, false)
       scale = keyframe(u, [[0, 0.92], [0.15, 1]])
     }
@@ -3731,8 +3868,8 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
   // Phase transitions driven by time.
   if (anim.phase === 'entering' && anim.time - anim.phaseStart >= getEntranceDuration(input.reducedMotion)) {
     setPhase(anim, 'present', anim.time)
-    // She settles for a moment after the twirl before her first gesture.
-    anim.nextGestureAt = Math.max(anim.nextGestureAt, anim.time + 2.1)
+    // She settles for a moment after the spin before her first gesture.
+    anim.nextGestureAt = Math.max(anim.nextGestureAt, anim.time + 1.8)
   }
   if (anim.phase === 'leaving') {
     const duration = anim.exitFast ? FAST_EXIT_DURATION : EXIT_DURATION
@@ -3803,7 +3940,8 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
       anim.random,
       anim.lastGesture,
       input.reducedMotion,
-      input.ownerIsHero || !placement.behind ? SEAT_ONLY_GESTURES : []
+      // (No look at his cards once he has folded them.)
+      [...(input.ownerIsHero || !placement.behind ? SEAT_ONLY_GESTURES : []), ...(anim.ownerFolded ? (['peekCards'] as const) : [])]
     )
     anim.queuedGesture = null
     startGesture(anim, name, anim.time)

@@ -17,6 +17,10 @@ import {
   getSurpriseAmount,
   getEntranceDuration,
   getEntranceSpin,
+  getEntranceSpinRate,
+  GESTURE_DURATIONS,
+  triggerCompanionGesture,
+  type CompanionGesture,
   gestureEnvelope,
   getCompanionBubbleAnchor,
   getCompanionLine,
@@ -318,10 +322,11 @@ describe('companion3D runtime', () => {
     expect(getSurpriseAmount(9)).toBe(0)
   })
 
-  it('twirls once, slowly, on her entrance and ends facing the same way (not with reduced motion)', () => {
-    // One eased full turn of 1.5 to 2.5 s, after the walk-in.
-    expect(ENTRANCE_SPIN.seconds).toBeGreaterThanOrEqual(1.5)
-    expect(ENTRANCE_SPIN.seconds).toBeLessThanOrEqual(2.5)
+  it('does one slow full spin on her entrance and ends facing the same way (not with reduced motion)', () => {
+    // One eased full turn of 3 to 4 s, after the walk-in (1.9 s) and a beat standing still.
+    expect(ENTRANCE_SPIN.seconds).toBeGreaterThanOrEqual(3)
+    expect(ENTRANCE_SPIN.seconds).toBeLessThanOrEqual(4)
+    expect(ENTRANCE_SPIN.start).toBeGreaterThan(2)
     expect(getEntranceSpin(0, false)).toBe(0)
     expect(getEntranceSpin(ENTRANCE_SPIN.start, false)).toBe(0)
     expect(getEntranceSpin(ENTRANCE_SPIN.start + ENTRANCE_SPIN.seconds / 2, false)).toBeCloseTo(Math.PI)
@@ -334,9 +339,23 @@ describe('companion3D runtime', () => {
       fastest = Math.max(fastest, (angle - previous) / (getEntranceDuration(false) / 240))
       previous = angle
     }
-    // Slow: never faster than about three quarters of a turn a second, and it starts and stops gently.
-    expect(fastest).toBeLessThan(Math.PI * 1.5)
+    // Slow and even: never faster than half a turn a second, it starts and stops gently, and her
+    // back is to the lens for as long as her front is (the middle half turn takes about half the time).
+    expect(fastest).toBeLessThan(Math.PI)
     expect(getEntranceSpin(ENTRANCE_SPIN.start + 0.05, false)).toBeLessThan(0.02)
+    const timeAt = (angle: number) => {
+      for (let step = 0; step <= 4000; step += 1) {
+        const elapsed = ENTRANCE_SPIN.start + (step / 4000) * ENTRANCE_SPIN.seconds
+        if (getEntranceSpin(elapsed, false) >= angle) return elapsed
+      }
+      return Infinity
+    }
+    expect(timeAt(Math.PI * 1.5) - timeAt(Math.PI * 0.5)).toBeGreaterThan(1.1)
+    // The turn rate eases in from rest, holds, and eases out to rest.
+    expect(getEntranceSpinRate(ENTRANCE_SPIN.start, false)).toBe(0)
+    expect(getEntranceSpinRate(ENTRANCE_SPIN.start + ENTRANCE_SPIN.seconds / 2, false)).toBe(1)
+    expect(getEntranceSpinRate(ENTRANCE_SPIN.start + ENTRANCE_SPIN.seconds, false)).toBe(0)
+    expect(getEntranceSpinRate(ENTRANCE_SPIN.start + 1, true)).toBe(0)
     // Reduced motion: no twirl, and the entrance is not held open for one.
     expect(getEntranceSpin(ENTRANCE_SPIN.start + 1, true)).toBe(0)
     expect(getEntranceDuration(true)).toBeLessThan(getEntranceDuration(false))
@@ -353,17 +372,20 @@ describe('companion3D runtime', () => {
       let turned = 0
       let last: number | null = null
       const yaws: number[] = []
-      for (let frame = 0; frame < 6 * 60; frame += 1) {
+      const spots: THREE.Vector3[] = []
+      for (let frame = 0; frame < 8 * 60; frame += 1) {
         time += 1 / 60
         updateCompanion(runtime, { time, delta: 1 / 60, reducedMotion, state, ownerSeat: seat, ownerIsHero: false, camera })
         const yaw = runtime.group.rotation.y
         if (last !== null && time > ENTRANCE_SPIN.start) turned += angleDelta(last, yaw)
+        if (time > ENTRANCE_SPIN.start && time < getEntranceDuration(false)) spots.push(runtime.group.position.clone())
         last = yaw
         yaws.push(yaw)
       }
       const moved = !camera.matrixWorld.equals(before)
+      const drift = Math.max(0, ...spots.map(spot => spot.distanceTo(spots[0]!)))
       disposeCompanion(runtime)
-      return { turned, end: yaws[yaws.length - 1]!, moved }
+      return { turned, end: yaws[yaws.length - 1]!, moved, drift }
     }
     const full = drive(false)
     const calm = drive(true)
@@ -374,6 +396,68 @@ describe('companion3D runtime', () => {
     expect(Math.abs(angleDelta(full.end, calm.end))).toBeLessThan(0.15)
     expect(full.moved).toBe(false)
     expect(calm.moved).toBe(false)
+    // In place: she has finished walking in before she turns.
+    expect(full.drift).toBeLessThan(0.02)
+  })
+
+  it('has a wave, a hip sway and a look at his cards, and keeps every gesture smooth', () => {
+    for (const gesture of ['wave', 'hipSway', 'peekCards'] as const) {
+      expect(GESTURE_DURATIONS[gesture]).toBeGreaterThan(2)
+      expect(SEAT_ONLY_GESTURES).not.toContain(gesture)
+    }
+    const seen = new Set<string>()
+    const random = createCompanionRandom(11)
+    let previous: CompanionGesture | null = null
+    for (let index = 0; index < 400; index += 1) {
+      previous = pickCompanionGesture(index % 2 ? 'flirt' : 'cheer', random, previous)
+      seen.add(previous)
+    }
+    for (const gesture of ['wave', 'hipSway', 'peekCards']) expect(seen).toContain(gesture)
+
+    // Every gesture, played on the toon rig at 60 fps: no body channel or hand jumps in one frame,
+    // her root never turns, and she is back at rest afterwards.
+    for (const gesture of Object.keys(GESTURE_DURATIONS) as CompanionGesture[]) {
+      const scene = new THREE.Scene()
+      const camera = makeCamera()
+      const seat = makeSeat(4)
+      scene.add(seat)
+      const runtime = createCompanion(scene)
+      const state = baseState()
+      let time = 0
+      const step = () => {
+        time += 1 / 60
+        runtime.anim.nextGestureAt = time + 100
+        updateCompanion(runtime, { time, delta: 1 / 60, reducedMotion: false, state, ownerSeat: seat, ownerIsHero: false, camera })
+      }
+      for (let frame = 0; frame < 8 * 60; frame += 1) step()
+      const hand = () => runtime.rig.arms[1].hand.getWorldPosition(new THREE.Vector3())
+      const head = () => runtime.rig.head.rotation.clone()
+      const yaw = runtime.group.rotation.y
+      triggerCompanionGesture(runtime, gesture)
+      let lastHand = hand()
+      let lastHead = head()
+      let worstHand = 0
+      let worstHead = 0
+      let moved = 0
+      for (let frame = 0; frame < (GESTURE_DURATIONS[gesture] + 1.5) * 60; frame += 1) {
+        step()
+        const nextHand = hand()
+        const nextHead = head()
+        worstHand = Math.max(worstHand, nextHand.distanceTo(lastHand))
+        worstHead = Math.max(worstHead, Math.abs(nextHead.x - lastHead.x), Math.abs(nextHead.y - lastHead.y), Math.abs(nextHead.z - lastHead.z))
+        moved += nextHand.distanceTo(lastHand) + Math.abs(nextHead.x - lastHead.x) + Math.abs(nextHead.y - lastHead.y) + Math.abs(nextHead.z - lastHead.z)
+        lastHand = nextHand
+        lastHead = nextHead
+      }
+      // No pops: under 0.09 units (about 3 cm) of hand travel and 2 degrees of head turn in any one frame.
+      // (She steps to a new spot for the shoulder squeeze and the cheek kiss, so her hand travels with her.)
+      if (gesture !== 'shoulderRub' && gesture !== 'cheekKiss') expect(worstHand, gesture).toBeLessThan(0.09)
+      expect(worstHead, gesture).toBeLessThan(0.035)
+      expect(moved, gesture).toBeGreaterThan(0.05)
+      if (gesture !== 'shoulderRub' && gesture !== 'cheekKiss') expect(Math.abs(angleDelta(yaw, runtime.group.rotation.y)), gesture).toBeLessThan(0.05)
+      expect(runtime.anim.gesture).toBeNull()
+      disposeCompanion(runtime)
+    }
   })
 
   it('hides when the owner seat is unknown and supports the hero placement', () => {
