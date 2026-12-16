@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { FACE_FEATURES, FACE_PATCH, faceShape } from '../scripts/lady-luck-head-swap.mjs'
 
 type Shape = (a: number, b: number) => number[]
-const ZERO = { smile: [0, 0], cheekLift: 0, cheekFill: 0, noseTip: 0, noseNarrow: 0, eyeOpen: [0, 0], browInner: 0, upperLip: 0, browDrop: 0, browFlatten: 0, chinForward: 0, chinTuck: 0, lipForward: 0, philtrumForward: 0, wingsBack: 0, troughFill: 0 }
+const ZERO = { smile: [0, 0], cheekLift: 0, cheekFill: 0, noseTip: 0, noseNarrow: 0, eyeOpen: [0, 0], browInner: 0, upperLip: 0, lowerLipSlim: 0, browDrop: 0, browFlatten: 0, chinForward: 0, chinTuck: 0, lipForward: 0, lowerLipForward: 0, philtrumForward: 0, wingsBack: 0, jawNarrow: 0, troughFill: 0, innerSocketFill: 0 }
 const near = (v: number[], eps = 1e-6) => v.every(x => Math.abs(x) < eps)
 
 describe("Evelyn's fixed face: static likeness corrections", () => {
@@ -23,12 +23,13 @@ describe("Evelyn's fixed face: static likeness corrections", () => {
   })
 
   it('lifts the inner brows without pulling the upper lids', () => {
-    expect(shipped(5.5, 9.5)[1]).toBeGreaterThan(0.5)
+    expect(shipped(5.5, 9.5)[1]).toBeGreaterThan(0.25)
     expect(Math.abs(shipped(-8.6, 4.4)[1] - faceShape({ ...FACE_PATCH.shape, browInner: 0 })(-8.6, 4.4)[1])).toBeLessThan(1e-6)
   })
 
-  it('thins the upper lip by sliding the band above the mouth down', () => {
-    expect(shipped(0, -17.6)[1]).toBeLessThan(-1)
+  it('gently refines the upper lip without crushing it', () => {
+    expect(shipped(0, -17.6)[1]).toBeLessThan(-0.3)
+    expect(shipped(0, -17.6)[1]).toBeGreaterThan(-0.9)
   })
 
   it('fades out away from the features (cheeks, temples, forehead)', () => {

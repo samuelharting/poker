@@ -46,11 +46,13 @@ micro = n3 * 0.12                                                  # very soft u
 # 3. lips: vertical creases
 lipn = np.random.default_rng(5).normal(0, 1, (N, N)).astype(np.float32)
 lipn = cv2.GaussianBlur(lipn, (0, 0), sigmaX=1.3 * N / 2048, sigmaY=9 * N / 2048); lipn /= lipn.std()
-skin_only = np.clip(1 - m_lips - m_teeth - m_eye - 0.7 * m_brow - m_hair, 0, 1)
-height = (photo_fine * 2.2 + photo_mid * 0.8) * skin_only
-height += pores * 0.10 * pore_zone * skin_only
-height += micro * 0.05 * skin_only
-height += (lipn * 0.04 + photo_fine * 1.0) * m_lips
+m_lips_nrm = blur(m_lips, 0.75)
+m_mouth_nrm = blur(np.clip(m_lips + m_teeth, 0, 1), 0.75)
+skin_nrm = np.clip(1 - m_mouth_nrm - m_eye - 0.7 * m_brow - m_hair, 0, 1)
+height = (photo_fine * 2.2 + photo_mid * 0.8) * skin_nrm
+height += pores * 0.10 * pore_zone * skin_nrm
+height += micro * 0.05 * skin_nrm
+height += (lipn * 0.018 + photo_fine * 0.12) * m_lips_nrm * (1 - m_teeth)
 height += photo_fine * 0.5 * m_brow                                 # brow hairs: a hint only
 # teeth: gentle barrel from the painted shading, eyes: flat
 height += (blur(lum, 0.1) - blur(lum, 0.9)) * 0.9 * m_teeth
@@ -72,15 +74,14 @@ print('normal: mean tilt deg', float(np.degrees(np.arccos(np.clip(nrm[..., 2], -
 # ------------------------------------------------------------------ roughness (G)
 SKIN, OLD = 0.84, 0.86      # new face skin (matte enough that the forehead and nose never read oily); her old head / body map value (rim must match it)
 rough = np.full((N, N), SKIN, np.float32)
-sheen = 0.9 * g(0, 21, 15, 8) + 1.0 * g(0, -3, 3.2, 10) + 0.9 * g(0, -10, 4.5, 3.5) + 0.6 * g(17, -4, 9, 6) + 0.6 * g(-17, -4, 9, 6) + 0.55 * g(0, -35, 6, 4) + 0.5 * g(0, -15.6, 2.6, 1.6)
+sheen = 0.9 * g(0, 21, 15, 8) + 1.0 * g(0, -3, 3.2, 10) + 0.9 * g(0, -10, 4.5, 3.5) + 0.6 * g(17, -4, 9, 6) + 0.6 * g(-17, -4, 9, 6) + 0.55 * g(0, -35, 6, 4) + 0.15 * g(0, -15.6, 2.6, 1.6)
 rough -= 0.08 * np.clip(sheen, 0, 1)
 rough += np.clip(-pores, 0, 1) * 0.05 * pore_zone                   # pits are duller
 rough += n3 * 0.012
 rough = rough * (1 - m_brow) + 0.9 * m_brow
-rough = rough * (1 - m_lips) + (0.50 + 0.03 * np.clip(lipn, -1, 1)) * m_lips
-lower_lip = m_lips * sstep(-24.6, -25.4, B)
-rough -= 0.06 * lower_lip
-rough = rough * (1 - m_teeth) + 0.42 * m_teeth                      # x0.9 only (not skin coloured): soft enamel sheen, no mirror
+m_lips_r = blur(m_lips, 0.55)
+rough = rough * (1 - m_lips_r) + (0.97 + 0.015 * np.clip(lipn, -1, 1)) * m_lips_r
+rough = rough * (1 - m_teeth) + 0.80 * m_teeth
 rough = rough * (1 - m_eye) + 0.70 * m_eye                          # eye: painted on a flat skin, so no mirror (catchlight is painted)
 # lid rim / waterline just outside the eye is moist too
 rim_wet = np.clip(blur(m_eye, 0.25) * 1.6 - m_eye, 0, 1)

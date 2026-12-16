@@ -58,23 +58,43 @@ brow_zone = (np.exp(-(((np.abs(A) - 14.5) / 10.5) ** 4 + ((B - 11.6) / 2.6) ** 4
 
 # 1. sockets and under-eye: lift the broad darkness (not the lids' lash lines, not the brows)
 for e in EYES:
+    t, up, lo = eye_geom(e)
     ea = (e['inner'] + e['outer']) / 2
     zone = np.exp(-(((A - ea) / 7.0) ** 2 + ((B - 5.0) / 3.8) ** 2)).astype(np.float32)
     ap_w = aperture(e, 0.35, 0.25)
     Yl = blur(lum(out), 0.9)
-    g = np.clip(0.95 * cheek_ref / np.maximum(Yl, 1), 1.0, 1.25)
-    wz = zone * (1 - ap_w) * (1 - 0.8 * sstep(0.3, 0.6, brow_zone))
+    g = np.clip(0.95 * cheek_ref / np.maximum(Yl, 1), 1.0, 1.10)
+    wz = zone * (1 - ap_w) * (1 - 0.8 * sstep(0.3, 0.6, brow_zone)) * sstep(lo - 0.6, lo + 0.5, B)
     out *= (1 + (g - 1) * wz)[..., None]
-    # the dark stroke in the pocket above / inside the inner corner (a bake artifact of the deep socket,
-    # not in the photo): refill it from the lighter skin round it
-    pocket = np.exp(-(((A - (e['inner'] - 0.9 * e['side'])) / 2.0) ** 2 + ((B - 6.9) / 1.3) ** 2)).astype(np.float32)
+    # the dark stroke in the pocket above / inside the inner corner, plus blotchy dark spots along
+    # the inner-to-mid upper lid fold (bake artifacts of the deep socket, not in the photo):
+    # refill them from neighboring warm lid skin
+    lid_fold = (np.exp(-(((B - (up + 1.4)) / 0.60) ** 2))
+                * sstep(0.0, 0.08, t) * sstep(0.62, 0.50, t)).astype(np.float32)
+    pocket = np.maximum.reduce([
+        np.exp(-(((A - (e['inner'] - 0.9 * e['side'])) / 2.0) ** 2 + ((B - 6.9) / 1.3) ** 2)),
+        np.exp(-(((A - (e['inner'] + 0.7 * e['side'])) / 1.4) ** 2 + ((B - 6.6) / 1.1) ** 2)),
+        np.exp(-(((A - (e['inner'] + 0.5 * e['side'])) / 1.3) ** 2 + ((B - 6.0) / 1.1) ** 2)),
+        lid_fold,
+    ]).astype(np.float32)
+    ap_in = aperture(e, 0.12, 0.12)
     Yp = lum(out)
-    valid = ((Yp > 125) * (1 - ap_w)).astype(np.float32)
-    wv = blur(valid, 0.5)
-    fill = np.stack([blur(out[..., k] * valid, 0.5) for k in range(3)], -1) / np.maximum(wv, 1e-3)[..., None]
-    darkness = sstep(0.9, 0.6, Yp / np.maximum(lum(fill), 1)) * (wv > 0.05)
-    wp = (pocket * darkness * (1 - ap_w) * 0.9)[..., None]
+    valid = ((Yp > 105) * (1 - ap_w) * (1 - sstep(0.3, 0.6, brow_zone))).astype(np.float32)
+    wv = blur(valid, 1.4)
+    fill = np.stack([blur(out[..., k] * valid, 1.4) for k in range(3)], -1) / np.maximum(wv, 1e-3)[..., None]
+    darkness = sstep(0.92, 0.62, Yp / np.maximum(lum(fill), 1)) * sstep(0.02, 0.15, wv)
+    wp = (pocket * darkness * (1 - ap_in) * (1 - 0.85 * sstep(0.25, 0.55, brow_zone)) * 0.92)[..., None]
     out = out * (1 - wp) + fill * wp
+    # remove white tear-duct specular specks just outside the inner eye corners (delight --no-eyes skips kill_tear_blobs)
+    near_tear = np.exp(-(((A - (e['inner'] - 1.0 * e['side'])) / 1.8) ** 2 + ((B - 4.2) / 1.1) ** 2)).astype(np.float32)
+    speck = (sstep(175.0, 198.0, lum(out)) * sstep(58.0, 32.0, out.max(-1) - out.min(-1))
+             * sstep(0.15, 0.45, near_tear) * (1 - ap_in)).astype(np.float32)
+    speck_m = np.maximum(speck, np.clip(blur(speck, 0.14) * 1.4, 0, 1)) * (1 - ap_in)
+    valid_sk = ((1 - np.clip(speck_m * 2.0, 0, 1)) * (1 - ap_w) * (1 - sstep(0.3, 0.6, brow_zone))).astype(np.float32)
+    w_sk = blur(valid_sk, 1.2)
+    sk_fill = np.stack([blur(out[..., k] * valid_sk, 1.2) for k in range(3)], -1) / np.maximum(w_sk, 1e-3)[..., None]
+    ws_t = (speck_m * sstep(0.02, 0.15, w_sk))[..., None]
+    out = out * (1 - ws_t) + sk_fill * ws_t
 
 # 2. eyes
 for e in EYES:
@@ -95,11 +115,11 @@ for e in EYES:
     bright = sstep(0.45, 0.75, Ys / max(s_l, 1))
     ws = (sclera * bright * 0.9)[..., None]
     out = out * (1 - ws) + scl_new * ws
-    # iris: clearer hazel-green (pupil untouched)
+    # iris: natural sage-hazel (pupil untouched)
     pupil = sstep(0.42, 0.34, rr)
     wi = (ap * iris * (1 - pupil) * 0.85)[..., None]
     lab = cv2.cvtColor(np.clip(out / 255, 0, 1).astype(np.float32), cv2.COLOR_RGB2LAB)
-    lab[..., 0] *= 1.12; lab[..., 1] = lab[..., 1] * 1.15 - 2.0; lab[..., 2] *= 1.3
+    lab[..., 0] *= 1.05; lab[..., 1] = lab[..., 1] * 1.08 - 1.5; lab[..., 2] *= 1.08
     out = out * (1 - wi) + cv2.cvtColor(lab, cv2.COLOR_LAB2RGB) * 255 * wi
     # catchlight: the photo's highlight in the iris made small, crisp and bright
     Yc = lum(out) * ((ap * iris) > 0.5)
@@ -107,23 +127,20 @@ for e in EYES:
     ca, cb = A[y, x], B[y, x]
     hl = np.clip(np.exp(-(((A - ca) / 0.2) ** 2 + ((B - cb) / 0.17) ** 2)) * 1.6, 0, 1) * ap
     out = out * (1 - 0.92 * hl[..., None]) + np.array([252, 252, 248], np.float32) * 0.92 * hl[..., None]
-    # defined upper lash line, thicker toward the outer corner
-    thick = 0.12 + 0.16 * sstep(0.3, 0.95, t)
+    # soft natural dark-brown upper lash line, slightly thicker toward the outer corner
+    thick = 0.11 + 0.14 * sstep(0.3, 0.95, t)
     band = np.exp(-(np.clip(B - up + 0.04, 0, None) / thick) ** 2) * sstep(-0.10, 0.02, B - up + 0.04)
     band *= sstep(0.03, 0.15, t) * sstep(1.04, 0.95, t)
-    la = (np.clip(band, 0, 1) * 0.6)[..., None]
-    out = out * (1 - la) + np.array([46, 30, 26], np.float32) * la
+    la = (np.clip(band, 0, 1) * 0.45)[..., None]
+    out = out * (1 - la) + np.array([56, 38, 30], np.float32) * la
     print('eye %+d: sclera %s -> gain %.2f, catchlight at (%.2f, %.2f)' % (e['side'], s_med.round(), g, ca, cb))
 
-# 3. brows: lighter, softer light brown (same shape; strokes kept but lower contrast, a little softened)
+# 3. brows: enrich Evelyn's fuller warm medium-dark brown brows from the reference photo (never bleach!)
 Yb = lum(out); skin_b = blur(Yb, 1.6)
-hair = sstep(0.03, 0.20, np.clip(1 - Yb / np.maximum(skin_b, 1), 0, 1)) * brow_zone
-soft = blur(out, 0.08)
-skin_c = blur(out, 1.6)
-BROW = np.array([150, 112, 88], np.float32)
-target = skin_c * 0.35 + BROW * (soft / np.maximum(soft.mean(-1, keepdims=True), 1)) ** 0.25 * 0.65
-wb = (hair * 0.6)[..., None]
-out = out * (1 - wb) + np.maximum(target, out) * wb       # only ever lighter
+hair = sstep(0.025, 0.18, np.clip(1 - Yb / np.maximum(skin_b, 1), 0, 1)) * brow_zone
+BROW = np.array([88, 62, 46], np.float32)
+wb = (hair * 0.45)[..., None]
+out = out * (1 - wb) + (out * 0.50 + BROW * 0.50) * wb
 
 out = img * (1 - window[..., None]) + out * window[..., None]
 cv2.imwrite(DST, np.clip(out, 0, 255)[:, :, ::-1].round().astype(np.uint8))

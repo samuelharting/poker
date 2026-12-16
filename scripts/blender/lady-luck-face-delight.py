@@ -50,11 +50,11 @@ def sym(points):
     return lambda a: f(np.abs(a)).astype(np.float32)
 
 # ---------------------------------------------------------------- feature curves (chart degrees)
-MOUTH_HALF = 14.4
-lip_top = sym([(0, -17.75), (2.5, -17.35), (5, -17.6), (8, -18.4), (10, -19.3), (12, -20.8), (13.5, -22.4), (14.3, -23.55), (16, -24.5)])
-open_up = sym([(0, -20.6), (1.2, -20.55), (2.2, -20.3), (4, -20.2), (7, -20.1), (9, -20.4), (11, -21.2), (13, -22.6), (14, -23.35), (14.4, -23.9), (16, -24.1)])
-open_lo = sym([(0, -25.1), (5, -25.0), (10, -24.9), (12.5, -24.75), (13.7, -24.6), (14.4, -23.9), (16, -23.5)])
-lip_bot = sym([(0, -28.6), (5, -28.4), (8, -27.6), (10, -26.6), (12, -25.3), (14.3, -23.65), (16, -22.8)])
+MOUTH_HALF = 14.2
+lip_top = sym([(0, -17.6), (2.5, -17.35), (5, -18.0), (8, -19.2), (10, -20.4), (12, -21.7), (13.2, -22.7), (14.2, -23.65), (16, -24.2)])
+open_up = sym([(0, -20.15), (2, -20.30), (4, -20.62), (6, -21.12), (8, -21.70), (10, -22.32), (12, -22.90), (13.2, -23.30), (14.2, -23.65), (16, -23.90)])
+open_lo = sym([(0, -24.38), (4, -24.44), (8, -24.58), (10, -24.58), (12, -24.42), (13.2, -24.12), (14.2, -23.65), (16, -23.30)])
+lip_bot = sym([(0, -28.6), (5, -28.4), (8, -27.7), (10, -26.7), (12, -25.5), (14.2, -23.85), (16, -22.8)])
 
 # eyes: curves for her LEFT eye (+a); right eye is the mirror shifted by EYE_R_SHIFT
 EYE_R_SHIFT = -0.6
@@ -111,7 +111,7 @@ m_skin = (skin_col * (1 - np.clip(m_eye_wide + m_lips + m_open + m_brow, 0, 1)) 
 # Work in log space per channel. Detail below S1 stays (pores, freckles, fine lines); very broad
 # tone above S2 stays; the band between (baked shadows / highlights) is taken out.
 S1, S2 = 0.42, 6.0            # degrees
-K_SHADOW, K_HIGH, K_CHROMA = 0.82, 0.35, 0.75  # share removed
+K_SHADOW, K_HIGH, K_CHROMA = 0.62, 0.35, 0.75  # share removed
 MAX_UP, MAX_DOWN = 0.50, 0.22  # log clamp (x1.65 / x0.80)
 logI = np.log(np.maximum(img, 1.0) / 255.0)
 
@@ -150,143 +150,404 @@ tone = np.zeros(3, np.float32)
 if '--no-tone' not in flags:
     sel = (m_skin > 0.5) & (w_face > 0.9)
     cur = np.exp(np.median((logI + corr)[sel], axis=0))  # 0..1
-    ref = np.array([212, 165, 148], np.float32) / 255
+    ref = np.array([214, 162, 144], np.float32) / 255
     refn = ref / ref.mean() * cur.mean()                 # hue only
-    tone = 0.28 * np.log(refn / cur) + np.log(1.07)   # part of the hue shift, +7 % light
+    tone = 0.55 * np.log(refn / cur) + np.log(0.955)   # richer sun-kissed peach-tan matching reference without chalking
     print('tone: current', (cur * 255).round(), 'target', (np.exp(np.log(cur) + tone) * 255).round())
 gain_log = corr + tone[None, None, :] * (w_face * (1 - m_open) * (1 - m_eye) * (1 - m_lips))[..., None]
 out = np.exp(logI + gain_log) * 255.0
 
-# upper lip: less dark and less brown (it carries the photo's shadow)
-lo_med = np.median(out[m_lolip > 0.9], axis=0)
-up_med = np.median(out[m_uplip > 0.9], axis=0)
-lip_gain = np.clip(0.86 * lo_med / up_med, 1.0, 1.45)
-print('lips: upper', up_med.round(), 'lower', lo_med.round(), 'gain', lip_gain.round(2))
-out = out * (1 + (lip_gain - 1)[None, None, :] * m_uplip[..., None])
-# soften the dark outline at the top edge of the upper lip and round the mouth corners
-edge = np.exp(-((B - lip_top(A)) / 0.35) ** 2) * sstep(16, 13, np.abs(A))
-corner = np.exp(-(((np.abs(A) - 14.6) / 1.3) ** 2 + ((B + 23.6) / 0.9) ** 2))
-soft = blur(out, 0.35)
-lum = out.mean(-1); sl = blur(lum, 1.2)
-dark_line = np.clip((sl - lum) / np.maximum(sl, 1), 0, 0.5) * 2
-wl = np.clip((edge * 0.35 + corner * 0.9) * dark_line, 0, 1)[..., None] * w_face[..., None]
-skin_fill, _ = nc_blur(out, m_skin, 1.2)
-out = out * (1 - wl * 0.6) + skin_fill * (wl * 0.6)
+# upper lip & lower lip polish (ROI-scoped to mouth; soft dusty-rose, tooth/cavity-bleed healed, glare-free, ladyLuckSkin=1.0)
+def polish_lips(out):
+    x0, x1 = int((-18.0 + 51.5) / 103 * N), int((18.0 + 51.5) / 103 * N)
+    y0, y1 = int((47.5 - (-14.5)) / 106 * N), int((47.5 - (-31.5)) / 106 * N)
+
+    a = A[y0:y1, x0:x1]
+    b = B[y0:y1, x0:x1]
+    aa = np.abs(a)
+    patch = out[y0:y1, x0:x1].copy()
+    mlo = m_lolip[y0:y1, x0:x1]
+    mup = m_uplip[y0:y1, x0:x1]
+    mop = m_open[y0:y1, x0:x1]
+    msk = m_skin[y0:y1, x0:x1]
+    wf = w_face[y0:y1, x0:x1]
+    imx = in_mouth_x[y0:y1, x0:x1]
+
+    def nc_local(x, valid, sigma):
+        w = blur(valid, sigma)
+        r = np.empty_like(x)
+        for k in range(3):
+            r[..., k] = blur(x[..., k] * valid, sigma) / np.maximum(w, 1e-4)
+        return r
+
+    lt, ou, ol, lb = lip_top(a), open_up(a), open_lo(a), lip_bot(a)
+
+    # Soft-feathered outer lip masks so lip color blends organically into skin (never a sharp liner edge)
+    m_up_soft = (sstep(-0.58, 0.58, lt - b) * sstep(-0.08, 0.14, b - ou) * sstep(15.2, 12.2, aa)).astype(np.float32)
+    m_lo_soft = (sstep(-0.08, 0.14, ol - b) * sstep(-0.68, 0.68, b - lb) * sstep(15.0, 12.0, aa)).astype(np.float32)
+
+    # Gently brighten shadowed upper lip toward lower lip luminance (excluding neutral tooth bleed from medians;
+    # capped at 1.28 and gated away from bright pixels & lip_top so upper lip rim never blows out)
+    chroma_span = patch.max(-1) - patch.min(-1)
+    lo_med_sel = (mlo > 0.9) & (chroma_span >= 38.0)
+    up_med_sel = (mup > 0.9) & (chroma_span >= 38.0)
+    lo_med = np.median(patch[lo_med_sel], axis=0) if lo_med_sel.any() else np.median(patch[mlo > 0.9], axis=0)
+    up_med = np.median(patch[up_med_sel], axis=0) if up_med_sel.any() else np.median(patch[mup > 0.9], axis=0)
+    lip_gain = np.clip(0.95 * lo_med / np.maximum(up_med, 1.0), 1.0, 1.28)
+    print('lips: upper', up_med.round(), 'lower', lo_med.round(), 'gain', lip_gain.round(2))
+    up_gain_gate = sstep(150.0, 98.0, patch.mean(-1)) * sstep(0.05, 0.45, lt - b)
+    patch = patch * (1.0 + (lip_gain - 1.0)[None, None, :] * (m_up_soft * up_gain_gate)[..., None])
+
+    # Original baked photo mouth opening borders: any pixel inside the old opening that now sits inside the
+    # flattened/tightened m_uplip or m_lolip is guaranteed old baked teeth/cavity and must be cleanly replaced
+    # with true lip color sampled strictly outside the old opening!
+    old_ou = sym([(0, -20.15), (2, -20.10), (4, -20.05), (6, -20.12), (8, -20.38), (10, -20.95), (12, -22.15), (13.2, -23.10), (14.2, -24.20), (16, -24.30)])(a)
+    old_ol = sym([(0, -25.18), (4, -25.14), (8, -25.05), (10, -24.98), (12, -24.88), (13.2, -24.75), (14.2, -24.20), (16, -23.50)])(a)
+
+    # Heal baked dark double-crease AND 100% of exposed old teeth/cavity inside the lowered m_uplip
+    up_h = np.maximum(lt - ou, 0.35)
+    up_frac = (b - ou) / up_h
+    up_lum = patch.mean(-1)
+    up_chroma = patch.max(-1) - patch.min(-1)
+    up_true_lip = (mup > 0.65) & (b > old_ou + 0.20) & (up_chroma >= 35.0)
+    if not up_true_lip.any():
+        up_true_lip = (mup > 0.75) & (up_frac > 0.55)
+    up_ref_lum = float(np.median(up_lum[up_true_lip])) if up_true_lip.any() else float(np.median(up_lum[mup > 0.9]))
+    up_clean = (up_true_lip & (up_lum >= 0.78 * up_ref_lum)).astype(np.float32)
+    up_fill = nc_local(patch, up_clean, 1.15)
+    up_broad = nc_local(patch, mup, 0.38)
+    up_detail = patch - up_broad
+    up_old_zone = sstep(0.35, -0.10, b - old_ou)
+    tooth_bleed = np.maximum(up_old_zone, sstep(48.0, 28.0, up_chroma) * sstep(110.0, 150.0, up_lum))
+    cavity_dark = sstep(0.84, 0.58, up_lum / max(up_ref_lum, 1.0))
+    detail_keep = (1.0 - np.clip(tooth_bleed + cavity_dark, 0.0, 1.0))[..., None]
+    up_target = up_fill * (0.88 + 0.12 * sstep(0.0, 0.55, up_frac))[..., None] + up_detail * (0.55 * detail_keep)
+    dark_groove = sstep(0.98, 0.72, up_broad.mean(-1) / np.maximum(up_fill.mean(-1), 1.0))
+    low_zone = m_up_soft * sstep(0.68, 0.08, up_frac)
+    w_groove = np.clip((0.92 * dark_groove + 0.25) * low_zone, 0.0, 0.94)
+    m_up_inner = sstep(-0.58, 0.58, lt - b) * sstep(-0.14, 0.02, b - ou) * sstep(15.2, 12.2, aa)
+    w_bleed = np.clip(np.maximum(tooth_bleed, cavity_dark) * m_up_inner, 0.0, 1.0)
+    w_heal = np.maximum(w_groove, w_bleed)[..., None]
+    patch = patch * (1.0 - w_heal) + up_target * w_heal
+
+    # Heal 100% of exposed old teeth/cavity inside the raised top band of m_lolip
+    lo_lum = patch.mean(-1)
+    lo_chroma = patch.max(-1) - patch.min(-1)
+    lo_true_lip = (mlo > 0.8) & (b < old_ol - 0.25) & (lo_chroma >= 35.0)
+    if not lo_true_lip.any():
+        lo_true_lip = (mlo > 0.85) & ((ol - b) > 0.9)
+    lo_ref_lum = float(np.median(lo_lum[lo_true_lip])) if lo_true_lip.any() else float(np.median(lo_lum[mlo > 0.9]))
+    lo_clean = (lo_true_lip & (lo_lum >= 0.78 * lo_ref_lum)).astype(np.float32)
+    lo_fill = nc_local(patch, lo_clean, 0.95)
+    lo_old_zone = sstep(-0.40, 0.08, b - old_ol)
+    lo_rim_band = sstep(-0.10, 0.02, ol - b) * sstep(1.35, 0.35, ol - b) * imx
+    lo_dark_notch = sstep(0.88, 0.55, lo_lum / np.maximum(lo_fill.mean(-1), 1.0))
+    lo_tooth_bleed = np.maximum(lo_old_zone, sstep(48.0, 28.0, lo_chroma) * sstep(110.0, 150.0, lo_lum))
+    w_lofix = np.clip(lo_rim_band * np.maximum(0.92 * lo_dark_notch, lo_tooth_bleed), 0.0, 1.0)[..., None]
+    patch = patch * (1.0 - w_lofix) + lo_fill * w_lofix
+
+    # Kill baked lower-lip specular bar (compress bright glare above 1.04 * clean lower-lip median)
+    lo_glare_sel = (mlo > 0.85) & ((patch.max(-1) - patch.min(-1)) >= 38.0)
+    lo_lum_med = float(np.median(patch[lo_glare_sel].mean(-1))) if lo_glare_sel.any() else float(np.median(patch[mlo > 0.85].mean(-1)))
+    cur_lum = patch.mean(-1, keepdims=True)
+    excess = np.clip(cur_lum - 1.04 * lo_lum_med, 0.0, None)
+    glare_scale = (cur_lum - 0.75 * excess) / np.maximum(cur_lum, 1.0)
+    patch = patch * (1.0 - m_lo_soft[..., None] + m_lo_soft[..., None] * glare_scale)
+
+    # Cohesive dusty-rose lip tint with compressed luminance across both lips
+    lip_lum = patch.mean(-1, keepdims=True) / 255.0
+    rose_base = np.array([186, 120, 114], np.float32)[None, None, :]
+    rose_lip = rose_base * np.clip(lip_lum * 1.12 + 0.24, 0.64, 1.02)
+    w_rose = (0.46 * m_up_soft + 0.44 * m_lo_soft)[..., None]
+    patch = patch * (1.0 - w_rose) + rose_lip * w_rose
+
+    # Softly remove dark vermilion outline around lip_top, wider mentolabial shadow below lip_bot, and pinched mouth corners
+    edge_top = np.exp(-((b - lt) / 0.50) ** 2) * sstep(15.6, 12.2, aa)
+    edge_bot = np.exp(-((b - (lb - 0.35)) / 0.85) ** 2) * sstep(15.0, 11.0, aa)
+    corner_z = np.exp(-(((aa - 14.5) / 1.35) ** 2 + ((b + 23.8) / 1.05) ** 2))
+    lum = patch.mean(-1)
+    sl = blur(lum, 1.3)
+    skin_fill = nc_local(patch, msk, 1.2)
+    dark_line = np.clip((sl - lum) / np.maximum(sl, 1.0), 0.0, 0.55) * 2.15
+    sf_lum = skin_fill.mean(-1)
+    dark_bot = np.clip((sf_lum - lum) / np.maximum(sf_lum, 1.0), 0.0, 0.55) * 2.15
+    wl = np.clip((edge_top * 0.68 + corner_z * 0.95) * dark_line + edge_bot * 0.74 * dark_bot * (1.0 - 0.65 * mlo), 0.0, 1.0)[..., None] * wf[..., None]
+    patch = patch * (1.0 - wl * 0.76) + skin_fill * (wl * 0.76)
+
+    # Enforce ladyLuckSkin = 1.0 smoothly across all lips (eliminates dark brown saturation-dropout ring)
+    m_lips_guard = np.clip(m_up_soft + m_lo_soft, 0.0, 1.0) * (1.0 - mop)
+    r_c, g_c, b_c = patch[..., 0], patch[..., 1], patch[..., 2]
+    b_safe = np.maximum(b_c, 0.59 * r_c)
+    g_safe = np.maximum(g_c, b_safe + 4.5)
+    safe_rgb = np.stack([r_c, g_safe, b_safe], axis=-1)
+    mg = sstep(0.08, 0.35, m_lips_guard)[..., None]
+    patch = patch * (1.0 - mg) + safe_rgb * mg
+
+    out[y0:y1, x0:x1] = patch
+    return out
+
+out = polish_lips(out)
 
 gain_only = np.exp(gain_log)  # skin shading gain (for the lead's own compose)
 
-# ---------------------------------------------------------------- 3. mouth repaint (teeth, gums, dark corners)
+# ---------------------------------------------------------------- 3. mouth repaint (reference-matched teeth & cavity)
 def paint_mouth(out):
+    """
+    Photorealistic reference-matched teeth & mouth interior for Lady Luck (self-contained, SS=3):
+      - 10 natural ovoid-sculpted pearl-ivory upper teeth (8 main visible + 2 shadowed corner premolars),
+        with 3D cylindrical-arch foreshortening compensation so front-view proportions match reference-face.jpg.
+      - Warm subsurface enamel optics: rosy-amber cervical neck blend into tiny shadowed pink papillae,
+        soft pearl-ivory mid-body sheen, subtle translucent incisal tip, delicate warm contact creases.
+      - Snug, subtle, warm out-of-focus lower teeth peek tucked right behind the upper incisors.
+      - Smooth warm dark buccal corridors framing the smile (zero pink leaks, zero fangs, zero black seams).
+    Uses a dedicated local RNG so paint_eye()'s global rng sequence remains 100% bit-for-bit identical.
+    """
+    mrng = np.random.default_rng(19)
     SS = 3
     a0, a1, b0, b1 = -15.5, 15.5, -26.2, -19.0
     x0, x1 = int((a0 + 51.5) / 103 * N), int((a1 + 51.5) / 103 * N)
     y0, y1 = int((47.5 - b1) / 106 * N), int((47.5 - b0) / 106 * N)
     W, H = (x1 - x0) * SS, (y1 - y0) * SS
-    a = ((x0 + (np.arange(W) + 0.5) / SS) / N * 103 - 51.5)[None, :].repeat(H, 0).astype(np.float32)
-    b = (47.5 - (y0 + (np.arange(H) + 0.5) / SS) / N * 106)[:, None].repeat(W, 1).astype(np.float32)
+
+    a_1d = ((x0 + (np.arange(W) + 0.5) / SS) / N * 103 - 51.5).astype(np.float32)
+    b_1d = (47.5 - (y0 + (np.arange(H) + 0.5) / SS) / N * 106).astype(np.float32)
+    a = a_1d[None, :].repeat(H, 0)
+    b = b_1d[:, None].repeat(W, 1)
     aa = np.abs(a)
-    U, L = open_up(a), open_lo(a)
-    # NOTE: the mesh stretches the mouth corners (a 10..14) over a deep pocket, so anything dark there
-    # renders as a big black zigzag. Keep the corners lip coloured; real light does the shading.
-    dark = np.array([138, 76, 70], np.float32)
-    gum = np.array([186, 106, 100], np.float32)
-    contact = np.array([128, 104, 90], np.float32)     # shaded enamel seen between two teeth
-    # teeth: (inner edge, outer edge, gum line b, incisal edge b, bottom corner radius, neck width share)
-    teeth = [
-        (0.00, 4.15, -20.85, -24.80, 0.50, 0.80),
-        (4.15, 7.00, -21.10, -24.62, 0.62, 0.76),
-        (7.00, 9.35, -20.98, -24.62, 0.95, 0.74),
-        (9.35, 11.00, -21.60, -24.52, 0.70, 0.78),
-        (11.00, 12.20, -22.20, -24.36, 0.50, 0.80),
-        (12.20, 13.10, -22.80, -24.10, 0.38, 0.8),
-    ]
-    # incisal line (bottom of the row) and gum band, both smooth along the arch
-    centers = [0] + [(t[0] + t[1]) / 2 for t in teeth] + [14.5]
-    inc = np.interp(aa, centers, [teeth[0][3]] + [t[3] for t in teeth] + [-23.7])
-    inc = np.maximum(inc, L + 0.05)
-    inner = np.array([120, 58, 54], np.float32)       # wet inner lip seen under the row
-    cmix = sstep(4, 11, aa)[..., None]
-    col = inner[None, None] * (1 - cmix) + dark[None, None] * cmix
-    # faint lower-teeth / tongue band so the gap under the row is not a black hole
-    glow = np.exp(-((b - (L + 0.22)) / 0.28) ** 2) * sstep(9, 3, aa)
-    col += glow[..., None] * np.array([58, 30, 26], np.float32)
-    # between the teeth: shaded enamel above the incisal line (soft tooth separations, not black)
-    row = sstep(-0.05, 0.25, b - inc)
-    col = col * (1 - row[..., None]) + contact * row[..., None]
-    tooth_alpha = np.zeros((H, W), np.float32)
-    tooth_col = np.zeros((H, W, 3), np.float32)
-    gum_alpha = np.ones((H, W), np.float32)            # gum wherever no tooth reaches up
-    GAP = 0.03
-    for ti, (ai, ao, bg, be, rad, neck) in enumerate(teeth):
-        for side in (1, -1):
-            al = a * side
-            c, hw = (ai + ao) / 2, (ao - ai) / 2 - GAP
-            be_s = np.maximum(be - 0.12 + 0.03 * side * (ti % 2), L + 0.05)
-            height = np.maximum(bg - be_s, 1e-3)
-            h = (bg - b) / height                          # 0 gum line .. 1 incisal edge
-            # width profile: narrower neck, full width from about 45 % down
-            wprof = hw * (neck + (1 - neck) * sstep(0.0, 0.5, h))
-            x = (al - c) / hw
-            xl = (al - c) / np.maximum(wprof, 1e-3)
-            # gum scallop: a dome over each tooth
-            dome = 0.42 * hw * (1 - np.sqrt(np.clip(1 - np.clip(xl, -1, 1) ** 2, 0, 1)))
-            top = bg - dome
-            dy = np.clip(b - be_s, 0, None)
-            r = rad * np.where(x > 0, 1.0, 0.55)
-            inset = np.where(dy < r, r - np.sqrt(np.clip(r * r - (r - dy) ** 2, 0, None)), 0)
-            inside = (np.abs(al - c) <= wprof - inset) & (b <= top) & (b >= be_s)
-            if not inside.any():
+
+    U = open_up(a)
+    L = open_lo(a)
+    open_h = np.maximum(U - L, 0.16)
+    s = (U - b) / open_h   # 0 at upper lip inner edge, 1 at lower lip inner edge
+
+    # Smooth horizontal arch lighting envelope (front bright -> curving premolars -> warm dark buccal corners)
+    arch_light = 1.0 - 0.92 * (sstep(4.0, 11.8, aa) ** 1.38)
+
+    # 1. Warm mouth cavity background (softer warm shadow so lower edge never looks like a black trench)
+    cav_center = np.array([112, 68, 60], np.float32)[None, None, :]
+    cav_corner = np.array([34, 17, 15], np.float32)[None, None, :]
+    t_cor = sstep(5.0, 11.4, aa)[..., None]
+    canvas = cav_center * (1.0 - t_cor) + cav_corner * t_cor
+
+    # 2. Snug warm soft-focus lower teeth peek tucked immediately behind upper incisal edges
+    lo_seams = [0.0, 2.00, 4.00, 6.00, 7.80]
+    lo_enamel = np.array([170, 136, 122], np.float32)[None, None, :]
+    lo_col = np.zeros((H, W, 3), np.float32)
+    lo_wsum = np.zeros((H, W), np.float32)
+    lo_alpha = np.zeros((H, W), np.float32)
+
+    s_lo_top0 = 0.855
+    for side in (-1.0, 1.0):
+        for idx in range(len(lo_seams) - 1):
+            ain, aout = lo_seams[idx], lo_seams[idx + 1]
+            lo_a, hi_a = sorted([side * (ain - 0.45), side * (aout + 0.45)])
+            c0 = max(0, int(np.searchsorted(a_1d, lo_a)))
+            c1 = min(W, int(np.searchsorted(a_1d, hi_a)))
+            if c1 <= c0:
                 continue
-            hc = np.clip(h, 0, 1)
-            base = (np.array([214, 198, 172], np.float32)[None, None] * (1 - sstep(0, 0.5, hc))[..., None]
-                    + np.array([228, 220, 204], np.float32)[None, None] * sstep(0, 0.5, hc)[..., None])
-            edge_t = sstep(0.84, 1.0, hc)[..., None]
-            base = base * (1 - 0.45 * edge_t) + np.array([214, 216, 212], np.float32) * 0.45 * edge_t
-            shade = 1 - 0.20 * np.abs(xl) ** 2.2             # each tooth is a little barrel
-            hl = 0.045 * np.exp(-(((x + 0.22) / 0.28) ** 2 + ((hc - 0.42) / 0.2) ** 2))
-            tc = base * (shade + hl)[..., None] * 0.97   # clean off-white, not paper white
-            tooth_col[inside] = tc[inside]
-            tooth_alpha[inside] = 1
-            # gum ends at the dome over this tooth (and dips down between teeth as a papilla)
-            pap = bg - 0.42 * hw - 0.55 * np.clip((np.abs(al - c) - 0.72 * hw) / (0.28 * hw + 2 * GAP), 0, 1.4)
-            over = (np.abs(al - c) <= hw + GAP)
-            g_here = sstep(-0.04, 0.04, b - np.where(np.abs(xl) < 1, top, pap))
-            gum_alpha = np.where(over, g_here, gum_alpha)
-    gum_alpha = np.where(aa > 13.1, sstep(-0.05, 0.05, b + 23.0), gum_alpha) * (1 - tooth_alpha)
-    gum_c = gum[None, None] * (1 - 0.10 * np.sin(aa * 2.2)[..., None] ** 2)
-    col = col * (1 - gum_alpha[..., None]) + gum_c * gum_alpha[..., None]
-    col = col * (1 - tooth_alpha[..., None]) + tooth_col * tooth_alpha[..., None]
-    # buccal corridor: the row falls into warm shadow toward the corners
-    corridor = sstep(5.0, 12.6, aa)
-    col *= (1 - corridor[..., None] * np.array([0.30, 0.37, 0.41], np.float32))
-    # shadow cast by the upper lip, strongest right under it
-    sh = np.exp(-np.clip(U - b, 0, None) / 0.55)
-    col *= (1 - 0.45 * sh)[..., None]
-    # soft occlusion where the lower lip meets the opening
-    sh2 = np.exp(-np.clip(b - L, 0, None) / 0.14)
-    col *= (1 - 0.30 * sh2 * sstep(10, 6, aa))[..., None]
-    # dark right in the corners so nothing white can poke out there
-    cdark = sstep(12.7, 14.0, aa)
-    col = col * (1 - 0.8 * cdark[..., None]) + np.array([150, 90, 82], np.float32) * 0.8 * cdark[..., None]
-    col = cv2.GaussianBlur(col, (0, 0), SS * 1.15 * N / 2048)
-    small = cv2.resize(col, (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA)
-    small += rng.normal(0, 1.2, small.shape).astype(np.float32)
-    m = m_open[y0:y1, x0:x1, None]
-    out[y0:y1, x0:x1] = out[y0:y1, x0:x1] * (1 - m) + small * m
-    # the photo's black rim on the lower lip edge and in the corners: refill with lip / skin colour
-    lum = out.mean(-1)
-    lipv = ((m_lolip > 0.8) & (lum > 0.72 * np.median(lum[m_lolip > 0.9]))).astype(np.float32)
-    lip_fill, _ = nc_blur(out, lipv, 0.45)
-    band = sstep(-0.05, 0.1, open_lo(A) - B) * sstep(0.75, 0.3, open_lo(A) - B) * sstep(-0.2, 0.2, MOUTH_HALF + 0.3 - np.abs(A))
-    darkness = sstep(0.9, 0.6, lum / np.maximum(lip_fill.mean(-1), 1))
-    wl2 = (band * darkness * (1 - m_open))[..., None]
-    out = out * (1 - wl2) + lip_fill * wl2
-    lum = out.mean(-1)
-    skv = ((m_skin > 0.5) & (lum > 120)).astype(np.float32)
-    sk_fill, _ = nc_blur(out, skv, 0.8)
-    cz = np.exp(-(((np.abs(A) - 15.0) / 1.1) ** 2 + ((B + 23.7) / 1.0) ** 2)) * sstep(MOUTH_HALF - 0.1, MOUTH_HALF + 0.4, np.abs(A))
-    wl3 = (np.clip(cz * 2.2, 0, 1) * sstep(0.97, 0.75, lum / np.maximum(sk_fill.mean(-1), 1)) * 0.9)[..., None]
-    out = out * (1 - wl3) + sk_fill * wl3
+            as_ = a[:, c0:c1] * side
+            ss = s[:, c0:c1]
+            aas = aa[:, c0:c1]
+            ac = 0.5 * (ain + aout) + 0.04 * side * ((idx % 2) - 0.5)
+            hw = 0.5 * (aout - ain)
+            tx = (as_ - ac) / hw
+            s_top_lo = s_lo_top0 - 0.015 * idx + 0.045 * (tx ** 2)
+            mx = sstep(1.08, 0.72, np.abs(tx))
+            my = sstep(s_top_lo - 0.04, s_top_lo + 0.05, ss) * sstep(1.18, 0.96, ss)
+            mt = mx * my
+            barrel = 0.90 + 0.10 * np.sqrt(np.clip(1.0 - 0.50 * tx ** 2, 0.2, 1.0))
+            fade_lat = 1.0 - 0.78 * sstep(1.5, 7.4, aas)
+            sh_ov = 0.76 + 0.24 * sstep(s_top_lo, s_top_lo + 0.10, ss)
+            sh_bot = 1.0 - 0.18 * sstep(0.92, 1.06, ss)
+            tcol = lo_enamel * (barrel * fade_lat * sh_ov * sh_bot)[..., None]
+            lo_col[:, c0:c1] += tcol * mt[..., None]
+            lo_wsum[:, c0:c1] += mt
+            lo_alpha[:, c0:c1] = np.maximum(lo_alpha[:, c0:c1], mt)
+
+    lo_valid = lo_wsum > 1e-4
+    lo_col[lo_valid] /= lo_wsum[lo_valid, None]
+    lo_col = cv2.GaussianBlur(lo_col, (0, 0), SS * 1.65)
+    lo_alpha = cv2.GaussianBlur(lo_alpha, (0, 0), SS * 1.20) * 0.88
+    canvas = canvas * (1.0 - lo_alpha[..., None]) + lo_col * lo_alpha[..., None]
+
+    # 3. Soft shadowed dusty-pink gingiva (tiny papillae tucked under upper lip shadow)
+    gum_lit = np.array([148, 82, 74], np.float32)[None, None, :]
+    gum_dark = np.array([68, 32, 27], np.float32)[None, None, :]
+    gum_col = gum_lit * arch_light[..., None] + gum_dark * (1.0 - arch_light[..., None])
+    gum_col *= (1.0 - 0.24 * sstep(0.10, 0.36, s))[..., None]
+    m_gum = sstep(0.40, 0.20, s) * sstep(11.0, 7.8, aa)
+    canvas = canvas * (1.0 - m_gum[..., None]) + gum_col * m_gum[..., None]
+
+    # 4. 10 sculpted ovoid upper teeth (5 per side) matched pixel-for-pixel to reference-face.jpg:
+    #    (a_in, a_out, s_top, s_bot, dome_arch, bot_curve, bot_pow, taper_top, tilt, bright, warm_rgb, zshift)
+    upper_teeth_spec = [
+        # 0: Central incisor — snug down to lower lip, compact ovoid-shield, flat-convex bottom
+        (0.00,  3.22, 0.068, 0.925, 0.25, 0.036, 3.0, 0.14,  0.02, 1.00, (1.000, 1.000, 1.000),  0.10),
+        # 1: Lateral incisor — neat, slightly shorter, softly rounded ovoid bottom
+        (3.22,  5.48, 0.085, 0.892, 0.26, 0.085, 2.3, 0.17,  0.07, 0.96, (0.998, 0.992, 0.984),  0.08),
+        # 2: Canine — soft feminine rounded-oval cusp (never a fang!), hugging lower lip smoothly
+        (5.48,  7.60, 0.068, 0.885, 0.27, 0.130, 2.0, 0.19,  0.09, 0.88, (1.006, 0.978, 0.938),  0.06),
+        # 3: 1st Premolar — smoothly ascending smile arc, warmer receding tone
+        (7.60,  9.55, 0.088, 0.852, 0.25, 0.125, 2.1, 0.18,  0.08, 0.68, (1.004, 0.938, 0.875),  0.04),
+        # 4: 2nd Premolar — dim warm corner tooth receding smoothly into dark buccal shadow
+        (9.55, 11.20, 0.125, 0.812, 0.23, 0.120, 2.1, 0.17,  0.06, 0.36, (0.975, 0.855, 0.775),  0.02),
+    ]
+
+    enamel_mid = np.array([211, 202, 187], np.float32)[None, None, :]
+    noise_hi = mrng.normal(0, 1, (H // 2, W // 2)).astype(np.float32)
+    noise_hi = cv2.GaussianBlur(noise_hi, (0, 0), 1.6)
+    noise_hi = cv2.resize(noise_hi, (W, H), interpolation=cv2.INTER_LINEAR)
+    noise_hi /= (noise_hi.std() + 1e-6)
+
+    teeth_col = np.zeros((H, W, 3), np.float32)
+    teeth_alpha = np.zeros((H, W), np.float32)
+    teeth_wsum = np.zeros((H, W), np.float32)
+    seam_shadow = np.ones((H, W), np.float32)
+
+    for side in (-1.0, 1.0):
+        for idx, (ain, aout, s_top, s_bot, dome_arch, bot_curve, bot_pow, taper_top, tilt, bright, warm, zshift) in enumerate(upper_teeth_spec):
+            lo_a, hi_a = sorted([side * (ain - 0.5), side * (aout + 0.5)])
+            c0 = max(0, int(np.searchsorted(a_1d, lo_a)))
+            c1 = min(W, int(np.searchsorted(a_1d, hi_a)))
+            if c1 <= c0:
+                continue
+
+            as_ = a[:, c0:c1] * side
+            ss = s[:, c0:c1]
+            al_s = arch_light[:, c0:c1]
+            nh_s = noise_hi[:, c0:c1]
+
+            ac = 0.5 * (ain + aout)
+            hw = 0.5 * (aout - ain)
+            s_bot_j = s_bot + 0.005 * side * ((idx % 2) * 2 - 1)
+
+            ty_approx = np.clip((ss - s_top) / max(s_bot_j - s_top, 0.1), -0.3, 1.3)
+            tx = (as_ - ac) / hw + tilt * (ty_approx - 0.55)
+
+            tx_z = np.clip((tx - zshift) / np.where(tx >= zshift, 1.0 - zshift, 1.0 + zshift), -1.3, 1.3)
+            y_top = s_top + dome_arch * (s_bot_j - s_top) * (np.abs(tx_z) ** 1.85)
+
+            tx_b = np.where(tx > 0, tx * (1.07 if idx <= 1 else 1.02), tx)
+            y_bot = s_bot_j - bot_curve * (s_bot_j - s_top) * (np.abs(tx_b) ** bot_pow)
+
+            th = np.maximum(y_bot - y_top, 0.08)
+            ty = (ss - y_top) / th
+
+            top_taper = taper_top * (np.clip(1.0 - ty / 0.44, 0.0, 1.0) ** 1.75)
+            bot_round = (0.14 if idx == 0 else (0.19 if idx == 1 else 0.23)) * (np.clip((ty - 0.72) / 0.28, 0.0, 1.0) ** 2.0)
+            half_lim = 1.005 - top_taper - bot_round
+
+            mx = sstep(half_lim + 0.070, half_lim - 0.055, np.abs(tx))
+            my_top = sstep(-0.085, 0.115, ty)
+            my_bot = sstep(1.055, 0.935, ty)
+            mt = (mx * my_top * my_bot).astype(np.float32)
+
+            barrel = np.sqrt(np.clip(1.0 - 0.55 * (tx ** 2), 0.22, 1.0))
+            sh_x = 0.87 + 0.15 * barrel
+            lobes = 1.0 + (0.010 if idx <= 1 else 0.005) * np.cos(tx * np.pi * 2.4) * sstep(0.08, 0.35, ty) * sstep(1.0, 0.75, ty)
+
+            cerv_t = sstep(0.38, 0.0, ty)[..., None]
+            inc_t = sstep(0.79, 1.0, ty)[..., None]
+            cerv_tint = np.array([0.925, 0.845, 0.780], np.float32)[None, None, :]
+            inc_tint = np.array([0.928, 0.912, 0.906], np.float32)[None, None, :]
+            v_tint = (1.0 - cerv_t) + cerv_t * cerv_tint
+            v_tint = v_tint * (1.0 - inc_t) + inc_tint * inc_t
+
+            sheen = np.exp(-(((ty - 0.47) / 0.24) ** 2 + ((tx + 0.06 * side) / 0.58) ** 2))
+            sheen_amp = 0.052 if idx <= 1 else (0.032 if idx == 2 else 0.012)
+
+            edge_warm = sstep(0.52, 1.0, np.abs(tx))[..., None]
+            contact_tint = np.array([0.985, 0.932, 0.878], np.float32)[None, None, :]
+            c_tint = (1.0 - edge_warm) + edge_warm * contact_tint
+
+            warm_arr = np.array(warm, np.float32)[None, None, :]
+            tooth_rgb = enamel_mid * warm_arr * v_tint * c_tint
+            tooth_rgb *= (sh_x * lobes * (bright * 0.62 + al_s * 0.38))[..., None]
+            tooth_rgb += (sheen * sheen_amp * 255.0 * bright)[..., None] * np.array([1.0, 0.985, 0.96], np.float32)[None, None, :]
+            tooth_rgb += (nh_s * 1.5)[..., None]
+
+            teeth_col[:, c0:c1] += tooth_rgb * mt[..., None]
+            teeth_wsum[:, c0:c1] += mt
+            teeth_alpha[:, c0:c1] = np.clip(teeth_alpha[:, c0:c1] + mt - teeth_alpha[:, c0:c1] * mt, 0.0, 1.0)
+
+            seam_env = np.exp(-((np.abs(tx) - 1.0) / 0.12) ** 2) * sstep(0.05, 0.25, ty) * sstep(1.02, 0.82, ty)
+            seam_depth = 0.095 if idx == 0 else 0.115
+            seam_shadow[:, c0:c1] = np.minimum(seam_shadow[:, c0:c1], 1.0 - seam_depth * seam_env)
+
+    # Soft warm midline contact valley between central incisors (zero black vertical stripe)
+    c_mid0 = max(0, int(np.searchsorted(a_1d, -0.9)))
+    c_mid1 = min(W, int(np.searchsorted(a_1d, 0.9)))
+    mid_seam = np.exp(-((a[:, c_mid0:c_mid1] / 0.20) ** 2)) * sstep(0.14, 0.30, s[:, c_mid0:c_mid1]) * sstep(0.85, 0.72, s[:, c_mid0:c_mid1])
+    seam_shadow[:, c_mid0:c_mid1] = np.minimum(seam_shadow[:, c_mid0:c_mid1], 1.0 - 0.095 * mid_seam)
+
+    tvalid = teeth_wsum > 1e-4
+    teeth_col[tvalid] /= teeth_wsum[tvalid, None]
+    seam_tint = np.stack([0.98 + 0.02 * seam_shadow, 0.90 + 0.10 * seam_shadow, 0.83 + 0.17 * seam_shadow], axis=-1)
+    teeth_col *= seam_shadow[..., None] * seam_tint
+
+    # Soft warm cast shadow directly beneath upper teeth onto lower teeth / cavity
+    shift_px = int(round(SS * 3.0 * N / 2048.0))
+    if shift_px > 0 and shift_px < H:
+        cast_sh = np.zeros_like(teeth_alpha)
+        cast_sh[shift_px:, :] = teeth_alpha[:-shift_px, :]
+        cast_sh = cv2.GaussianBlur(cast_sh, (0, 0), SS * 1.45)
+        canvas *= (1.0 - 0.20 * cast_sh * (1.0 - teeth_alpha))[..., None]
+
+    canvas = canvas * (1.0 - teeth_alpha[..., None]) + teeth_col * teeth_alpha[..., None]
+
+    # 5. Upper-lip cast shadow (with tight contact AO directly under lip overhang) & warm buccal corridors
+    du_pos = np.clip(U - b, 0.0, None)
+    up_sh = np.exp(-((du_pos / 0.62) ** 1.25))
+    up_ao = np.exp(-((du_pos / 0.19) ** 2.0))
+    up_sh_rgb = np.stack([
+        1.0 - 0.28 * up_sh - 0.24 * up_ao,
+        1.0 - 0.39 * up_sh - 0.28 * up_ao,
+        1.0 - 0.44 * up_sh - 0.30 * up_ao,
+    ], axis=-1)
+    canvas *= np.clip(up_sh_rgb, 0.22, 1.0)
+
+    dl_pos = np.clip(b - L, 0.0, None)
+    lo_sh = np.exp(-((dl_pos / 0.22) ** 1.3))
+    canvas *= (1.0 - 0.10 * lo_sh)[..., None]
+
+    buccal = sstep(9.5, 12.6, aa)
+    canvas = canvas * (1.0 - 0.90 * buccal[..., None]) + np.array([30, 15, 13], np.float32)[None, None, :] * (0.90 * buccal[..., None])
+
+    # Creamy photographic lens MTF softness matching reference-face.jpg
+    canvas = cv2.GaussianBlur(canvas, (0, 0), SS * 0.72 * N / 2048.0)
+
+    small_mouth = cv2.resize(canvas, (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA)
+    small_mouth += mrng.normal(0, 0.75, small_mouth.shape).astype(np.float32)
+
+    a_nat = A[y0:y1, x0:x1]
+    b_nat = B[y0:y1, x0:x1]
+    m_comp = (sstep(-0.12, 0.10, open_up(a_nat) - b_nat) *
+              sstep(-0.12, 0.10, b_nat - open_lo(a_nat)) *
+              sstep(-0.14, 0.12, MOUTH_HALF - np.abs(a_nat))).astype(np.float32)[..., None]
+    out[y0:y1, x0:x1] = out[y0:y1, x0:x1] * (1.0 - m_comp) + small_mouth * m_comp
+
+    # 6. Wet inner lip rim shading (for 3D inner lip walls) & corner shadow cleanup (ROI-scoped)
+    dl_out = open_lo(A) - B
+    inner_lo = sstep(0.45, 0.0, dl_out) * sstep(-0.04, 0.05, dl_out) * in_mouth_x
+    out *= (1.0 - 0.20 * inner_lo)[..., None]
+
+    du_out = B - open_up(A)
+    inner_up = sstep(0.35, 0.0, du_out) * sstep(-0.04, 0.05, du_out) * in_mouth_x
+    out *= (1.0 - 0.12 * inner_up)[..., None]
+
+    cx0_, cx1_ = int((-17.5 + 51.5) / 103 * N), int((17.5 + 51.5) / 103 * N)
+    cy0_, cy1_ = int((47.5 - (-20.0)) / 106 * N), int((47.5 - (-28.0)) / 106 * N)
+    p_c = out[cy0_:cy1_, cx0_:cx1_]
+    a_c, b_c = A[cy0_:cy1_, cx0_:cx1_], B[cy0_:cy1_, cx0_:cx1_]
+    lum_c = p_c.mean(-1)
+    skv = ((m_skin[cy0_:cy1_, cx0_:cx1_] > 0.5) & (lum_c > 120)).astype(np.float32)
+    w_sk = blur(skv, 0.85)
+    sk_fill = np.empty_like(p_c)
+    for k in range(3):
+        sk_fill[..., k] = blur(p_c[..., k] * skv, 0.85) / np.maximum(w_sk, 1e-4)
+    cz = np.exp(-(((np.abs(a_c) - 14.9) / 1.15) ** 2 + ((b_c + 23.8) / 1.0) ** 2)) * sstep(MOUTH_HALF - 0.15, MOUTH_HALF + 0.35, np.abs(a_c))
+    wl3 = (np.clip(cz * 2.0, 0.0, 1.0) * sstep(0.96, 0.72, lum_c / np.maximum(sk_fill.mean(-1), 1.0)) * 0.85)[..., None]
+    out[cy0_:cy1_, cx0_:cx1_] = p_c * (1.0 - wl3) + sk_fill * wl3
     return out
 
 if '--no-teeth' not in flags:

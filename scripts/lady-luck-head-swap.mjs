@@ -287,8 +287,8 @@ export const FACE_FEATURES = {
     /** The open mouth of her resting smile, measured on the face map: inner edge of the upper lip and of
      *  the lower lip as [|a|, b] points, meeting at the corners. Inside it the teeth are their own layer. */
     open: {
-      top: [[0, -20.6], [1.2, -20.55], [2.2, -20.3], [4, -20.2], [7, -20.1], [9, -20.4], [11, -21.2], [13, -22.6], [14, -23.35], [14.4, -23.9]],
-      bottom: [[0, -25.1], [5, -25.0], [10, -24.9], [12.5, -24.75], [13.7, -24.6], [14.4, -23.9]],
+      top: [[0, -20.15], [2, -20.30], [4, -20.62], [6, -21.12], [8, -21.70], [10, -22.32], [12, -22.90], [13.2, -23.30], [14.2, -23.65]],
+      bottom: [[0, -24.38], [4, -24.44], [8, -24.58], [10, -24.58], [12, -24.42], [13.2, -24.12], [14.2, -23.65]],
     },
   },
 }
@@ -313,21 +313,27 @@ export function faceShape(s = FACE_PATCH.shape, ft = FACE_FEATURES) {
     const side = Math.sign(a) || 1
     // Wider smile: each mouth corner slides out and up. Cheek apples: high, round and full (a smiling cheek).
     const corner = g(Math.abs(a) - m.corner, b - m.cornerB, 5, 5)
-    const cheek = g(Math.abs(a) - 17, b + 7, 6.5, 5.5)
+    const cheek = g(Math.abs(a) - 17.5, b + 7, 8.0, 6.5)
     let da = side * s.smile[0] * corner, db = s.smile[1] * corner + s.cheekLift * cheek, dr = s.cheekFill * cheek
     // Nose: the tip sits back a little (shorter in profile), the tip and wings draw in toward the middle.
-    const tip = g(a, b + 8.5, 4, 3.2)
+    const tip = g(a, b + 8.5, 3.2, 2.5)
     dr += s.noseTip * tip
     da -= a * s.noseNarrow * g(a, b + 9.5, 9, 3.5)
-    // Upper lip forward (profile: a fuller lip line under the nose) and lighter nostril wings (set back).
+    // Upper lip & lower lip forward (profile: a fuller lip line under the nose and natural lower lip support)
+    // and lighter nostril wings (set back).
     dr += s.lipForward * g(a, b + 18.8, 8, 2.2) + s.philtrumForward * g(a, b + 14.8, 5, 2) - s.wingsBack * (g(a - 6.5, b + 10.5, 2.5, 2) + g(a + 6.5, b + 10.5, 2.5, 2))
+    dr += (s.lowerLipForward ?? 0) * g(a, b + 26.0, 11.0, 2.5)
     // Chin (profile): the chin front comes forward, its underside tucks back toward the head centre
     // (a shorter, rounder chin; along the view ray, so up and back under the jaw).
-    dr += s.chinForward * g(a, b + 34, 7, 3.5) - s.chinTuck * g(a, b + 41, 9, 3.5)
+    dr += s.chinForward * g(a, b + 34, 5.5, 3.5) - s.chinTuck * g(a, b + 40.2, 9.5, 3.5)
+    // Lower jaw taper (front): gently narrows the lower jaw corners toward the chin.
+    dr -= (s.jawNarrow ?? 0) * (g(a - 19, b + 35, 6.5, 5.5) + g(a + 19, b + 35, 6.5, 5.5))
     // Eyes: the eye and its lids scale up about the pupil (a more open, larger eye; the painted eye scales with it).
     for (const eye of Object.values(ft.eyes)) {
       // Tear trough filled (a smooth smiling lower lid, no bag groove).
       dr += s.troughFill * g(a - eye.a + Math.sign(eye.a) * 0.8, b - 2.2, 4.5, 1.1)
+      // Fill the tiny concave pit above the inner eye corner that casts a dark dot in 3/4 view.
+      dr += (s.innerSocketFill ?? 0) * g(a - Math.sign(eye.a) * 10.0, b - 6.9, 1.8, 1.2)
       const w = g(a - eye.a, b - 5.9, 6.5, 3.6)
       da += (a - eye.a) * s.eyeOpen[0] * w
       db += (b - 5.9) * s.eyeOpen[1] * w
@@ -337,7 +343,10 @@ export function faceShape(s = FACE_PATCH.shape, ft = FACE_FEATURES) {
     // Upper lip thinner: the lip's top edge slides down toward the opening, the opening edge itself stays
     // put (so the lip walls and teeth do not move) and the nose bottom stays put (moving it tears).
     const top = lerpTable(m.open.top, Math.abs(a))
-    if (top !== null && b > top) db -= s.upperLip * g(a, 0, 9, 1e9) * smoothstep(top, top + 2.4, b) * (1 - smoothstep(-17, -14.5, b))
+    if (top !== null && b > top) db -= s.upperLip * g(a, 0, 12, 1e9) * smoothstep(top, top + 2.4, b) * (1 - smoothstep(-17, -14.5, b))
+    // Lower lip sleeker: the lip's outer bottom edge slides gently up toward the opening while open.bottom stays put.
+    const bot = lerpTable(m.open.bottom, Math.abs(a))
+    if (bot !== null && b < bot) db += (s.lowerLipSlim ?? 0) * g(a, 0, 7.5, 1e9) * smoothstep(bot, bot - 2.2, b) * (1 - smoothstep(-29.2, -32.0, b))
     // Brows: the band sits a little lower and flatter (less arch toward the outer ends), never pulling the lids.
     const band = Math.exp(-0.5 * ((b - 12) / 2.8) ** 2) * (b < 12 ? smoothstep(8.8, 11.2, b) : 1) * g(Math.abs(a) - 15, 0, 14, 1)
     db += band * (s.browDrop + s.browFlatten * Math.max(0, 1 - Math.abs(Math.abs(a) - 17) / 9))
@@ -379,14 +388,15 @@ export const FACE_PATCH = {
    *  (above / sides and below, as [start, end] distances from the opening), how deep under the skin (m), the
    *  height of the dark line over the lower lip, how far the lips' inner wall runs back (m), the width of the
    *  band next to the opening where the lips roll in, by how much (m), and how far behind them the teeth sit (m). */
-  teeth: { step: 0.5, side: 3.2, above: 3.2, below: 6.2, inset: 0.2, seal: [1.2, 3], sealBelow: [3.4, 5.6], under: 0.0012, shade: 0.42, lip: 0.0055, rollIn: 1.2, roll: 0.0012, behind: 0.003, cornerTaper: 0.5 },
+  teeth: { step: 0.5, side: 3.2, above: 3.2, below: 6.2, inset: 0.12, seal: [1.2, 3], sealBelow: [3.4, 5.6], under: 0.0012, shade: 0.24, lip: 0.0050, rollIn: 2.2, roll: 0.0012, behind: 0.0022, cornerTaper: 0.22 },
   /** Smoothing of the skin round each mouth corner: radius (deg), strength per pass, passes. */
-  cornerSmooth: { reach: 2.2, amount: 0.5, passes: 4 },
+  cornerSmooth: { reach: 2.8, amount: 0.5, passes: 4 },
   /** Likeness corrections (see faceShape): mouth-corner slide [out, up] (deg), cheek lift (deg) and fill (m),
    *  nose tip push (m), nose narrowing (share of a), eye scale-up [wide, tall] (share), inner brow lift (deg),
-   *  upper lip thinning (deg), brow drop and extra drop at the arch (deg, minus = down), chin front
-   *  forward and chin underside tuck, upper lip and philtrum forward, nostril wings back, tear trough fill (m). */
-  shape: { smile: [0, 0], cheekLift: 0, cheekFill: 0.0025, noseTip: -0.003, noseNarrow: 0, eyeOpen: [0.16, 0.03], browInner: 0.8, upperLip: 1.5, browDrop: 0, browFlatten: -0.3, chinForward: 0.003, chinTuck: 0.004, lipForward: 0.002, philtrumForward: 0.003, wingsBack: 0.001, troughFill: 0.0012 },
+   *  upper lip thinning and lower lip slimming (deg), brow drop and extra drop at the arch (deg, minus = down),
+   *  chin front forward and chin underside tuck, upper lip / lower lip / philtrum forward, nostril wings back,
+   *  jaw narrow, tear trough fill, inner eye socket fill (m). */
+  shape: { smile: [0, 0], cheekLift: 0, cheekFill: 0.0020, noseTip: -0.0030, noseNarrow: 0.02, eyeOpen: [0.16, 0.03], browInner: 0.45, upperLip: 0.65, lowerLipSlim: 0.72, browDrop: 0.05, browFlatten: -0.35, chinForward: 0.0050, chinTuck: 0.0072, lipForward: 0.0005, lowerLipForward: 0.0044, philtrumForward: 0.0018, wingsBack: 0.0012, jawNarrow: 0.0032, troughFill: 0.0012, innerSocketFill: 0.0018 },
   /** Colour of the dark inside of the mouth (sRGB). */
   mouthDark: [70, 30, 30],
   textureSize: 2048,
@@ -692,11 +702,91 @@ export async function applyHeadSwap({ glb, replaced, headFile, headColor, decode
       for (const [v, p] of next) for (let k = 0; k < 3; k += 1) position[v * 3 + k] = p[k]
     }
   }
+  // 2a0b. Inner orbital sockets: smooth the tiny concave crease bump at (±10.8, 7.2) (causes a dark dot
+  //       in 3/4 view). Interior vertices only so boundary / eyelid edges never move.
+  {
+    const reach = 2.0, amount = 0.45, passes = 3
+    const near = v => {
+      const a = Math.abs(angle[v * 2]), b = angle[v * 2 + 1]
+      return Math.max(0, 1 - Math.hypot((a - 10.8) / reach, (b - 7.2) / reach))
+    }
+    const links = new Map(), edgeCount = new Map()
+    for (let t = 0; t < index.length; t += 3) for (let k = 0; k < 3; k += 1) {
+      const v0 = index[t + k], v1 = index[t + (k + 1) % 3], key = Math.min(v0, v1) * 65536 + Math.max(v0, v1)
+      edgeCount.set(key, (edgeCount.get(key) ?? 0) + 1)
+    }
+    const onEdge = new Set()
+    for (const [key, n] of edgeCount) if (n === 1) { onEdge.add(Math.floor(key / 65536)); onEdge.add(key % 65536) }
+    for (const [key] of edgeCount) {
+      const v0 = Math.floor(key / 65536), v1 = key % 65536
+      if (!(near(v0) > 0 || near(v1) > 0)) continue
+      for (const [p, q] of [[v0, v1], [v1, v0]]) if (!onEdge.has(p) && near(p) > 0) {
+        if (!links.has(p)) links.set(p, [])
+        links.get(p).push(q)
+      }
+    }
+    for (let pass = 0; pass < passes; pass += 1) {
+      const next = new Map()
+      for (const [v, ns] of links) {
+        const w = amount * smoothstep(0, 0.5, near(v))
+        if (w <= 0) continue
+        const avg = [0, 1, 2].map(k => ns.reduce((sum, q) => sum + position[q * 3 + k], 0) / ns.length)
+        next.set(v, avg.map((m, k) => position[v * 3 + k] * (1 - w) + m * w))
+      }
+      for (const [v, p] of next) for (let k = 0; k < 3; k += 1) position[v * 3 + k] = p[k]
+    }
+  }
+  // 2a0c. Lip cushion smooth: because open.top / open.bottom sit over the raw head's old mouth cavity
+  //       edge, smooth the upper & lower lip roll bands (edge vertices only along the opening edge) so
+  //       the lips form a continuous pillowy cushion with zero horizontal groove or corner spikes.
+  {
+    const passes = 5, amount = 0.55
+    const lipWeight = v => {
+      const a = angle[v * 2], b = angle[v * 2 + 1]
+      const aa = Math.abs(a)
+      if (aa > opening.cornerA + 1.5) return 0
+      const ca = Math.min(aa, opening.cornerA)
+      const top = opening.top(ca), bot = opening.bottom(ca)
+      const wX = 1 - smoothstep(opening.cornerA - 0.5, opening.cornerA + 1.5, aa)
+      if (b >= (top + bot) / 2) {
+        const d = b - top
+        return d >= -0.25 && d < 2.2 ? wX * (1 - smoothstep(0.6, 2.2, Math.max(0, d))) : 0
+      }
+      const d = bot - b
+      return d >= -0.25 && d < 2.8 ? wX * (1 - smoothstep(0.9, 2.8, Math.max(0, d))) : 0
+    }
+    const links = new Map(), edgeCount = new Map()
+    for (let t = 0; t < index.length; t += 3) for (let k = 0; k < 3; k += 1) {
+      const v0 = index[t + k], v1 = index[t + (k + 1) % 3], key = Math.min(v0, v1) * 65536 + Math.max(v0, v1)
+      edgeCount.set(key, (edgeCount.get(key) ?? 0) + 1)
+    }
+    const onEdge = new Set()
+    for (const [key, n] of edgeCount) if (n === 1) { onEdge.add(Math.floor(key / 65536)); onEdge.add(key % 65536) }
+    for (const [key, n] of edgeCount) {
+      const v0 = Math.floor(key / 65536), v1 = key % 65536
+      if (!(lipWeight(v0) > 0 || lipWeight(v1) > 0)) continue
+      for (const [p, q] of [[v0, v1], [v1, v0]]) if (lipWeight(p) > 0 && (!onEdge.has(p) || (onEdge.has(q) && n === 1))) {
+        if (!links.has(p)) links.set(p, [])
+        links.get(p).push(q)
+      }
+    }
+    for (let pass = 0; pass < passes; pass += 1) {
+      const next = new Map()
+      for (const [v, ns] of links) {
+        const w = amount * lipWeight(v)
+        if (w <= 0) continue
+        const avg = [0, 1, 2].map(k => ns.reduce((sum, q) => sum + position[q * 3 + k], 0) / ns.length)
+        next.set(v, avg.map((m, k) => position[v * 3 + k] * (1 - w) + m * w))
+      }
+      for (const [v, p] of next) for (let k = 0; k < 3; k += 1) position[v * 3 + k] = p[k]
+    }
+  }
   // 2a. Lip thickness: the edge of the mouth opening turns inward as a short wall (the inside of the
   //      lips), so a look into the mouth from above or the side meets lip, not a gap. The wall is lit
   //      like the lip front it hangs from (its own normals face up / down into the dark and read as a
   //      dark outline over the teeth).
   const wallOf = new Map()
+  const innerWall = new Set()
   {
     const edges = new Map()
     for (let t = 0; t < index.length; t += 3) for (let k = 0; k < 3; k += 1) {
@@ -717,15 +807,17 @@ export async function applyHeadSwap({ glb, replaced, headFile, headColor, decode
       const mid = (opening.top(a) + opening.bottom(a)) / 2
       // Shallower toward the corners, where the lips meet (a full-depth wall there shows as a step in 3/4).
       const depth = cfg.teeth.lip * (1 - cfg.teeth.cornerTaper * smoothstep(opening.cornerA - 2.5, opening.cornerA, Math.abs(a)))
-      position.push(position[v * 3] - Math.sign(a) * lean * Math.min(1, Math.abs(a) / opening.cornerA) ** 3, position[v * 3 + 1] + Math.sign(mid - b) * lean, position[v * 3 + 2] - depth)
+      const leanY = b > mid ? -lean : -lean * 0.4
+      position.push(position[v * 3] - Math.sign(a) * lean * Math.min(1, Math.abs(a) / opening.cornerA) ** 3, position[v * 3 + 1] + leanY, position[v * 3 + 2] - depth)
       freshPoint.push(freshPoint[v * 3], freshPoint[v * 3 + 1], freshPoint[v * 3 + 2])
-      // Colour of the lip just outside the edge.
-      const out = b > (opening.top(a) + opening.bottom(a)) / 2 ? 0.35 : -0.35
+      // Colour of the lip edge (on the lower lip, sample the shaded wet inner_lo lip strip, never teeth).
+      const out = b > mid ? 0.35 : -0.18
       uv.push(uOf(a), vOf(b + out))
       angle.push(a, b)
       for (let k = 0; k < 4; k += 1) { joints.push(joints[v * 4 + k]); weights.push(weights[v * 4 + k]) }
       depthIn.push(depthIn[v])
       wallOf.set(id, v)
+      innerWall.add(id)
       inner.set(v, id)
       return id
     }
@@ -736,7 +828,8 @@ export async function applyHeadSwap({ glb, replaced, headFile, headColor, decode
       const a = angle[v * 2], b = angle[v * 2 + 1]
       position.push(position[v * 3], position[v * 3 + 1], position[v * 3 + 2])
       freshPoint.push(freshPoint[v * 3], freshPoint[v * 3 + 1], freshPoint[v * 3 + 2])
-      uv.push(uOf(a), vOf(b + (b > (opening.top(a) + opening.bottom(a)) / 2 ? 0.35 : -0.35)))
+      const mid = (opening.top(a) + opening.bottom(a)) / 2
+      uv.push(uOf(a), vOf(b + (b > mid ? 0.35 : -0.04)))
       angle.push(a, b)
       for (let k = 0; k < 4; k += 1) { joints.push(joints[v * 4 + k]); weights.push(weights[v * 4 + k]) }
       depthIn.push(depthIn[v])
@@ -769,15 +862,25 @@ export async function applyHeadSwap({ glb, replaced, headFile, headColor, decode
     for (let r = 0; r < lb.length; r += 1) for (let c = 0; c < la.length; c += 1) {
       const a = la[c], b = lb[r]
       const [ca, cb] = clampIn(a, b)
-      // Teeth depth: a smooth card a few millimetres behind the lips' edges (the generated head's own
-      // teeth surface falls into pockets at the corners).
-      const crests = [lipCrest(ca, true), lipCrest(ca, false)].filter(t => t > 0)
+      // Teeth depth: a smooth arch behind both deformed lip edges (uses min of deformed upper/lower crests
+      // so the teeth never intersect the inner lip walls, while lowerLipForward keeps both crests close in
+      // depth so the upper lip never overhangs like a visor). Outside the opening, always stay behind skin.
+      const topB = opening.top(ca), botB = opening.bottom(ca)
+      const upRaw = lipCrest(ca, true), loRaw = lipCrest(ca, false)
+      const upDr = shape(ca, topB + cfg.teeth.rollIn)[2] * smoothstep(cfg.seat, cfg.free, inside(ca, topB))
+      const loDr = shape(ca, botB - cfg.teeth.rollIn)[2] * smoothstep(cfg.seat, cfg.free, inside(ca, botB))
+      const upC = upRaw > 0 ? upRaw + upDr / Math.hypot(Math.tan(ca * DEG), Math.tan((topB + cfg.teeth.rollIn) * DEG), 1) : -1
+      const loC = loRaw > 0 ? loRaw + loDr / Math.hypot(Math.tan(ca * DEG), Math.tan((botB - cfg.teeth.rollIn) * DEG), 1) : -1
+      const crests = [upC, loC].filter(v => v > 0)
       const teeth = crests.length ? Math.min(...crests) - cfg.teeth.roll - L.behind : Infinity
-      const skin = depthAt(a, b)
+      const skinDr = shape(a, b)[2] * smoothstep(cfg.seat, cfg.free, inside(a, b))
+      const skinRaw = depthAt(a, b)
+      const skin = skinRaw > 0 ? skinRaw + skinDr / Math.hypot(Math.tan(a * DEG), Math.tan(b * DEG), 1) : -1
       const out = Math.max(Math.abs(a) - opening.cornerA, b - opening.top(ca), opening.bottom(ca) - b)
       const reach = b < opening.bottom(ca) ? L.sealBelow : L.seal
       const seal = skin > 0 ? smoothstep(reach[0], reach[1], out) : 0
-      const t = (Number.isFinite(teeth) ? teeth : skin) * (1 - seal) + (skin - L.under) * seal
+      let t = (Number.isFinite(teeth) ? teeth : skin) * (1 - seal) + (skin - L.under) * seal
+      if (out > -0.15 && skin > 0) t = Math.min(t, skin - L.under)
       const dx = Math.tan(a * DEG), dy = Math.tan(b * DEG)
       position.push(center[0] + dx * t, center[1] + dy * t, center[2] + t)
       // Colour (and the photo bake) come from the clamped point: teeth inside, the dark edge outside.
@@ -810,18 +913,44 @@ export async function applyHeadSwap({ glb, replaced, headFile, headColor, decode
     return out
   }
   const normal = computeNormals(position)
-  for (const [id, v] of wallOf) for (let k = 0; k < 3; k += 1) normal[id * 3 + k] = normal[v * 3 + k]
+  const lowerWallShade = [0, -0.6, -0.8]
+  for (const [id, v] of wallOf) {
+    if (innerWall.has(id) && angle[id * 2 + 1] < (opening.top(angle[id * 2]) + opening.bottom(angle[id * 2])) / 2) {
+      const nx = normal[v * 3] * 0.30 + lowerWallShade[0] * 0.70
+      const ny = normal[v * 3 + 1] * 0.30 + lowerWallShade[1] * 0.70
+      const nz = normal[v * 3 + 2] * 0.30 + lowerWallShade[2] * 0.70
+      const l = Math.hypot(nx, ny, nz) || 1
+      normal[id * 3] = nx / l; normal[id * 3 + 1] = ny / l; normal[id * 3 + 2] = nz / l
+    } else {
+      for (let k = 0; k < 3; k += 1) normal[id * 3 + k] = normal[v * 3 + k]
+    }
+  }
 
   // 2b. Reference photo: where each face vertex sits in the owner's front photo. The bake itself
   //     (photo -> face UV) is done in Blender from this file; see scripts/lady-luck-photo-bake.py.
+  //     Export a clean, hole-free continuous grid (no mouth hole / lip wall / overlapping teeth UVs)
+  //     so Blender bakes the reference photo across lips and teeth with zero seam loop.
   const photoFit = fitPhotoProjection(pointOf)
   if (photo?.exportGlb) {
-    const uv1 = []
-    for (let i = 0; i < count; i += 1) {
-      const [u, v] = photoFit.project([freshPoint[i * 3], freshPoint[i * 3 + 1], freshPoint[i * 3 + 2]])
-      uv1.push(u / photo.width, v / photo.height)
+    const bPos = [], bUv0 = [], bUv1 = [], bIdx = []
+    const bVert = new Int32Array(cols * rows).fill(-1)
+    for (let r = 0; r < rows; r += 1) for (let c = 0; c < cols; c += 1) {
+      const a = colA[c], b = rowB[r]
+      const e = inside(a, b)
+      if (e < cfg.rim) continue
+      const p = pointOf(a, b)
+      if (!p) continue
+      bVert[r * cols + c] = bPos.length / 3
+      bPos.push(p[0], p[1], p[2])
+      bUv0.push(uOf(a), vOf(b))
+      const [pu, pv] = photoFit.project(p)
+      bUv1.push(pu / photo.width, pv / photo.height)
     }
-    photo.exportGlb(writeBakeGlb(position, uv, uv1, index))
+    for (let r = 0; r + 1 < rows; r += 1) for (let c = 0; c + 1 < cols; c += 1) {
+      const p = bVert[r * cols + c], q = bVert[r * cols + c + 1], s = bVert[(r + 1) * cols + c], t = bVert[(r + 1) * cols + c + 1]
+      if (p >= 0 && q >= 0 && s >= 0 && t >= 0) bIdx.push(p, s, t, p, t, q)
+    }
+    photo.exportGlb(writeBakeGlb(bPos, bUv0, bUv1, bIdx))
   }
 
   // 3. Texture: the generated colours seen along each ray (and the baked reference photo where the
@@ -962,13 +1091,13 @@ export async function applyHeadSwap({ glb, replaced, headFile, headColor, decode
     }
     texture.data[i * 4 + 3] = 255
   }
-  // Mouth interior: a dark line along the lower lip's inner edge and into the corners. The teeth
-  // layer takes its colour past the lip edges from here, so a parted mouth shows dark, not stretched teeth.
+  // Mouth interior: a subtle shadow right inside the corners so nothing bright pokes out at grazing angles,
+  // without painting a hard dark/white line along the lower lip edge.
   for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) {
     const a = aOf(x), b = bOf(y)
     if (!opening.inside(a, b)) continue
     const low = opening.bottom(a)
-    const w = Math.max(smoothstep(low + cfg.teeth.shade, low + cfg.teeth.inset * 1.4, b) * smoothstep(low + cfg.teeth.inset * 0.3, low + cfg.teeth.inset * 0.8, b), smoothstep(opening.cornerA - 1.6, opening.cornerA - 0.5, Math.abs(a)) * smoothstep(0, 0.15, Math.min(opening.top(a) - b, b - low)))
+    const w = 0.75 * smoothstep(opening.cornerA - 1.8, opening.cornerA - 0.3, Math.abs(a)) * smoothstep(0, 0.2, Math.min(opening.top(a) - b, b - low))
     const i = (y * size + x) * 4
     for (let k = 0; k < 3; k += 1) texture.data[i + k] = Math.round(texture.data[i + k] * (1 - w) + cfg.mouthDark[k] * w)
   }
