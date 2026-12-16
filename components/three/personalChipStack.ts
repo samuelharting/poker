@@ -264,6 +264,8 @@ interface Slot {
 }
 
 const sparkleWorld = new THREE.Vector3()
+/** Owner (2026-12-15): no glow, glint or sparkle on chips. Flip on to bring the effects back. */
+const CHIP_GLOW_FX = false
 
 /**
  * Drives one seat's chip proxies (created by the room's chip-set factory and
@@ -531,7 +533,7 @@ export class PersonalChipStack {
    * sparkle positions); `sparkles` is the table-wide sparkle pool.
    */
   update(time: number, delta: number, reducedMotion: boolean, group: THREE.Object3D, sparkles: StackSparkles | null) {
-    const glinting = this.leader && !reducedMotion && this.layout.total > 0
+    const glinting = CHIP_GLOW_FX && this.leader && !reducedMotion && this.layout.total > 0
     if (time > this.busyUntil && !glinting) {
       // The drop-in window can pass with no frames drawn (the room holds its
       // frames while shaders link at load, or a background tab): chips still
@@ -576,7 +578,7 @@ export class PersonalChipStack {
           if (!this.landed[index]) {
             this.landed[index] = 1
             // A glint on the new top of each column as it lands.
-            if (chip.userData.stackTop && sparkles) {
+            if (CHIP_GLOW_FX && chip.userData.stackTop && sparkles) {
               sparkleWorld.copy(target)
               sparkleWorld.y += this.chipHeight * 0.8
               group.localToWorld(sparkleWorld)
@@ -586,7 +588,7 @@ export class PersonalChipStack {
           if (q >= 1 && elapsed - FALL_SECONDS - BOUNCE_SECONDS > GLOW_SECONDS) this.state[index] = LIVE
         }
         const sinceLanding = elapsed - FALL_SECONDS
-        glow = sinceLanding < 0 ? 0 : Math.max(0, 1 - sinceLanding / GLOW_SECONDS) ** 1.5
+        glow = !CHIP_GLOW_FX || sinceLanding < 0 ? 0 : Math.max(0, 1 - sinceLanding / GLOW_SECONDS) ** 1.5
       } else if (state === LEAVING) {
         const p = (time - this.startAt[index]!) / LEAVE_SECONDS
         if (p >= 1) {

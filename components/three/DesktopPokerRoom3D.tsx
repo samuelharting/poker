@@ -3223,7 +3223,8 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
       for (const target of pot.payoutTargets) {
         payoutPoint.copy(target)
         payoutPoint.y += 0.12
-        runtime.stackSparkles.spawn(payoutPoint, time, sparkStage === 2 ? 1 : 0.7)
+        // Owner (2026-12-15): no sparkles on chips.
+        if (false as boolean) runtime.stackSparkles.spawn(payoutPoint, time, sparkStage === 2 ? 1 : 0.7)
       }
     }
     const remaining = elapsed >= POT_PAYOUT_SECONDS ? 0 : pot.payoutAmount * (1 - landed / Math.max(1, count))
