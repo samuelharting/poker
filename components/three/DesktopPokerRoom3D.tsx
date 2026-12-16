@@ -122,6 +122,7 @@ import {
 import { getHeroPushStyle, getHeroRakePull, HERO_RAKE } from './firstPersonHandPose'
 import { CHILL_BLOOM_SCALE, applySceneMode, type SceneMode } from './sceneMode'
 import { applyTableTheme, disposeTableTheme, getThemeBloomScale, setThemeQuality, type ThemeState } from './themeApply'
+import { createRoomTv } from './roomTv'
 import { readStoredTableTheme } from './tableThemes'
 import { useTableThemeId } from './useTableTheme'
 import { ensureSafeCamera, getSafePixelRatio, getSafeViewportSize } from './cameraSafety'
@@ -4929,6 +4930,9 @@ function createSceneRuntime(
   // Basement air (bulb haze, dust, smoke): visible only in the basement, top two tiers.
   const basementAir = createBasementAir(scene)
   // The camera joins the scene so the first-person drink can ride on it.
+  // Back-wall TV (roomTv.ts): fake news and a no-signal screensaver.
+  const roomTv = createRoomTv()
+  scene.add(roomTv.group)
   scene.add(camera)
   const firstPersonDrink = createFirstPersonDrink(camera)
   const firstPersonHands = createFirstPersonHands(camera)
@@ -5429,6 +5433,8 @@ function createSceneRuntime(
       actingFocus.set(actingPosition[0] * 0.85, 1.05, actingPosition[2] * 0.85)
       // A small glance only: big look-arounds caused motion sickness.
       targetLook.lerp(actingFocus, CAMERA_DIRECTION.glance)
+    roomTv.group.visible = basementRoom
+    if (basementRoom) roomTv.update(time)
       targetCamera.x += actingPosition[0] * 0.008
     }
     // Cinematic beats (cameraFraming CameraDirector): a slow push-in toward an
@@ -5816,6 +5822,7 @@ function createSceneRuntime(
     disposeFirstPersonHands(runtime.firstPersonHands)
     disposePrankRuntime(runtime.pranks)
     disposeLightCone(runtime.effects.cone)
+    roomTv.dispose()
     disposeBasementAir(basementAir)
     disposeConfetti(runtime.effects.confetti)
     disposeShockwave(runtime.effects.shockwave)
