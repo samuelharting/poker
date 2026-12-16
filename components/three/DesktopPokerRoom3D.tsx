@@ -311,7 +311,7 @@ import { StickyNoteChip } from '@/components/table/StickyNoteChip'
 import { OddsPill } from '@/components/table/HandOdds'
 import { estimateBetLabelBox, getBetLabelFontPx, getBetMarker, getBetTagForCue, resolveBetLabelOverlaps, type BetLabelBox } from './tableBetMarkers'
 import { getSeatedLegStyle, hasSeatedLegRig, solveSeatedLegs, type SeatedLegContext } from './avatarLegs'
-import { createRunItTwice3D, disposeRunItTwice3D, getRunItTwiceMainBoardCards, getRunItTwicePotLabelZ, syncRunItTwice3D, updateRunItTwice3D, type RunItTwice3D } from './runItTwice3D'
+import { createRunItTwice3D, disposeRunItTwice3D, getRunItTwiceMainBoardCards, syncRunItTwice3D, updateRunItTwice3D, type RunItTwice3D } from './runItTwice3D'
 
 type Vec3 = [number, number, number]
 type WebGLStatus = 'loading' | 'ready' | 'error'
@@ -4169,8 +4169,11 @@ const NAMEPLATE_ANCHOR = new THREE.Vector3(0, 2.32, 0.08)
 const HEAD_GUARD_ANCHOR = new THREE.Vector3(0, 1.7, 0.08)
 const HEAD_GUARD_HALF = 0.26
 const WAGER_LABEL_LIFT = 0.14
-/** How far in front of the board (toward the camera) the pot readout sits. */
-const POT_LABEL_BOARD_OFFSET = 0.5
+/** Top-center edge of the propped board cards; the pot pill anchors just above it. */
+const BOARD_TOP_Y = FELT_TOP_Y + 0.008 + BOARD_CARD_DEPTH * Math.sin(BOARD_CARD_TILT)
+const BOARD_TOP_Z = BOARD_Z - (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT)
+/** Screen gap (px) between the pot pill's bottom edge and the top edge of the board cards. */
+const POT_LABEL_BOARD_GAP_PX = 20
 const BOARD_LABEL_HALF_SPAN = BOARD_XS[4]! + BOARD_CARD_WIDTH / 2 + 0.2
 /** The hero's bet label (px: its height with the pointer under it) and the clear gap kept between it and the board cards' near edge. */
 const HERO_BET_LABEL_HEIGHT = 34
@@ -4209,15 +4212,17 @@ function projectSeatOverlays(runtime: SceneRuntime, host: HTMLDivElement, width:
   // is written on the two readouts themselves, never on .table-scene: a custom
   // property changed on the scene root is inherited by (and re-styles) the whole
   // table DOM every frame.
-  // Centred on the felt just in front of the board: the one place players
-  // look for the pot, and it no longer rides out to the left with the mound.
-  scratch.set(0, FELT_TOP_Y + 0.02, getRunItTwicePotLabelZ(runtime.rit) ?? BOARD_Z + POT_LABEL_BOARD_OFFSET)
+  // Centred directly above the board cards' top edge (above the flop, clear of
+  // the hero's cards and bet chips in front of the board).
+  scratch.set(0, BOARD_TOP_Y, BOARD_TOP_Z)
   scratch.project(runtime.camera)
   const potX = (scratch.x * 0.5 + 0.5) * width
-  const potY = (-scratch.y * 0.5 + 0.5) * height
+  const potY = (-scratch.y * 0.5 + 0.5) * height - POT_LABEL_BOARD_GAP_PX
   let heroBet: { x: number; y: number; chipsY: number } | null = null
   const betFontPx = getBetLabelFontPx(width)
   badgeBoxScratch.length = 0
+  // Keep opponent bet pills behind the board from covering the pot pill.
+  badgeBoxScratch.push({ x: potX, y: potY, w: 120, h: 32 })
   for (const seat of runtime.seats.values()) {
     if (!seat.root.visible) {
       // The hero's own bet label rides on their chips in front of the camera.
@@ -4371,12 +4376,8 @@ function projectSeatOverlays(runtime: SceneRuntime, host: HTMLDivElement, width:
   const tableScene = host.closest<HTMLElement>('.table-scene')
   // Whole pixels: the camera's slow breathing would otherwise nudge these by a
   // fraction of a pixel (and cost a style pass) on every single frame.
-  // The hero's own bet label rides on their chips just in front of the board:
-  // when the two would meet, the pot readout steps down below it (measured from the chips, not from
-  // the label once that has stepped down off the board: the readout must not slide onto the rail).
-  const potClearY = heroBet && Math.abs(heroBet.x - potX) < 150 ? Math.max(potY, heroBet.chipsY + 26) : potY
   const potXValue = `${Math.round(potX)}px`
-  const potYValue = `${Math.round(potClearY)}px`
+  const potYValue = `${Math.round(potY)}px`
   for (const readout of [cachedQuery(tableScene, '.table-surface .pot-display'), cachedQuery(host, '.payout-pot-readout')]) {
     if (!readout) continue
     setStyleVar(readout, '--pot-x', potXValue)

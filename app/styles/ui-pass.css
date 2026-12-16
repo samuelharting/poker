@@ -801,12 +801,6 @@
     display: none;
   }
 
-  /* Run it twice: the pot sits just below the two boards, never under them
-     (above them it would cover the far player's plate). */
-  .table-scene[data-desktop-three='true'][data-run-it-twice='accepted'] .table-surface .pot-display {
-    transform: translate3d(50vw, calc(50vh + 146px), 0) translate(-50%, 0);
-  }
-
   /* The vote says "Heads-up all-in" itself: no all-in card behind it. */
   .table-scene[data-desktop-three='true']:has(> .run-it-twice-prompt) > .all-in-announcement {
     display: none;
@@ -2653,7 +2647,7 @@
   }
 }
 
-/* 3D pot pill: a bit smaller, and it sits just under the board cards (owner, 2026-12-15). */
+/* 3D pot pill: compact pill anchored right above the board cards (owner, 2026-12-16). */
 .table-scene[data-desktop-three='true'] .pot-display-card,
 .desktop-3d-stage .payout-pot-readout {
   gap: 7px !important;
