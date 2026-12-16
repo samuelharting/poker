@@ -4168,7 +4168,7 @@ const HEAD_GUARD_ANCHOR = new THREE.Vector3(0, 1.7, 0.08)
 const HEAD_GUARD_HALF = 0.26
 const WAGER_LABEL_LIFT = 0.14
 /** How far in front of the board (toward the camera) the pot readout sits. */
-const POT_LABEL_BOARD_OFFSET = 0.85
+const POT_LABEL_BOARD_OFFSET = 0.5
 const BOARD_LABEL_HALF_SPAN = BOARD_XS[4]! + BOARD_CARD_WIDTH / 2 + 0.2
 /** The hero's bet label (px: its height with the pointer under it) and the clear gap kept between it and the board cards' near edge. */
 const HERO_BET_LABEL_HEIGHT = 34

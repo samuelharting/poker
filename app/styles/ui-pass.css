@@ -2652,3 +2652,41 @@
     padding-inline: 8px;
   }
 }
+
+/* 3D pot pill: a bit smaller, and it sits just under the board cards (owner, 2026-12-15). */
+.table-scene[data-desktop-three='true'] .pot-display-card,
+.desktop-3d-stage .payout-pot-readout {
+  gap: 7px !important;
+  padding: 4px 11px 5px !important;
+}
+.table-scene[data-desktop-three='true'] .pot-display-label,
+.desktop-3d-stage .payout-pot-readout span {
+  font-size: 9px !important;
+}
+.table-scene[data-desktop-three='true'] .pot-display-value,
+.desktop-3d-stage .payout-pot-readout b {
+  font-size: 15px !important;
+}
+
+/* Bet pills: one calm dark style for every action, no colour swaps or glow pops (owner, 2026-12-15).
+   Only the small tag word says call / raise; all-in keeps a red tag. */
+.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet,
+.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-kind] {
+  --bet-bg: rgba(9, 13, 15, 0.86) !important;
+  --bet-edge: rgba(255, 255, 255, 0.4) !important;
+  --bet-ink: #eef2f3 !important;
+  --bet-tag: rgba(255, 255, 255, 0.6) !important;
+  --bet-glow: transparent !important;
+  background: rgba(9, 13, 15, 0.86) !important;
+  color: #eef2f3 !important;
+  border-color: rgba(255, 255, 255, 0.4) !important;
+  font-size: clamp(13px, 0.92vw, 17px) !important;
+  animation: ui-bet-fade 220ms ease-out backwards !important;
+}
+.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-kind='allin'] {
+  --bet-tag: #ff8a90 !important;
+}
+@keyframes ui-bet-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
