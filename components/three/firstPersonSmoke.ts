@@ -34,30 +34,32 @@ import type { HandPose } from './firstPersonHandPose'
 /** Live-tunable (dev: window.__fpSmokeTune). Poses are HandPose fields: x, y NDC, depth, angles rad. */
 export const FP_SMOKE_TUNE = {
   /** Below the view: where a hand picks up and puts away its prop. */
-  downL: { x: -0.3, y: -1.9, depth: 0.5, pitch: 0.5, yaw: 0.3, roll: 0, tilt: 0 },
-  /** Cigarette held up to be lit. */
-  lightL: { x: -0.22, y: -0.8, depth: 0.54, pitch: 0.3, yaw: 0.45, roll: 0, tilt: 0.1 },
-  /** At the mouth: bottom middle of the view, close. */
-  mouthL: { x: -0.05, y: -0.85, depth: 0.34, pitch: 1.15, yaw: 0.75, roll: 0, tilt: 0.35 },
-  /** Held away after the drag. */
-  awayL: { x: -0.34, y: -0.45, depth: 0.52, pitch: 0.9, yaw: 0.35, roll: 0, tilt: 0.1 },
-  downR: { x: 0.3, y: -1.9, depth: 0.5, pitch: 0.5, yaw: 0.3, roll: 0, tilt: 0 },
-  /** Lighter under the cigarette's tip (the last few centimetres are measured, see `fix`). */
-  flameR: { x: 0.1, y: -0.9, depth: 0.46, pitch: 0.8, yaw: 0.9, roll: 0, tilt: 0 },
+  downL: { x: -0.44, y: -1.7, depth: 0.58, pitch: 0.35, yaw: 0.32, roll: -0.35, tilt: 0.08 },
+  /** Cigarette held up to be lit: forearm from bottom-left, cigarette tip angled up-right toward the lighter. */
+  lightL: { x: -0.35, y: -0.74, depth: 0.58, pitch: 0.36, yaw: 0.48, roll: 0.42, tilt: 0.16 },
+  /** At the mouth: wrist turns palm-toward-mouth (filter toward lips, lit tip outward), forearm from bottom-left. */
+  mouthL: { x: -0.2, y: -0.98, depth: 0.42, pitch: 0.72, yaw: 0.48, roll: -1.95, tilt: 0.16 },
+  /** Held away casually after the drag, relaxed to the left. */
+  awayL: { x: -0.38, y: -0.66, depth: 0.58, pitch: 0.52, yaw: 0.32, roll: -1.05, tilt: 0.1 },
+  downR: { x: 0.46, y: -1.7, depth: 0.56, pitch: 0.35, yaw: 0.28, roll: -1.15, tilt: 0.06 },
+  /** Lighter in a natural thumb-up fist from bottom-right, clear of the left hand (fine-aligned by `fix`). */
+  flameR: { x: 0.14, y: -0.76, depth: 0.6, pitch: 0.32, yaw: 0.5, roll: -1.28, tilt: 0.12 },
   /** Cigarette: which way along the 'between' frame's Y the lit end points, and how far the filter tip is from the fingers (in cigarette lengths). */
   cigFlip: 1,
+  /** Slight natural lean of the cigarette between the fingers. */
+  cigLean: 0.08,
   cigGrip: 0.36,
   /** Cigarette length as a share of the palm-to-index-tip distance. */
   cigSize: 0.62,
-  /** Lighter in the fist: its up axis and offset in the palm frame (offset in cigarette lengths). */
-  lighterUp: [0, 0.45, -1] as [number, number, number],
-  lighterAt: [0, -0.05, -0.28] as [number, number, number],
+  /** Lighter in the thumb-up fist: up toward the thumb/index side (-X in palm frame), seated cleanly in the curled fingers. */
+  lighterUp: [-1, 0.18, -0.15] as [number, number, number],
+  lighterAt: [-0.22, -0.32, -0.72] as [number, number, number],
   /** The lighter turned about its own up axis (rad): the open lid away from the cigarette. */
-  lighterTurn: Math.PI,
+  lighterTurn: -Math.PI * 0.35,
   /** Wick this far under the tip (cigarette lengths). */
-  flameGap: 0.1,
+  flameGap: 0.08,
   /** ...and this far to the lighter hand's side of it, so the lighter does not hide the cigarette. */
-  flameSide: 0.3,
+  flameSide: 0.28,
   exhaleFrom: [0, -0.24, -0.3] as [number, number, number],
   exhaleDir: [0, 0.3, -1] as [number, number, number],
   puffAlpha: 0.12,
@@ -313,7 +315,9 @@ export function updateFirstPersonSmoke(smoke: FirstPersonSmoke, hands: FirstPers
   if (frame.cig && getHeroHandSiteFrame(hands, -1, 'between', siteM)) {
     siteM.premultiply(rootInverse)
     vPos.setFromMatrixPosition(siteM)
-    vAxis.setFromMatrixColumn(siteM, 1).multiplyScalar(T.cigFlip).normalize()
+    vAxis.setFromMatrixColumn(siteM, 1).multiplyScalar(T.cigFlip)
+    vB.setFromMatrixColumn(siteM, 0)
+    vAxis.addScaledVector(vB, T.cigLean).normalize()
     vPos.addScaledVector(vAxis, -T.cigGrip * cigLength)
     rig.cig.position.copy(vPos).multiplyScalar(1 / scale)
     rig.cig.quaternion.setFromUnitVectors(UP, vAxis)

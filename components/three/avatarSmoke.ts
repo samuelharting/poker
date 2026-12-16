@@ -32,10 +32,9 @@ import { getArmChain, solveArmIK, type ArmChain } from './avatarIK'
 type Vec3 = [number, number, number]
 
 /**
- * Master switch for the room. Off in production builds until the sequence is signed off; on in
- * dev so it can be reviewed. With it off no seat gets a rig, an ashtray or any pose change.
+ * Master switch for the room. With it off no seat gets a rig, an ashtray or any pose change.
  */
-export const SMOKE_ENABLED = process.env.NODE_ENV !== 'production'
+export const SMOKE_ENABLED = true
 
 /** Live-tunable numbers (seat units, about 0.37 m each). Dev: window.__smokeTune = { key: value }. */
 export const SMOKE_TUNE = {
@@ -71,15 +70,15 @@ export const SMOKE_TUNE = {
   restY: 0.04,
   restZ: 0.05,
   restFrame: [1, 0.2, 0.22, 0.8],
-  mouthFrame: [1, -0.4, 0.2, 2.7],
-  cupFrame: [1, 0.6, 0.5, 2.3],
+  mouthFrame: [1, 0.3, 0.72, 2.2],
+  cupFrame: [1, 0.48, 0.35, 1.85],
   reachFrame: [1, 0.25, -0.15, 0.3],
-  lighterFrame: [1, 0.45, 0.55, 1.35],
+  lighterFrame: [1, 0.55, 0.14, 1.55],
   lighterReachFrame: [1, 0.05, -0.12, 0.35],
   /** Wrist starting guesses (the closed loop makes the contact exact). */
-  mouthWrist: [-0.13, -0.2, 0.03],
-  cupWrist: [-0.18, -0.12, -0.2],
-  lighterWrist: [0.12, -0.3, -0.2],
+  mouthWrist: [-0.18, -0.24, -0.06],
+  cupWrist: [-0.26, -0.16, -0.28],
+  lighterWrist: [0.22, -0.28, -0.16],
   /** How far below the cigarette's tip the top of the lighter is held. */
   flameGap: 0.05,
   /** Lighter in the fist: along the hand, out of the palm, up the fist. */
@@ -1382,8 +1381,8 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
     lipsAxis.y = 0
     if (lipsAxis.lengthSq() > 1e-8) {
       lipsAxis.normalize()
-      lipsAxis.y = -0.2
-      lipsAxis.x -= 0.1
+      lipsAxis.y = -0.16
+      lipsAxis.x += 0.06
       lipsAxis.normalize()
       mouthLocal.y += T.mouthUp
       mouthLocal.x += lipsAxis.x * T.mouthOut
@@ -1404,7 +1403,13 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
     const tr = clamp01(v.tray)
     const pk = clamp01(v.pack)
     const sum = m + tr + pk
-    ikPole.set(anchors.shoulderL[0] + 0.1, anchors.shoulderL[1] - 1.7, anchors.shoulderL[2] - 0.05).applyMatrix4(root.matrixWorld)
+    // Outward, natural hanging elbow pole from the live shoulder (matches avatarBodyArms),
+    // keeping the elbow outside the torso instead of collapsing inward across the chest.
+    boneLocal(chainL.upper, vA)
+    const poleLx = vA.x - 0.62
+    const poleLy = vA.y - 1.35
+    const poleLz = vA.z + 0.12
+    ikPole.set(poleLx, poleLy, poleLz).applyMatrix4(root.matrixWorld)
     // Solve all the way (the cigarette's offset from the wrist turns with the forearm, so a few
     // passes), then blend the arm from where the pose left it to the solved arm, once.
     saveArm(chainL)
@@ -1426,6 +1431,12 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
       desired.transformDirection(root.matrixWorld).multiplyScalar(miss * scale)
       ikTarget.add(desired)
       solveArmIK(chainL, ikTarget, ikPole, 1)
+      // Keep the elbow outside the torso.
+      boneLocal(chainL.lower, vA)
+      if (vA.x > -0.46) {
+        ikPole.set(poleLx - 0.65, poleLy + 0.1, poleLz + 0.15).applyMatrix4(root.matrixWorld)
+        solveArmIK(chainL, ikTarget, ikPole, 1)
+      }
       haveFingers = measureFingerSocket(bones, fingerPos, fingerAxis)
     }
     // Remember the miss for next time (only once the hand has all but arrived).
@@ -1501,7 +1512,12 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
   const chainR = bones ? getArmChain(bones.get('UpperArmR'), bones.get('LowerArmR'), bones.get('WristR')) : null
   const lightReach = ownR * ease(v.rUp)
   if (bones && haveHand && chainR && lightReach > 0.002 && !ctx.reducedMotion) {
-    ikPole.set(anchors.shoulderR[0] - 0.1, anchors.shoulderR[1] - 1.7, anchors.shoulderR[2] - 0.05).applyMatrix4(root.matrixWorld)
+    // Outward, natural hanging elbow pole from the live right shoulder (matches avatarBodyArms).
+    boneLocal(chainR.upper, vA)
+    const poleRx = vA.x + 0.55
+    const poleRy = vA.y - 1.35
+    const poleRz = vA.z + 0.12
+    ikPole.set(poleRx, poleRy, poleRz).applyMatrix4(root.matrixWorld)
     saveArm(chainR)
     boneLocal(chainR.hand, wristBefore)
     for (let pass = 0; pass < 3; pass += 1) {
@@ -1514,6 +1530,12 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
       desired.transformDirection(root.matrixWorld).multiplyScalar(miss * scale)
       ikTarget.add(desired)
       solveArmIK(chainR, ikTarget, ikPole, 1)
+      // Keep the right elbow outside the torso so the upper arm never clips through the chest.
+      boneLocal(chainR.lower, vA)
+      if (vA.x < 0.42) {
+        ikPole.set(poleRx + 0.6, poleRy + 0.15, poleRz + 0.15).applyMatrix4(root.matrixWorld)
+        solveArmIK(chainR, ikTarget, ikPole, 1)
+      }
       measureLighterSocket(bones, handPos, handQuat)
     }
     if (v.rUp > 0.96 && ownR > 0.98) {
