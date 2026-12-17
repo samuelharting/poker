@@ -72,7 +72,9 @@
  */
 .ld-poster {
   overflow: hidden;
-  background: #120b07;
+  /* A still of the 3D room: shows at once and stays until the live scene has faded in over it. */
+  background: #120b07 url('/landing/home-poster-sm.webp') center top / cover no-repeat;
+  background-image: image-set(url('/landing/home-poster-sm.webp') 1x, url('/landing/home-poster.webp') 2x);
   /* Hidden only after the scene has fully faded in over it: no dark dip. */
   transition: visibility 0s linear 0s;
 }

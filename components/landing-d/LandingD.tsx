@@ -234,18 +234,7 @@ export default function LandingD({ initialStatus }: { initialStatus?: TableStatu
 
       <div className="ld-stage" aria-hidden="true">
         {/* Drawn room (no photo): panelled wall, a pendant lamp and its light, the table edge. */}
-        <div className="ld-poster">
-          <div className="ld-poster-wall" />
-          <div className="ld-poster-lamp">
-            <span className="ld-poster-shade" />
-            <span className="ld-poster-cone" />
-          </div>
-          <div className="ld-poster-table">
-            <span className="ld-poster-felt" />
-            <span className="ld-poster-gleam" />
-          </div>
-          <div className="ld-poster-grain" />
-        </div>
+        <div className="ld-poster" aria-hidden="true" />
         {showScene && (
           <div className="ld-scene" ref={sceneRef}>
             <LandingScene
