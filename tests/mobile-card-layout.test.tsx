@@ -13,6 +13,8 @@ import {
 
 const table2dCss = readFileSync(join(process.cwd(), 'app', 'styles', 'table-2d.css'), 'utf8')
 const layoutSource = readFileSync(join(process.cwd(), 'app', 'layout.tsx'), 'utf8')
+// The table's stylesheets load with the room layout, after the root layout's base layers.
+const tableStylesSource = readFileSync(join(process.cwd(), 'app', 'table-styles.ts'), 'utf8')
 const pokerTableSource = readFileSync(
   join(process.cwd(), 'components', 'table', 'PokerTable.tsx'),
   'utf8'
@@ -34,9 +36,10 @@ describe('2D layout cards and seats', () => {
   })
 
   it('loads the 2D stylesheet after the legacy layers', () => {
-    expect(layoutSource.indexOf("import './styles/table-2d.css'")).toBeGreaterThan(
-      layoutSource.indexOf("import './poker-polish.css'")
-    )
+    expect(layoutSource).toContain("import './poker-polish.css'")
+    expect(layoutSource).not.toContain("import './styles/table-2d.css'")
+    expect(tableStylesSource).toContain("import './styles/table-2d.css'")
+    expect(tableStylesSource).not.toContain('poker-polish.css')
   })
 
   it('keeps the board a stable width and hides empty guides before the flop', () => {
@@ -99,8 +102,8 @@ describe('2D layout cards and seats', () => {
     expect(pokerTableSource).toContain('className="pn-felt"')
     expect(pokerTableSource).toContain('className="pn-seat-number"')
     expect(pokerTableSource).toContain('data-vseat={player.visualSeat}')
-    expect(layoutSource.indexOf("import './styles/table-pokernow.css'")).toBeGreaterThan(
-      layoutSource.indexOf("import './styles/ui-pass.css'")
+    expect(tableStylesSource.indexOf("import './styles/table-pokernow.css'")).toBeGreaterThan(
+      tableStylesSource.indexOf("import './styles/ui-pass.css'")
     )
     expect(skinCss).toMatch(/\.room-shell\[data-skin='pn'\]/)
   })

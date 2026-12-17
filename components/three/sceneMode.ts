@@ -1,4 +1,4 @@
-import * as THREE from 'three'
+import type * as THREE from 'three'
 
 /**
  * Room style: the full lounge, or a chill room with far less going on.

@@ -32,6 +32,22 @@ export interface ReceivedGifEvent extends GifEvent {
 
 const MAX_GIF_EVENTS = 12
 
+// The socket client is its own small chunk. Asking for it as soon as this file
+// runs (rather than inside the connect effect) lets it download while React is
+// still hydrating, so the table's first snapshot is not held up by one more
+// request in a row. A failed load is forgotten so the next connect tries again.
+let partySocketModule: Promise<typeof import('partysocket')> | null = null
+function loadPartySocket(): Promise<typeof import('partysocket')> {
+  partySocketModule ??= import('partysocket').catch(error => {
+    partySocketModule = null
+    throw error
+  })
+  return partySocketModule
+}
+if (typeof window !== 'undefined') {
+  void loadPartySocket().catch(() => {})
+}
+
 // In production, set NEXT_PUBLIC_PARTYKIT_HOST to your deployed PartyKit domain.
 // Local dev defaults to localhost:1999 so `npm run dev` continues working.
 const PARTYKIT_HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? 'localhost:1999'
@@ -369,7 +385,7 @@ export function useRoom(
 
     ;(async () => {
       try {
-        const module = await import('partysocket')
+        const module = await loadPartySocket()
         if (!active) {
           return
         }

@@ -47,6 +47,7 @@ import { describeHandOutcome } from '@/lib/poker/handHistory'
 import { getHandOddsView, type SeatOddsView } from '@/lib/poker/handOddsView'
 import { HandOddsPanel, OddsPill } from '@/components/table/HandOdds'
 import { TWO_D_LAYOUT_QUERY, useMediaQuery } from '@/lib/layoutMode'
+import { loadDesktopRoom3DAfterPaint } from '@/lib/preloadRoom3D'
 import { useThreeFallback } from '@/components/three/threeFallback'
 import { ThreeErrorBoundary } from '@/components/three/ThreeErrorBoundary'
 import { ThreeFallbackNotice } from './ThreeFallbackNotice'
@@ -411,10 +412,16 @@ interface DesktopPokerRoom3DProps {
   sceneMode?: SceneMode
 }
 
-const DesktopPokerRoom3D = dynamic<DesktopPokerRoom3DProps>(
-  () => import('@/components/three/DesktopPokerRoom3D').then(module => module.DesktopPokerRoom3D),
+// memo: PokerTable re-renders for many things the room does not show (typing a
+// raise, a countdown, a panel opening). The room only renders again when one
+// of its own props changed, so every prop passed to it below must stay the
+// same object until its content changes.
+const DesktopPokerRoom3D = React.memo(dynamic<DesktopPokerRoom3DProps>(
+  // One shared import() site with the room page's early preload: one chunk, fetched once.
+  // After a painted frame, so the table itself shows before the room starts to build.
+  () => loadDesktopRoom3DAfterPaint().then(module => module.DesktopPokerRoom3D),
   { ssr: false }
-)
+))
 
 const ALL_IN_ANNOUNCEMENT_MS = 2000
 /** How long a sent action keeps the tray locked if the server never answers. */
@@ -1334,6 +1341,20 @@ function isPayoutLabel(label: string | undefined): boolean {
 }
 
 /** Returns `value`, frozen at its last un-held value while `hold` is true. */
+/**
+ * Keeps the previous array while the new one holds the same plain data, so a
+ * list that is rebuilt on every render (but rarely changes) stays the same
+ * object for memo and effect dependencies. For small lists of plain values only.
+ */
+function useStableList<T>(value: T[]): T[] {
+  const ref = useRef({ value, key: '' })
+  const key = JSON.stringify(value)
+  if (ref.current.key !== key) {
+    ref.current = { value, key }
+  }
+  return ref.current.value
+}
+
 function useHeldValue<T>(value: T, hold: boolean): T {
   const heldRef = useRef(value)
   if (!hold) {
@@ -1342,7 +1363,12 @@ function useHeldValue<T>(value: T, hold: boolean): T {
   return hold ? heldRef.current : value
 }
 
-export function PokerTable({
+// memo: the room page re-renders for things the table does not take (sound
+// state, toasts, the socket's own bookkeeping). The page passes stable
+// callbacks, so the table only renders again when one of its props changed.
+export const PokerTable = React.memo(PokerTableView)
+
+function PokerTableView({
   state,
   socialState,
   yourId,
@@ -1633,7 +1659,9 @@ export function PokerTable({
         return !alreadyVisible && !showdownParticipantIds.has(player.id)
       })
     : []
-  const cardRevealActions = useMemo<CardRevealSeatAction[]>(() => {
+  // requestableCardPlayers is a new list on every render, so this one is too:
+  // useStableList hands back the same array until an action actually changes.
+  const cardRevealActions = useStableList(useMemo<CardRevealSeatAction[]>(() => {
     if (settingsOpen) {
       return []
     }
@@ -1645,7 +1673,7 @@ export function PokerTable({
       )),
       isConnected
     ))
-  }, [cardRevealRequests, isConnected, requestableCardPlayers, settingsOpen, yourId])
+  }, [cardRevealRequests, isConnected, requestableCardPlayers, settingsOpen, yourId]))
   const cardRevealActionByPlayerId = useMemo(
     () => new Map(cardRevealActions.map(action => [action.playerId, action])),
     [cardRevealActions]
@@ -1752,8 +1780,11 @@ export function PokerTable({
     [...DEFAULT_TARGETED_QUICK_EMOTES]
   ))
   const targetEmoteTriggerRef = useRef<HTMLElement | null>(null)
-  const playerIds = useMemo(() => state.players.map(player => player.id), [state.players])
+  // Same seats, same list: a new snapshot must not look like new players.
+  const playerIds = useStableList(useMemo(() => state.players.map(player => player.id), [state.players]))
   const playerIdSet = useMemo(() => new Set(playerIds), [playerIds])
+  // Not content-stabilised on purpose: the room's emote effect re-runs on each
+  // snapshot, which is how an emote that arrived before the scene was up still plays.
   const threeEmoteReactions = useMemo(
     () => createThreeEmoteReactions(
       socialState,
@@ -4230,12 +4261,18 @@ function useTurnTimer(
     percent: 100,
     secondsLeft: Math.max(0, Math.ceil(duration / 1000)),
   })
+  // The value last handed to setTimer. Checked here rather than in a state
+  // updater: every snapshot restarts this effect (serverNow moves), and an
+  // updater that returns the same state still makes React run the whole table
+  // again to find that out.
+  const shownRef = useRef(timer)
 
   useEffect(() => {
     const update = (next: { percent: number; secondsLeft: number }) => {
-      setTimer(previous => (
-        previous.percent === next.percent && previous.secondsLeft === next.secondsLeft ? previous : next
-      ))
+      const shown = shownRef.current
+      if (shown.percent === next.percent && shown.secondsLeft === next.secondsLeft) return
+      shownRef.current = next
+      setTimer(next)
     }
     if (!timerStart) {
       update({

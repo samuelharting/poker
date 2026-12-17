@@ -7,6 +7,9 @@ import {
   validatePlayerProfile,
   type PlayerProfile,
 } from '@/lib/profile'
+// Card look for the hero's two cards (TablePreview), always right before
+// landing.css so landing.css overrides it whichever page loads the pair first.
+import '@/app/styles/landing-cards.css'
 import '@/app/styles/landing.css'
 
 const EMPTY_PROFILE: PlayerProfile = { nickname: '', email: '', venmoUsername: '' }

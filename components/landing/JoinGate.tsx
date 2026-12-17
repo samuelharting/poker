@@ -7,6 +7,9 @@ import { TableStatusLine, useTableStatus } from './TableStatusLine'
 import { hasGameToJoin, requestStartNewGame, startNewGameNeedsConfirm } from '@/lib/tableStatus'
 import { TABLE_ROOM_CODE } from '@/lib/roomCode'
 import { TablePreview } from './TablePreview'
+// Card look for the hero's two cards (TablePreview), always right before
+// landing.css so landing.css overrides it whichever page loads the pair first.
+import '@/app/styles/landing-cards.css'
 import '@/app/styles/landing.css'
 
 /**

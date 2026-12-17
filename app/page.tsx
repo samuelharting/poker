@@ -7,6 +7,9 @@ import { JoinForm } from '@/components/landing/JoinForm'
 import { TableStatusLine, useTableStatus } from '@/components/landing/TableStatusLine'
 import { hasGameToJoin, requestStartNewGame, startNewGameNeedsConfirm } from '@/lib/tableStatus'
 import { TablePreview } from '@/components/landing/TablePreview'
+// Card look for the hero's two cards (TablePreview), always right before
+// landing.css so landing.css overrides it whichever page loads the pair first.
+import '@/app/styles/landing-cards.css'
 import '@/app/styles/landing.css'
 
 const ROOM_PATH = `/room/${TABLE_ROOM_CODE}`

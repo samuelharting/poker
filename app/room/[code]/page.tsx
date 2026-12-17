@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useParams } from 'next/navigation'
 import { normalizeSceneMode, type SceneMode } from '@/components/three/sceneMode'
 import { readStoredTableTheme } from '@/components/three/tableThemes'
@@ -12,6 +13,7 @@ import { RoomHud } from '@/components/ui/RoomHud'
 import { JoinGate } from '@/components/landing/JoinGate'
 import { clearStoredReconnectToken, loadStoredReconnectToken, useRoom } from '@/hooks/useRoom'
 import { useIsTwoDLayout } from '@/lib/layoutMode'
+import { preloadDesktopRoom3D } from '@/lib/preloadRoom3D'
 import { isAllowedEmote, sanitizeText } from '@/shared/protocol'
 import {
   DEFAULT_PLAYER_AVATAR_CUSTOMIZATION,
@@ -33,10 +35,6 @@ import {
 } from '@/lib/poker/soundscape'
 import { usePokerSoundscape } from '@/hooks/usePokerSoundscape'
 import { DrinkProvider } from '@/components/table/DrinkContext'
-import { DrinkControls } from '@/components/table/DrinkControls'
-import { DrinkToasts } from '@/components/table/DrinkToasts'
-import { DrunkVisionLayer } from '@/components/table/DrunkVisionLayer'
-import { FunLayer } from '@/components/table/FunLayer'
 import { MembershipLayer } from '@/components/ui/MembershipLayer'
 import { LedgerLayer } from '@/components/ui/LedgerLayer'
 import type { LedgerC2SMessage } from '@/components/table/LedgerPanel'
@@ -44,6 +42,13 @@ import { LeaveGameDialog } from '@/components/table/LeaveGameDialog'
 import { takeStartNewGameRequest } from '@/lib/tableStatus'
 
 const ignoreFeedback = () => {}
+
+// Drinks, drunk vision and the mushroom layer exist on the desktop 3D table
+// only, so they are their own chunk: phones and the 2D table never fetch it.
+const DesktopFunLayers = dynamic(
+  () => import('@/components/table/DesktopFunLayers').then(module => module.DesktopFunLayers),
+  { ssr: false }
+)
 
 export default function RoomPage() {
   // One table for the crew: any /room/<code> link opens it. (Development only: /room/dev-<name>
@@ -56,6 +61,11 @@ export default function RoomPage() {
   // Until the stored profile has been read, show a neutral "Rejoining" screen
   // instead of flashing the nickname gate on reload.
   const [profileChecked, setProfileChecked] = useState(false)
+
+  // Desktop only: fetch the 3D room while the name gate is up or the socket is
+  // still connecting, instead of after the first table snapshot. Phones and the
+  // 2D table never ask for it (see preloadRoom3D.ts).
+  useEffect(() => { preloadDesktopRoom3D() }, [])
 
   useEffect(() => {
     const storedProfile = loadStoredPlayerProfile()
@@ -300,6 +310,44 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
     sendMessage({ type: 'table_chat', message: sanitized })
   }, [sendMessage])
 
+  // PokerTable (and the 3D room under it) is memoized: every callback handed to
+  // it keeps its identity, so a re-render of this page alone does not redraw the table.
+  const handleRequestCardReveal = useCallback((targetId: string) => {
+    sendMessage({ type: 'request_card_reveal', targetId })
+  }, [sendMessage])
+  const handleRespondCardReveal = useCallback((requesterId: string, allow: boolean) => {
+    sendMessage({ type: 'respond_card_reveal', requesterId, allow })
+  }, [sendMessage])
+  const handleStartGame = useCallback(() => sendMessage({ type: 'start_game' }), [sendMessage])
+  const handleAddBots = useCallback((count: number) => sendMessage({ type: 'add_bots', count }), [sendMessage])
+  const handleRunItTwiceVote = useCallback((vote: 'yes' | 'no') => sendMessage({ type: 'run_it_twice_vote', vote }), [sendMessage])
+  const handleSetAutoStart = useCallback((enabled: boolean) => sendMessage({ type: 'set_auto_start', enabled }), [sendMessage])
+  const handleRemovePlayer = useCallback((targetId: string) => sendMessage({ type: 'remove_player', targetId }), [sendMessage])
+  const handleAdjustPlayerStack = useCallback((targetId: string, amount: number) => {
+    sendMessage({ type: 'adjust_player_stack', targetId, amount })
+  }, [sendMessage])
+  const handleSetPlayerSpectator = useCallback((targetId: string, spectator: boolean) => {
+    sendMessage({ type: 'set_player_spectator', targetId, spectator })
+  }, [sendMessage])
+  const handleSetShowCards = useCallback((mode: ShowCardsMode) => sendMessage({ type: 'set_show_cards', mode }), [sendMessage])
+  const handlePeekCards = useCallback((peeking: boolean) => sendMessage({ type: 'peek_cards', peeking }), [sendMessage])
+  const handleSetSoundMuted = useCallback((muted: boolean) => updateSoundPreferences({ muted }), [updateSoundPreferences])
+  const handleSetSoundVolume = useCallback((volume: number) => updateSoundPreferences({ volume }), [updateSoundPreferences])
+  const handleCloseSettings = useCallback(() => setSettingsOpen(false), [])
+  const handleSendTargetChat = useCallback((targetId: string, message: string) => {
+    const sanitized = sanitizeText(message)
+    if (!sanitized) {
+      return
+    }
+    sendMessage({ type: 'table_chat', targetId, message: sanitized })
+  }, [sendMessage])
+  const handleSendTargetEmote = useCallback((targetId: string, emote: string) => {
+    if (!isAllowedEmote(emote)) {
+      return
+    }
+    sendMessage({ type: 'table_emote', targetId, emote })
+  }, [sendMessage])
+
   const handleSendEmote = useCallback((emote: string) => {
     if (!isAllowedEmote(emote)) {
       return
@@ -366,47 +414,33 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
           soundVolume={soundPreferences.volume}
           avatarCustomization={currentProfile.avatar ?? DEFAULT_PLAYER_AVATAR_CUSTOMIZATION}
           onAction={sendAction}
-          onStartGame={() => sendMessage({ type: 'start_game' })}
-          onAddBots={(count: number) => sendMessage({ type: 'add_bots', count })}
-          onRunItTwiceVote={vote => sendMessage({ type: 'run_it_twice_vote', vote })}
+          onStartGame={handleStartGame}
+          onAddBots={handleAddBots}
+          onRunItTwiceVote={handleRunItTwiceVote}
           autoStartEnabled={tableState.autoStartEnabled ?? true}
-          onSetAutoStart={enabled => sendMessage({ type: 'set_auto_start', enabled })}
+          onSetAutoStart={handleSetAutoStart}
           onUpdateSettings={handleUpdateSettings}
-          onRemovePlayer={(targetId: string) => sendMessage({ type: 'remove_player', targetId })}
-          onAdjustPlayerStack={(targetId: string, amount: number) =>
-            sendMessage({ type: 'adjust_player_stack', targetId, amount })}
-          onSetPlayerSpectator={(targetId: string, spectator: boolean) =>
-            sendMessage({ type: 'set_player_spectator', targetId, spectator })}
+          onRemovePlayer={handleRemovePlayer}
+          onAdjustPlayerStack={handleAdjustPlayerStack}
+          onSetPlayerSpectator={handleSetPlayerSpectator}
           onSeatMe={seatMe}
-          onSetShowCards={(mode: ShowCardsMode) => sendMessage({ type: 'set_show_cards', mode })}
-          onRequestCardReveal={(targetId: string) => sendMessage({ type: 'request_card_reveal', targetId })}
-          onRespondCardReveal={(requesterId: string, allow: boolean) =>
-            sendMessage({ type: 'respond_card_reveal', requesterId, allow })}
+          onSetShowCards={handleSetShowCards}
+          onRequestCardReveal={handleRequestCardReveal}
+          onRespondCardReveal={handleRespondCardReveal}
           onSetSuitColorMode={handleSuitColorMode}
           onSetSceneMode={handleSceneMode}
-          onSetSoundMuted={muted => updateSoundPreferences({ muted })}
-          onSetSoundVolume={volume => updateSoundPreferences({ volume })}
+          onSetSoundMuted={handleSetSoundMuted}
+          onSetSoundVolume={handleSetSoundVolume}
           onUpdateAvatar={handleUpdateAvatar}
           onSoundCue={playSoundCue}
-          onPeekCards={peeking => sendMessage({ type: 'peek_cards', peeking })}
-          onCloseSettings={() => setSettingsOpen(false)}
+          onPeekCards={handlePeekCards}
+          onCloseSettings={handleCloseSettings}
           onLeaveGame={handleLeaveGame}
           onResetTable={handleResetTable}
           onSendChat={handleSendChat}
-          onSendTargetChat={(targetId: string, message: string) => {
-            const sanitized = sanitizeText(message)
-            if (!sanitized) {
-              return
-            }
-            sendMessage({ type: 'table_chat', targetId, message: sanitized })
-          }}
+          onSendTargetChat={handleSendTargetChat}
           onSendEmote={handleSendEmote}
-          onSendTargetEmote={(targetId: string, emote: string) => {
-            if (!isAllowedEmote(emote)) {
-              return
-            }
-            sendMessage({ type: 'table_emote', targetId, emote })
-          }}
+          onSendTargetEmote={handleSendTargetEmote}
           prankEvents={prankEvents}
           gifEvents={gifEvents}
           onSendGif={sendGif}
@@ -452,22 +486,14 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
       )}
 
       {tableState && !isTwoDLayout && (
-        <>
-          <DrunkVisionLayer />
-          <FunLayer
-            tableState={tableState}
-            yourId={yourId}
-            privateMushroom={privateMushroom}
-            mushroomEvents={mushroomEvents}
-            onSpike={spikeWater}
-            soundMuted={soundPreferences.muted}
-          />
-
-          {tableState.funModeEnabled !== false && (
-            <DrinkControls variant="desktop" handNumber={tableState.handNumber} />
-          )}
-          <DrinkToasts />
-        </>
+        <DesktopFunLayers
+          tableState={tableState}
+          yourId={yourId}
+          privateMushroom={privateMushroom}
+          mushroomEvents={mushroomEvents}
+          onSpike={spikeWater}
+          soundMuted={soundPreferences.muted}
+        />
       )}
 
       <LedgerLayer
