@@ -590,6 +590,10 @@ export const HERO_PUNCH = {
 }
 
 const punchAim = { x: 0, y: 0 }
+/** The draw-back starts at this share of the raise (1 would wait for the guard to settle first). */
+const PUNCH_COCK_OVERLAP = 0.6
+/** How long before the recoil ends the hand already heads home (s). */
+const PUNCH_HOME_OVERLAP = 0.16
 
 /**
  * Where the fist's knuckles land (NDC) for a target whose eye line is at (aimX, aimY): a touch
@@ -620,7 +624,10 @@ function applyOwnPunch(input: HeroHandsInput, out: HeroHandsPose) {
   getPunchContact(punch.x, punch.y, input.anchors, punchAim)
   // The four beats, each 0..1.
   const raise = smooth(e / tune.raiseEnd)
-  const cock = smooth((e - tune.raiseEnd) / (tune.cockEnd - tune.raiseEnd))
+  // (Hands round: the draw-back starts while the fist is still coming up, so the two run into one
+  // move. One after the other, the fist stopped dead in the guard for a frame or two at 0.42 s.)
+  const cockFrom = tune.raiseEnd * PUNCH_COCK_OVERLAP
+  const cock = smooth((e - cockFrom) / (tune.cockEnd - cockFrom))
   // (The last of the wind-up: a small extra pull, the coil before it goes.)
   const coil = smooth((e - tune.cockEnd) / (tune.driveStart - tune.cockEnd)) * (1 - clamp01((e - tune.driveStart) / 0.04))
   const d = clamp01((e - tune.driveStart) / (tune.driveEnd - tune.driveStart))
@@ -628,7 +635,10 @@ function applyOwnPunch(input: HeroHandsInput, out: HeroHandsPose) {
   const drive = d * d * (1.6 - 0.6 * d)
   const on = e >= tune.driveEnd ? smooth((e - tune.driveEnd) / 0.05) * (1 - smooth((e - tune.holdEnd) / 0.12)) : 0
   const recoil = smooth((e - tune.holdEnd) / (tune.recoilEnd - tune.holdEnd))
-  const home = smooth((e - tune.recoilEnd + 0.05) / (HERO_PUNCH_SECONDS - tune.recoilEnd - 0.1))
+  // (Hands round: home starts while the recoil is still easing out, so the arm flows from the
+  // rebound back down to the rail without the near stop it had at the end of the recoil.)
+  const homeFrom = tune.recoilEnd - PUNCH_HOME_OVERLAP
+  const home = smooth((e - homeFrom) / (HERO_PUNCH_SECONDS - homeFrom - 0.1))
   // Where the knuckles are.
   let x = lerp(tune.guard.x, tune.cock.x, cock) + 0.03 * coil
   let y = lerp(tune.guard.y, tune.cock.y, cock) - 0.02 * coil + 0.004 * Math.sin(e * 9) * cock * (1 - d)

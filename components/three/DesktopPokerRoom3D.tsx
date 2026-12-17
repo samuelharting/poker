@@ -34,7 +34,6 @@ import {
   getRealWinHandsFreeAt,
   FLIP_OFF_SECONDS,
   getFlipOffHand,
-  PEEK_CARD_TILT,
   setAvatarCalmMode,
   updateAvatarAnimator,
   type AvatarAnchors,
@@ -44,6 +43,8 @@ import {
 import { getArmChain, solveArmIK } from './avatarIK'
 import { updateAvatarHands } from './avatarHands'
 import { solveAvatarArms, type ArmSolveContext } from './avatarBodyArms'
+import { followFingers, getHoleCardsPose, type CardHoldRequest, type HoleCardsLift, type HoleCardsPose } from './avatarCardHold'
+import { measureCardFingers } from './avatarCardFingers'
 import { updateHatSecondary } from './avatarBodySecondary'
 import { createAvatarBling, disposeAvatarBling, updateAvatarBling, type AvatarBling } from './avatarBling'
 import { applyAvatarAccessoryFabrics, applyBlink, getBlinkAmount, stylizeAvatar, type StylizedAvatar } from './avatarStyle'
@@ -4074,8 +4075,9 @@ function animateSeat(
     const restY = Number(seat.cards.userData.restY ?? 0)
     const peekLift = pose.cardLift
     // Cards fly in from the dealer (table centre) and slide into place. A peek
-    // tilts the near edge up (hinged on the far edge) so only the owner sees the faces.
-    const peekTilt = peekLift * PEEK_CARD_TILT
+    // tilts the near edge up (hinged on the far edge) so only the owner sees the faces;
+    // it goes only as high as the fingertips holding it (avatarCardHold.ts).
+    const cardHold = getSeatCardHold(seat, pose, restY)
     const foldToss = seat.avatar && playback.cue === 'fold' && playback.isActive && !seat.keepFoldedCardsVisible && !reducedMotion
       ? getFoldTossPose(seat, playback.elapsedMs / ACTION_ANIMATION_DURATION_MS, restY)
       : null
@@ -4084,14 +4086,14 @@ function animateSeat(
       seat.cards.rotation.set(...foldToss.rotation)
     } else {
       seat.cards.position.set(
-        tablePose.cards.position[0],
-        restY + tablePose.cards.position[1] + Math.sin(peekTilt) * 0.15 + peekLift * 0.03,
-        seat.cardLocalZ + tablePose.cards.position[2] * 0.6 - (1 - Math.cos(peekTilt)) * 0.15
+        tablePose.cards.position[0] + cardHold.offset[0],
+        restY + tablePose.cards.position[1] + cardHold.offset[1],
+        seat.cardLocalZ + tablePose.cards.position[2] * 0.6 + cardHold.offset[2]
       )
       seat.cards.rotation.set(
-        tablePose.cards.rotation[0] - peekTilt,
-        tablePose.cards.rotation[1],
-        tablePose.cards.rotation[2]
+        tablePose.cards.rotation[0] + cardHold.rotation[0],
+        tablePose.cards.rotation[1] + cardHold.rotation[1],
+        tablePose.cards.rotation[2] + cardHold.rotation[2]
       )
     }
     if (!foldToss) seat.cards.userData.foldRelease = undefined
@@ -4111,8 +4113,10 @@ function animateSeat(
       const dealt = sampleDealtCard(cardProgress, motionUnit(dealSeed, index + 1), 1, dealtCardSample)
       const cardEase = dealt.travel
       card.visible = cardProgress > 0
-      const baseX = Number(card.userData.baseX ?? (index === 0 ? -0.17 : 0.17))
-      const baseYaw = Number(card.userData.baseYaw ?? 0)
+      // Squared up by both hands (pose.cardSquare) the pair closes into one neat pile; held up in a peek it fans a touch.
+      const square = THREE.MathUtils.clamp(pose.cardSquare, 0, 1)
+      const baseX = Number(card.userData.baseX ?? (index === 0 ? -0.17 : 0.17)) * (1 - CARD_SQUARE_CLOSE * square)
+      const baseYaw = Number(card.userData.baseYaw ?? 0) * (1 - 0.85 * square) + (index === 0 ? -1 : 1) * CARD_PEEK_FAN * peekLift
       // Showdown flips a card over its long edge once its face is known: a
       // timed ease with a small lift, not an exponential chase.
       const faceUp = Boolean(seat.holeCards[index]?.face)
@@ -4160,7 +4164,7 @@ function animateSeat(
       card.position.set(
         baseX * cardEase + fromX * travel + side * foldSpread * FOLD_CARD_DRIFT,
         index * 0.014 + flipArc + fromY * dealt.height + dealt.lift,
-        fromZ * travel + Number(card.userData.baseZ ?? 0) * cardEase
+        fromZ * travel + Number(card.userData.baseZ ?? 0) * (1 - square) * cardEase
       )
       // Spinning in flight, unwinding through the slide, flat and square at rest.
       card.rotation.set(0, baseYaw + dealt.spin + side * foldSpread * FOLD_CARD_TWIST, flip)
@@ -4168,6 +4172,28 @@ function animateSeat(
   } else {
     seat.cards.visible = false
   }
+}
+
+/** How far squaring closes the two cards together (share of their spread), and how far a peek fans them (rad). */
+const CARD_SQUARE_CLOSE = 0.3
+const CARD_PEEK_FAN = 0.04
+const cardHoldLift: HoleCardsLift = { pitch: 0, roll: 0 }
+const cardHoldPose: HoleCardsPose = { offset: [0, 0, 0], rotation: [0, 0, 0] }
+const cardRest: [number, number, number] = [0, 0, 0]
+const cardHoldRequest: CardHoldRequest = { peek: 0, corner: 0, tap: 0 }
+/** The hole cards' lift this frame, after checking it against the fingertips really under it. */
+function getSeatCardHold(seat: SeatRuntime, pose: AvatarPose, restY: number): HoleCardsPose {
+  const request = cardHoldRequest
+  request.peek = pose.cardLift
+  request.corner = pose.cardCorner
+  request.tap = pose.cardTap
+  const asked = Math.max(pose.cardLift, Math.abs(pose.cardCorner), pose.cardTap) > 0.002
+  cardRest[0] = 0
+  cardRest[1] = restY
+  cardRest[2] = seat.cardLocalZ
+  const fingers = asked && seat.avatar ? measureCardFingers(seat.root, seat.avatar.bones, cardRest) : null
+  followFingers(request, fingers, cardHoldLift)
+  return getHoleCardsPose(cardHoldLift, cardHoldPose)
 }
 
 const foldWrist = new THREE.Vector3()
