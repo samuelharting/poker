@@ -92,6 +92,14 @@ const TEXTURE_RULES = [
   // over 18/255, on eyes, buttons and chains too. Tried and dropped: normal maps
   // at q85 (specular spots on eyes and gold moved by up to 116/255) and head
   // colour at q85 (up to 26/255 on a face close-up).
+  // Checked 2026-12-17: the sources carry 2048 head colour and 1024 head normal
+  // and hair maps. Shipping them (2048 colour q84, normal byte for byte) costs
+  // +875 KB for the four men, but in the game camera (fov 60, ~6 m) a seated
+  // head is 33 to 45 px tall at 900p (about 100 px on a 4K screen at the 1.15
+  // pixel-ratio cap), so even the 1024 map is sampled 2 or more mips down and
+  // the director's pushes (at most 0.34 m) do not change that. Sharpness at
+  // the table comes from anisotropic filtering and the shader (avatarAssetLoader
+  // sharpenAvatarTextures, avatarStyle uAvatarDetail), not bigger maps.
   [/^(male|business)-/, /^head_roughness$/, { size: 512, data: true, step: 8 }],
   [/^(male|business)-/, /^body_roughness$/, { data: true, step: 8 }],
   [/^(male|business)-/, /^body_color$/, { quality: 90 }],

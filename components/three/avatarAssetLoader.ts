@@ -109,11 +109,42 @@ export function loadRocketboxSource(modelId: RocketboxAvatarModelId): Promise<GL
   if (cached) return cached
   const path = ROCKETBOX_AVATAR_MODELS[modelId].path
   const request = withTimeout(loadGltf(avatarLoader, path), AVATAR_LOAD_TIMEOUT_MS, `Timed out loading avatar asset ${path}`)
+    .then(gltf => {
+      sharpenAvatarTextures(gltf.scene)
+      return gltf
+    })
   request.catch(() => {
     if (rocketboxSourceCache.get(modelId) === request) rocketboxSourceCache.delete(modelId)
   })
   rocketboxSourceCache.set(modelId, request)
   return request
+}
+
+/**
+ * Anisotropic filtering for a realistic player's maps (the renderer clamps it to
+ * what the GPU offers). GLTFLoader leaves every texture at 1, so a cheek, jaw,
+ * ear or sleeve that turns away from the camera fell to a blurry, smaller mip.
+ * Trilinear mipmaps stay on. Only the Rocketbox players load through here, so
+ * Lady Luck (companionRig) is not affected.
+ */
+export const AVATAR_TEXTURE_ANISOTROPY = 8
+
+export function sharpenAvatarTextures(root: THREE.Object3D) {
+  root.traverse(object => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh) return
+    for (const material of [mesh.material].flat()) {
+      if (!material) continue
+      for (const value of Object.values(material)) {
+        const texture = value as THREE.Texture | null
+        if (!texture?.isTexture || texture.anisotropy >= AVATAR_TEXTURE_ANISOTROPY) continue
+        texture.anisotropy = AVATAR_TEXTURE_ANISOTROPY
+        texture.minFilter = THREE.LinearMipmapLinearFilter
+        texture.generateMipmaps = true
+        texture.needsUpdate = true
+      }
+    }
+  })
 }
 
 const rocketboxRigCache = new Map<RocketboxAvatarModelId, Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>>()
