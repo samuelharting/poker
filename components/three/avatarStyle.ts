@@ -1,6 +1,7 @@
 import * as THREE from 'three'
+import { DEFAULT_PLAYER_AVATAR_CUSTOMIZATION } from '@/lib/profile'
 import { isRealisticAvatarRig } from './avatarRigAdapter'
-import { clothTrim, hairHighlights, hashString, pickHairColor, pickOutfitPalette } from './avatarWardrobe'
+import { clothTrim, hairHighlights, hashString, pickHairColor, pickOutfitPalette, pickRealisticSuit } from './avatarWardrobe'
 
 /**
  * Physically based look for the rigged avatars: every avatar surface is a
@@ -105,6 +106,11 @@ uniform vec3 uAvatarSkinTone;
 // Realistic players only (zero elsewhere, which is the old look): x colour-map LOD bias,
 // y body-texture cloth weave relief, z body-texture cloth sheen, w unused.
 uniform vec4 uAvatarDetail;
+// Realistic players only (zero elsewhere): rgb linear suit dye for the body texture's dark cloth, w its strength.
+uniform vec4 uAvatarDye;
+// Realistic players only (zero elsewhere): x cloth roughness scale, y cloth lamp rim,
+// z skin oil glint (forehead, nose, cheekbones), w skin under-plane shade (brow, nose, jaw).
+uniform vec4 uAvatarFinish;
 varying vec3 vFabricP;
 varying vec3 vFabricN;
 varying vec2 vFabricEdge;
@@ -375,6 +381,16 @@ const AVATAR_SURFACE = /* glsl */ `
       avatarSkinLobe = avatarSkinMask;
       diffuseColor.rgb *= mix(vec3(1.0), uAvatarSkinTone, avatarSkinMask);
       roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.66, avatarSkinMask);
+      if (uAvatarDye.w > 0.0) {
+        // Suit dye: the dark, cool cloth (not skin, metal, white shirts or warm dark hands) takes the
+        // player's colour, scaled by the texture's own brightness so its wrinkles stay as shade.
+        float avL = dot(avC, vec3(0.2126, 0.7152, 0.0722));
+        float avWarmth = (avC.r - avC.b) / max(avMax, 1e-3);
+        float avDyeMask = uAvatarDye.w * (1.0 - avatarSkinMask) * (1.0 - metalnessFactor)
+          * (1.0 - smoothstep(0.045, 0.1, avL)) * (1.0 - smoothstep(0.3, 0.55, avWarmth));
+        diffuseColor.rgb = mix(diffuseColor.rgb, uAvatarDye.rgb * min(pow(avL / 0.0105, 0.7), 2.2), avDyeMask);
+      }
+      if (uAvatarFinish.x > 0.0) roughnessFactor = mix(roughnessFactor, clamp(roughnessFactor * uAvatarFinish.x, 0.3, 1.0), (1.0 - avatarSkinMask) * (1.0 - metalnessFactor));
       if (uAvatarDetail.y > 0.0) {
         // Clothes in the body texture (not skin, not metal trim): a fine twill relief
         // (~1.1 mm threads) on the plane the cloth faces most, faded out by its own
@@ -449,7 +465,28 @@ const AVATAR_LIGHT = /* glsl */ `
     }
     // Realistic players' clothes (body texture, not skin or metal): a soft fabric sheen at grazing angles.
     if (uAvatarDetail.z > 0.0) outgoingLight += diffuseColor.rgb * avIrr * pow(1.0 - avFacing, 2.5) * uAvatarDetail.z * (1.0 - avatarSkinMask) * (1.0 - metalnessFactor);
+    // Realistic players' clothes: a lamp-coloured rim on edges that face up, not scaled by the
+    // (near-black) albedo alone, so dark suits keep a silhouette against the dark room.
+    if (uAvatarFinish.y > 0.0) {
+      float avRimC = pow(1.0 - avFacing, 3.0) * saturate(normal.y * 0.6 + 0.55);
+      outgoingLight += vec3(1.0, 0.8, 0.58) * (0.035 + diffuseColor.rgb * 0.9) * avRimC * uAvatarFinish.y * (1.0 - avatarSkinMask) * (1.0 - metalnessFactor);
+    }
     if (uAvatarSurface.x > 0.5 && uAvatarSurface.x < 1.5) outgoingLight += diffuseColor.rgb * avIrr * pow(1.0 - avFacing, 3.0) * 0.16 * (1.0 - vAvatarScalp);
+    // Realistic faces: an oily glint where the skin turns up toward a lamp above the viewer
+    // (forehead, nose bridge, cheekbones, top lip), and a little shade on the planes that face
+    // down (under the brows, nose and jaw), so the face reads as a form, not a flat mask.
+    if (uAvatarFinish.z + uAvatarFinish.w > 0.0 && uAvatarSurface.x > 0.5 && uAvatarSurface.x < 1.5) {
+      float avFaceSkin = (1.0 - vAvatarEye) * (1.0 - vAvatarScalp);
+      vec3 avUpView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+      float avDown = smoothstep(0.05, 0.75, -dot(normal, avUpView));
+      outgoingLight *= 1.0 - uAvatarFinish.w * avDown * avFaceSkin;
+      vec3 avRefl = reflect(-geometryViewDir, normal);
+      // (not the crown: painted short hair on top of the head would read as a bald shine)
+      float avCrown = 1.0 - smoothstep(0.5, 0.8, dot(normal, avUpView));
+      float avOil = pow(saturate(dot(avRefl, normalize(avUpView * 0.8 + vec3(0.0, 0.0, 0.6)))), 22.0) * avCrown;
+      float avLit = 0.35 + 0.65 * saturate(dot(avIrr, vec3(0.333)));
+      outgoingLight += vec3(1.0, 0.9, 0.78) * avOil * avLit * uAvatarFinish.z * avFaceSkin;
+    }
     // Face light that does not depend on the room's lamps (view space, so it reads from every seat):
     // a warm bounce off the lit felt from below and in front, a lamp-coloured rim on the edges that
     // face up, a lift on the eyeballs and a small catchlight so the eyes look wet and alive.
@@ -509,7 +546,7 @@ function getPatchedPhysicalLights() {
   return patchedPhysicalLights
 }
 
-const AVATAR_PROGRAM_KEY = 'avatar-surface-pbr-v7'
+const AVATAR_PROGRAM_KEY = 'avatar-surface-pbr-v8'
 
 const MAP_SAMPLE_LINE = 'vec4 sampledDiffuseColor = texture2D( map, vMapUv );'
 let biasedMapChunk: string | null = null
@@ -662,6 +699,8 @@ interface FabricUniforms {
   uAvatarSurface: { value: THREE.Vector4 }
   uAvatarSkinTone: { value: THREE.Vector3 }
   uAvatarDetail: { value: THREE.Vector4 }
+  uAvatarDye: { value: THREE.Vector4 }
+  uAvatarFinish: { value: THREE.Vector4 }
 }
 
 const fabricUniforms = new WeakMap<THREE.Material, FabricUniforms>()
@@ -718,6 +757,8 @@ function fabricUniformsFor(material: THREE.Material | undefined): FabricUniforms
       uAvatarSurface: { value: new THREE.Vector4() },
       uAvatarSkinTone: { value: new THREE.Vector3(1, 1, 1) },
       uAvatarDetail: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uAvatarDye: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uAvatarFinish: { value: new THREE.Vector4(0, 0, 0, 0) },
     }
     const kind = (material.userData[FABRIC_KIND_KEY] as AvatarFabricKind | undefined) ?? 'none'
     const frame = material.userData[FABRIC_FRAME_KEY] as number[] | undefined
@@ -727,6 +768,10 @@ function fabricUniformsFor(material: THREE.Material | undefined): FabricUniforms
     if (tone) uniforms.uAvatarSkinTone.value.fromArray(tone)
     const detail = material.userData[DETAIL_KEY] as number[] | undefined
     if (detail) uniforms.uAvatarDetail.value.fromArray(detail)
+    const dye = material.userData[DYE_KEY] as number[] | undefined
+    if (dye) uniforms.uAvatarDye.value.fromArray(dye)
+    const finish = material.userData[FINISH_KEY] as number[] | undefined
+    if (finish) uniforms.uAvatarFinish.value.fromArray(finish)
     fabricUniforms.set(material, uniforms)
   }
   return uniforms
@@ -760,6 +805,8 @@ function setAvatarFrame(material: THREE.Material, frame: THREE.Matrix4) {
 
 const SKIN_TONE_KEY = 'avatarSkinTone'
 const DETAIL_KEY = 'avatarDetail'
+const DYE_KEY = 'avatarDye'
+const FINISH_KEY = 'avatarFinish'
 
 /**
  * The realistic players' extra sharpness, per surface role: [colour-map LOD bias,
@@ -780,6 +827,27 @@ export function setAvatarDetail(material: THREE.Material, detail: readonly [numb
   material.userData[DETAIL_KEY] = [...detail]
   const live = fabricUniforms.get(material)
   if (live) live.uAvatarDetail.value.fromArray(detail)
+}
+
+/**
+ * Realistic faces (the head texture, role skin): [unused, unused, oil glint on the planes that turn
+ * up to the lamp, shade on the planes that face down]. Seated, the baked face texture read flat.
+ */
+export const REALISTIC_FACE_FINISH = [0, 0, 0.15, 0.16] as const
+
+/** Sets a material's uAvatarDye (linear rgb + strength) and uAvatarFinish; live uniforms update. */
+export function setAvatarFinish(
+  material: THREE.Material,
+  finish: readonly [number, number, number, number],
+  dye: readonly [number, number, number, number] = [0, 0, 0, 0]
+) {
+  material.userData[FINISH_KEY] = [...finish]
+  material.userData[DYE_KEY] = [...dye]
+  const live = fabricUniforms.get(material)
+  if (live) {
+    live.uAvatarFinish.value.fromArray(finish)
+    live.uAvatarDye.value.fromArray(dye)
+  }
 }
 
 /** The body role's bare-skin tone multiplier (linear RGB), see ROCKETBOX_BODY_SKIN_TONE. */
@@ -913,6 +981,10 @@ export interface AvatarLook {
   skinColor?: string
   /** Stable per-player seed string (player id). */
   seed?: string
+  /** The profile's jacket colour key (see REALISTIC_SUIT_DYES): a realistic player's suit colour. */
+  jacketColor?: string
+  /** The table seat the player sits in: picks a suit colour no neighbour shares (no jacketColor). */
+  seat?: number
 }
 
 // Outfit palettes, hair colours and dye sets live in avatarWardrobe (pure data, unit tested).
@@ -1576,6 +1648,8 @@ export interface StylizedAvatar {
   eyeMaterials: AvatarSurfaceMaterial[]
   eyeColors: THREE.Color[]
   skinColor: THREE.Color | null
+  /** Realistic players: the dyed body materials and the look they were dyed for (see updateRealisticSuitSeat). */
+  suit?: { materials: THREE.Material[]; look: AvatarLook }
 }
 
 /**
@@ -1688,11 +1762,20 @@ export function stylizeAvatar(
     outlineMeshes.push(outline)
   }
 
+  const suitMaterials: THREE.Material[] = []
   if (isRealisticAvatarRig(model)) {
     for (const material of converted.values()) {
       const detail = REALISTIC_AVATAR_DETAIL[roleOf(material)]
       if (detail && material.map) setAvatarDetail(material, detail)
     }
+    // Per-player suits (the four bodies all ship near-black cloth) and face form.
+    for (const material of converted.values()) {
+      if (!material.map) continue
+      const role = roleOf(material)
+      if (role === 'body') suitMaterials.push(material)
+      else if (role === 'skin') setAvatarFinish(material, REALISTIC_FACE_FINISH)
+    }
+    applyRealisticSuit(suitMaterials, look)
   }
 
   // Realistic hair: the alpha-tested core (writes depth, casts shadows) cut a little harder, and a
@@ -1737,7 +1820,33 @@ export function stylizeAvatar(
     eyeMaterials,
     eyeColors: eyeMaterials.map(material => material.color.clone()),
     skinColor: skin ? skin.color.clone() : null,
+    suit: suitMaterials.length > 0 ? { materials: suitMaterials, look: { ...look } } : undefined,
   }
+}
+
+/**
+ * Dyes a realistic player's body cloth (see pickRealisticSuit). The profile's default jacket colour
+ * counts as no pick, so a table of players who never opened the wardrobe is not all one colour.
+ */
+function applyRealisticSuit(materials: readonly THREE.Material[], look: AvatarLook) {
+  const picked = look.jacketColor && look.jacketColor !== DEFAULT_PLAYER_AVATAR_CUSTOMIZATION.jacketColor ? look.jacketColor : null
+  const suit = pickRealisticSuit(hashString(look.seed ?? ''), picked, look.seat)
+  const dye = new THREE.Color(suit.dye)
+  const detail = REALISTIC_AVATAR_DETAIL.body!
+  for (const material of materials) {
+    setAvatarFinish(material, [suit.finish.roughness, suit.finish.rim, 0, 0], [dye.r, dye.g, dye.b, 1])
+    setAvatarDetail(material, [detail[0], detail[1], suit.finish.sheen, detail[3]])
+  }
+}
+
+/**
+ * The seat's suit colour follows the seat (visual seats shift when players join, leave or the hero
+ * sits down): re-dyes live uniforms only, so every seat keeps a colour no other seat has.
+ */
+export function updateRealisticSuitSeat(style: StylizedAvatar | null | undefined, seat: number) {
+  if (!style?.suit || style.suit.look.seat === seat) return
+  style.suit.look.seat = seat
+  applyRealisticSuit(style.suit.materials, style.suit.look)
 }
 
 /** Closes the eyes (eye colour → skin colour) for `closed` in 0..1. */

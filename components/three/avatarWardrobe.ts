@@ -215,6 +215,71 @@ export function clothTrim(seed: number, materialName: string) {
   return mixSeed(seed ^ hashString(materialName), 11) % 100 < 75
 }
 
+/**
+ * Suit colours for the realistic (Rocketbox) players, keyed like the profile's jacket colour. Their
+ * body textures are all near-black cloth, so the shader dyes the dark cloth to this colour and keeps
+ * the texture's own wrinkles as light and shade. Deeper than the menu swatches: a suit under one bulb.
+ */
+export const REALISTIC_SUIT_DYES: Record<string, string> = {
+  burgundy: '#5e1a2a',
+  midnight: '#1d2c4e',
+  emerald: '#174c3c',
+  ivory: '#a89c86',
+  gold: '#80602f',
+  violet: '#40285f',
+}
+
+/** More suit colours for players who did not pick one (bots): fewer twins round a full table. */
+export const REALISTIC_SUIT_EXTRA_DYES: Record<string, string> = {
+  onyx: '#141418',
+  charcoal: '#34363c',
+  camel: '#6a4a2c',
+  teal: '#12464c',
+  rust: '#62281a',
+}
+
+/** Cloth finish of a realistic player's suit: roughness scale, grazing sheen and lamp rim strength. */
+export interface RealisticSuitFinish {
+  name: 'velvet' | 'wool' | 'sateen'
+  roughness: number
+  sheen: number
+  rim: number
+}
+
+export const REALISTIC_SUIT_FINISHES: readonly RealisticSuitFinish[] = [
+  // Velvet: a bright grazing sheen and a deep face, the "drip" smoking jacket.
+  { name: 'velvet', roughness: 1.1, sheen: 1.0, rim: 1.0 },
+  // Wool suiting: matte, a soft rim only.
+  { name: 'wool', roughness: 1.0, sheen: 0.35, rim: 0.8 },
+  // Sateen: smoother, so the folds catch the bulb.
+  { name: 'sateen', roughness: 0.55, sheen: 0.25, rim: 0.85 },
+]
+
+/**
+ * Suit colour by table seat (0 is the hero) for players who did not pick one: neighbours contrast
+ * light/dark and warm/cool, and a full table of eight never repeats a colour.
+ */
+export const REALISTIC_SUIT_SEAT_ORDER = ['onyx', 'camel', 'midnight', 'burgundy', 'emerald', 'ivory', 'violet', 'teal', 'charcoal', 'rust', 'gold'] as const
+
+/**
+ * A realistic player's suit: the jacket colour the player picked when it is a known dye, else the
+ * seat's colour (see REALISTIC_SUIT_SEAT_ORDER), else one picked from the seed. The finish is its
+ * own seeded pick, so two players in the same colour still differ in cloth.
+ */
+export function pickRealisticSuit(seed: number, jacketColor?: string | null, seat?: number | null): { dye: string; finish: RealisticSuitFinish } {
+  const all: Record<string, string> = { ...REALISTIC_SUIT_DYES, ...REALISTIC_SUIT_EXTRA_DYES }
+  const keys = Object.keys(all)
+  const key = jacketColor && REALISTIC_SUIT_DYES[jacketColor]
+    ? jacketColor
+    : seat != null && Number.isInteger(seat) && seat >= 0
+      ? REALISTIC_SUIT_SEAT_ORDER[seat % REALISTIC_SUIT_SEAT_ORDER.length]!
+      : keys[mixSeed(seed, 71) % keys.length]!
+  return {
+    dye: all[key]!,
+    finish: REALISTIC_SUIT_FINISHES[mixSeed(seed, 73) % REALISTIC_SUIT_FINISHES.length]!,
+  }
+}
+
 export type JewelryMetal = 'gold' | 'silver'
 export type WristPieceKind = 'watch' | 'bracelet' | 'beads' | 'cuff'
 

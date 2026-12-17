@@ -16,8 +16,13 @@ import {
   pickHairColor,
   pickJewelry,
   pickOutfitPalette,
+  pickRealisticSuit,
+  REALISTIC_SUIT_DYES,
+  REALISTIC_SUIT_EXTRA_DYES,
+  REALISTIC_SUIT_SEAT_ORDER,
 } from '@/components/three/avatarWardrobe'
 import { createRiggedJewelry, measureForearm } from '@/components/three/avatarJewelry'
+import { updateRealisticSuitSeat } from '@/components/three/avatarStyle'
 import { createRiggedAvatarAccessories, hairCapEdge } from '@/components/three/avatarCustomization'
 import { AVATAR_TRIM_BODY_LEVEL } from '@/components/three/avatarStyle'
 import { AVATAR_MODEL_KEYS, normalizePlayerAvatarCustomization } from '@/lib/profile'
@@ -154,6 +159,33 @@ function createTestRig() {
   arm.bind(skeleton)
   return { root, bones, skeleton }
 }
+
+describe('realistic player suits', () => {
+  it('gives every seat of a full table its own suit colour, and keeps a picked jacket colour', () => {
+    const dyes = { ...REALISTIC_SUIT_DYES, ...REALISTIC_SUIT_EXTRA_DYES }
+    for (const key of REALISTIC_SUIT_SEAT_ORDER) expect(dyes[key]).toMatch(/^#[0-9a-f]{6}$/)
+    const seated = Array.from({ length: 8 }, (_, seat) => pickRealisticSuit(hashString(`p${seat}`), null, seat).dye)
+    expect(new Set(seated).size).toBe(8)
+    expect(pickRealisticSuit(1, 'emerald', 3).dye).toBe(REALISTIC_SUIT_DYES.emerald)
+    expect(pickRealisticSuit(1, 'nonsense', 3).dye).toBe(dyes[REALISTIC_SUIT_SEAT_ORDER[3]])
+    expect(pickRealisticSuit(7).dye).toBe(pickRealisticSuit(7).dye)
+  })
+
+  it('re-dyes a suit when its seat moves, and treats the default jacket colour as no pick', () => {
+    const dyeOf = (seat: number, jacketColor?: string) => {
+      const material = new THREE.MeshStandardMaterial()
+      const style = { materials: [], outlineMeshes: [], eyeMaterials: [], eyeColors: [], skinColor: null, suit: { materials: [material], look: { seed: 'p', seat: -1, jacketColor } } }
+      updateRealisticSuitSeat(style, seat)
+      return new THREE.Color().fromArray(material.userData.avatarDye as number[]).getHexString()
+    }
+    const hex = (key: string) => new THREE.Color({ ...REALISTIC_SUIT_DYES, ...REALISTIC_SUIT_EXTRA_DYES }[key]!).getHexString()
+    // Seats filled out of order still get the seat's own colour, and moving re-dyes.
+    expect(dyeOf(5)).toBe(hex(REALISTIC_SUIT_SEAT_ORDER[5]))
+    expect(dyeOf(2)).toBe(hex(REALISTIC_SUIT_SEAT_ORDER[2]))
+    expect(dyeOf(2, 'burgundy')).toBe(hex(REALISTIC_SUIT_SEAT_ORDER[2]))
+    expect(dyeOf(2, 'emerald')).toBe(hex('emerald'))
+  })
+})
 
 describe('rigged jewellery', () => {
   it('measures a forearm and hangs a watch on the bone, in one merged mesh', () => {

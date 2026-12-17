@@ -47,7 +47,7 @@ import { followFingers, getHoleCardsPose, type CardHoldRequest, type HoleCardsLi
 import { measureCardFingers } from './avatarCardFingers'
 import { updateHatSecondary } from './avatarBodySecondary'
 import { createAvatarBling, disposeAvatarBling, updateAvatarBling, type AvatarBling } from './avatarBling'
-import { applyAvatarAccessoryFabrics, applyBlink, getBlinkAmount, stylizeAvatar, type StylizedAvatar } from './avatarStyle'
+import { applyAvatarAccessoryFabrics, applyBlink, getBlinkAmount, stylizeAvatar, updateRealisticSuitSeat, type StylizedAvatar } from './avatarStyle'
 import { disposeStickyNoteFx, syncStickyNoteFx, type StickyNoteFx } from './stickyNote'
 import { isRealisticAvatarRig } from './avatarRigAdapter'
 import { ROCKETBOX_AVATAR_MODELS } from './avatarModelCatalog'
@@ -1660,7 +1660,7 @@ async function requestRiggedAvatar(
     }
 
     detachRiggedAvatar(seat)
-    const style = stylizeAvatar(avatar.model, avatar.materials, { skinColor: seat.avatarProfile.skinColor, seed: playerId })
+    const style = stylizeAvatar(avatar.model, avatar.materials, { skinColor: seat.avatarProfile.skinColor, seed: playerId, jacketColor: seat.avatarProfile.isCustomized ? seat.avatarProfile.jacketColor : undefined, seat: seat.visualSeat })
     seat.avatar = { ...avatar, materials: style.materials }
     seat.avatarStyle = style
     seat.face = createAvatarFace(avatar.model, avatar.bones.get('Head'), style.materials, style.skinColor, seat.avatarProfile.glasses, seat.animator.seed, seat.avatarProfile)
@@ -1798,6 +1798,7 @@ function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal:
   // Desktop is framed from the local player's chair. Their physical avatar would
   // sit between the camera and their DOM-rendered hole cards, so keep that seat
   // out of the 3D scene while retaining its readable fixed hand and stack HUD.
+  updateRealisticSuitSeat(seat.avatarStyle, seat.visualSeat)
   seat.root.visible = !player.isHero && !seat.linkHold
   seat.isHero = player.isHero
 
