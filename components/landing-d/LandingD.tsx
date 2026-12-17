@@ -3,6 +3,8 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { preload } from 'react-dom'
+import { preloadRoomFirstFrameAssets } from '@/lib/roomAssets'
 import { TABLE_ROOM_CODE } from '@/lib/roomCode'
 import { loadStoredPlayerProfile, saveStoredPlayerProfile, validatePlayerProfile } from '@/lib/profile'
 import { fetchTableStatus, requestSeat, seatStates, type TableStatus } from '@/lib/tableStatus'
@@ -113,6 +115,14 @@ function saveName(nickname: string): string {
  * takes any seat, so nobody is stuck.
  */
 export default function LandingD({ initialStatus }: { initialStatus?: TableStatus | null }) {
+  // Into the server-rendered <head>: the poster paints at once, and the table's
+  // model and shadow maps download alongside the 3D chunk instead of after it.
+  preload('/landing/home-poster-sm.webp', {
+    as: 'image',
+    fetchPriority: 'high',
+    imageSrcSet: '/landing/home-poster-sm.webp 1x, /landing/home-poster.webp 2x',
+  })
+  preloadRoomFirstFrameAssets()
   const router = useRouter()
   const tableRead = useTableRead(initialStatus)
   const seats = seatStates(tableRead ?? null, MAX_SEATS)

@@ -12,9 +12,10 @@
  * looks for. The landing drops the theme's bare bulb (it hung in front of the
  * title) and its old off-centre sign.
  *
- * Load: every program starts linking against a stand-in environment map, the
- * reflections bake a frame later while those links run, and the frame loop
- * waits (without blocking) for paints, links and uploads before the first draw.
+ * Load: the reflections bake once the scene is built (before the room's own
+ * links, so the bake never waits behind them), every program then starts
+ * linking, and the frame loop waits (without blocking) for paints, links and
+ * uploads before the first draw.
  *
  * Motion: a slow, damped camera parallax toward the pointer (a few centimetres,
  * fixed look-at, never roll or shake), a very slow idle drift, the neon's
@@ -386,10 +387,9 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   camera.position.copy(shot.position)
   camera.lookAt(shot.lookAt)
 
-  // Reflections: the game's basement environment, baked a moment later (its
-  // PMREM shaders link while the main ones do). Until then a stand-in with the
-  // same cube-UV shape lets every material's program compile now; swapping in
-  // the real map later reuses the same programs.
+  // Reflections: the game's basement environment, baked just before the links
+  // start (see below). Until then a stand-in with the same cube-UV shape keeps
+  // the theme's own compiles on the same programs.
   const envStandIn = new THREE.Texture()
   envStandIn.mapping = THREE.CubeUVReflectionMapping
   envStandIn.image = { width: 768, height: 1024 }
@@ -545,6 +545,18 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     table.feltMaterial.map.anisotropy = Math.min(16, maxAnisotropy)
     table.feltMaterial.map.needsUpdate = true
   }
+
+  // Reflections first: the bake links its own few programs synchronously, so
+  // it must not queue behind the room's links (baked a frame later, it waited
+  // for all of them: a second-long freeze on a cold visit).
+  try {
+    environment = applyEnvironmentLighting(renderer, scene, 'basement')
+    applyRenderProfile('basement', renderer, environment, postFx, lights)
+  } catch (error) {
+    console.warn('Landing reflections unavailable.', error)
+  }
+  applyLandingLook()
+  markLoad('environment')
 
   // Start every shader link now; the first frame waits (without blocking) until they finish.
   try {
@@ -778,14 +790,6 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   const lookTarget = new THREE.Vector3()
 
   const warmUp = (now: number) => {
-    if (!environment) {
-      // One frame after every main-scene link has started: bake the reflections now.
-      environment = applyEnvironmentLighting(renderer, scene, 'basement')
-      applyRenderProfile('basement', renderer, environment, postFx, lights)
-      applyLandingLook()
-      markLoad('environment')
-      return false
-    }
     if (warm) return true
     const linking = programGate.poll(now)
     if (pendingTexturePaints() > 0) {

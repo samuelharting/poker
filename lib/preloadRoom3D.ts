@@ -1,6 +1,7 @@
 import { TWO_D_LAYOUT_QUERY } from '@/lib/layoutMode'
 import { readStoredTableTheme } from '@/components/three/tableThemes'
 import { prebakeBasementPbr } from '@/components/three/themeTextureWorkerClient'
+import { preloadRoomFirstFrameAssets } from '@/lib/roomAssets'
 
 /**
  * The desktop 3D room (three.js plus the room code) is by far the biggest
@@ -78,6 +79,7 @@ export function wantsDesktopRoom3D(): boolean {
 export function preloadDesktopRoom3D(): void {
   if (!wantsDesktopRoom3D()) return
   void loadDesktopRoom3D().catch(() => {})
+  preloadRoomFirstFrameAssets()
   try {
     if (readStoredTableTheme() === 'basement') prebakeBasementPbr()
   } catch {
