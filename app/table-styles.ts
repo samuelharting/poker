@@ -4,6 +4,9 @@
  * app/layout.tsx (tokens, globals, base, poker-polish) and the landing page
  * never downloads it. Order matters: later files override earlier ones.
  */
+// Table-only rules split out of the root layout's globals and polish sheets (they kept
+// their order). First, so they sit where those two files used to sit.
+import './styles/table-base.css'
 import './styles/table-3d.css'
 import './styles/hud-desktop.css'
 import './styles/panels.css'

@@ -33,6 +33,12 @@ export const COAT_REPEAT = 5 / (2 * Math.PI * 0.35)
 export interface DogMaterialOptions {
   /** Coat and bed tile size in px. Default 512. Nose is always 256. */
   textureSize?: 512 | 1024
+  /**
+   * Hand out textures not baked yet (right size, no pixels) and list them in
+   * `blankKeys`, for a caller that bakes them elsewhere (a worker) and paints
+   * them with fillDogTexture. Bakes already cached are shared as usual.
+   */
+  deferBakes?: boolean
   /** Coat and bed colour comes from the geometry `color` attribute. Default true. */
   vertexColors?: boolean
   /** 'uv' (default) uses the mesh UVs. 'triplanar' ignores UVs (use when they are missing). */
@@ -74,6 +80,8 @@ export interface DogMaterials {
   bed: THREE.MeshPhysicalMaterial
   /** The textures these materials use (per-call clones of the cached bakes). */
   textures: readonly THREE.Texture[]
+  /** With deferBakes: the texture keys still blank (see fillDogTexture). */
+  blankKeys: readonly string[]
   /** Frees the materials and textures. Safe to call twice. */
   dispose: () => void
 }
@@ -99,7 +107,14 @@ export function dogMappingFor(geometry: THREE.BufferGeometry): DogMapping {
 // Cache
 // ---------------------------------------------------------------------------
 
-interface CacheEntry { texture: THREE.DataTexture; refs: number }
+interface CacheEntry {
+  texture: THREE.DataTexture
+  refs: number
+  /** The per-material clones handed out (they share the pixels; each needs its own version bump). */
+  clones: Set<THREE.Texture>
+  /** Still blank: its pixels are being baked elsewhere (see fillDogTexture). */
+  blank: boolean
+}
 const cache = new Map<string, CacheEntry>()
 
 /** Number of cached base bakes alive (for tests). */
@@ -110,16 +125,67 @@ export function getDogTextureCacheSize() {
 function acquire(key: string, make: () => THREE.DataTexture) {
   let entry = cache.get(key)
   if (!entry) {
-    entry = { texture: make(), refs: 0 }
+    entry = { texture: make(), refs: 0, clones: new Set(), blank: false }
     cache.set(key, entry)
   }
   entry.refs += 1
-  return entry.texture
+  return entry
 }
 
-function release(key: string) {
+/** Bake size of a texture key (all are square). */
+function dogTextureSize(key: string) {
+  if (key.startsWith('nose-')) return NOSE_SIZE
+  const size = Number(key.slice(key.lastIndexOf('-') + 1))
+  if (size !== 512 && size !== 1024) throw new Error(`room dog: unknown texture '${key}'`)
+  return size
+}
+
+/**
+ * The pixels behind one texture key (pure math, no DOM: a worker can run it).
+ * Keys look like 'coat-albedo-512', 'nose-normal', 'bed-detail-1024'.
+ */
+export function computeDogTexturePixels(key: string): Uint8ClampedArray {
+  const size = dogTextureSize(key)
+  switch (key.replace(/-\d+$/, '')) {
+    case 'coat-albedo': return coatAlbedoPixels(size)
+    case 'coat-normal': return coatNormalPixels(size)
+    case 'coat-rough': return coatRoughnessPixels(size)
+    case 'nose-albedo': return noseAlbedoPixels()
+    case 'nose-normal': return noseNormalPixels()
+    case 'nose-rough': return noseRoughnessPixels()
+    case 'bed-detail': return bedDetailAlbedoPixels(size)
+    case 'bed-plaid': return bedPlaidAlbedoPixels(size)
+    case 'bed-normal': return bedNormalPixels(size)
+    case 'bed-rough': return bedRoughnessPixels(size)
+    default: throw new Error(`room dog: unknown texture '${key}'`)
+  }
+}
+
+/**
+ * Puts baked pixels into a texture made blank by createDogMaterials({ deferBakes: true }).
+ * Does nothing if that texture is gone or already painted. @returns whether it painted.
+ */
+export function fillDogTexture(key: string, pixels: Uint8ClampedArray | Uint8Array) {
+  const entry = cache.get(key)
+  if (!entry || !entry.blank) return false
+  const data = entry.texture.image.data as Uint8Array
+  if (pixels.length !== data.length) throw new Error(`room dog: '${key}' has ${pixels.length} bytes, expected ${data.length}`)
+  data.set(pixels)
+  entry.blank = false
+  entry.texture.needsUpdate = true
+  for (const clone of entry.clones) clone.needsUpdate = true
+  return true
+}
+
+/** Whether `key` is still waiting for fillDogTexture. */
+export function isDogTextureBlank(key: string) {
+  return cache.get(key)?.blank ?? false
+}
+
+function release(key: string, clone: THREE.Texture) {
   const entry = cache.get(key)
   if (!entry) return
+  entry.clones.delete(clone)
   entry.refs -= 1
   if (entry.refs <= 0) {
     entry.texture.dispose()
@@ -750,9 +816,20 @@ export function createDogMaterials(opts: DogMaterialOptions = {}): DogMaterials 
   const keys: string[] = []
   const clones: THREE.Texture[] = []
   const take = (key: string, make: () => THREE.DataTexture, repeat: number | readonly [number, number]) => {
-    const base = acquire(key, make)
+    const colorSpace = key.includes('albedo') || key.startsWith('bed-detail') || key.startsWith('bed-plaid') ? THREE.SRGBColorSpace : THREE.NoColorSpace
+    let blank = false
+    const entry = acquire(key, () => {
+      if (!opts.deferBakes) return make()
+      // Same size and format, no pixels yet: the room's worker paints it (fillDogTexture).
+      blank = true
+      const side = dogTextureSize(key)
+      return dataTexture(new Uint8ClampedArray(side * side * 4), side, colorSpace)
+    })
+    if (blank) entry.blank = true
+    const base = entry.texture
     keys.push(key)
     const clone = base.clone()
+    entry.clones.add(clone)
     // Clones share the Source, so the pixels upload once for every dog.
     if (typeof repeat === 'number') clone.repeat.set(repeat, repeat)
     else clone.repeat.set(repeat[0], repeat[1])
@@ -858,8 +935,10 @@ export function createDogMaterials(opts: DogMaterialOptions = {}): DogMaterials 
     nose.dispose()
     bed.dispose()
     clones.forEach(texture => texture.dispose())
-    keys.forEach(release)
+    keys.forEach((key, index) => release(key, clones[index]!))
   }
 
-  return { coat, eyes, nose, bed, textures: clones, dispose }
+  /** Texture keys this call left blank (deferBakes): fill each with fillDogTexture(key, computeDogTexturePixels(key)). */
+  const blankKeys = keys.filter(isDogTextureBlank)
+  return { coat, eyes, nose, bed, textures: clones, blankKeys, dispose }
 }

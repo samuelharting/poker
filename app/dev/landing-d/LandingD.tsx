@@ -1,59 +1,40 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { TABLE_ROOM_CODE } from '@/lib/roomCode'
-import { JoinForm } from '@/components/landing/JoinForm'
-import { useTableStatus } from '@/components/landing/TableStatusLine'
-import {
-  describeTableStatus,
-  hasGameToJoin,
-  requestStartNewGame,
-  startNewGameNeedsConfirm,
-  type TableStatus,
-} from '@/lib/tableStatus'
-import { loadPokerSoundPreferences, savePokerSoundPreferences } from '@/lib/poker/soundscape'
+import { loadStoredPlayerProfile, saveStoredPlayerProfile, validatePlayerProfile } from '@/lib/profile'
+import { fetchTableStatus, requestSeat, seatStates, type TableStatus } from '@/lib/tableStatus'
 import './landing-d.css'
 
-/** The live room. Its chunk is only fetched once the page has painted (see `armed`). */
+/** The live room. Its chunk is only fetched once the page has painted (see the arming effect). */
 const LandingScene = dynamic(() => import('./scene/LandingScene'), { ssr: false, loading: () => null })
 
 const ROOM_PATH = `/room/${TABLE_ROOM_CODE}`
 const MAX_SEATS = 8
-const DRIFT_KEY = 'poker-night:landing-drift'
-const VIEW_KEY = 'poker-night:landing-view'
-/** If the scene never says it is ready, show it anyway after this long. */
-const READY_FALLBACK_MS = 8000
+/** If the scene has not said it is ready by now, check whether it failed. */
+const READY_CHECK_MS = 9000
 /** The status read is one HTTP call; after this long with no answer, say so. */
 const STATUS_GIVE_UP_MS = 6000
+/** The "Pick a chair" hint fades in this long after the room shows. */
+const HINT_DELAY_MS = 900
 
-type ViewChoice = 'live' | 'still'
 type SceneState = 'still' | 'waiting' | 'loading' | 'ready'
+/** `undefined`: still asking. `null`: the game server did not answer. */
+type StatusRead = TableStatus | null | undefined
 
-/** Small machines, data saver, or no WebGL: keep the still picture. */
+/**
+ * Small machines or data saver: keep the drawn room. No WebGL probe here: a
+ * throwaway context costs most of a second on some GPUs, and the scene itself
+ * reports a failed start (data-scene-failed), which falls back to the drawn room.
+ */
 function isWeakDevice(): boolean {
   const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } }
   if (nav.connection?.saveData) return true
   if (typeof nav.deviceMemory === 'number' && nav.deviceMemory < 4) return true
   if (typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 2) return true
-  try {
-    const canvas = document.createElement('canvas')
-    const gl = canvas.getContext('webgl2')
-    if (!gl) return true
-    gl.getExtension('WEBGL_lose_context')?.loseContext()
-  } catch {
-    return true
-  }
   return false
-}
-
-function readStored(key: string): string | null {
-  try { return localStorage.getItem(key) } catch { return null }
-}
-
-function writeStored(key: string, value: string) {
-  try { localStorage.setItem(key, value) } catch { /* blocked storage */ }
 }
 
 function usePrefersReducedMotion(): boolean {
@@ -68,356 +49,479 @@ function usePrefersReducedMotion(): boolean {
   return reduced
 }
 
-export default function LandingD() {
-  const router = useRouter()
-  const tableStatus = useTableStatus()
-  const gameToJoin = hasGameToJoin(tableStatus)
-  const prefersReduced = usePrefersReducedMotion()
+/**
+ * The table status, read over HTTP (never a socket, so it never counts as a
+ * person). Starts from the server's read when the page has one, then checks
+ * again in the browser. A failed read says so at once; a hung one after a
+ * few seconds.
+ */
+function useTableRead(initial: StatusRead): StatusRead {
+  const [status, setStatus] = useState<StatusRead>(initial ?? undefined)
 
-  const [driftOn, setDriftOn] = useState(true)
-  const [view, setView] = useState<ViewChoice>('live')
+  useEffect(() => {
+    const controller = new AbortController()
+    const giveUp = window.setTimeout(() => {
+      setStatus(current => (current === undefined ? null : current))
+    }, STATUS_GIVE_UP_MS)
+    void fetchTableStatus(controller.signal).then(next => {
+      if (controller.signal.aborted) return
+      window.clearTimeout(giveUp)
+      // Keep a good server read if the browser's own read fails.
+      setStatus(current => next ?? (current === undefined ? null : current))
+    })
+    return () => {
+      controller.abort()
+      window.clearTimeout(giveUp)
+    }
+  }, [])
+
+  return status
+}
+
+/** The name saved on this device (same profile the room uses), read after mount. */
+function useSavedName() {
+  const [ready, setReady] = useState(false)
+  const [savedName, setSavedName] = useState('')
+  const [draft, setDraft] = useState('')
+  useEffect(() => {
+    const stored = loadStoredPlayerProfile()
+    let tabName = ''
+    try { tabName = sessionStorage.getItem('poker_nickname') ?? '' } catch { /* blocked storage */ }
+    setSavedName(stored?.nickname ?? '')
+    setDraft(stored?.nickname ?? tabName)
+    setReady(true)
+  }, [])
+  return { ready, savedName, draft }
+}
+
+/** Checks and saves the name. Returns the error, or '' when it was saved. */
+function saveName(nickname: string): string {
+  const stored = loadStoredPlayerProfile()
+  const result = validatePlayerProfile({ ...(stored ?? { email: '', venmoUsername: '' }), nickname })
+  if (!result.ok) return result.error
+  saveStoredPlayerProfile(result.profile)
+  try { sessionStorage.setItem('poker_nickname', result.profile.nickname) } catch { /* blocked storage */ }
+  return ''
+}
+
+/**
+ * The landing page: only the live back room (its neon sign is the title).
+ * Click an open chair to sit there. With a saved name you go straight in;
+ * without one a small name prompt opens first. Keyboard and screen reader
+ * users get the same chairs as buttons. When the 3D is off or fails, or no
+ * chair can be picked (table full, server unknown), a small centered card
+ * takes any seat, so nobody is stuck.
+ */
+export default function LandingD({ initialStatus }: { initialStatus?: TableStatus | null }) {
+  const router = useRouter()
+  const tableRead = useTableRead(initialStatus)
+  const seats = seatStates(tableRead ?? null, MAX_SEATS)
+  // Names over taken chairs. Spread in, so this compiles before and after the scene takes the prop.
+  const sceneNames = { seatNames: tableRead?.seatNames }
+  const openSeats = seats ? seats.flatMap((seat, index) => (seat === 'open' ? [index] : [])) : []
+  const reducedMotion = usePrefersReducedMotion()
+  const name = useSavedName()
+  const sceneRef = useRef<HTMLDivElement>(null)
+
   const [sceneState, setSceneState] = useState<SceneState>('waiting')
-  const [inviteStatus, setInviteStatus] = useState('')
+  /** The chair waiting for a name; null when no prompt is open. */
+  const [promptSeat, setPromptSeat] = useState<number | null>(null)
+  const [hintShown, setHintShown] = useState(false)
+  const [hintGone, setHintGone] = useState(false)
+  const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     router.prefetch(ROOM_PATH)
-    setDriftOn(readStored(DRIFT_KEY) !== 'off')
     const param = new URLSearchParams(window.location.search).get('scene')
-    const stored = readStored(VIEW_KEY) === 'still' ? 'still' : 'live'
-    const choice: ViewChoice = param === 'still' ? 'still' : param === '3d' ? 'live' : stored
-    setView(choice)
-    if (choice === 'still' || (param !== '3d' && isWeakDevice())) {
+    if (param === 'still' || (param !== '3d' && isWeakDevice())) {
       setSceneState('still')
       return
     }
-    // Start the 3D only after first paint, when the browser has a quiet moment.
-    let idle = 0
-    let timer = 0
-    const arm = () => setSceneState(current => (current === 'waiting' ? 'loading' : current))
-    timer = window.setTimeout(() => {
-      if ('requestIdleCallback' in window) idle = window.requestIdleCallback(arm, { timeout: 1500 })
-      else arm()
-    }, 250)
-    return () => {
-      window.clearTimeout(timer)
-      if (idle && 'cancelIdleCallback' in window) window.cancelIdleCallback(idle)
-    }
+    // Start the 3D right after first paint: this effect runs after hydration,
+    // and one frame later the drawn room is on screen.
+    const frame = window.requestAnimationFrame(() => {
+      setSceneState(current => (current === 'waiting' ? 'loading' : current))
+    })
+    return () => window.cancelAnimationFrame(frame)
   }, [router])
 
-  // Never leave the poster up forever if the scene forgets to say it is ready.
+  // The scene marks its host when three.js or WebGL fails: fall back to the drawn room.
+  useEffect(() => {
+    if (sceneState !== 'loading' && sceneState !== 'ready') return
+    const host = sceneRef.current
+    if (!host) return
+    const failed = () => Boolean(host.querySelector('[data-scene-failed]'))
+    const observer = new MutationObserver(() => {
+      if (failed()) setSceneState('still')
+    })
+    observer.observe(host, { subtree: true, attributes: true, attributeFilter: ['data-scene-failed'] })
+    if (failed()) setSceneState('still')
+    return () => observer.disconnect()
+  }, [sceneState])
+
+  // Never wait forever: a slow scene that has drawn is shown; one with no canvas stays drawn.
   useEffect(() => {
     if (sceneState !== 'loading') return
-    const timer = window.setTimeout(() => setSceneState(s => (s === 'loading' ? 'ready' : s)), READY_FALLBACK_MS)
+    const timer = window.setTimeout(() => {
+      const hasCanvas = Boolean(sceneRef.current?.querySelector('canvas'))
+      setSceneState(s => (s === 'loading' ? (hasCanvas ? 'ready' : 'still') : s))
+    }, READY_CHECK_MS)
     return () => window.clearTimeout(timer)
   }, [sceneState])
+
+  // "Pick a chair" fades in once the room is up, and leaves for good at the first real hover or tap.
+  useEffect(() => {
+    if (sceneState !== 'ready' || hintGone) return
+    const timer = window.setTimeout(() => setHintShown(true), HINT_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [hintGone, sceneState])
+
+  useEffect(() => {
+    if (!hintShown || hintGone) return
+    let travelled = 0
+    let last: { x: number; y: number } | null = null
+    const onMove = (event: PointerEvent) => {
+      // A real move over the room, not a cursor resting where the page opened.
+      if (last) travelled += Math.abs(event.clientX - last.x) + Math.abs(event.clientY - last.y)
+      last = { x: event.clientX, y: event.clientY }
+      if (travelled > 160) setHintGone(true)
+    }
+    const onDown = () => setHintGone(true)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerdown', onDown)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerdown', onDown)
+    }
+  }, [hintGone, hintShown])
 
   const handleSceneReady = useCallback(() => {
     setSceneState(s => (s === 'loading' ? 'ready' : s))
   }, [])
 
-  const chooseView = useCallback((next: ViewChoice) => {
-    setView(next)
-    writeStored(VIEW_KEY, next)
-    setSceneState(next === 'still' ? 'still' : 'loading')
-  }, [])
-
-  const chooseDrift = useCallback((on: boolean) => {
-    setDriftOn(on)
-    writeStored(DRIFT_KEY, on ? 'on' : 'off')
-  }, [])
-
-  const handleJoin = useCallback(() => {
+  /** Save the name, remember the chair (if any) and go in. The room asks the server for that seat. */
+  const sitDown = useCallback((seat: number | null, nickname: string): string => {
+    if (busy) return ''
+    const error = saveName(nickname)
+    if (error) return error
+    if (seat !== null) requestSeat(seat, TABLE_ROOM_CODE)
+    setBusy(true)
     router.push(ROOM_PATH)
-  }, [router])
+    return ''
+  }, [busy, router])
 
-  const handleStartNew = useCallback(() => {
-    requestStartNewGame(TABLE_ROOM_CODE)
-    router.push(ROOM_PATH)
-  }, [router])
-
-  const handleInvite = useCallback(async () => {
-    const url = window.location.origin + '/'
-    const canShare = typeof navigator.share === 'function' && window.matchMedia?.('(pointer: coarse)').matches
-    try {
-      if (canShare) {
-        await navigator.share({ title: 'Poker Night', text: 'Pull up a seat at Poker Night.', url })
-        return
-      }
-      await navigator.clipboard.writeText(url)
-      setInviteStatus('Link copied')
-    } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') return
-      setInviteStatus(url)
-    }
-    window.setTimeout(() => setInviteStatus(''), 4000)
+  const pickSeat = useCallback((seat: number) => {
+    setHintGone(true)
+    // Always ask, prefilled with a saved name: one Enter for a returning
+    // player, and the only place to change the name now that the page has no panel.
+    setPromptSeat(seat)
   }, [])
+
+  const closePrompt = useCallback(() => setPromptSeat(null), [])
 
   const showScene = sceneState === 'loading' || sceneState === 'ready'
-  const reducedMotion = prefersReduced || !driftOn
+  const live = sceneState === 'ready'
+  const full = Boolean(seats && openSeats.length === 0)
+  const canPickChairs = live && openSeats.length > 0
+  // No chair can be picked in the room: offer one plain way in.
+  const needsCard = name.ready && promptSeat === null && (
+    sceneState === 'still' || (live && (tableRead === null || full))
+  )
 
   return (
     <main className="ld" data-scene={sceneState}>
+      <h1 className="ld-sr">Poker Night</h1>
+
       <div className="ld-stage" aria-hidden="true">
-        {/* Drawn loading state (no photo): warm room, lamp pool, felt, a soft shimmer. */}
+        {/* Drawn room (no photo): panelled wall, a pendant lamp and its light, the table edge. */}
         <div className="ld-poster">
-          <div className="ld-poster-lamp" />
-          <div className="ld-poster-felt" />
-          <div className="ld-poster-shimmer" />
+          <div className="ld-poster-wall" />
+          <div className="ld-poster-lamp">
+            <span className="ld-poster-shade" />
+            <span className="ld-poster-cone" />
+          </div>
+          <div className="ld-poster-table">
+            <span className="ld-poster-felt" />
+            <span className="ld-poster-gleam" />
+          </div>
+          <div className="ld-poster-grain" />
         </div>
         {showScene && (
-          <div className="ld-scene">
-            <LandingScene reducedMotion={reducedMotion} onReady={handleSceneReady} />
+          <div className="ld-scene" ref={sceneRef}>
+            <LandingScene
+              reducedMotion={reducedMotion}
+              onReady={handleSceneReady}
+              seats={seats ?? undefined}
+              onSeatClick={seats && !busy && promptSeat === null ? pickSeat : undefined}
+              {...sceneNames}
+            />
           </div>
         )}
         <div className="ld-scrim" />
       </div>
 
-      <header className="ld-brand">
-        <h1 className="ld-title">Poker Night</h1>
-        <div className="ld-bar" aria-hidden="true">
-          <span className="ld-bar-green" />
-          <span className="ld-bar-gold" />
-        </div>
-        <p className="ld-sub">
-          <span className="ld-phrase">Texas Hold&apos;em for the crew</span>
-          <span className="ld-dot" aria-hidden="true">·</span>
-          <span className="ld-phrase">Up to 8 seats</span>
-          <span className="ld-dot" aria-hidden="true">·</span>
-          <span className="ld-phrase">Play money</span>
+      {/* Keyboard and screen readers: the open chairs as buttons, shown when one has focus. */}
+      {canPickChairs && promptSeat === null && (
+        <nav className="ld-chairs" aria-label="Open chairs" data-scene-ui>
+          <p className="ld-chairs-title" aria-hidden="true">Pick a chair</p>
+          <ul>
+            {openSeats.map(seat => (
+              <li key={seat}>
+                <button type="button" onClick={() => pickSeat(seat)} disabled={busy}>
+                  Seat {seat + 1}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
+
+      {canPickChairs && promptSeat === null && !busy && (
+        <p className="ld-hint" data-shown={hintShown && !hintGone ? 'true' : undefined} aria-hidden="true">
+          Pick a chair
         </p>
-      </header>
+      )}
 
-      <TopTools
-        driftOn={driftOn}
-        onDrift={chooseDrift}
-        view={view}
-        onView={chooseView}
-        prefersReduced={prefersReduced}
-      />
+      {promptSeat !== null && (
+        <NamePrompt
+          seat={promptSeat}
+          initialName={name.draft}
+          busy={busy}
+          onSubmit={nickname => sitDown(promptSeat, nickname)}
+          onCancel={closePrompt}
+        />
+      )}
 
-      <section className="ld-panel" aria-label="Join the table">
-        <SeatMap status={tableStatus} />
-
-        <div className="ld-rule" />
-
-        <div className="ld-join">
-          <JoinForm
-            submitLabel={gameToJoin ? 'Join game' : 'Take a seat'}
-            savedLabel={gameToJoin ? name => `Join game as ${name}` : undefined}
-            onJoin={handleJoin}
-            startNew={gameToJoin
-              ? { needsConfirm: startNewGameNeedsConfirm(tableStatus), onStartNew: handleStartNew }
-              : undefined}
-          />
-          <button type="button" className="ld-invite" onClick={handleInvite}>
-            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-              <circle cx="10" cy="10" r="8.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
-              <path d="M10 6.5v7M6.5 10h7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-            Invite a friend
-          </button>
-          <p className="ld-invite-status" role="status" aria-live="polite">{inviteStatus}</p>
-        </div>
-
-      </section>
-
+      {needsCard && (
+        <JoinCard
+          savedName={name.savedName}
+          initialName={name.draft}
+          full={full}
+          down={tableRead === null}
+          busy={busy}
+          onSubmit={nickname => sitDown(null, nickname)}
+        />
+      )}
     </main>
   )
 }
 
-/* ---- Mini table with 8 seats ---------------------------------------------- */
+/* ---- Name prompt after a chair click --------------------------------------- */
 
-/** Seat spots around the mini table, clockwise from the top left. */
-const SEAT_SPOTS: ReadonlyArray<readonly [number, number]> = [
-  [34, 30], [86, 12], [134, 12], [186, 30],
-  [186, 100], [134, 118], [86, 118], [34, 100],
-]
-
-function SeatMap({ status }: { status: TableStatus | null }) {
-  const [gaveUp, setGaveUp] = useState(false)
-  useEffect(() => {
-    if (status) return
-    const timer = window.setTimeout(() => setGaveUp(true), STATUS_GIVE_UP_MS)
-    return () => window.clearTimeout(timer)
-  }, [status])
-
-  const taken = status ? Math.max(0, Math.min(MAX_SEATS, status.seated)) : 0
-  const open = MAX_SEATS - taken
-  let line: string
-  if (status) {
-    line = taken >= MAX_SEATS
-      ? 'Table is full · you watch until a seat opens'
-      : `${describeTableStatus(status)} · ${open} of ${MAX_SEATS} seats open`
-  } else {
-    line = gaveUp ? 'Could not reach the table right now' : 'Checking the table'
-  }
-
-  return (
-    <div className="ld-seats" data-known={status ? 'true' : 'false'}>
-      <svg
-        className="ld-seat-svg"
-        viewBox="0 0 220 130"
-        role="img"
-        aria-label={status ? `${taken} of ${MAX_SEATS} seats taken` : 'Seats unknown'}
-      >
-        <defs>
-          <radialGradient id="ld-felt" cx="50%" cy="45%" r="60%">
-            <stop offset="0%" stopColor="#2f9a5c" />
-            <stop offset="70%" stopColor="#1d6a3e" />
-            <stop offset="100%" stopColor="#134a2b" />
-          </radialGradient>
-          <linearGradient id="ld-rail" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#5a5f63" />
-            <stop offset="100%" stopColor="#2a2d30" />
-          </linearGradient>
-        </defs>
-        <rect x="46" y="28" width="128" height="74" rx="37" fill="url(#ld-rail)" />
-        <rect x="53" y="35" width="114" height="60" rx="30" fill="url(#ld-felt)" />
-        <rect x="53.5" y="35.5" width="113" height="59" rx="29.5" fill="none" stroke="rgba(255,255,255,0.08)" />
-        {SEAT_SPOTS.map(([x, y], index) => {
-          const isTaken = index < taken
-          return (
-            <circle
-              key={index}
-              className={isTaken ? 'ld-seat is-taken' : 'ld-seat'}
-              cx={x}
-              cy={y}
-              r="7"
-            />
-          )
-        })}
-      </svg>
-      <p className="ld-status" role="status" data-table-status>{line}</p>
-      {status && (
-        <p className="ld-legend" aria-hidden="true">
-          <span><i className="ld-key is-taken" />Taken</span>
-          <span><i className="ld-key" />Open</span>
-        </p>
-      )}
-    </div>
-  )
-}
-
-/* ---- Top right tools ------------------------------------------------------- */
-
-function TopTools({
-  driftOn,
-  onDrift,
-  view,
-  onView,
-  prefersReduced,
+function NamePrompt({
+  seat,
+  initialName,
+  busy,
+  onSubmit,
+  onCancel,
 }: {
-  driftOn: boolean
-  onDrift: (on: boolean) => void
-  view: ViewChoice
-  onView: (view: ViewChoice) => void
-  prefersReduced: boolean
+  seat: number
+  initialName: string
+  busy: boolean
+  onSubmit: (nickname: string) => string
+  onCancel: () => void
 }) {
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [soundOn, setSoundOn] = useState(false)
-  const [note, setNote] = useState('')
-  const wrapRef = useRef<HTMLDivElement>(null)
+  const labelId = useId()
+  const inputId = useId()
+  const errorId = useId()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [value, setValue] = useState(initialName)
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    setSoundOn(!loadPokerSoundPreferences().muted)
-  }, [])
-
-  useEffect(() => {
-    if (!menuOpen) return
-    const onDown = (event: PointerEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) setMenuOpen(false)
-    }
+    // Keyboard users and touch users both land in the field; a saved name is selected, ready to keep or retype.
+    inputRef.current?.focus()
+    inputRef.current?.select()
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false)
+      if (event.key === 'Escape') onCancel()
     }
-    document.addEventListener('pointerdown', onDown)
     document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [menuOpen])
-
-  useEffect(() => {
-    if (!note) return
-    const timer = window.setTimeout(() => setNote(''), 2600)
-    return () => window.clearTimeout(timer)
-  }, [note])
-
-  const toggleSound = useCallback(() => {
-    const prefs = loadPokerSoundPreferences()
-    const next = { ...prefs, muted: soundOn }
-    savePokerSoundPreferences(next)
-    setSoundOn(!next.muted)
-    setNote(next.muted ? 'Table sound off' : 'Table sound on when you sit down')
-  }, [soundOn])
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onCancel])
 
   return (
-    <div className="ld-tools" ref={wrapRef}>
-      <button
-        type="button"
-        className="ld-tool"
-        aria-label="View settings"
-        aria-expanded={menuOpen}
-        aria-haspopup="true"
-        title="View settings"
-        onClick={() => setMenuOpen(open => !open)}
+    <div className="ld-prompt-layer" data-scene-ui onPointerDown={event => { if (event.target === event.currentTarget) onCancel() }}>
+      <form
+        className="ld-prompt"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelId}
+        noValidate
+        onSubmit={event => {
+          event.preventDefault()
+          const next = onSubmit(value)
+          if (next) {
+            setError(next)
+            inputRef.current?.focus()
+          }
+        }}
       >
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-          <path
-            d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          />
-          <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        </svg>
-      </button>
-      <button
-        type="button"
-        className="ld-tool"
-        aria-label="Table sound"
-        aria-pressed={soundOn}
-        title={soundOn ? 'Table sound is on' : 'Table sound is off'}
-        onClick={toggleSound}
-      >
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-          <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-          {soundOn ? (
-            <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          ) : (
-            <path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          )}
-        </svg>
-      </button>
-
-      {menuOpen && (
-        <div className="ld-menu" role="group" aria-label="View settings">
-          <p className="ld-menu-title">3D view</p>
-          <div className="ld-segment" role="radiogroup" aria-label="3D view">
-            <button type="button" role="radio" aria-checked={view === 'live'} onClick={() => onView('live')}>Live 3D</button>
-            <button type="button" role="radio" aria-checked={view === 'still'} onClick={() => onView('still')}>Off</button>
-          </div>
-          <label className="ld-switch">
-            <span>
-              Camera drift
-              <small>{prefersReduced ? 'Off: your device asks for less motion' : 'A very slow, gentle move'}</small>
-            </span>
-            <input
-              type="checkbox"
-              role="switch"
-              checked={driftOn && !prefersReduced}
-              disabled={prefersReduced || view === 'still'}
-              onChange={event => onDrift(event.target.checked)}
-            />
-          </label>
-        </div>
-      )}
-      <p className="ld-tool-note" role="status" aria-live="polite">{note}</p>
+        <p className="ld-prompt-seat" aria-hidden="true">Seat {seat + 1}</p>
+        <label className="ld-prompt-label" htmlFor={inputId} id={labelId}>
+          {initialName ? 'Sit down as' : 'Your name'}
+        </label>
+        <NameRow
+          inputRef={inputRef}
+          id={inputId}
+          value={value}
+          error={error}
+          errorId={errorId}
+          busy={busy}
+          goLabel={`Sit in seat ${seat + 1}`}
+          onChange={next => {
+            setValue(next)
+            if (error) setError('')
+          }}
+        />
+        <p className="ld-prompt-error" aria-live="polite">
+          {error ? <span id={errorId} className="entry-error" role="alert">{error}</span> : null}
+        </p>
+        <button type="button" className="ld-prompt-close" aria-label="Cancel" onClick={onCancel}>
+          <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+            <path d="M5 5l10 10M15 5 5 15" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+        </button>
+      </form>
     </div>
   )
 }
 
-/* ---- "LIVE 3D VIEW" pill: says what is really on screen ------------------- */
+/* ---- Fallback card: no chair to pick ---------------------------------------- */
 
+function JoinCard({
+  savedName,
+  initialName,
+  full,
+  down,
+  busy,
+  onSubmit,
+}: {
+  savedName: string
+  initialName: string
+  full: boolean
+  down: boolean
+  busy: boolean
+  onSubmit: (nickname: string) => string
+}) {
+  const inputId = useId()
+  const errorId = useId()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [editing, setEditing] = useState(!savedName)
+  const [value, setValue] = useState(initialName)
+  const [error, setError] = useState('')
+  const action = full ? 'Watch the game' : 'Take a seat'
+  const note = full
+    ? 'The table is full. Watch until a seat opens.'
+    : down ? 'Could not check the table. You can still try.' : null
+
+  return (
+    <div className="ld-card-layer" data-scene-ui>
+      <form
+        className="ld-card"
+        aria-label="Join the table"
+        noValidate
+        onSubmit={event => {
+          event.preventDefault()
+          const next = onSubmit(editing ? value : savedName)
+          if (next) {
+            setError(next)
+            inputRef.current?.focus()
+          }
+        }}
+      >
+        {note && <p className="ld-card-note" role="status">{note}</p>}
+        {editing ? (
+          <>
+            <label className="ld-prompt-label" htmlFor={inputId}>Your name</label>
+            <NameRow
+              inputRef={inputRef}
+              id={inputId}
+              value={value}
+              error={error}
+              errorId={errorId}
+              busy={busy}
+              goLabel=""
+              onChange={next => {
+                setValue(next)
+                if (error) setError('')
+              }}
+            />
+            <p className="ld-prompt-error" aria-live="polite">
+              {error ? <span id={errorId} className="entry-error" role="alert">{error}</span> : null}
+            </p>
+            <button type="submit" className="ld-card-go" disabled={busy} aria-busy={busy || undefined}>
+              {action}
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="submit" className="ld-card-go" disabled={busy} aria-busy={busy || undefined}>
+              {action} as {savedName}
+            </button>
+            <button
+              type="button"
+              className="ld-link"
+              onClick={() => {
+                setEditing(true)
+                window.requestAnimationFrame(() => {
+                  inputRef.current?.focus()
+                  inputRef.current?.select()
+                })
+              }}
+            >
+              Not {savedName}?
+            </button>
+          </>
+        )}
+      </form>
+    </div>
+  )
+}
+
+function NameRow({
+  inputRef,
+  id,
+  value,
+  error,
+  errorId,
+  busy,
+  goLabel,
+  onChange,
+}: {
+  inputRef: React.RefObject<HTMLInputElement | null>
+  id: string
+  value: string
+  error: string
+  errorId: string
+  busy: boolean
+  /** Empty: no arrow (the fallback card has its own big button). */
+  goLabel: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="ld-name-row">
+      <input
+        ref={inputRef}
+        id={id}
+        type="text"
+        className="ld-input"
+        placeholder="e.g. PhilIvey"
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        maxLength={20}
+        autoComplete="nickname"
+        autoCapitalize="words"
+        spellCheck={false}
+        enterKeyHint="go"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
+        data-has-go={goLabel ? 'true' : undefined}
+      />
+      {goLabel && <button type="submit" className="ld-go" disabled={busy} aria-busy={busy || undefined} aria-label={goLabel}>
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+          <path d="M4 10h11M11 5.5 15.5 10 11 14.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>}
+    </div>
+  )
+}

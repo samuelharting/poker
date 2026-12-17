@@ -17,8 +17,14 @@
  *   Kept clear on the back wall: TV rect centre (-2.4, 4.75) 4.0 x 2.5, neon slot centre (2.85, 4.9) 4.8 x 2.2.
  *   Beams run along z at x -10, -5, 0, 5, 10; girders along x at z -9.09, -4.4, 2.6.
  *
- * Not done yet (out of time): posters and pennants (atlas painter exists in textures.ts),
- * back bar and bottles, sconces and glow cards, haze. Draw calls today: about 6.
+ * Dressing (dressing.ts, opt-in, no lights added, no walls of its own, so it can sit on the game's basement):
+ *     opts.bar      back bar under the TV: cabinet, smoked mirror, two lit shelves of bottles (BAR)
+ *     opts.sconces  brass sconces with glowing shades and light pools on the wall (SCONCES)
+ *     opts.art      extra framed posters and felt pennants from the atlas (ART)
+ *     opts.haze     three faint static haze cards in the back half
+ *     opts.signBoard black framed board (RESERVED.neon) for the landing's HOME GAME title neon
+ * The plank wood bake (the slow part) only runs when the shell, couch, chairs or stools are built.
+ * Draw calls: one per non-empty bucket (about 12 with everything on).
  */
 import * as THREE from 'three'
 import { TABLE_SEAT_POSITIONS } from '@/components/three/tableWagerLayout'
@@ -26,8 +32,10 @@ import { createKit } from './kit'
 import { DEFAULT_CHAIR_SEATS, RESERVED, RISER, ROOM } from './roomLayout'
 import { buildShell } from './shell'
 import { buildChairGeometry, buildCouch, buildStools } from './furniture'
-import { createLeatherNormal, createPlankWood } from './textures'
-import { addMesh, merge, Tracker } from './util'
+import { createArtAtlas, createHazeTexture, createLeatherNormal, createPlankWood } from './textures'
+import { buildArt, buildBackBar, buildHaze, buildSconces, buildSignBoard } from './dressing'
+export { SIGN_BOARD_FRONT } from './dressing'
+import { addMesh, glowTexture, merge, Tracker } from './util'
 
 export { ROOM, RESERVED, RISER }
 
@@ -39,6 +47,11 @@ export interface BackRoomOptions {
   ceilingY?: number
   textureSize?: 512 | 1024
   anisotropy?: number
+  bar?: boolean
+  sconces?: boolean
+  art?: boolean
+  haze?: boolean
+  signBoard?: boolean
 }
 
 export interface BackRoom {
@@ -57,16 +70,24 @@ export function createBackRoom(opts: BackRoomOptions = {}): BackRoom {
   const aniso = opts.anisotropy ?? 8
   const kit = createKit()
 
+  const seats = opts.chairs === false ? [] : Array.isArray(opts.chairs) ? opts.chairs : DEFAULT_CHAIR_SEATS
   if (opts.shell !== false) buildShell(kit, ceilingY)
   if (opts.couch !== false) buildCouch(kit)
   if (opts.stools !== false) buildStools(kit)
+  const needsWood = opts.shell !== false || opts.couch !== false || opts.stools !== false || seats.length > 0
+  if (opts.bar) buildBackBar(kit)
+  if (opts.sconces) buildSconces(kit)
+  if (opts.art) buildArt(kit)
+  if (opts.haze) buildHaze(kit)
+  if (opts.signBoard) buildSignBoard(kit)
 
-  const wood = createPlankWood(size, aniso, tracker)
-  const leatherNormal = createLeatherNormal(512, aniso, tracker)
+  // Plank wood is a big CPU bake: only for the room's own shell and furniture.
+  const wood = needsWood ? createPlankWood(size, aniso, tracker) : null
+  const leatherNormal = kit.leather.length > 0 || seats.length > 0 ? createLeatherNormal(512, aniso, tracker) : null
 
   const shellMat = tracker.add(new THREE.MeshStandardMaterial({ ...wood, vertexColors: true, envMapIntensity: 0.6 }))
   const floorMat = tracker.add(new THREE.MeshStandardMaterial({ ...wood, vertexColors: true, roughness: 0.7, envMapIntensity: 0.8 }))
-  const woodMat = tracker.add(new THREE.MeshStandardMaterial({ ...wood, vertexColors: true, roughness: 0.9, envMapIntensity: 0.6 }))
+  const woodMat = tracker.add(new THREE.MeshStandardMaterial({ ...wood, vertexColors: true, roughness: wood ? 0.9 : 0.58, envMapIntensity: 0.6 }))
   const leatherMat = tracker.add(new THREE.MeshPhysicalMaterial({
     vertexColors: true, normalMap: leatherNormal, roughness: 0.5, clearcoat: 0.25, clearcoatRoughness: 0.45,
     sheen: 0.3, sheenRoughness: 0.5, sheenColor: new THREE.Color('#a06a50'), envMapIntensity: 0.9,
@@ -79,8 +100,50 @@ export function createBackRoom(opts: BackRoomOptions = {}): BackRoom {
   addMesh(group, merge(kit.leather), leatherMat, 'landing-env-leather', tracker, { receive: true })
   addMesh(group, merge(kit.metal, ['position', 'normal', 'color']), metalMat, 'landing-env-metal', tracker)
 
+  // Dressing buckets (each only gets a material when something was built into it).
+  if (kit.mirror.length > 0) {
+    const mirrorMat = tracker.add(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 0.14, envMapIntensity: 1 }))
+    addMesh(group, merge(kit.mirror, ['position', 'normal', 'color']), mirrorMat, 'landing-env-mirror', tracker, { receive: true })
+  }
+  if (kit.liquid.length > 0) {
+    const liquidMat = tracker.add(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, envMapIntensity: 0.8, side: THREE.DoubleSide }))
+    addMesh(group, merge(kit.liquid, ['position', 'normal', 'color']), liquidMat, 'landing-env-liquid', tracker)
+  }
+  if (kit.glass.length > 0) {
+    const glassMat = tracker.add(new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.3, depthWrite: false, envMapIntensity: 2.4,
+    }))
+    addMesh(group, merge(kit.glass, ['position', 'normal', 'color']), glassMat, 'landing-env-glass', tracker, { order: 2 })
+  }
+  if (kit.art.length > 0) {
+    const artMat = tracker.add(new THREE.MeshStandardMaterial({ vertexColors: true, map: createArtAtlas(aniso, tracker), roughness: 0.82, side: THREE.DoubleSide }))
+    addMesh(group, merge(kit.art), artMat, 'landing-env-art', tracker, { receive: true })
+  }
+  if (kit.pictureGlass.length > 0) {
+    // Reflections only, added over the prints (as the game's picture glass).
+    const pictureGlassMat = tracker.add(new THREE.MeshStandardMaterial({
+      color: '#000000', roughness: 0.08, metalness: 0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, envMapIntensity: 1.3,
+    }))
+    addMesh(group, merge(kit.pictureGlass, ['position', 'normal']), pictureGlassMat, 'landing-env-picture-glass', tracker, { order: 2 })
+  }
+  if (kit.emissive.length > 0) {
+    const emissiveMat = tracker.add(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }))
+    addMesh(group, merge(kit.emissive, ['position', 'normal', 'color']), emissiveMat, 'landing-env-emissive', tracker)
+  }
+  if (kit.glow.length > 0) {
+    const glowMat = tracker.add(new THREE.MeshBasicMaterial({
+      vertexColors: true, map: tracker.add(glowTexture(128)), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    }))
+    addMesh(group, merge(kit.glow), glowMat, 'landing-env-glow', tracker, { order: 3 })
+  }
+  if (kit.haze.length > 0) {
+    const hazeMat = tracker.add(new THREE.MeshBasicMaterial({
+      vertexColors: true, map: createHazeTexture(tracker), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    }))
+    addMesh(group, merge(kit.haze), hazeMat, 'landing-env-haze', tracker, { order: 4 })
+  }
+
   let chairs: THREE.Group | null = null
-  const seats = opts.chairs === false ? [] : Array.isArray(opts.chairs) ? opts.chairs : DEFAULT_CHAIR_SEATS
   if (seats.length > 0) {
     chairs = new THREE.Group()
     chairs.name = 'landing-env-chairs'

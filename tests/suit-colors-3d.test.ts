@@ -118,7 +118,7 @@ describe('suit color wiring', () => {
   })
 
   it('recolors the DOM card chips too and mirrors the setting on <html>', () => {
-    const css = read('app', 'globals.css')
+    const css = read('app', 'globals.css') + read('app', 'styles', 'table-base.css')
     for (const selector of ['.table-rabbit-card.is-clubs', '.hand-history-card.is-clubs', 'i.is-face.is-diamonds']) {
       expect(css).toContain(selector)
     }

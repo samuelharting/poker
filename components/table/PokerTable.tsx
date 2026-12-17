@@ -51,6 +51,7 @@ import { loadDesktopRoom3DAfterPaint } from '@/lib/preloadRoom3D'
 import { useThreeFallback } from '@/components/three/threeFallback'
 import { ThreeErrorBoundary } from '@/components/three/ThreeErrorBoundary'
 import { ThreeFallbackNotice } from './ThreeFallbackNotice'
+import { TurnClockSlot, useTurnClock, useTurnClockSelect, useTurnClockValue, type TurnClock, type TurnClockValue } from './turnClock'
 import type { PokerSoundCueKind } from '@/lib/poker/soundscape'
 import {
   createPreAction,
@@ -680,8 +681,7 @@ function MobileEdgeSeat({
   visualSeat,
   displayStack,
   isActing,
-  secondsLeft,
-  timerPercent,
+  turnClock,
   isWinner = false,
   isLoser = false,
   winnerAmount,
@@ -697,8 +697,8 @@ function MobileEdgeSeat({
   visualSeat: number
   displayStack: number
   isActing: boolean
-  secondsLeft?: number
-  timerPercent?: number
+  /** The acting seat only: its ring and low-time look follow the turn clock. */
+  turnClock?: TurnClock
   isWinner?: boolean
   /** The hand is paid and this seat did not win: shown cards dim. */
   isLoser?: boolean
@@ -713,6 +713,9 @@ function MobileEdgeSeat({
   /** The viewer's own chair in the all-seats (rail) layout: not a reaction target. */
   isSelf?: boolean
 }) {
+  const turn = useTurnClockValue(turnClock)
+  const secondsLeft = turn?.secondsLeft
+  const timerPercent = turn?.percent
   const isFolded = player.status === 'folded'
   const isDisconnected = player.status === 'disconnected' || !player.isConnected
   // Benched after missed hands (or by choice): keeps the seat, not dealt in.
@@ -2152,22 +2155,18 @@ function PokerTableView({
     submitAction('raise', commitRaiseDraft())
   }, [commitRaiseDraft, isConnected, submitAction, onFeedback])
 
-  const turnTimer = useTurnTimer(
+  // The turn countdown is a store: a tick re-renders only what shows the clock
+  // (TurnClockSlot and the useTurnClock* readers), never this whole table.
+  const turnClock = useTurnClock(
     state.actionTimerStart,
     state.actionTimerDuration,
     state.serverNow
   )
-  // Last seconds of your own clock: say what a timeout will do (fold, or a free check).
-  const turnTimeoutWarning = hasActionTray ? getTurnTimeoutWarning(turnTimer.secondsLeft, toCall) : null
-  // One soft knock as that warning appears (only you hear your own clock).
-  const turnTimeoutWarned = turnTimeoutWarning !== null
-  const timeoutSoundCueRef = useRef(onSoundCue)
-  timeoutSoundCueRef.current = onSoundCue
-  useEffect(() => {
-    if (turnTimeoutWarned) timeoutSoundCueRef.current('timer_warning')
-  }, [turnTimeoutWarned])
+  // Last seconds of your own clock: the action area says what a timeout will do
+  // (fold, or a free check), and TurnWarningCue knocks once as that appears.
   // Everyone sees the acting opponent's clock drain on their nameplate.
   const opponentTimerVisible = isInHand && Boolean(actingPlayer) && !isMyTurn && Boolean(state.actionTimerStart)
+  const opponentTimerLow = useTurnClockSelect(turnClock, clock => opponentTimerVisible && clock.percent < 25) === true
 
   useEffect(() => {
     const activeExpiries = socialState.active.flatMap(entry =>
@@ -2494,17 +2493,17 @@ function PokerTableView({
     ? preActionOptions.find(option => option.kind === queuedPreAction.kind)
     : undefined
   const actingSeatName = actingPlayer ? getMobileSeatName(actingPlayer) : null
-  const areaTimer = isInHand && Boolean(state.actionTimerStart) && Boolean(actingPlayer)
-    ? { secondsLeft: turnTimer.secondsLeft, percent: turnTimer.percent }
-    : null
+  // The header's clock parts (timer, timeout warning) are filled in per tick by
+  // withTurnClock, in the TurnClockSlot around the ActionArea below.
+  const areaTimerActive = isInHand && Boolean(state.actionTimerStart) && Boolean(actingPlayer)
   const noteTone = preActionNote?.tone
   let actionAreaHeader: ActionAreaHeader
   if (hasActionTray) {
     actionAreaHeader = {
-      kicker: turnTimeoutWarning ?? turnPrompt?.kicker ?? 'Your turn',
+      kicker: turnPrompt?.kicker ?? 'Your turn',
       headline: preActionNote?.text ?? turnPrompt?.headline ?? (toCall > 0 ? `To call ${formatAmount(toCall)}` : 'Action live'),
-      tone: turnTimeoutWarning ? 'warning' : noteTone,
-      timer: areaTimer,
+      tone: noteTone,
+      timer: null,
       tip: blindTip ? { text: blindTip, onDismiss: dismissBlindTip } : null,
     }
   } else if (actionAreaMode === 'pre') {
@@ -2516,7 +2515,7 @@ function PokerTableView({
           ? `${actingSeatName} to act${preActionToCall > 0 ? ` · ${formatAmount(preActionToCall)} to call` : ''}`
           : 'Dealing the next card'),
       tone: noteTone ?? (queuedOption ? 'queued' : 'idle'),
-      timer: areaTimer,
+      timer: null,
     }
   } else {
     // Still in this hand (all-in, or folded) says so first; sitting out
@@ -2546,7 +2545,7 @@ function PokerTableView({
           : betweenHands
             ? (mobileHeroStatus === 'Hand over' || mobileHeroStatus === 'Waiting' ? 'Next hand soon' : mobileHeroStatus)
             : 'You are in next hand'
-    actionAreaHeader = { kicker, headline: preActionNote?.text ?? headline, tone: noteTone ?? 'idle', timer: areaTimer }
+    actionAreaHeader = { kicker, headline: preActionNote?.text ?? headline, tone: noteTone ?? 'idle', timer: null }
   }
 
   const tableWaitingCopy = !isConnected
@@ -2563,11 +2562,19 @@ function PokerTableView({
       ? 'Waiting for players'
       : 'Ready for the next hand'
   const desktopWaitingBannerCopy = tableWaitingCopy
-  const turnFocusDetail = isMyTurn
+  const turnFocusDetail: React.ReactNode = isMyTurn
     ? turnPrompt?.headline ?? 'Your decision'
     : actingPlayer
-      ? `${turnTimer.secondsLeft}s left`
+      ? <TurnClockSlot clock={turnClock} select={selectSecondsLeft}>{secondsLeft => `${secondsLeft}s left`}</TurnClockSlot>
       : 'Hand live'
+  const withTurnClock = (clock: TurnClockValue | undefined): ActionAreaHeader => {
+    const warning = hasActionTray && clock ? getTurnTimeoutWarning(clock.secondsLeft, toCall) : null
+    return {
+      ...actionAreaHeader,
+      ...(warning ? { kicker: warning, tone: 'warning' as const } : null),
+      timer: areaTimerActive && clock ? { secondsLeft: clock.secondsLeft, percent: clock.percent } : null,
+    }
+  }
 
   const closeTargetedEmote = useCallback(() => {
     setTargetEmotePlayerId(null)
@@ -2752,11 +2759,14 @@ function PokerTableView({
       data-settings-open={settingsOpen ? 'true' : 'false'}
       data-layout={isMobileViewport ? '2d' : 'desktop'}
       data-chill-wide={isChillWide ? 'true' : undefined}
-      data-acting-timer={opponentTimerVisible ? (turnTimer.percent < 25 ? 'low' : 'live') : 'none'}
+      data-acting-timer={opponentTimerVisible ? (opponentTimerLow ? 'low' : 'live') : 'none'}
     >
+      <TurnWarningCue clock={turnClock} active={hasActionTray} toCall={toCall} onSoundCue={onSoundCue} />
       {threeTableView ? (
         // A render error inside the 3D room drops this tab to the 2D table, never a blank screen.
         <ThreeErrorBoundary>
+        <TurnClockSlot clock={turnClock} select={clock => (opponentTimerVisible ? clock.percent : undefined)}>
+        {actingTimerPercent => (
         <DesktopPokerRoom3D
           view={presentedThreeTableView ?? threeTableView}
           prankEvents={prankEvents}
@@ -2768,10 +2778,12 @@ function PokerTableView({
           cardRevealActions={cardRevealActions}
           onRequestCardReveal={onRequestCardReveal}
           highlightedCards={highlightedWinningCards}
-          actingTimerPercent={opponentTimerVisible ? turnTimer.percent : undefined}
+          actingTimerPercent={actingTimerPercent}
           suitColorMode={suitColorMode}
           sceneMode={sceneMode}
         />
+        )}
+        </TurnClockSlot>
         </ThreeErrorBoundary>
       ) : null}
       {showThreeFallbackNotice && threeFallback ? <ThreeFallbackNotice fallback={threeFallback} /> : null}
@@ -2920,8 +2932,7 @@ function PokerTableView({
                       visualSeat={player.visualSeat}
                       displayStack={getDisplayStack(player)}
                       isActing={isActingSeat}
-                      secondsLeft={isActingSeat ? turnTimer.secondsLeft : undefined}
-                      timerPercent={isActingSeat ? turnTimer.percent : undefined}
+                      turnClock={isActingSeat ? turnClock : undefined}
                       isWinner={betweenHands && showWinnerHighlights && winnerAmounts.has(player.id)}
                       isLoser={hasHandResult && showWinnerHighlights && !winnerAmounts.has(player.id)}
                       winnerAmount={winnerTotals.get(player.id)}
@@ -3351,8 +3362,8 @@ function PokerTableView({
           onResetTable={onResetTable}
           onFeedback={onFeedback}
           onSendLedgerMessage={onSendLedgerMessage}
-          turnSecondsLeft={hasActionTray ? turnTimer.secondsLeft : undefined}
-          turnTimeoutWarning={turnTimeoutWarning}
+          turnClock={hasActionTray ? turnClock : undefined}
+          turnToCall={toCall}
         />
       )}
 
@@ -3365,7 +3376,7 @@ function PokerTableView({
           onSendEmote={onSendEmote}
           onSendGif={me && !isSpectator ? onSendGif : undefined}
           closeOnTurnKey={isMobileViewport ? heroTurnKey : null}
-          turnSecondsLeft={hasActionTray ? turnTimer.secondsLeft : undefined}
+          turnClock={hasActionTray ? turnClock : undefined}
         />
       )}
 
@@ -3418,11 +3429,14 @@ function PokerTableView({
       )}
 
       {hasActionTray && me && (
-        <div
-          key={heroTurnKey ?? 'turn'}
-          className={`turn-edge-glow ${turnTimer.secondsLeft <= 5 ? 'is-low' : ''}`}
-          aria-hidden="true"
-        />
+        <TurnClockSlot key={heroTurnKey ?? 'turn'} clock={turnClock} select={selectTimeLow}>
+          {timeLow => (
+            <div
+              className={`turn-edge-glow ${timeLow ? 'is-low' : ''}`}
+              aria-hidden="true"
+            />
+          )}
+        </TurnClockSlot>
       )}
 
       {/* Desktop 3D: the show-cards picker sits above the action area on the right
@@ -3438,11 +3452,13 @@ function PokerTableView({
       )}
 
       {showActionArea && me && (
+        <TurnClockSlot clock={turnClock} select={clock => (areaTimerActive || hasActionTray ? clock : undefined)}>
+        {clock => (
         <ActionArea
           variant={isMobileViewport ? 'mobile' : 'desktop'}
           mode={actionAreaMode}
           slots={actionSlots}
-          header={actionAreaHeader}
+          header={withTurnClock(clock)}
           raise={{
             enabled: showDesktopRaiseSizing,
             isBet: state.currentBet === 0,
@@ -3478,9 +3494,11 @@ function PokerTableView({
           shortcuts={!isMobileViewport && !settingsOpen}
           onSlot={handleActionSlot}
           style={isMobileViewport
-            ? { ['--turn-pct' as string]: areaTimer ? Math.round(areaTimer.percent * 10) / 10 : 0 } as CSSProperties
+            ? { ['--turn-pct' as string]: areaTimerActive && clock ? Math.round(clock.percent * 10) / 10 : 0 } as CSSProperties
             : undefined}
         />
+        )}
+        </TurnClockSlot>
       )}
 
           {!isMobileViewport && showLobbyControls && (
@@ -3536,7 +3554,7 @@ function PokerTableView({
               fullPickerOpen={targetEmotePickerOpen}
               onToggleFullPicker={() => setTargetEmotePickerOpen(current => !current)}
               quickEmotes={canPrankTarget ? withoutFlipOff(targetQuickEmotes) : targetQuickEmotes}
-              turnSecondsLeft={hasActionTray ? turnTimer.secondsLeft : undefined}
+              turnClock={hasActionTray ? turnClock : undefined}
             />
           )}
     </div>
@@ -3596,7 +3614,7 @@ function TableSocialDock({
   onSendEmote,
   onSendGif,
   closeOnTurnKey = null,
-  turnSecondsLeft,
+  turnClock,
 }: {
   chatLog: TableChatEntry[]
   yourId: string
@@ -3608,7 +3626,8 @@ function TableSocialDock({
   /** A new value (your turn starting, phones) folds the panel away so the clock is never hidden. */
   closeOnTurnKey?: string | null
   /** Set while it is your turn: shown on top of the open panel. */
-  turnSecondsLeft?: number
+  /** Your turn only: the strip back to the table shows its countdown. */
+  turnClock?: TurnClock
 }) {
   const [isOpen, setIsOpen] = useState(false)
   const [gifPickerOpen, setGifPickerOpen] = useState(false)
@@ -3675,16 +3694,7 @@ function TableSocialDock({
     >
       {isOpen && (
         <div className="social-dock-panel">
-          {typeof turnSecondsLeft === 'number' && (
-            <button
-              type="button"
-              className={`panel-turn-strip ${turnSecondsLeft <= 5 ? 'is-low' : ''}`}
-              onClick={() => setIsOpen(false)}
-            >
-              <span>Your turn · {turnSecondsLeft}s</span>
-              <b>Back to the table</b>
-            </button>
-          )}
+          <TurnStrip clock={turnClock} onClick={() => setIsOpen(false)} />
           <div className="social-dock-header">
             <div>
               <span className="social-dock-kicker">Table talk</span>
@@ -4086,7 +4096,7 @@ function TargetedEmotePanel({
   quickEmotes,
   prankControls = null,
   stickyControls = null,
-  turnSecondsLeft,
+  turnClock,
 }: {
   target: SeatPlayer
   isConnected: boolean
@@ -4099,7 +4109,8 @@ function TargetedEmotePanel({
   onToggleFullPicker: () => void
   quickEmotes: readonly string[]
   /** Set while it is your turn: the clock stays in sight and one tap gets back to the table. */
-  turnSecondsLeft?: number
+  /** Your turn only: the strip back to the table shows its countdown. */
+  turnClock?: TurnClock
 }) {
   const statSummary = formatPlayerStatsSummary(target.stats)
   const hasHands = (target.stats?.handsPlayed ?? 0) > 0
@@ -4141,16 +4152,7 @@ function TargetedEmotePanel({
       role="dialog"
       aria-label={`Message or react to ${target.nickname}`}
     >
-      {typeof turnSecondsLeft === 'number' && (
-        <button
-          type="button"
-          className={`panel-turn-strip ${turnSecondsLeft <= 5 ? 'is-low' : ''}`}
-          onClick={onClose}
-        >
-          <span>Your turn · {turnSecondsLeft}s</span>
-          <b>Back to the table</b>
-        </button>
-      )}
+      <TurnStrip clock={turnClock} onClick={onClose} />
       <div className="table-panel-header">
         <div>
           <div className="table-panel-kicker">Send to</div>
@@ -4245,66 +4247,74 @@ function TargetedEmotePanel({
   )
 }
 
-/**
- * The action clock. It re-renders the table once per second (when the
- * seconds readout changes), never 10x a second: every bar and ring that drains
- * eases between those ticks with a 1s linear CSS transition, so `percent` is
- * the value the clock will reach at the *next* tick (where the transition
- * lands exactly on time).
- */
-function useTurnTimer(
-  timerStart: number | null,
-  duration: number,
-  serverNow: number
-): { percent: number; secondsLeft: number } {
-  const [timer, setTimer] = useState({
-    percent: 100,
-    secondsLeft: Math.max(0, Math.ceil(duration / 1000)),
-  })
-  // The value last handed to setTimer. Checked here rather than in a state
-  // updater: every snapshot restarts this effect (serverNow moves), and an
-  // updater that returns the same state still makes React run the whole table
-  // again to find that out.
-  const shownRef = useRef(timer)
+const selectSecondsLeft = (clock: TurnClockValue) => clock.secondsLeft
+const selectTimeLow = (clock: TurnClockValue) => clock.secondsLeft <= 5
 
+/** One soft knock as your own timeout warning appears (only you hear your own clock). */
+function TurnWarningCue({
+  clock,
+  active,
+  toCall,
+  onSoundCue,
+}: {
+  clock: TurnClock
+  active: boolean
+  toCall: number
+  onSoundCue: (cue: PokerSoundCueKind) => void
+}) {
+  const warned = useTurnClockSelect(
+    clock,
+    value => active && getTurnTimeoutWarning(value.secondsLeft, toCall) !== null
+  ) === true
+  const soundCueRef = useRef(onSoundCue)
+  soundCueRef.current = onSoundCue
   useEffect(() => {
-    const update = (next: { percent: number; secondsLeft: number }) => {
-      const shown = shownRef.current
-      if (shown.percent === next.percent && shown.secondsLeft === next.secondsLeft) return
-      shownRef.current = next
-      setTimer(next)
-    }
-    if (!timerStart) {
-      update({
-        percent: 100,
-        secondsLeft: Math.max(0, Math.ceil(duration / 1000)),
-      })
-      return
-    }
+    if (warned) soundCueRef.current('timer_warning')
+  }, [warned])
+  return null
+}
 
-    const deadline = Date.now() + Math.max(0, timerStart + duration - serverNow)
-    let timeout: number | null = null
-
-    const tick = () => {
-      const remainingMs = Math.max(0, deadline - Date.now())
-      // Wake exactly when the whole-second readout changes.
-      const untilNextTick = remainingMs % 1000 || 1000
-      const remainingAtNextTick = Math.max(0, remainingMs - untilNextTick)
-      update({
-        percent: duration > 0 ? Math.round((remainingAtNextTick / duration) * 1000) / 10 : 0,
-        secondsLeft: Math.max(0, Math.ceil(remainingMs / 1000)),
-      })
-      timeout = remainingMs > 0 ? window.setTimeout(tick, untilNextTick + 5) : null
-    }
-
-    tick()
-
-    return () => {
-      if (timeout !== null) window.clearTimeout(timeout)
-    }
-  }, [duration, serverNow, timerStart])
-
-  return timer
+/**
+ * "Your turn · 12s / Back to the table" at the top of a panel open on your
+ * turn. Its own component, so the countdown re-renders the strip only.
+ * `timeoutToCall` (the settings menu) swaps in the auto-fold/check warning.
+ */
+function TurnStrip({
+  clock,
+  onClick,
+  timeoutToCall,
+}: {
+  clock?: TurnClock
+  onClick: () => void
+  timeoutToCall?: number
+}) {
+  const turnSecondsLeft = useTurnClockSelect(clock, selectSecondsLeft)
+  if (typeof turnSecondsLeft !== 'number') return null
+  if (timeoutToCall === undefined) {
+    return (
+      <button
+        type="button"
+        className={`panel-turn-strip ${turnSecondsLeft <= 5 ? 'is-low' : ''}`}
+        onClick={onClick}
+      >
+        <span>Your turn · {turnSecondsLeft}s</span>
+        <b>Back to the table</b>
+      </button>
+    )
+  }
+  const turnTimeoutWarning = getTurnTimeoutWarning(turnSecondsLeft, timeoutToCall)
+  return (
+    <button
+      type="button"
+      className={`panel-turn-strip settings-turn-strip ${turnSecondsLeft <= 5 ? 'is-low' : ''}`}
+      onClick={onClick}
+    >
+      <span role={turnTimeoutWarning ? 'alert' : undefined}>
+        {turnTimeoutWarning ? `Your turn · ${turnTimeoutWarning}` : `Your turn · ${turnSecondsLeft}s`}
+      </span>
+      <b>Back to the table</b>
+    </button>
+  )
 }
 
 function formatAvatarChoice(value: string): string {
@@ -4477,8 +4487,8 @@ export function SettingsModal({
   onResetTable = () => {},
   onFeedback,
   onSendLedgerMessage,
-  turnSecondsLeft,
-  turnTimeoutWarning = null,
+  turnClock,
+  turnToCall = 0,
 }: {
   state: TableState
   yourId: string
@@ -4486,9 +4496,11 @@ export function SettingsModal({
   isConnected: boolean
   onSendLedgerMessage?: (message: LedgerC2SMessage) => void
   /** Set while it is your turn: the clock stays in sight and one tap gets back to the table. */
-  turnSecondsLeft?: number
+  /** Your turn only: the strip back to the table shows its countdown. */
+  turnClock?: TurnClock
   /** Last seconds of your turn: what the clock will do (e.g. "Auto-fold in 4s"). */
-  turnTimeoutWarning?: string | null
+  /** To call on your turn: picks the timeout warning (auto-fold or auto-check). */
+  turnToCall?: number
   suitColorMode: 'two' | 'four'
   sceneMode?: SceneMode
   /** The 3D table is on: show the 3D card peek setting (2D has none, it always flips). */
@@ -4855,18 +4867,7 @@ export function SettingsModal({
         aria-labelledby="table-settings-dialog-title"
         onClick={event => event.stopPropagation()}
       >
-        {typeof turnSecondsLeft === 'number' && (
-          <button
-            type="button"
-            className={`panel-turn-strip settings-turn-strip ${turnSecondsLeft <= 5 ? 'is-low' : ''}`}
-            onClick={onClose}
-          >
-            <span role={turnTimeoutWarning ? 'alert' : undefined}>
-              {turnTimeoutWarning ? `Your turn · ${turnTimeoutWarning}` : `Your turn · ${turnSecondsLeft}s`}
-            </span>
-            <b>Back to the table</b>
-          </button>
-        )}
+        <TurnStrip clock={turnClock} onClick={onClose} timeoutToCall={turnToCall} />
         <div className="sm-header">
           <div className="sm-heading">
             <div id="table-settings-dialog-title" className="sm-title">Table menu</div>

@@ -162,6 +162,8 @@ import { BulbSway } from './roomLifeMotion'
 import { createRoomDog, disposeRoomDog, exposeRoomDogDev, updateRoomDog } from './roomDog'
 import {
   createCompanion,
+  requestCompanionBody,
+  setCompanionBodyLinker,
   disposeCompanion,
   getCompanionBubbleAnchor,
   getCompanionLine,
@@ -194,6 +196,9 @@ import {
   createBoardRuntime,
   createCardMesh,
   cullHiddenCardSide,
+  createCardBatch,
+  updateCardBatch,
+  type CardBatch,
   DEAL_DECK_POINT,
   DEAL_LAUNCH_SECONDS,
   disposeCardMesh,
@@ -607,6 +612,9 @@ interface SceneRuntime {
   dealer: DealerRuntime | null
   anyWinner: boolean
   chipInstancer: ChipInstancer
+  chairInstancer: ChairInstancer
+  /** The opponents' face-down hole cards, instanced (cardMeshes.ts). */
+  cardBatch: CardBatch
   /** Glints on personal stacks as chips land (one draw for the whole table). */
   stackSparkles: StackSparkles
   /** The smokers' shared props and smoke pool (avatarSmoke.ts). */
@@ -1209,6 +1217,7 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
 
   const chair = createStylizedChair(chairMaterial.color, trimMaterial.color)
   root.add(chair.group)
+  registerChairProxy(chair.group, trimMaterial.color)
   const chairGroup = chair.group
   // Headroom over the visible cap so chips can leave while others drop in.
   const personalStack = createChipSet(PERSONAL_STACK_MAX_CHIPS + 12)
@@ -2266,13 +2275,168 @@ function updateChipInstances(instancer: ChipInstancer, scene: THREE.Scene) {
     }
   }
   instancer.contact.count = contactCount
+  // three still issues a draw (and a shadow and AO draw) for an instanced mesh with no
+  // instances: a denomination with nothing on the table is simply not drawn.
+  instancer.contact.visible = contactCount > 0
   instancer.contact.instanceMatrix.needsUpdate = true
   if (instancer.contact.instanceColor) instancer.contact.instanceColor.needsUpdate = true
   instancer.meshes.forEach((mesh, index) => {
     mesh.count = counts[index]!
+    mesh.visible = mesh.count > 0
     mesh.instanceMatrix.needsUpdate = true
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
   })
+}
+
+/**
+ * Club chairs, instanced: every seat's chair is the same shape (tableArt builds one geometry
+ * per trim colour, identical but for the brass vertex colours), so all the table's chairs are
+ * one instanced mesh: two draws (leather, frame) in the scene pass and one in the AO pass,
+ * instead of two and one per seat. Each seat keeps its chair mesh as a proxy on a hidden
+ * layer (it still moves with the seat and the chair-back prank); the instancer copies its
+ * world matrix every frame. The leather colour rides on the instance colour over a white
+ * material (map x colour, the same product); the frame ignores the instance colour and takes
+ * the seat's brass from a per-instance attribute on the vertices that were painted brass.
+ */
+const chairProxies = new Set<THREE.Mesh>()
+/** Scratch list for updateCardBatch (no per-frame allocation). */
+const batchedHoleCards: CardMesh[] = []
+const CHAIR_INSTANCE_CAPACITY = 16
+
+interface ChairBatch {
+  mesh: THREE.InstancedMesh
+  trim: THREE.InstancedBufferAttribute
+  /** The source geometry's positions (another trim's geometry joins this batch if they match). */
+  positions: ArrayLike<number>
+}
+
+interface ChairInstancer {
+  scene: THREE.Scene
+  upholstery: THREE.MeshPhysicalMaterial
+  frame: THREE.Material
+  batches: ChairBatch[]
+  /** Source geometry -> its batch (null: no batch fits, the proxy draws itself). */
+  batchOf: Map<THREE.BufferGeometry, ChairBatch | null>
+}
+
+const CHAIR_TRIM_VERTEX = /* glsl */ `
+#if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+  vColor = vec4( 1.0 );
+#endif
+#ifdef USE_COLOR
+  vColor.rgb *= chairTrimMask > 0.5 ? chairTrim : color.rgb;
+#endif
+`
+
+function createChairInstancer(scene: THREE.Scene): ChairInstancer {
+  // A throwaway chair for the shared materials (and a first batch, so the load-time
+  // warm-up links the instanced chair programs before any seat sits down).
+  const sampleTrim = new THREE.Color('#c9a45c')
+  const sample = createStylizedChair('#7a2f2a', sampleTrim)
+  const [leather, frame] = sample.materials as [THREE.MeshPhysicalMaterial, THREE.Material]
+  const upholstery = leather.clone()
+  upholstery.color.set('#ffffff')
+  upholstery.name = 'club-chair-leather-instanced'
+  const frameShared = frame.clone()
+  frameShared.name = 'club-chair-frame-instanced'
+  frameShared.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 chairTrim;\nattribute float chairTrimMask;')
+      .replace('#include <color_vertex>', CHAIR_TRIM_VERTEX)
+  }
+  frameShared.customProgramCacheKey = () => 'club-chair-frame-trim'
+  for (const material of [upholstery, frameShared]) material.userData.shared = true
+  const instancer: ChairInstancer = { scene, upholstery, frame: frameShared, batches: [], batchOf: new Map() }
+  const sampleMesh = sample.group.children[0] as THREE.Mesh | undefined
+  if (sampleMesh) chairBatchFor(instancer, sampleMesh.geometry, sampleTrim)
+  leather.dispose()
+  frame.dispose()
+  return instancer
+}
+
+function chairBatchFor(instancer: ChairInstancer, geometry: THREE.BufferGeometry, trim: THREE.Color): ChairBatch | null {
+  const known = instancer.batchOf.get(geometry)
+  if (known !== undefined) return known
+  const positions = geometry.getAttribute('position')?.array
+  const colors = geometry.getAttribute('color')
+  let batch: ChairBatch | null = null
+  if (positions && colors && !geometry.index) {
+    batch = instancer.batches.find(candidate => {
+      const other = candidate.positions
+      if (other.length !== positions.length) return false
+      for (let index = 0; index < other.length; index += 1) if (other[index] !== positions[index]) return false
+      return true
+    }) ?? null
+    if (!batch) {
+      // The shape once, with a mask on the vertices painted in this chair's brass.
+      const shared = geometry.clone()
+      const color = colors.array
+      const mask = new Float32Array(colors.count)
+      for (let index = 0; index < colors.count; index += 1) {
+        if (color[index * 3] === Math.fround(trim.r) && color[index * 3 + 1] === Math.fround(trim.g) && color[index * 3 + 2] === Math.fround(trim.b)) mask[index] = 1
+      }
+      shared.setAttribute('chairTrimMask', new THREE.BufferAttribute(mask, 1))
+      const trimAttribute = new THREE.InstancedBufferAttribute(new Float32Array(CHAIR_INSTANCE_CAPACITY * 3), 3)
+      shared.setAttribute('chairTrim', trimAttribute)
+      const mesh = new THREE.InstancedMesh(shared, [instancer.upholstery, instancer.frame], CHAIR_INSTANCE_CAPACITY)
+      mesh.name = 'club-chair-instances'
+      mesh.castShadow = false
+      mesh.receiveShadow = true
+      mesh.frustumCulled = false
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CHAIR_INSTANCE_CAPACITY * 3).fill(1), 3)
+      mesh.count = 0
+      mesh.visible = false
+      instancer.scene.add(mesh)
+      batch = { mesh, trim: trimAttribute, positions }
+      instancer.batches.push(batch)
+    }
+  }
+  instancer.batchOf.set(geometry, batch)
+  return batch
+}
+
+/** Hands a seat's chair mesh to the instancer (see ChairInstancer). */
+function registerChairProxy(chairGroup: THREE.Object3D, trim: THREE.Color) {
+  chairGroup.traverse(object => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh || !Array.isArray(mesh.material)) return
+    const leather = mesh.material[0] as THREE.MeshStandardMaterial | undefined
+    if (!leather?.color) return
+    mesh.userData.chairLeather = leather
+    mesh.userData.chairTrim = new THREE.Color(trim)
+    chairProxies.add(mesh)
+  })
+}
+
+function updateChairInstances(instancer: ChairInstancer) {
+  for (const batch of instancer.batches) batch.mesh.count = 0
+  for (const chair of chairProxies) {
+    const visibility = getChipVisibility(chair, instancer.scene)
+    if (visibility < 0) {
+      chairProxies.delete(chair)
+      continue
+    }
+    const trim = chair.userData.chairTrim as THREE.Color
+    const batch = chairBatchFor(instancer, chair.geometry, trim)
+    const slot = batch ? batch.mesh.count : CHAIR_INSTANCE_CAPACITY
+    // No batch (or a full one): the proxy simply draws itself, as before.
+    const drawsItself = slot >= CHAIR_INSTANCE_CAPACITY
+    chair.layers.set(drawsItself ? 0 : CHIP_PROXY_LAYER)
+    if (visibility === 0 || drawsItself || !batch) continue
+    chair.updateWorldMatrix(true, false)
+    batch.mesh.setMatrixAt(slot, chair.matrixWorld)
+    batch.mesh.setColorAt(slot, (chair.userData.chairLeather as THREE.MeshStandardMaterial).color)
+    batch.trim.setXYZ(slot, trim.r, trim.g, trim.b)
+    batch.mesh.count = slot + 1
+  }
+  for (const batch of instancer.batches) {
+    const mesh = batch.mesh
+    mesh.visible = mesh.count > 0
+    if (!mesh.visible) continue
+    mesh.instanceMatrix.needsUpdate = true
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    batch.trim.needsUpdate = true
+  }
 }
 
 /**
@@ -3865,6 +4029,8 @@ function animateSeat(
       : 0
   // Kept under the bloom threshold: at 2.4 the acting ring clipped to a white band with a blue halo.
   seat.ring.material.emissiveIntensity = seat.winner ? 1.5 : seat.acting ? 0.95 : 0.8
+  // A fully faded ring adds nothing to the picture (same pixels, measured): skip its draw and shadow draw.
+  seat.ring.visible = seat.ring.material.opacity > 0
 
   seat.winnerHalo.visible = seat.winner
   seat.winnerSparkles.visible = seat.winner
@@ -4986,7 +5152,9 @@ function createSceneRuntime(
     return chip
   })
   try {
-    companion = createCompanion(scene, { realisticModel: true })
+    // Her realistic body (about 3 MB) is not part of the room's first download: it loads in
+    // idle time once the room is warm (preloadCompanionBody), or on her first summon.
+    companion = createCompanion(scene, { realisticModel: true, deferBody: true })
   } catch (error) {
     console.warn('Lady Luck could not be created.', error)
   }
@@ -5058,6 +5226,27 @@ function createSceneRuntime(
       warmUploads = null
     },
   }
+  if (companion) {
+    setCompanionBodyLinker(companion, (root, attach) => {
+      if (!deferLinks) {
+        attach()
+        return
+      }
+      shaders.start(root)
+      shaders.whenLinked(attach)
+    })
+  }
+  /** Idle-time preload of Lady Luck's body, once the room's own warm-up is done. */
+  let companionPreload = 0
+  const preloadCompanionBody = () => {
+    if (!companion || companionPreload) return
+    const start = () => {
+      if (companion && !runtime.disposed) requestCompanionBody(companion)
+    }
+    companionPreload = typeof window.requestIdleCallback === 'function'
+      ? window.requestIdleCallback(start, { timeout: 8000 })
+      : window.setTimeout(start, 3000)
+  }
   firstPersonHands.linkBeforeSwap = (probe, swap) => {
     if (!deferLinks) {
       swap()
@@ -5094,6 +5283,8 @@ function createSceneRuntime(
     dealer: null as DealerRuntime | null,
     anyWinner: false,
     chipInstancer: createChipInstancer(scene),
+    chairInstancer: createChairInstancer(scene),
+    cardBatch: createCardBatch(scene),
     stackSparkles: new StackSparkles(scene),
     smoke: createSmokeTable(),
     firstPersonSmoke: null as FirstPersonSmoke | null,
@@ -5298,6 +5489,7 @@ function createSceneRuntime(
       if (!sceneWarm) {
         sceneWarm = true
         markLoad('links-done')
+        preloadCompanionBody()
         try {
           finishScenePrecompile(runtime.postFx)
         } catch (error) {
@@ -5642,9 +5834,16 @@ function createSceneRuntime(
     projectSeatOverlays(runtime, host, viewportWidth, viewportHeight)
     updateRunItTwice3D(runtime.rit, runtime.board, time, performance.now(), reducedMotion, camera, host, viewportWidth, viewportHeight, viewRef.current.players)
     updateChipInstances(runtime.chipInstancer, scene)
+    updateChairInstances(runtime.chairInstancer)
     for (const seat of runtime.seats.values()) {
       if (seat.root.visible && seat.cards.visible) seat.holeCards.forEach(card => cullHiddenCardSide(card, camera.position))
     }
+    batchedHoleCards.length = 0
+    for (const seat of runtime.seats.values()) {
+      if (seat.root.visible && seat.cards.visible) batchedHoleCards.push(...seat.holeCards)
+    }
+    for (const slot of runtime.board.slots) batchedHoleCards.push(slot.card)
+    updateCardBatch(runtime.cardBatch, batchedHoleCards, scene)
     runtime.board.slots.forEach(slot => cullHiddenCardSide(slot.card, camera.position))
 
     // Per-theme environment map, exposure and grade (uniforms and a texture
@@ -5894,6 +6093,7 @@ function createSceneRuntime(
   } else {
     precompileScene(renderer, scene, camera, postFx)
     sceneWarm = true
+    preloadCompanionBody()
   }
   markLoad('precompile')
   if (!runtime.suspended) animate()

@@ -8,7 +8,17 @@ export interface TableStatus {
   connected?: number
   inHand: boolean
   handNumber: number
+  /**
+   * Each seat by game seat index (0 is the near seat). Older servers leave it
+   * out: then only the counts above are known.
+   */
+  seats?: SeatState[]
+  /** The name over each taken chair, by game seat index (null: open). Older servers leave it out. */
+  seatNames?: Array<string | null>
 }
+
+export type SeatState = 'open' | 'taken' | 'bot'
+const SEAT_STATES: ReadonlySet<string> = new Set(['open', 'taken', 'bot'])
 
 const PARTYKIT_HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? 'localhost:1999'
 const PARTY_NAME = process.env.NEXT_PUBLIC_PARTY_NAME ?? 'main'
@@ -27,7 +37,15 @@ export function isTableStatus(raw: unknown): raw is TableStatus {
     typeof value.humans === 'number' && Number.isFinite(value.humans) &&
     (value.connected === undefined || (typeof value.connected === 'number' && Number.isFinite(value.connected))) &&
     typeof value.inHand === 'boolean' &&
-    typeof value.handNumber === 'number' && Number.isFinite(value.handNumber)
+    typeof value.handNumber === 'number' && Number.isFinite(value.handNumber) &&
+    (value.seats === undefined || (
+      Array.isArray(value.seats) && value.seats.length <= 10 &&
+      value.seats.every(seat => typeof seat === 'string' && SEAT_STATES.has(seat))
+    )) &&
+    (value.seatNames === undefined || (
+      Array.isArray(value.seatNames) && value.seatNames.length <= 10 &&
+      value.seatNames.every(name => name === null || (typeof name === 'string' && name.length <= 40))
+    ))
   )
 }
 
@@ -58,6 +76,37 @@ export function hasGameToJoin(status: TableStatus | null): boolean {
 export function startNewGameNeedsConfirm(status: TableStatus | null): boolean {
   if (!status) return true
   return (status.connected ?? status.humans) > 0
+}
+
+/** Seat states for the landing map: the server's list, or (older servers) the first `seated` seats taken. */
+export function seatStates(status: TableStatus | null, maxSeats = 8): SeatState[] | null {
+  if (!status) return null
+  if (status.seats && status.seats.length > 0) return status.seats
+  const taken = Math.max(0, Math.min(maxSeats, status.seated))
+  return Array.from({ length: maxSeats }, (_, index) => (index < taken ? 'taken' : 'open'))
+}
+
+const SEAT_REQUEST_KEY = 'poker_seat_request'
+
+/** The landing page's chosen chair: the room asks for that seat when it sits you down. */
+export function requestSeat(seatIndex: number, roomCode: string = TABLE_ROOM_CODE): void {
+  try {
+    sessionStorage.setItem(SEAT_REQUEST_KEY, JSON.stringify({ room: roomCode.toLowerCase(), seat: seatIndex }))
+  } catch { /* blocked storage */ }
+}
+
+/** The chosen seat for this room, once (then forgotten). The server falls back to any open seat if it was taken. */
+export function takeSeatRequest(roomCode: string): number | undefined {
+  try {
+    const raw = sessionStorage.getItem(SEAT_REQUEST_KEY)
+    if (!raw) return undefined
+    sessionStorage.removeItem(SEAT_REQUEST_KEY)
+    const parsed = JSON.parse(raw) as { room?: unknown; seat?: unknown }
+    if (parsed.room !== roomCode.toLowerCase()) return undefined
+    return typeof parsed.seat === 'number' && Number.isInteger(parsed.seat) && parsed.seat >= 0 ? parsed.seat : undefined
+  } catch {
+    return undefined
+  }
 }
 
 const START_NEW_KEY = 'poker_start_new_game'

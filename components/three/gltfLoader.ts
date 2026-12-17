@@ -35,6 +35,17 @@ export async function parseGltf(data: ArrayBuffer): Promise<GLTF> {
 function toFloat(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): THREE.BufferAttribute {
   const { itemSize, count } = attribute
   const values = new Float32Array(count * itemSize)
+  const source = 'isInterleavedBufferAttribute' in attribute ? null : attribute.array
+  if (source && source.length === values.length && (source instanceof Int16Array || source instanceof Uint16Array || source instanceof Int8Array || source instanceof Uint8Array)) {
+    // The same arithmetic as three's denormalize (what getComponent does), without a call per value.
+    const signed = source instanceof Int16Array || source instanceof Int8Array
+    const scale = source instanceof Int16Array ? 32767 : source instanceof Uint16Array ? 65535 : source instanceof Int8Array ? 127 : 255
+    if (signed) for (let index = 0; index < values.length; index += 1) values[index] = Math.max(source[index]! / scale, -1)
+    else for (let index = 0; index < values.length; index += 1) values[index] = source[index]! / scale
+    const restored = new THREE.BufferAttribute(values, itemSize)
+    restored.name = attribute.name
+    return restored
+  }
   // getComponent applies the normalisation (65535 -> 1, 32767 -> 1).
   for (let index = 0; index < count; index += 1) {
     for (let component = 0; component < itemSize; component += 1) {

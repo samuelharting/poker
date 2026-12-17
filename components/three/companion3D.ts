@@ -122,6 +122,13 @@ export interface CompanionOptions {
    * load fails. Off by default so node tests never touch the network.
    */
   realisticModel?: boolean | string
+  /**
+   * Do not download the realistic body yet: it loads on the first summon, or when
+   * requestCompanionBody is called (the room calls it in idle time once it is warm).
+   * Until it is ready a summoned Lady Luck waits off screen (up to BODY_WAIT_SECONDS)
+   * instead of walking in as the toon and swapping bodies on the way.
+   */
+  deferBody?: boolean
 }
 
 interface CompanionBodySlot {
@@ -131,7 +138,19 @@ interface CompanionBodySlot {
   /** Toon parts hidden while the real body shows. */
   hidden: THREE.Object3D[]
   restoreProps: (() => void) | null
+  /** Deferred body: the GLB still to load (null once started, or when there is none). */
+  pendingUrl?: string | null
+  /** Companion time a summon started waiting for the deferred body (-1: not waiting). */
+  waitSince?: number
+  /**
+   * Set by the room: links the body's shaders before it is shown. `attach` must run once
+   * (it shows the body); without a hook the body attaches at once.
+   */
+  linkBeforeAttach?: ((root: THREE.Object3D, attach: () => void) => void) | null
 }
+
+/** Longest a summon waits off screen for the deferred body before she enters as the toon. */
+const BODY_WAIT_SECONDS = 4
 
 // ---------------------------------------------------------------------------
 // Pure helpers (unit tested)
@@ -2390,9 +2409,31 @@ export function createCompanion(scene: THREE.Scene, options: CompanionOptions = 
     body: { status: 'off', body: null, disposed: false, hidden: [], restoreProps: null },
   }
   if (options.realisticModel) {
-    startRealisticBody(runtime, typeof options.realisticModel === 'string' ? options.realisticModel : COMPANION_BODY_MODELS.primary)
+    const url = typeof options.realisticModel === 'string' ? options.realisticModel : COMPANION_BODY_MODELS.primary
+    if (options.deferBody) runtime.body.pendingUrl = url
+    else startRealisticBody(runtime, url)
   }
   return runtime
+}
+
+/**
+ * The room's shader gate: the realistic body is attached only once `link` has its programs
+ * linked (so its first frame on screen never blocks on a shader link).
+ */
+export function setCompanionBodyLinker(
+  runtime: CompanionRuntime,
+  link: ((root: THREE.Object3D, attach: () => void) => void) | null
+): void {
+  runtime.body.linkBeforeAttach = link
+}
+
+/** Starts the deferred realistic body's download (idle-time preload). Safe to call any number of times. */
+export function requestCompanionBody(runtime: CompanionRuntime): void {
+  const slot = runtime.body
+  const url = slot.pendingUrl
+  if (!url || slot.disposed || slot.status !== 'off') return
+  slot.pendingUrl = null
+  startRealisticBody(runtime, url)
 }
 
 export function disposeCompanion(runtime: CompanionRuntime): void {
@@ -2481,7 +2522,25 @@ function startRealisticBody(runtime: CompanionRuntime, url: string) {
   loadCompanionBodyTemplate(url)
     .then(template => {
       if (slot.disposed) return
-      attachRealisticBody(runtime, createCompanionBody(template))
+      const body = createCompanionBody(template)
+      const attach = () => {
+        if (slot.disposed || slot.body) {
+          // Disposed (or another body went live) while the links ran: this one is never shown.
+          disposeCompanionBody(body)
+          return
+        }
+        attachRealisticBody(runtime, body)
+      }
+      const link = slot.linkBeforeAttach
+      if (!link) {
+        attach()
+        return
+      }
+      try {
+        link(body.root, attach)
+      } catch {
+        attach()
+      }
     })
     .catch(error => {
       if (slot.disposed) return
@@ -3862,6 +3921,23 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
   const { anim, group, rig, fx } = runtime
   const dt = THREE.MathUtils.clamp(Number.isFinite(input.delta) ? input.delta : 0, 0, 0.1)
   anim.time = input.time
+
+  // Deferred body: a summon starts its download, and she stays off screen until it is
+  // ready (or BODY_WAIT_SECONDS pass), so she never walks in as the toon and swaps.
+  const slot = runtime.body
+  if (input.state && input.state.mood !== 'sulk_leave' && anim.phase === 'hidden') {
+    requestCompanionBody(runtime)
+    if (slot.status === 'loading') {
+      if ((slot.waitSince ?? -1) < 0) slot.waitSince = anim.time
+      if (anim.time - slot.waitSince! < BODY_WAIT_SECONDS) {
+        group.visible = false
+        updateParticles(fx, dt, anim.time)
+        updateServedDrinks(fx, dt, input.reducedMotion)
+        return
+      }
+    }
+  }
+  slot.waitSince = -1
 
   handleState(runtime, input)
 

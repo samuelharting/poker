@@ -37,6 +37,7 @@ import {
   WAISTBAND_COLORS,
   waistbandTextureData,
   updateCompanion,
+  requestCompanionBody,
   type CompanionState,
 } from '@/components/three/companion3D'
 import { countLadyLuckWords, LADY_LUCK_LINES } from '@/lib/ladyLuckLines'
@@ -550,6 +551,35 @@ describe('companion3D model', () => {
         expect(shinEnd.distanceTo(ankle) / runtime.group.scale.x).toBeLessThan(0.02)
       }
     }
+    disposeCompanion(runtime)
+  })
+  it('defers the realistic body until summoned, and waits off screen for it instead of entering as the toon', () => {
+    const scene = new THREE.Scene()
+    const camera = makeCamera()
+    const seat = makeSeat(4)
+    scene.add(seat)
+    const runtime = createCompanion(scene, { realisticModel: '/models/never-there.glb', deferBody: true })
+    // Nothing downloads at creation.
+    expect(runtime.body.status).toBe('off')
+    const summon: CompanionState = { id: 'll-2-1', ownerId: 'bob', reason: 'streak', streak: 2, mood: 'arrive', since: 1, muted: false }
+    let time = 0
+    const run = (seconds: number, state: CompanionState | null) => {
+      for (let frame = 0; frame < seconds * 60; frame += 1) {
+        time += 1 / 60
+        updateCompanion(runtime, { time, delta: 1 / 60, reducedMotion: false, state, ownerSeat: seat, ownerIsHero: false, camera })
+      }
+    }
+    run(1, null)
+    expect(runtime.body.status).toBe('off')
+    // A summon starts the load and she stays hidden while it runs (the load cannot settle inside this synchronous loop).
+    run(2, summon)
+    expect(runtime.body.status).toBe('loading')
+    expect(runtime.group.visible).toBe(false)
+    // A load that takes too long does not keep her away for good.
+    run(3, summon)
+    expect(runtime.group.visible).toBe(true)
+    requestCompanionBody(runtime)
+    expect(runtime.body.status).toBe('loading')
     disposeCompanion(runtime)
   })
 })

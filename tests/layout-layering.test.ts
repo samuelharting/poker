@@ -3,8 +3,10 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { TWO_D_LAYOUT_QUERY } from '@/lib/layoutMode'
 
-const css = readFileSync(join(process.cwd(), 'app', 'globals.css'), 'utf8')
-const polishCss = readFileSync(join(process.cwd(), 'app', 'poker-polish.css'), 'utf8')
+// The table-only rules of globals.css and poker-polish.css live in styles/table-base.css.
+const tableBaseCss = readFileSync(join(process.cwd(), 'app', 'styles', 'table-base.css'), 'utf8')
+const css = readFileSync(join(process.cwd(), 'app', 'globals.css'), 'utf8') + '\n' + tableBaseCss
+const polishCss = readFileSync(join(process.cwd(), 'app', 'poker-polish.css'), 'utf8') + '\n' + tableBaseCss
 const table2dCss = readFileSync(join(process.cwd(), 'app', 'styles', 'table-2d.css'), 'utf8')
 const panelsCss = readFileSync(join(process.cwd(), 'app', 'styles', 'panels.css'), 'utf8')
 const pokerTableSource = readFileSync(join(process.cwd(), 'components', 'table', 'PokerTable.tsx'), 'utf8')

@@ -66,11 +66,11 @@ const keepMorphsFor = base => new Set(/^(female-|lady-)/.test(base) ? [...SEAT_M
  *   { size, quality }    colour or normal map: resized to `size` on its longest
  *                        edge (never scaled up; no `size` keeps the resolution)
  *                        and encoded as lossy WebP
- *   { size, data: true } roughness/metal map (G = roughness, B = metal): kept
+ *   { size, data: true, step } roughness/metal map (G = roughness, B = metal): kept
  *                        lossless, because a lossy encode smears the metal mask
  *                        and zips, buttons, chains and trim come out as wider,
  *                        softer gold. To make lossless small, the roughness
- *                        grain is rounded to steps of 4/255 and the red channel,
+ *                        grain is rounded to steps of `step`/255 (default 4) and the red channel,
  *                        which glTF does not read, is flattened.
  *
  * Why these sizes: a seated opponent's head is at most ~300 px tall on screen,
@@ -85,6 +85,16 @@ const TEXTURE_RULES = [
   [/^lady-luck$/, /^body_color$/, { quality: 92 }],
   [/^lady-luck$/, /^(body|head)_roughness$/, { data: true }],
   [/^lady-luck$/, /./, null],
+  // The four players (male-*, business-*): roughness in steps of 8/255 and the
+  // body colour re-encoded at q90 (it was stored at a higher lossy quality).
+  // Checked same-camera, one change at a time, against the previous build (face
+  // close-up, seat distance, torso, back, hands): mean under 0.5/255, no pixel
+  // over 18/255, on eyes, buttons and chains too. Tried and dropped: normal maps
+  // at q85 (specular spots on eyes and gold moved by up to 116/255) and head
+  // colour at q85 (up to 26/255 on a face close-up).
+  [/^(male|business)-/, /^head_roughness$/, { size: 512, data: true, step: 8 }],
+  [/^(male|business)-/, /^body_roughness$/, { data: true, step: 8 }],
+  [/^(male|business)-/, /^body_color$/, { quality: 90 }],
   [/./, /^head_color$/, { size: 1024, quality: 90 }],
   [/./, /^head_normal$/, { size: 512, quality: 90 }],
   [/./, /^hair_opacity_color$/, { size: 512, quality: 90 }],
@@ -109,7 +119,7 @@ async function optimizeTexture(document, base, texture) {
     const { data, info } = await image.removeAlpha().raw().toBuffer({ resolveWithObject: true })
     for (let offset = 0; offset < data.length; offset += 3) {
       data[offset] = 255
-      data[offset + 1] = Math.min(255, Math.round(data[offset + 1] / ROUGHNESS_STEP) * ROUGHNESS_STEP)
+      data[offset + 1] = Math.min(255, Math.round(data[offset + 1] / (rule.step ?? ROUGHNESS_STEP)) * (rule.step ?? ROUGHNESS_STEP))
     }
     bytes = await sharp(data, { raw: { width: info.width, height: info.height, channels: 3 } }).webp({ lossless: true, effort: 6 }).toBuffer()
   } else {

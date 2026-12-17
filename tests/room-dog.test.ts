@@ -12,7 +12,9 @@ import {
   DOG_WALL_X,
   DogBrain,
   applyDogSkeleton,
+  buildDogMeshData,
   createDogRig,
+  setDogMeshData,
   createDogPose,
   createDogSkeleton,
   getDogPathLength,
@@ -243,5 +245,28 @@ describe('basement dog mesh', () => {
       expect(maxZ).toBeLessThan(2.05)
       expect(-minZ).toBeLessThan(TAIL_REACH + 0.1)
     }
+  })
+})
+
+describe('basement dog mesh, built later (the room worker path)', () => {
+  it('starts empty with the same attributes, and the handed-over mesh is the one built in place', () => {
+    const material = new THREE.MeshBasicMaterial()
+    const ready = createDogRig(material, material, material)
+    const later = createDogRig(material, material, material, null)
+    expect(later.triangles).toBe(0)
+    const names = Object.keys(ready.skin.geometry.attributes).sort()
+    expect(Object.keys(later.skin.geometry.attributes).sort()).toEqual(names)
+    for (const name of names) expect(later.skin.geometry.getAttribute(name).itemSize).toBe(ready.skin.geometry.getAttribute(name).itemSize)
+    setDogMeshData(later, buildDogMeshData())
+    expect(later.triangles).toBe(ready.triangles)
+    expect(later.skin.geometry.groups).toEqual(ready.skin.geometry.groups)
+    for (const name of [...names, 'index']) {
+      const a = name === 'index' ? ready.skin.geometry.index!.array : ready.skin.geometry.getAttribute(name).array
+      const b = name === 'index' ? later.skin.geometry.index!.array : later.skin.geometry.getAttribute(name).array
+      expect(b.constructor).toBe(a.constructor)
+      expect(Buffer.from(b.buffer, b.byteOffset, b.byteLength).equals(Buffer.from(a.buffer, a.byteOffset, a.byteLength))).toBe(true)
+    }
+    // Same bind.
+    later.skeleton.boneInverses.forEach((inverse, index) => expect(inverse.equals(ready.skeleton.boneInverses[index]!)).toBe(true))
   })
 })

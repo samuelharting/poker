@@ -1124,7 +1124,15 @@ export default class PokerRoom implements PartyServer {
    * counts as a person. A table that has sat empty past its idle window is
    * reset first, so the line matches what the next person will find.
    */
-  getPublicStatus(): { seated: number; humans: number; connected: number; inHand: boolean; handNumber: number } {
+  getPublicStatus(): {
+    seated: number
+    humans: number
+    connected: number
+    inHand: boolean
+    handNumber: number
+    seats: Array<'open' | 'taken' | 'bot'>
+    seatNames: Array<string | null>
+  } {
     try {
       if (!this.hasLiveHuman() && this.isIdleExpired() && this.hasTableState()) this.resetTable()
     } catch (error) {
@@ -1137,6 +1145,19 @@ export default class PokerRoom implements PartyServer {
       connected: this.countLiveHumanConnections(),
       inHand: this.data.gameState.phase === 'in_hand',
       handNumber: this.data.gameState.handNumber,
+      // Each seat by game seat index, so the landing page can offer a chosen chair.
+      seats: Array.from({ length: this.data.tableSettings.maxPlayers }, (_, seatIndex) => {
+        const player = players.find(candidate => candidate.seatIndex === seatIndex)
+        if (!player) return 'open' as const
+        return this.isBotPlayer(player.id) ? 'bot' as const : 'taken' as const
+      }),
+      // The name over each taken chair (player or bot), null for an open one.
+      seatNames: Array.from({ length: this.data.tableSettings.maxPlayers }, (_, seatIndex) => {
+        const player = players.find(candidate => candidate.seatIndex === seatIndex)
+        if (!player) return null
+        const name = (player.nickname || this.data.playerNicknames[player.id] || '').trim().slice(0, 20)
+        return name || null
+      }),
     }
   }
 

@@ -1041,3 +1041,145 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
     }
   })
 }
+
+// ---------------------------------------------------------------------------
+// Instanced face-down cards (draw-call budget)
+// ---------------------------------------------------------------------------
+
+/** Hidden layer for cards the batch draws (the camera never renders it). */
+const CARD_BATCH_PROXY_LAYER = 3
+const CARD_BATCH_CAPACITY = 32
+
+/**
+ * The opponents' resting, face-down hole cards all look alike: the same back print, the same
+ * edge, the same shared geometry. Each frame the batch takes every such card (solid, back side
+ * toward the camera, standard stock) and draws them all as two instanced meshes (back, edge):
+ * two draws in the scene pass and two in the AO pass for the whole table instead of two and
+ * two per card. Anything else (a card fading out, a card face up, the hero's own cards with
+ * their own geometry) is left to draw itself, exactly as before. Same materials, same
+ * matrices, so the same pixels.
+ */
+export interface CardBatch {
+  back: THREE.InstancedMesh
+  edge: THREE.InstancedMesh
+  /** Contact shadows on the felt (opacity per card in the instance colour's red). */
+  shadow: THREE.InstancedMesh
+  /** The stock material each batched card must still be using (else it draws itself). */
+  edgeColor: THREE.Color
+}
+
+export function createCardBatch(scene: THREE.Scene): CardBatch {
+  const sample = createCardMesh(1)
+  const geometry = getCardGeometry()
+  const make = (shape: THREE.BufferGeometry, material: THREE.Material, name: string) => {
+    const mesh = new THREE.InstancedMesh(shape, material, CARD_BATCH_CAPACITY)
+    mesh.name = name
+    mesh.castShadow = false
+    mesh.receiveShadow = true
+    mesh.frustumCulled = false
+    mesh.count = 0
+    mesh.visible = false
+    scene.add(mesh)
+    return mesh
+  }
+  const edgeMaterialShared = sample.edgeMesh.material as THREE.MeshStandardMaterial
+  // The contact shadow's look, with its opacity read per instance: the print is black,
+  // so the instance colour only matters through the alpha it scales. (In the fragment
+  // shader three exposes the instance colour as USE_COLOR / vColor.)
+  const shadowMaterial = sample.shadowMesh.material
+  shadowMaterial.opacity = 1
+  shadowMaterial.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      '#include <color_fragment>\n#ifdef USE_COLOR\n\tdiffuseColor.a *= vColor.r;\n#endif'
+    )
+  }
+  shadowMaterial.customProgramCacheKey = () => 'card-contact-shadow-instanced'
+  const shadow = make(sample.shadowMesh.geometry, shadowMaterial, 'card-batch-shadows')
+  shadow.receiveShadow = false
+  shadow.renderOrder = sample.shadowMesh.renderOrder
+  shadow.userData.contactShadow = true
+  shadow.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CARD_BATCH_CAPACITY * 3).fill(1), 3)
+  const batch: CardBatch = {
+    back: make(geometry.back, sample.backMaterial, 'card-batch-backs'),
+    edge: make(geometry.edge, edgeMaterialShared, 'card-batch-edges'),
+    shadow,
+    edgeColor: edgeMaterialShared.color.clone(),
+  }
+  sample.faceMaterial.dispose()
+  return batch
+}
+
+function isDrawn(object: THREE.Object3D, scene: THREE.Scene) {
+  for (let node: THREE.Object3D | null = object; node; node = node.parent) {
+    if (node === scene) return true
+    if (!node.visible) return false
+  }
+  return false
+}
+
+/** Call once per frame after cullHiddenCardSide has run for these cards. */
+export function updateCardBatch(batch: CardBatch, cards: Iterable<CardMesh>, scene: THREE.Scene) {
+  const geometry = getCardGeometry()
+  const backTexture = getCasinoCardBackTexture()
+  let backs = 0
+  let edges = 0
+  let shadows = 0
+  const shadowTexture = getCardShadowTexture()
+  const shadowTint = batch.shadow.instanceColor!.array as Float32Array
+  for (const card of cards) {
+    const back = card.backMesh
+    const edge = card.edgeMesh
+    const edgeMaterial = edge.material as THREE.MeshStandardMaterial
+    const drawn = isDrawn(card.group, scene)
+    // The cut edge: any solid card on the standard stock (face up or down).
+    const edgeBatched = drawn && edges < CARD_BATCH_CAPACITY && edge.visible
+      && edge.geometry === geometry.edge
+      && !edgeMaterial.transparent && edgeMaterial.opacity === 1 && edgeMaterial.visible
+      && edgeMaterial.color.equals(batch.edgeColor)
+    // The printed back: only while it is the side toward the camera.
+    const backBatched = drawn && backs < CARD_BATCH_CAPACITY
+      && back.visible && !card.faceMesh.visible
+      && back.geometry === geometry.back
+      && card.backMaterial.map === backTexture
+      && !card.backMaterial.transparent && card.backMaterial.opacity === 1 && card.backMaterial.visible
+    // The contact shadow (placed and faded by cullHiddenCardSide).
+    const shadowMesh = card.shadowMesh
+    // Not the board's: those sit among the slot glows and stands, where the draw order of
+    // transparent things shows (measured), so they keep their own draws.
+    const shadowBatched = drawn && shadows < CARD_BATCH_CAPACITY && shadowMesh.visible
+      && !card.boardPrint && !card.propped
+      && shadowMesh.geometry === cardShadowGeometry && shadowMesh.material.map === shadowTexture
+      && shadowMesh.material.visible
+    back.layers.set(backBatched ? CARD_BATCH_PROXY_LAYER : 0)
+    edge.layers.set(edgeBatched ? CARD_BATCH_PROXY_LAYER : 0)
+    shadowMesh.layers.set(shadowBatched ? CARD_BATCH_PROXY_LAYER : 0)
+    if (!backBatched && !edgeBatched && !shadowBatched) continue
+    card.group.updateWorldMatrix(true, false)
+    if (shadowBatched) {
+      shadowMesh.updateWorldMatrix(false, false)
+      batch.shadow.setMatrixAt(shadows, shadowMesh.matrixWorld)
+      const opacity = shadowMesh.material.opacity
+      shadowTint[shadows * 3] = opacity
+      shadowTint[shadows * 3 + 1] = opacity
+      shadowTint[shadows * 3 + 2] = opacity
+      shadows += 1
+    }
+    if (backBatched) {
+      back.updateWorldMatrix(false, false)
+      batch.back.setMatrixAt(backs, back.matrixWorld)
+      backs += 1
+    }
+    if (edgeBatched) {
+      edge.updateWorldMatrix(false, false)
+      batch.edge.setMatrixAt(edges, edge.matrixWorld)
+      edges += 1
+    }
+  }
+  for (const [mesh, count] of [[batch.back, backs], [batch.edge, edges], [batch.shadow, shadows]] as const) {
+    mesh.count = count
+    mesh.visible = count > 0
+    if (count > 0) mesh.instanceMatrix.needsUpdate = true
+  }
+  if (shadows > 0) batch.shadow.instanceColor!.needsUpdate = true
+}

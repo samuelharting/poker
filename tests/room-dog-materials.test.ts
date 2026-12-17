@@ -6,7 +6,9 @@ import {
   coatAlbedoPixels,
   coatNormalPixels,
   coatRoughnessPixels,
+  computeDogTexturePixels,
   createDogMaterials,
+  fillDogTexture,
   dogMappingFor,
   getDogTextureCacheSize,
   noseNormalPixels,
@@ -226,6 +228,33 @@ describe('room dog materials', () => {
     expect(again.coat.map).toBeInstanceOf(THREE.Texture)
     expect(getDogTextureCacheSize()).toBe(9)
     again.dispose()
+    expect(getDogTextureCacheSize()).toBe(0)
+  })
+
+  it('deferred bakes: blank textures of the right size, painted later to the same pixels', () => {
+    const look = createDogMaterials({ mapping: 'triplanar', deferBakes: true })
+    expect(look.blankKeys.length).toBe(9)
+    const map = look.coat.map!
+    const versionBefore = map.version
+    expect((map.image as { data: Uint8Array }).data.every(value => value === 0)).toBe(true)
+    for (const key of look.blankKeys) expect(fillDogTexture(key, computeDogTexturePixels(key))).toBe(true)
+    // Painted once only, and every clone re-uploads.
+    expect(fillDogTexture(look.blankKeys[0]!, computeDogTexturePixels(look.blankKeys[0]!))).toBe(false)
+    expect(map.version).toBeGreaterThan(versionBefore)
+    look.dispose()
+    const sync = createDogMaterials({ mapping: 'triplanar' })
+    const again = createDogMaterials({ mapping: 'triplanar', deferBakes: true })
+    // Cached bakes are shared as usual: nothing left blank.
+    expect(again.blankKeys).toEqual([])
+    const expected = coatAlbedoPixels(SIZE)
+    expect(Buffer.from((sync.coat.map!.image as { data: Uint8Array }).data).equals(Buffer.from(expected.buffer))).toBe(true)
+    sync.dispose()
+    again.dispose()
+    // A deferred bake painted from the worker's recipe matches the main-thread bake.
+    const deferred = createDogMaterials({ deferBakes: true })
+    for (const key of deferred.blankKeys) fillDogTexture(key, computeDogTexturePixels(key))
+    expect(Buffer.from((deferred.coat.map!.image as { data: Uint8Array }).data).equals(Buffer.from(expected.buffer))).toBe(true)
+    deferred.dispose()
     expect(getDogTextureCacheSize()).toBe(0)
   })
 })

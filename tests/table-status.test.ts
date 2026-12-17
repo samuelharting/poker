@@ -4,8 +4,11 @@ import {
   getTableStatusUrl,
   hasGameToJoin,
   isTableStatus,
+  requestSeat,
   requestStartNewGame,
+  seatStates,
   startNewGameNeedsConfirm,
+  takeSeatRequest,
   takeStartNewGameRequest,
 } from '@/lib/tableStatus'
 
@@ -21,6 +24,12 @@ describe('landing page table status line', () => {
     expect(isTableStatus({ seated: 2, humans: 2, connected: 1, inHand: false, handNumber: 3 })).toBe(true)
     expect(isTableStatus({ seated: 2, humans: 2, connected: 'x', inHand: false, handNumber: 3 })).toBe(false)
     expect(isTableStatus({ seated: '2' })).toBe(false)
+    expect(isTableStatus({ seated: 2, humans: 1, inHand: false, handNumber: 3, seats: ['taken', 'bot', 'open'] })).toBe(true)
+    expect(isTableStatus({ seated: 2, humans: 1, inHand: false, handNumber: 3, seats: ['taken', 'chair'] })).toBe(false)
+    expect(isTableStatus({ seated: 2, humans: 1, inHand: false, handNumber: 3, seats: 'open' })).toBe(false)
+    expect(isTableStatus({ seated: 2, humans: 1, inHand: false, handNumber: 3, seatNames: ['Sam', null, 'Bot Ava'] })).toBe(true)
+    expect(isTableStatus({ seated: 2, humans: 1, inHand: false, handNumber: 3, seatNames: ['Sam', 4] })).toBe(false)
+    expect(isTableStatus({ seated: 2, humans: 1, inHand: false, handNumber: 3, seatNames: 'Sam' })).toBe(false)
     expect(isTableStatus(null)).toBe(false)
   })
 
@@ -62,5 +71,26 @@ describe('landing "Join game" / "Start new game" choices', () => {
     expect(takeStartNewGameRequest('1')).toBe(true)
     // A reload must not wipe the table again.
     expect(takeStartNewGameRequest('1')).toBe(false)
+  })
+
+  it('hands the chosen chair to the room page once, for that room only', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value) },
+      removeItem: (key: string) => { store.delete(key) },
+    })
+    requestSeat(5, '1')
+    expect(takeSeatRequest('1')).toBe(5)
+    expect(takeSeatRequest('1')).toBeUndefined()
+    requestSeat(2, '1')
+    expect(takeSeatRequest('dev-other')).toBeUndefined()
+  })
+
+  it('reads seat states from the server, or from the count on older servers', () => {
+    expect(seatStates(null)).toBeNull()
+    expect(seatStates({ seated: 2, humans: 1, inHand: false, handNumber: 1, seats: ['open', 'taken', 'bot'] }))
+      .toEqual(['open', 'taken', 'bot'])
+    expect(seatStates({ seated: 2, humans: 2, inHand: false, handNumber: 1 }, 4)).toEqual(['taken', 'taken', 'open', 'open'])
   })
 })

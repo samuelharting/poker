@@ -14,6 +14,7 @@
 //   PERF_LINKS=1    list every shader link (forces each link: for attribution, not timing)
 //   PERF_TIER=0|1|2 pin the quality tier (dev builds)   PERF_SCENE=1  triangle breakdown (dev builds)
 //   PERF_SHOT=<png> save a screenshot at the end
+//   PERF_ROOM=<code> room code (default 1)   PERF_ASSETS=1  list every 3D file fetched and its bytes
 // Leak checks (tiers, theme round trip, scene rebuild) live in scripts/probe-leaks.mjs.
 import { chromium } from '@playwright/test'
 
@@ -54,6 +55,13 @@ const context = userData
   ? await chromium.launchPersistentContext(userData, { ...launchOptions, headless: true, viewport: { width, height } })
   : await browser.newContext({ viewport: { width, height } })
 const page = await context.newPage()
+// 3D files the room fetches (models, their textures), with their decoded bytes.
+const assetBytes = new Map()
+if (process.env.PERF_ASSETS) page.on('response', async response => {
+  const url = response.url()
+  if (!/\/models\/|\.glb(\?|$)/.test(url)) return
+  try { assetBytes.set(url.replace(/^https?:\/\/[^/]+/, ''), (await response.body()).length) } catch { /* redirected or gone */ }
+})
 const errors = []
 page.on('pageerror', error => errors.push(`pageerror: ${error.message.slice(0, 240)}`))
 page.on('console', message => { if (message.type() === 'error') errors.push(`console: ${message.text().slice(0, 240)}`) })
@@ -302,7 +310,7 @@ async function stopProfile(title) {
 
 const result = { label, url: appUrl, size: `${width}x${height}`, cpuThrottle }
 const navStart = Date.now()
-await page.goto(`${appUrl}/room/1`, { waitUntil: 'load', timeout: 180000 })
+await page.goto(`${appUrl}/room/${process.env.PERF_ROOM ?? '1'}`, { waitUntil: 'load', timeout: 180000 })
 result.pageLoadMs = Date.now() - navStart
 // A kept profile remembers the name and walks straight in: time from navigation then.
 const nameBox = page.getByPlaceholder('e.g. PhilIvey')
@@ -330,6 +338,24 @@ result.texturePaints = await page.evaluate(() => {
     count: paints.length,
     totalMs: Math.round(paints.reduce((sum, entry) => sum + entry.duration, 0)),
     each: paints.map(entry => `${entry.name.slice(10)}:${Math.round(entry.duration)}`).join(' '),
+  }
+})
+result.dog = await page.evaluate(() => {
+  const dog = window.__roomDog?.dog
+  if (!dog) return null
+  const maps = []
+  dog.group.traverse(object => {
+    for (const material of [object.material].flat()) for (const key of ['map', 'normalMap', 'roughnessMap']) if (material?.[key]?.image?.data) maps.push(material[key].image.data)
+  })
+  const bake = performance.getEntriesByName('p3d-bake-worker:dog')[0]
+  const paintsDone = performance.getEntriesByName('p3d:paints-done')[0]
+  return {
+    triangles: dog.rig.triangles,
+    shown: dog.group.children.every(child => child.visible),
+    blankMaps: maps.filter(data => !data.some(value => value !== 0)).length,
+    maps: maps.length,
+    workerBakeMs: bake ? Math.round(bake.duration) : null,
+    bakeEndsBeforePaintsDone: bake && paintsDone ? bake.startTime + bake.duration <= paintsDone.startTime : null,
   }
 })
 result.wsRoom = (marks.ws.find(url => /part/.test(url)) ?? '').replace(/\?.*/, '')
@@ -532,6 +558,7 @@ if (process.env.PERF_LINKS) {
   console.log(links.map(link => `${phase(link).padEnd(16)} t=${String(link.at).padStart(6)} ${String(link.ms).padStart(5)}ms ${link.name} ${link.type} L${link.lights} m${link.morphs} ${link.flags} #${link.hash} :: ${link.stack}`).join('\n'))
 }
 result.errors = errors.slice(0, 6)
+if (process.env.PERF_ASSETS) result.assets = { totalBytes: [...assetBytes.values()].reduce((sum, bytes) => sum + bytes, 0), files: Object.fromEntries(assetBytes) }
 console.log(JSON.stringify(result, null, 1))
 const st = result.steady
 console.log(`SUMMARY ${label}: first3dFrame=${result.enterToFirst3dFrameMs}ms allModels=${result.enterToAllModelsMs}ms loadLongTasks=${result.load.longTasks}/${result.load.longTaskTotalMs}ms(max ${result.load.longTaskMaxMs}) `

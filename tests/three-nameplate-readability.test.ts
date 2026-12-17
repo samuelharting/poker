@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const sceneSource = readFileSync(join(process.cwd(), 'components', 'three', 'DesktopPokerRoom3D.tsx'), 'utf8')
-const styleSource = readFileSync(join(process.cwd(), 'app', 'poker-polish.css'), 'utf8')
+// poker-polish.css's table rules live in styles/table-base.css.
+const styleSource = readFileSync(join(process.cwd(), 'app', 'poker-polish.css'), 'utf8') + readFileSync(join(process.cwd(), 'app', 'styles', 'table-base.css'), 'utf8')
 
 describe('desktop opponent panel readability', () => {
   it('keeps identity, stack, and action status together in each seat panel', () => {

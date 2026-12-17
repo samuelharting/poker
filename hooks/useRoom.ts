@@ -23,6 +23,7 @@ import {
   type S2CMessage,
   type TableChatEntry,
 } from '@/shared/protocol'
+import { takeSeatRequest } from '@/lib/tableStatus'
 import { GIF_STALE_MS, normalizeGifDimension, normalizeGifUrl, type GifEvent } from '@/lib/tableGifs'
 
 /** A GIF event as this tab received it (display timing runs from receipt, not the server clock). */
@@ -695,8 +696,10 @@ export function useRoom(
 
     hasSeated.current = true
     autoSeatedIdRef.current = yourId
-    sendMessage({ type: 'seat_me' })
-  }, [isConnected, sendMessage, tableState, yourId])
+    // The chair picked on the landing page, once. The server falls back to any open seat.
+    const seatIndex = takeSeatRequest(roomCode)
+    sendMessage(seatIndex === undefined ? { type: 'seat_me' } : { type: 'seat_me', seatIndex })
+  }, [isConnected, roomCode, sendMessage, tableState, yourId])
 
   return {
     tableState,

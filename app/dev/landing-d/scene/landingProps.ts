@@ -8,42 +8,47 @@
 import * as THREE from 'three'
 import { createCard, createChipStack, type CardProp, type ChipColorName, type ChipStackProp } from '../props'
 import { FELT_TOP_Y } from '@/components/three/tableArt'
+import { getTableWagerStartPoint, TABLE_FELT_SEMI_AXIS_X, TABLE_FELT_SEMI_AXIS_Z } from '@/components/three/tableWagerLayout'
+import type { TableVisualSeat } from '@/components/three/tableWagerLayout'
 
 /** Same chip size as the game (DesktopPokerRoom3D CHIP_RADIUS / CHIP_HEIGHT). */
 export const CHIP_RADIUS = 0.13
 export const CHIP_HEIGHT = 0.042
 
-/** One stack: felt position, denomination and chip count. */
-interface StackSpec { x: number; z: number; denom: number; count: number }
+/** One stack: felt position, denomination, chip count and the seat (0..7) it belongs to. */
+interface StackSpec { x: number; z: number; denom: number; count: number; seat: number }
 
 const DENOM_COLORS: readonly ChipColorName[] = ['red', 'blue', 'green', 'black', 'purple']
 
-/**
- * Hero stacks by the near rail (in the foreground of the shot) plus a few
- * smaller stacks at the far seats, so the table reads as a game about to start.
- */
-const STACKS: StackSpec[] = [
-  // Hero's own stacks, front left of the cards.
-  { x: -0.98, z: 2.3, denom: 0, count: 12 },
-  { x: -0.68, z: 2.42, denom: 1, count: 15 },
-  { x: -0.74, z: 2.1, denom: 3, count: 8 },
-  { x: -0.4, z: 2.26, denom: 2, count: 11 },
-  { x: -1.28, z: 2.16, denom: 0, count: 6 },
-  // Left seats.
-  { x: -3.2, z: -0.3, denom: 0, count: 14 },
-  { x: -2.94, z: -0.38, denom: 1, count: 10 },
-  { x: -3.08, z: -0.6, denom: 2, count: 12 },
-  // Far seats.
-  { x: -1.6, z: -2.1, denom: 0, count: 8 },
-  { x: -1.36, z: -2.16, denom: 2, count: 11 },
-  { x: 0.1, z: -2.42, denom: 1, count: 9 },
-  { x: 0.34, z: -2.38, denom: 0, count: 7 },
-  { x: 1.7, z: -2.1, denom: 3, count: 6 },
-  { x: 1.94, z: -2.05, denom: 2, count: 10 },
-  // Right seats.
-  { x: 3.0, z: -0.62, denom: 0, count: 12 },
-  { x: 3.24, z: -0.5, denom: 2, count: 9 },
+/** Hero's own stacks (seat 0), front left of the cards: the foreground of the shot. */
+const HERO_STACKS: StackSpec[] = [
+  { x: -0.98, z: 2.3, denom: 0, count: 12, seat: 0 },
+  { x: -0.68, z: 2.42, denom: 1, count: 15, seat: 0 },
+  { x: -0.74, z: 2.1, denom: 3, count: 8, seat: 0 },
+  { x: -0.4, z: 2.26, denom: 2, count: 11, seat: 0 },
+  { x: -1.28, z: 2.16, denom: 0, count: 6, seat: 0 },
 ]
+
+/** Two stacks in front of every other seat, just inside the felt edge (what a sitting player has). */
+function seatStacks(): StackSpec[] {
+  const out: StackSpec[] = []
+  for (let seat = 1; seat <= 7; seat += 1) {
+    const [ax, , az] = getTableWagerStartPoint(seat as TableVisualSeat)
+    const x = ax * 0.84
+    const z = az * 0.84
+    // Tangent to the rail at that point (perpendicular to the ellipse normal).
+    const nx = x / (TABLE_FELT_SEMI_AXIS_X * TABLE_FELT_SEMI_AXIS_X)
+    const nz = z / (TABLE_FELT_SEMI_AXIS_Z * TABLE_FELT_SEMI_AXIS_Z)
+    const length = Math.hypot(nx, nz) || 1
+    const tx = -nz / length
+    const tz = nx / length
+    const big = 8 + Math.round(jitter(seat * 3.1) * 8)
+    const small = 6 + Math.round(jitter(seat * 5.7) * 6)
+    out.push({ x: x + tx * 0.15, z: z + tz * 0.15, denom: seat % 3, count: big, seat })
+    out.push({ x: x - tx * 0.16, z: z - tz * 0.16, denom: (seat + 1) % 4, count: small, seat })
+  }
+  return out
+}
 
 /** Tiny per-chip offsets so a stack reads hand-stacked, not machined. Deterministic. */
 function jitter(seed: number) {
@@ -69,6 +74,8 @@ function createContactTexture() {
 
 export interface ChipProps {
   group: THREE.Group
+  /** Shows the chips of exactly these seats (a seat with chips reads as taken). */
+  showSeats: (seats: ReadonlySet<number>) => void
   dispose: () => void
 }
 
@@ -76,9 +83,10 @@ export interface ChipProps {
 export function createChipStacks(): ChipProps {
   const group = new THREE.Group()
   group.name = 'landing-chips'
+  const specs = [...HERO_STACKS, ...seatStacks()]
   const stacks: ChipStackProp[] = []
   const matrix = new THREE.Matrix4()
-  STACKS.forEach((spec, index) => {
+  specs.forEach((spec, index) => {
     const stack = createChipStack({
       color: DENOM_COLORS[spec.denom] ?? 'red',
       count: spec.count,
@@ -108,18 +116,25 @@ export function createChipStacks(): ChipProps {
     polygonOffsetUnits: -1,
   })
   const contactGeometry = new THREE.PlaneGeometry(CHIP_RADIUS * 3.2, CHIP_RADIUS * 3.2).rotateX(-Math.PI / 2)
-  const contact = new THREE.InstancedMesh(contactGeometry, contactMaterial, STACKS.length)
+  const contact = new THREE.InstancedMesh(contactGeometry, contactMaterial, specs.length)
   contact.name = 'landing-chip-contact'
   contact.renderOrder = 1
-  STACKS.forEach((stack, index) => {
-    contact.setMatrixAt(index, matrix.makeTranslation(stack.x, FELT_TOP_Y + 0.002, stack.z))
-  })
-  contact.instanceMatrix.needsUpdate = true
-  contact.computeBoundingSphere()
+  const hidden = new THREE.Matrix4().makeScale(0, 0, 0)
+  const showSeats = (seats: ReadonlySet<number>) => {
+    specs.forEach((spec, index) => {
+      const on = seats.has(spec.seat)
+      stacks[index]!.object.visible = on
+      contact.setMatrixAt(index, on ? matrix.makeTranslation(spec.x, FELT_TOP_Y + 0.002, spec.z) : hidden)
+    })
+    contact.instanceMatrix.needsUpdate = true
+    contact.computeBoundingSphere()
+  }
+  showSeats(new Set([0, 1, 2, 3, 4, 5, 6, 7]))
   group.add(contact)
 
   return {
     group,
+    showSeats,
     dispose() {
       group.removeFromParent()
       stacks.forEach(stack => stack.dispose())

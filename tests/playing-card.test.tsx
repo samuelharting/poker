@@ -42,7 +42,7 @@ describe('PlayingCard suit icons', () => {
   })
 
   it('keeps center suit pips smaller than the card corners and ranks', () => {
-    const css = readFileSync(join(process.cwd(), 'app', 'globals.css'), 'utf8')
+    const css = readFileSync(join(process.cwd(), 'app', 'globals.css'), 'utf8') + readFileSync(join(process.cwd(), 'app', 'styles', 'table-base.css'), 'utf8')
 
     expect(css).toMatch(/\.card-suit-top\s*{[^}]*width:\s*0\.44em;/s)
     expect(css).toMatch(/\.card-center-suit\s*{[^}]*width:\s*1\.68em;/s)

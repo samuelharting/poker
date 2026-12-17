@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { createDogMaterials } from './roomDogMaterials'
+import { computeDogTexturePixels, createDogMaterials, fillDogTexture, isDogTextureBlank } from './roomDogMaterials'
+import { bakeDogInWorker, canBakeDogInWorker } from './roomDogWorkerClient'
+import { queueTexturePaint, trackAsyncTexturePaint } from './texturePaintQueue'
 
 /**
  * The basement dog. All it does is lie on its bed and breathe; every 40 to 90
@@ -944,7 +946,27 @@ function earGeometry(side: number) {
   return geometry
 }
 
-export function createDogRig(coat: THREE.Material, eyes: THREE.Material = coat, nose: THREE.Material = eyes): DogRig {
+type DogBones = Omit<DogRig, 'skin' | 'skeleton' | 'parts' | 'triangles'> & { bones: THREE.Bone[] }
+
+/**
+ * The dog's mesh as plain arrays (what createDogRig turns into one skinned
+ * geometry). Building it is the slow part of the dog (about 0.25 s), so the
+ * room has a worker do it (roomDogWorker.ts) and hands the arrays over.
+ */
+export interface DogMeshData {
+  position: Float32Array
+  normal: Float32Array
+  color: Float32Array
+  uv: Float32Array
+  skinIndex: Uint8Array
+  skinWeight: Float32Array
+  index: Uint16Array | Uint32Array
+  /** Index counts of the coat, eye and nose groups, in that order. */
+  groups: [number, number, number]
+}
+
+/** The bones in their rest pose (standing, head up): the mesh is sculpted on this and binds to it. */
+function createDogBones(): DogBones {
   const root = new THREE.Group()
   root.name = 'room-dog'
   const bones = DOG_BONES.map(name => {
@@ -996,7 +1018,12 @@ export function createDogRig(coat: THREE.Material, eyes: THREE.Material = coat, 
   applyDogSkeleton(partial, rest, standing, 0, 0)
   lids.forEach(lid => { lid.rotation.x = 0 })
   root.updateMatrixWorld(true)
+  return { root, body, torso, pelvis, neck, head, ears, lids, tail, tailChain, legs, bones }
+}
 
+/** Sculpts the dog (pure math, no DOM: it runs in a worker too). */
+export function buildDogMeshData(): DogMeshData {
+  const { bones, head, ears, lids, tail } = createDogBones()
   const builder: Builder = { positions: [], normals: [], colors: [], uvs: [], skinIndex: [], skinWeight: [], coatIndex: [], eyeIndex: [], noseIndex: [] }
   const shapes = compileShapes(dogShapes(), bones)
   const field = (x: number, y: number, z: number) => fieldAt(shapes, x, y, z)
@@ -1181,18 +1208,67 @@ export function createDogRig(coat: THREE.Material, eyes: THREE.Material = coat, 
     })
   }
 
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(builder.positions, 3))
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(builder.normals, 3))
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(builder.colors, 3))
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(builder.uvs, 2))
-  geometry.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(builder.skinIndex, 4))
-  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(builder.skinWeight, 4))
-  geometry.setIndex([...builder.coatIndex, ...builder.eyeIndex, ...builder.noseIndex])
-  geometry.addGroup(0, builder.coatIndex.length, 0)
-  geometry.addGroup(builder.coatIndex.length, builder.eyeIndex.length, 1)
-  geometry.addGroup(builder.coatIndex.length + builder.eyeIndex.length, builder.noseIndex.length, 2)
+  const indices = [...builder.coatIndex, ...builder.eyeIndex, ...builder.noseIndex]
+  const meshVertices = builder.positions.length / 3
+  return {
+    position: new Float32Array(builder.positions),
+    normal: new Float32Array(builder.normals),
+    color: new Float32Array(builder.colors),
+    uv: new Float32Array(builder.uvs),
+    skinIndex: new Uint8Array(builder.skinIndex),
+    skinWeight: new Float32Array(builder.skinWeight),
+    // Same index width three picks for a plain array.
+    index: meshVertices >= 65535 ? new Uint32Array(indices) : new Uint16Array(indices),
+    groups: [builder.coatIndex.length, builder.eyeIndex.length, builder.noseIndex.length],
+  }
+}
 
+/** Every array a DogMeshData carries (to hand it between threads without a copy). */
+export function dogMeshBuffers(data: DogMeshData): ArrayBuffer[] {
+  return [data.position, data.normal, data.color, data.uv, data.skinIndex, data.skinWeight, data.index].map(array => array.buffer as ArrayBuffer)
+}
+
+/** No triangles, but the same attributes as the real mesh, so the room links the very shader it will draw with. */
+const EMPTY_DOG_MESH: DogMeshData = {
+  position: new Float32Array(0),
+  normal: new Float32Array(0),
+  color: new Float32Array(0),
+  uv: new Float32Array(0),
+  skinIndex: new Uint8Array(0),
+  skinWeight: new Float32Array(0),
+  index: new Uint16Array(0),
+  groups: [0, 0, 0],
+}
+
+function dogGeometry(data: DogMeshData) {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(data.position, 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(data.normal, 3))
+  geometry.setAttribute('color', new THREE.BufferAttribute(data.color, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(data.uv, 2))
+  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(data.skinIndex, 4))
+  geometry.setAttribute('skinWeight', new THREE.BufferAttribute(data.skinWeight, 4))
+  geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
+  const [coatCount, eyeCount, noseCount] = data.groups
+  geometry.addGroup(0, coatCount, 0)
+  geometry.addGroup(coatCount, eyeCount, 1)
+  geometry.addGroup(coatCount + eyeCount, noseCount, 2)
+  return geometry
+}
+
+/**
+ * The dog rig: bones plus one skinned mesh. `data` is the sculpted mesh
+ * (default: built here, synchronously). Pass null to start with an empty mesh
+ * of the same layout and fill it later with setDogMeshData.
+ */
+export function createDogRig(
+  coat: THREE.Material,
+  eyes: THREE.Material = coat,
+  nose: THREE.Material = eyes,
+  data: DogMeshData | null = buildDogMeshData()
+): DogRig {
+  const { root, body, torso, pelvis, neck, head, ears, lids, tail, tailChain, legs, bones } = createDogBones()
+  const geometry = dogGeometry(data ?? EMPTY_DOG_MESH)
   const skeleton = new THREE.Skeleton(bones)
   const skin = new THREE.SkinnedMesh(geometry, [coat, eyes, nose])
   skin.name = 'room-dog-skin'
@@ -1205,6 +1281,14 @@ export function createDogRig(coat: THREE.Material, eyes: THREE.Material = coat, 
   root.scale.setScalar(DOG_SCALE)
   const triangles = geometry.index!.count / 3
   return { root, body, skin, skeleton, torso, pelvis, neck, head, ears, lids, tail, tailChain, legs, parts: bones.length, triangles }
+}
+
+/** Puts the sculpted mesh on a rig made with `data: null` (the bind and the bones are unchanged). */
+export function setDogMeshData(rig: DogRig, data: DogMeshData) {
+  const previous = rig.skin.geometry
+  rig.skin.geometry = dogGeometry(data)
+  previous.dispose()
+  rig.triangles = data.index.length / 3
 }
 
 /** Puts a solved skeleton on the rig. `breath` is -1..1, `wagAngle` in radians. */
@@ -1338,7 +1422,9 @@ export function createRoomDog(): RoomDog {
   const group = new THREE.Group()
   group.name = 'room-dog-set'
   const disposables: Array<{ dispose: () => void }> = []
-  const look = createDogMaterials({ mapping: 'triplanar' })
+  // In a page, the slow parts (sculpting, texture bakes) run in a worker; elsewhere right here.
+  const deferred = canBakeDogInWorker()
+  const look = createDogMaterials({ mapping: 'triplanar', deferBakes: deferred })
   const { coat, eyes, nose, bed: bedMaterial } = look
   disposables.push(look)
 
@@ -1367,14 +1453,70 @@ export function createRoomDog(): RoomDog {
   shadow.renderOrder = 1
   group.add(shadow)
 
-  const rig = createDogRig(coat, eyes, nose)
+  const rig = createDogRig(coat, eyes, nose, deferred ? null : undefined)
   rig.root.position.y = DOG_GROUND_Y
   group.add(rig.root)
-  disposables.push(rig.skin.geometry, rig.skeleton)
+  disposables.push({ dispose: () => rig.skin.geometry.dispose() }, rig.skeleton)
 
   const dog: RoomDog = { group, rig, brain: new DogBrain(), skeleton: createDogSkeleton(), shadow, shadowMaterial, disposables }
   updateRoomDog(dog, 0, true)
+  if (deferred) bakeRoomDogOffThread(dog, look.blankKeys)
   return dog
+}
+
+/**
+ * Sculpts the mesh and paints the blank textures in a worker. Until both are
+ * in, the set stays hidden (the room still links its shaders: its warm-up shows
+ * hidden objects) and the room's first frame waits for it like any other
+ * texture bake. If the worker fails, the rest is done on the main thread.
+ */
+function bakeRoomDogOffThread(dog: RoomDog, keys: readonly string[]) {
+  const parts = dog.group.children.slice()
+  parts.forEach(part => { part.visible = false })
+  const finish = trackAsyncTexturePaint()
+  const startedAt = performance.now()
+  let meshIn = false
+  let ended = false
+  const end = () => {
+    if (ended) return
+    ended = true
+    finish()
+  }
+  const reveal = () => {
+    if (ended) return
+    parts.forEach(part => { part.visible = true })
+    end()
+  }
+  const cancel = bakeDogInWorker({ keys, mesh: true }, {
+    onMesh: data => {
+      if (ended) return
+      setDogMeshData(dog.rig, data)
+      meshIn = true
+    },
+    onTexture: (key, pixels) => {
+      if (!ended) fillDogTexture(key, pixels)
+    },
+    onDone: () => {
+      try {
+        // Wall time in the worker, read by scripts/probe-perf.mjs (no main-thread cost).
+        performance.measure('p3d-bake-worker:dog', { start: startedAt, end: performance.now() })
+      } catch {
+        // Timeline entries are a diagnostic nicety only.
+      }
+      reveal()
+    },
+    onFail: reason => {
+      if (ended) return
+      console.warn('Room dog: bake worker unavailable; building it on the main thread.', reason)
+      // One piece per task (the paint queue), so the page stays responsive between them.
+      if (!meshIn) queueTexturePaint(() => { if (!ended) setDogMeshData(dog.rig, buildDogMeshData()) }, 'dog-mesh')
+      for (const key of keys) {
+        queueTexturePaint(() => { if (!ended && isDogTextureBlank(key)) fillDogTexture(key, computeDogTexturePixels(key)) }, `dog-${key}`)
+      }
+      queueTexturePaint(reveal, 'dog-reveal')
+    },
+  })
+  dog.disposables.push({ dispose: () => { cancel(); end() } })
 }
 
 /** Call once per frame with the room clock. Under reduced motion the dog only breathes. */

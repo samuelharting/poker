@@ -958,11 +958,23 @@ describe('table status for the landing page', () => {
     const { room, server, host } = await liveTable()
     const status = server.getPublicStatus()
     expect(status).toMatchObject({ seated: 4, humans: 1, inHand: true })
+    // Each seat by game seat index: one person, three bots, the rest open.
+    expect(status.seats.filter(seat => seat === 'taken')).toHaveLength(1)
+    expect(status.seats.filter(seat => seat === 'bot')).toHaveLength(3)
+    expect(status.seats.filter(seat => seat === 'open')).toHaveLength(status.seats.length - 4)
+    // A name over every taken chair, none over open ones, in the same seat order.
+    expect(status.seatNames).toHaveLength(status.seats.length)
+    status.seats.forEach((seat, index) => {
+      if (seat === 'open') expect(status.seatNames[index]).toBeNull()
+      else expect(status.seatNames[index]).toEqual(expect.any(String))
+    })
     disconnect(server, room, host.connection)
     vi.clearAllTimers()
     vi.setSystemTime(Date.now() + IDLE_RESET_HELD_MS + 60_000)
     // The idle timer was lost (an evicted Durable Object): the status read resets it lazily.
-    expect(server.getPublicStatus()).toEqual({ seated: 0, humans: 0, connected: 0, inHand: false, handNumber: 0 })
+    expect(server.getPublicStatus()).toMatchObject({ seated: 0, humans: 0, connected: 0, inHand: false, handNumber: 0 })
+    expect(server.getPublicStatus().seats.every(seat => seat === 'open')).toBe(true)
+    expect(server.getPublicStatus().seatNames.every(name => name === null)).toBe(true)
   })
 
   it('does not reset a table someone is connected to', async () => {
