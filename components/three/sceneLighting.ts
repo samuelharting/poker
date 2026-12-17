@@ -524,6 +524,7 @@ export function getAmbientOcclusionScale(width: number, height: number, pixelRat
 }
 
 const SKIP_SKELETON_UPDATE = () => {}
+const OVERRIDE_CLEAR_COLOR = new THREE.Color()
 
 function materialSkipsAmbientOcclusion(material: THREE.Material | undefined) {
   return !material
@@ -562,6 +563,83 @@ class ContactShadowPass extends GTAOPass {
   reuseSkeletons = true
   private readonly skipped: THREE.Object3D[] = []
   private readonly held: THREE.Skeleton[] = []
+  /**
+   * One normal material per kind of mesh (plain, skinned, instanced, morphed).
+   * With a single scene-wide override material three looks the program up again
+   * every time the kind changes from one mesh to the next (hundreds of times a
+   * frame); a material that only ever draws one kind keeps its program. Every
+   * copy has the same parameters, so they share the override's linked programs.
+   */
+  private readonly normalMaterials = new Map<number, THREE.Material>()
+  private readonly lentMeshes: THREE.Mesh[] = []
+  private readonly lentMaterials: Array<THREE.Material | THREE.Material[]> = []
+
+  private hiddenMaterial: THREE.Material | null = null
+
+  /** What a mesh draws with in the normal render: its kind's material, or nothing where its own material is switched off. */
+  private lendFor(mesh: THREE.Mesh): THREE.Material | THREE.Material[] {
+    const own = mesh.material
+    const normal = this.normalMaterialFor(mesh)
+    if (!Array.isArray(own)) return own.visible ? normal : this.hidden()
+    let allVisible = true
+    for (const item of own) if (!item.visible) allVisible = false
+    if (allVisible) return normal
+    return own.map(item => (item.visible ? normal : this.hidden()))
+  }
+
+  private hidden(): THREE.Material {
+    if (!this.hiddenMaterial) {
+      this.hiddenMaterial = this.normalMaterial.clone()
+      this.hiddenMaterial.visible = false
+    }
+    return this.hiddenMaterial
+  }
+
+  private normalMaterialFor(mesh: THREE.Mesh): THREE.Material {
+    const instanced = mesh as unknown as THREE.InstancedMesh
+    const morph = mesh.geometry?.morphAttributes
+    const morphCount = morph ? (morph.position?.length ?? morph.normal?.length ?? morph.color?.length ?? 0) : 0
+    let kind = morphCount << 7
+    if ((mesh as unknown as THREE.SkinnedMesh).isSkinnedMesh) kind |= 1
+    if (instanced.isInstancedMesh) {
+      kind |= 2
+      if (instanced.instanceColor) kind |= 4
+      if (instanced.morphTexture) kind |= 8
+    }
+    if (morphCount > 0) {
+      if (morph!.position) kind |= 16
+      if (morph!.normal) kind |= 32
+      if (morph!.color) kind |= 64
+    }
+    let material = this.normalMaterials.get(kind)
+    if (!material) {
+      material = this.normalMaterial.clone()
+      this.normalMaterials.set(kind, material)
+    }
+    return material
+  }
+
+  /**
+   * GTAOPass's scene draw, without the scene-wide override: render() has lent
+   * every mesh its own kind's normal material already.
+   */
+  _renderOverride(renderer: THREE.WebGLRenderer, _override: THREE.Material, renderTarget: THREE.WebGLRenderTarget, clearColor: THREE.ColorRepresentation, clearAlpha: number) {
+    const clearBefore = renderer.getClearColor(OVERRIDE_CLEAR_COLOR)
+    const alphaBefore = renderer.getClearAlpha()
+    const autoClear = renderer.autoClear
+    renderer.setRenderTarget(renderTarget)
+    renderer.autoClear = false
+    renderer.setClearColor(clearColor)
+    renderer.setClearAlpha(clearAlpha || 0)
+    renderer.clear()
+    try {
+      renderer.render(this.scene, this.camera)
+    } finally {
+      renderer.autoClear = autoClear
+      renderer.setClearColor(clearBefore)
+      renderer.setClearAlpha(alphaBefore)
+    }
+  }
 
   override setSize(width: number, height: number) {
     super.setSize(
@@ -580,26 +658,52 @@ class ContactShadowPass extends GTAOPass {
     const skipped = this.skipped
     const held = this.held
     const reuse = this.reuseSkeletons
+    const lentMeshes = this.lentMeshes
+    const lentMaterials = this.lentMaterials
     this.scene.traverseVisible(object => {
-      if (skipsAmbientOcclusion(object)) skipped.push(object)
-      else if (reuse && (object as THREE.SkinnedMesh).isSkinnedMesh) {
+      if (skipsAmbientOcclusion(object)) {
+        skipped.push(object)
+        return
+      }
+      const mesh = object as THREE.Mesh
+      if (!mesh.isMesh) return
+      if (reuse && (object as THREE.SkinnedMesh).isSkinnedMesh) {
         const skeleton = (object as THREE.SkinnedMesh).skeleton
         if (skeleton && !Object.prototype.hasOwnProperty.call(skeleton, 'update')) {
           skeleton.update = SKIP_SKELETON_UPDATE
           held.push(skeleton)
         }
       }
+      lentMeshes.push(mesh)
+      lentMaterials.push(mesh.material)
     })
     for (const object of skipped) object.visible = false
+    for (const mesh of lentMeshes) mesh.material = this.lendFor(mesh)
     // The scene pass just before this one already brought every world matrix
     // up to date for this frame: do not walk the whole graph a second time.
     const autoUpdate = this.scene.matrixWorldAutoUpdate
     this.scene.matrixWorldAutoUpdate = false
+    // The usual output copies the frame into the other buffer and multiplies
+    // the AO onto the copy. The multiply works just as well on the frame where
+    // it already is: one full-screen pass less, same pixels.
+    const inPlace = this.output === GTAOPass.OUTPUT.Default
+    this.needsSwap = !inPlace
     try {
+      if (inPlace) this.output = GTAOPass.OUTPUT.Off
       super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive)
+      if (inPlace) {
+        this.blendMaterial.uniforms.intensity!.value = this.blendIntensity
+        this.blendMaterial.uniforms.tDiffuse!.value = this.pdRenderTarget.texture
+        ;(this as unknown as { _renderPass: (renderer: THREE.WebGLRenderer, material: THREE.Material, target: THREE.WebGLRenderTarget) => void })
+          ._renderPass(renderer, this.blendMaterial, readBuffer)
+      }
     } finally {
+      if (inPlace) this.output = GTAOPass.OUTPUT.Default
       this.scene.matrixWorldAutoUpdate = autoUpdate
       this.scene.overrideMaterial = null
+      for (let index = 0; index < lentMeshes.length; index += 1) lentMeshes[index]!.material = lentMaterials[index]!
+      lentMeshes.length = 0
+      lentMaterials.length = 0
       for (const object of skipped) object.visible = true
       skipped.length = 0
       // Back to the prototype's update for the next frame's scene pass.
@@ -629,6 +733,106 @@ class ContactShadowPass extends GTAOPass {
     this.gtaoMaterial.dispose()
     this.blendMaterial.dispose()
     this.depthTexture?.dispose()
+    for (const material of this.normalMaterials.values()) material.dispose()
+    this.normalMaterials.clear()
+    this.hiddenMaterial?.dispose()
+    this.hiddenMaterial = null
+  }
+}
+
+/**
+ * The scene render. With multisampling on it draws into its own multisampled
+ * target and copies the resolved picture into the composer's buffer, so only
+ * the scene itself is multisampled. (Multisampling the composer's two buffers
+ * instead made every later full-screen pass fill a multisampled buffer and
+ * resolve it again, and kept a second multisampled colour and depth buffer
+ * alive for nothing.) Without multisampling it is a plain RenderPass.
+ */
+class ScenePass extends RenderPass {
+  private target: THREE.WebGLRenderTarget | null = null
+  private samples = 0
+  private width = 1
+  private height = 1
+  private resolveDepth = false
+  readonly copyMaterial: THREE.ShaderMaterial
+  private readonly copyQuad: FullScreenQuad
+
+  constructor(scene: THREE.Scene, camera: THREE.Camera) {
+    super(scene, camera)
+    this.copyMaterial = new THREE.ShaderMaterial({
+      name: 'PokerSceneCopyShader',
+      uniforms: { tDiffuse: { value: null as THREE.Texture | null } },
+      vertexShader: 'varying vec2 vUv;\nvoid main() {\n\tvUv = uv;\n\tgl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );\n}',
+      fragmentShader: 'uniform sampler2D tDiffuse;\nvarying vec2 vUv;\nvoid main() {\n\tgl_FragColor = texture2D( tDiffuse, vUv );\n}',
+      blending: THREE.NoBlending,
+      depthTest: false,
+      depthWrite: false,
+    })
+    this.copyQuad = new FullScreenQuad(this.copyMaterial)
+  }
+
+  /** The multisample count in use (0 = the scene draws straight into the composer's buffer). */
+  get multisamples() {
+    return this.samples
+  }
+
+  /** The depth of the scene just drawn, whichever target it went to. */
+  depthTextureFor(readBuffer: THREE.WebGLRenderTarget): THREE.DepthTexture | null {
+    return this.target ? this.target.depthTexture : readBuffer.depthTexture
+  }
+
+  setSamples(samples: number) {
+    if (samples === this.samples) return
+    this.samples = samples
+    this.releaseTarget()
+  }
+
+  /** Whether the multisampled depth is resolved for a reader (the focus pull); a full-frame blit, so only while needed. */
+  setDepthResolve(wanted: boolean) {
+    this.resolveDepth = wanted
+    if (this.target && this.target.resolveDepthBuffer !== wanted) this.target.resolveDepthBuffer = wanted
+  }
+
+  override setSize(width: number, height: number) {
+    this.width = Math.max(1, Math.round(width))
+    this.height = Math.max(1, Math.round(height))
+    this.target?.setSize(this.width, this.height)
+  }
+
+  override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean) {
+    if (this.samples <= 0) {
+      super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive)
+      return
+    }
+    if (!this.target) {
+      this.target = new THREE.WebGLRenderTarget(this.width, this.height, {
+        type: THREE.HalfFloatType,
+        samples: this.samples,
+        depthTexture: new THREE.DepthTexture(this.width, this.height),
+      })
+      this.target.texture.name = 'PokerScenePass.msaa'
+      this.target.resolveDepthBuffer = this.resolveDepth
+    }
+    super.render(renderer, writeBuffer, this.target, deltaTime, maskActive)
+    this.copyMaterial.uniforms.tDiffuse!.value = this.target.texture
+    const autoClear = renderer.autoClear
+    renderer.autoClear = false
+    renderer.setRenderTarget(readBuffer)
+    this.copyQuad.render(renderer)
+    renderer.autoClear = autoClear
+  }
+
+  private releaseTarget() {
+    if (!this.target) return
+    this.target.depthTexture?.dispose()
+    this.target.dispose()
+    this.target = null
+  }
+
+  override dispose() {
+    this.releaseTarget()
+    this.copyMaterial.dispose()
+    this.copyQuad.dispose()
   }
 }
 
@@ -732,7 +936,11 @@ class FocusPullPass extends Pass {
   readonly material: THREE.ShaderMaterial
   private readonly quad: FullScreenQuad
 
-  constructor(private readonly camera: THREE.Camera) {
+  constructor(
+    private readonly camera: THREE.Camera,
+    /** Where the scene's depth is (the scene pass may have drawn into its own multisampled target). */
+    private readonly sceneDepth: (readBuffer: THREE.WebGLRenderTarget) => THREE.DepthTexture | null
+  ) {
     super()
     this.material = new THREE.ShaderMaterial({
       name: FocusPullShader.name,
@@ -754,7 +962,7 @@ class FocusPullPass extends Pass {
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
     const uniforms = this.material.uniforms
     uniforms.tDiffuse!.value = readBuffer.texture
-    uniforms.tDepth!.value = readBuffer.depthTexture
+    uniforms.tDepth!.value = this.sceneDepth(readBuffer)
     const camera = this.camera as THREE.PerspectiveCamera
     if (camera.isPerspectiveCamera) {
       uniforms.cameraNear!.value = camera.near
@@ -944,14 +1152,15 @@ export function createPostFx(
   camera: THREE.Camera
 ): PostFx {
   const composer = new EffectComposer(renderer)
-  composer.addPass(new RenderPass(scene, camera))
+  const scenePass = new ScenePass(scene, camera)
+  composer.addPass(scenePass)
   // The scene render keeps its depth (MSAA depth is resolved into it) for the
   // focus pull, which reads it right after the scene pass and before anything
   // else draws into that target.
   for (const target of [composer.renderTarget1, composer.renderTarget2]) {
     target.depthTexture = new THREE.DepthTexture(1, 1)
   }
-  const focusPull = new FocusPullPass(camera)
+  const focusPull = new FocusPullPass(camera, readBuffer => scenePass.depthTextureFor(readBuffer))
   composer.addPass(focusPull)
   // Contact shadows on the HDR scene colour, before bloom and tone mapping.
   let ambientOcclusion: ContactShadowPass | null = null
@@ -1041,9 +1250,7 @@ export function createPostFx(
    * render: skip it whenever the pull is at rest.
    */
   const setDepthResolve = (wanted: boolean) => {
-    for (const target of [composer.renderTarget1, composer.renderTarget2]) {
-      if (target.resolveDepthBuffer !== wanted) target.resolveDepthBuffer = wanted
-    }
+    scenePass.setDepthResolve(wanted)
   }
   const applyLens = () => {
     const lensOn = lensEnabled && effectsEnabled
@@ -1139,6 +1346,7 @@ export function createPostFx(
         output._toneMapping = renderer.toneMapping
       }
       const toBuffer: Array<THREE.Material | undefined> = [
+        scenePass.copyMaterial,
         focusPull.material,
         streak.material,
         vignettePass.material,
@@ -1229,12 +1437,9 @@ export function createPostFx(
     },
     setMultisample(samples) {
       const wanted = Math.max(0, Math.min(samples, maxSamples))
-      if (composer.renderTarget1.samples === wanted && composer.renderTarget2.samples === wanted) return
-      for (const target of [composer.renderTarget1, composer.renderTarget2]) {
-        target.samples = wanted
-        // Reallocated with the new sample count on next use.
-        target.dispose()
-      }
+      if (scenePass.multisamples === wanted) return
+      // Only the scene pass's own target is multisampled (reallocated on next use).
+      scenePass.setSamples(wanted)
       multisampled = wanted > 0
       applyPasses()
     },
@@ -1248,6 +1453,7 @@ export function createPostFx(
     },
     dispose() {
       composer.dispose()
+      scenePass.dispose()
       bloom.dispose()
       // EffectComposer.dispose does not dispose its passes.
       ambientOcclusion?.dispose()

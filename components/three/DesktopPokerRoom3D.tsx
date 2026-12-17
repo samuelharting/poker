@@ -4959,6 +4959,19 @@ function createSceneRuntime(
   scene.add(camera)
   const firstPersonDrink = createFirstPersonDrink(camera)
   const firstPersonHands = createFirstPersonHands(camera)
+  // A card that fades (a fold, the muck) switches its two printed sides to the
+  // see-through form of their shaders. Nothing is see-through at load, so those
+  // two programs used to link on the first fade of the game: a half-second
+  // freeze. This card is never drawn; it only sits in the scene, already in the
+  // fading state, so the load-time warm-up links those programs with the rest.
+  const fadeWarmCard = createCardMesh(HOLE_CARD_WIDTH)
+  fadeWarmCard.group.name = 'shader-warm-fading-card'
+  for (const material of [fadeWarmCard.faceMaterial, fadeWarmCard.backMaterial]) {
+    material.transparent = true
+    material.depthWrite = false
+  }
+  fadeWarmCard.group.visible = false
+  scene.add(fadeWarmCard.group)
   // When the hero deals, cards leave the fingertips drawn on screen.
   const heroDealTip = (out: THREE.Vector3) => getHeroDealTipWorld(firstPersonHands, camera, out)
   setHeroDealTipProvider(heroDealTip)
@@ -5851,6 +5864,7 @@ function createSceneRuntime(
     disposeFirstPersonDrink(runtime.firstPersonDrink)
     setHeroDealTipProvider(null, heroDealTip)
     disposeFirstPersonHands(runtime.firstPersonHands)
+    disposeCardMesh(fadeWarmCard)
     disposePrankRuntime(runtime.pranks)
     disposeLightCone(runtime.effects.cone)
     disposeBasementAir(basementAir)

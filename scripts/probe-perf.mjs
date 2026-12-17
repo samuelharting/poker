@@ -31,6 +31,24 @@ const launchOptions = {
 // PERF_USER_DATA=<dir> keeps the browser profile (and so Chrome's GPU shader
 // cache) between runs: the second run is what a returning player gets.
 const userData = process.env.PERF_USER_DATA
+// PERF_LOCK=<file>: one headless browser at a time when several probes share the machine.
+// Waits while the file is under 5 minutes old or another headless shell runs, then holds it.
+if (process.env.PERF_LOCK) {
+  const { existsSync, statSync, writeFileSync, rmSync, readFileSync } = await import('node:fs')
+  const { execSync } = await import('node:child_process')
+  const lock = process.env.PERF_LOCK
+  const owner = `${process.env.PERF_LOCK_NAME ?? 'probe-perf'} ${new Date().toISOString()}`
+  for (let waited = 0; waited < 240; waited += 1) {
+    const held = existsSync(lock) && Date.now() - statSync(lock).mtimeMs < 5 * 60000
+    const busy = process.platform === 'win32' && /chrome-headless/i.test(execSync('tasklist').toString())
+    if (!held && !busy) break
+    await sleep(5000)
+  }
+  writeFileSync(lock, `${owner}\n`)
+  process.on('exit', () => { try { if (readFileSync(lock, 'utf8').trim() === owner) rmSync(lock) } catch { /* gone */ } })
+  process.on('uncaughtException', error => { console.error(error); process.exit(1) })
+  process.on('unhandledRejection', error => { console.error(error); process.exit(1) })
+}
 const browser = userData ? null : await chromium.launch(launchOptions)
 const context = userData
   ? await chromium.launchPersistentContext(userData, { ...launchOptions, headless: true, viewport: { width, height } })
@@ -113,6 +131,72 @@ await page.addInitScript(id => {
         if (args[0] === 4) window.__tris += (count / 3) * instances
         return native.apply(this, args)
       }
+    }
+  }
+
+  // GPU texture memory estimate: level-0 size of every live texture (x1.33 with mips),
+  // by bytes per pixel of its internal format. Render targets included.
+  window.__texMem = () => {
+    let bytes = 0, count = 0, biggest = []
+    for (const t of window.__texLive ?? []) {
+      const b = t.w * t.h * t.bpp * (t.mips ? 4 / 3 : 1) * (t.cube ? 6 : 1)
+      bytes += b; count += 1; biggest.push([Math.round(b / 1024), `${t.w}x${t.h}${t.mips ? 'm' : ''}${t.cube ? 'c' : ''}/${t.bpp}`])
+    }
+    biggest.sort((a, b) => b[0] - a[0])
+    const sizes = {}
+    for (const [kb, key] of biggest) { const e = sizes[key] ??= { n: 0, kb: 0 }; e.n += 1; e.kb += kb }
+    let rbBytes = 0
+    for (const r of window.__rbLive ?? []) rbBytes += r.w * r.h * r.bpp * r.samples
+    return { mb: +(bytes / 1048576).toFixed(1), renderbufferMb: +(rbBytes / 1048576).toFixed(1), count, bySize: Object.entries(sizes).sort((a, b) => b[1].kb - a[1].kb).slice(0, 14).map(([k, v]) => `${k} x${v.n} = ${(v.kb / 1024).toFixed(1)}MB`) }
+  }
+  {
+    const proto = window.WebGL2RenderingContext?.prototype
+    if (proto) {
+      const live = window.__texLive = new Set()
+      const bound = new WeakMap() // gl -> { target: record }
+      const records = new WeakMap()
+      const bppOf = f => ({ 0x8058: 4, 0x8C43: 4, 0x1908: 4, 0x8051: 3, 0x8C41: 3, 0x1907: 3, 0x881A: 8, 0x8814: 16, 0x8229: 1, 0x822B: 2, 0x822D: 2, 0x822F: 4, 0x8C3A: 4, 0x81A5: 2, 0x81A6: 4, 0x8CAC: 4, 0x88F0: 4, 0x1909: 1, 0x190A: 2, 0x1903: 1, 0x8D62: 2 })[f] ?? 4
+      const cur = (gl, target) => bound.get(gl)?.[target >= 0x8515 && target <= 0x851A ? 0x8513 : target]
+      const nBind = proto.bindTexture
+      proto.bindTexture = function (target, tex) {
+        const slots = bound.get(this) ?? {}; bound.set(this, slots)
+        let rec = tex ? records.get(tex) : null
+        if (tex && !rec) { rec = { w: 0, h: 0, bpp: 4, mips: false, cube: target === 0x8513 }; records.set(tex, rec); live.add(rec) }
+        slots[target] = rec
+        return nBind.call(this, target, tex)
+      }
+      const nDel = proto.deleteTexture
+      proto.deleteTexture = function (tex) { const rec = tex && records.get(tex); if (rec) live.delete(rec); return nDel.call(this, tex) }
+      const nStore = proto.texStorage2D
+      proto.texStorage2D = function (target, levels, fmt, w, h) { const r = cur(this, target); if (r) { r.w = w; r.h = h; r.bpp = bppOf(fmt); r.mips = levels > 1 } return nStore.call(this, target, levels, fmt, w, h) }
+      const nImg = proto.texImage2D
+      proto.texImage2D = function (...a) {
+        const r = cur(this, a[0])
+        if (r && a[1] === 0) {
+          if (a.length >= 9) { r.w = a[3]; r.h = a[4] } else { const src = a[5]; r.w = src?.videoWidth || src?.naturalWidth || src?.width || r.w; r.h = src?.videoHeight || src?.naturalHeight || src?.height || r.h }
+          r.bpp = bppOf(a[2])
+        } else if (r && a[1] > 0) r.mips = true
+        return nImg.apply(this, a)
+      }
+      // Renderbuffers (the multisampled colour and depth of MSAA render targets).
+      const buffers = window.__rbLive = new Set()
+      const rbRecords = new WeakMap()
+      const rbBound = new WeakMap()
+      const nBindRb = proto.bindRenderbuffer
+      proto.bindRenderbuffer = function (target, rb) {
+        let rec = rb ? rbRecords.get(rb) : null
+        if (rb && !rec) { rec = { w: 0, h: 0, bpp: 4, samples: 1 }; rbRecords.set(rb, rec); buffers.add(rec) }
+        rbBound.set(this, rec)
+        return nBindRb.call(this, target, rb)
+      }
+      const nDelRb = proto.deleteRenderbuffer
+      proto.deleteRenderbuffer = function (rb) { const rec = rb && rbRecords.get(rb); if (rec) buffers.delete(rec); return nDelRb.call(this, rb) }
+      const nRbs = proto.renderbufferStorage
+      proto.renderbufferStorage = function (target, fmt, w, h) { const r = rbBound.get(this); if (r) { r.w = w; r.h = h; r.bpp = bppOf(fmt); r.samples = 1 } return nRbs.call(this, target, fmt, w, h) }
+      const nRbsM = proto.renderbufferStorageMultisample
+      proto.renderbufferStorageMultisample = function (target, samples, fmt, w, h) { const r = rbBound.get(this); if (r) { r.w = w; r.h = h; r.bpp = bppOf(fmt); r.samples = Math.max(1, samples) } return nRbsM.call(this, target, samples, fmt, w, h) }
+      const nGen = proto.generateMipmap
+      proto.generateMipmap = function (target) { const r = cur(this, target); if (r) r.mips = true; return nGen.call(this, target) }
     }
   }
 
@@ -428,6 +512,7 @@ if (process.env.PERF_SCENE) {
     }
   })
 }
+result.textureMemory = await page.evaluate(() => window.__texMem())
 result.heapMb = await heap()
 result.glbBytes = downloads.filter(d => /\.glb/.test(d.url)).reduce((sum, d) => sum + d.bytes, 0)
 result.glbFiles = downloads.filter(d => /\.glb/.test(d.url)).map(d => `${d.url.split('/').pop()}:${Math.round(d.bytes / 1024)}k`)
@@ -452,6 +537,6 @@ const st = result.steady
 console.log(`SUMMARY ${label}: first3dFrame=${result.enterToFirst3dFrameMs}ms allModels=${result.enterToAllModelsMs}ms loadLongTasks=${result.load.longTasks}/${result.load.longTaskTotalMs}ms(max ${result.load.longTaskMaxMs}) `
   + `fps=${st.fps} frame p50/p95/p99/max=${st.frameP50}/${st.frameP95}/${st.frameP99}/${st.frameMax} js p50/p95=${st.jsMsP50}/${st.jsMsP95} gpu p50/p95=${st.gpuMsP50}/${st.gpuMsP95} `
   + `draws=${st.drawCallsP50} tris=${st.trianglesP50} tier=${st.tiers.map(t => `${t.tier}@${t.at}`).join('>')} heap=${result.heapMb}MB links=${result.linksBeforeSample}+${st.linksDuringSample} `
-  + `info=${JSON.stringify(result.rendererInfo)} steadyLongTasks=${st.longTasks}(max ${st.longTaskMaxMs}) errors=${result.errors.length}`)
+  + `texMem=${result.textureMemory.mb}MB+rb${result.textureMemory.renderbufferMb}MB info=${JSON.stringify(result.rendererInfo)} steadyLongTasks=${st.longTasks}(max ${st.longTaskMaxMs}) errors=${result.errors.length}`)
 await context.close()
 await browser?.close()
