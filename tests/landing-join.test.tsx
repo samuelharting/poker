@@ -8,13 +8,14 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: () => {}, prefetch: () => {} }),
 }))
 
-import LandingPage from '@/app/page'
+import LandingD from '@/components/landing-d/LandingD'
 import { JoinForm } from '@/components/landing/JoinForm'
 import { JoinGate } from '@/components/landing/JoinGate'
 
 const root = process.cwd()
 const COPY_FILES = [
   'app/page.tsx',
+  'components/landing-d/LandingD.tsx',
   'components/landing/JoinForm.tsx',
   'components/landing/JoinGate.tsx',
   'components/landing/TablePreview.tsx',
@@ -28,26 +29,13 @@ describe('landing page and join gate', () => {
     vi.unstubAllGlobals()
   })
 
-  it('has one heading, one primary button and the name field the e2e helpers use', () => {
+  it('home is the 3D room: one hidden heading and no canvas in the server markup', () => {
     vi.stubGlobal('React', React)
-    const markup = renderToStaticMarkup(<LandingPage />)
+    const markup = renderToStaticMarkup(<LandingD initialStatus={null} />)
     expect(markup.match(/<h1/g)).toHaveLength(1)
-    expect(markup).toContain('>Poker Night</h1>')
-    expect(markup).toContain('>Your nickname</label>')
-    expect(markup.match(/class="lp-primary"/g)).toHaveLength(1)
-    expect(markup).toContain('>Take a seat</button>')
-    // Secondary things stay quiet: one text link and a collapsed "How it works".
-    expect(markup).toContain('>Invite a friend</button>')
-    expect(markup).toMatch(/<details class="lp-about"><summary>How it works<\/summary>/)
-    // No 3D on the landing page: stills of the room, sized up front so nothing shifts.
+    expect(markup).toMatch(/>Poker Night<\/h1>/)
+    // The 3D is client only.
     expect(markup).not.toMatch(/<canvas/)
-    const images = markup.match(/<img [^>]*>/g) ?? []
-    expect(images).toHaveLength(2)
-    for (const image of images) {
-      expect(image).toContain('width="1600"')
-      expect(image).toContain('height="1000"')
-      expect(image).toMatch(/srcset="\/landing\/room-\w+-640\.webp 640w, [^"]+1440w"/i)
-    }
   })
 
   it('keeps the hero stills light: every size exists and the largest pair is under 400 KB', () => {

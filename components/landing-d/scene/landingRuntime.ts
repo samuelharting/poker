@@ -1,18 +1,25 @@
 /**
  * The landing hero: the game's basement back room, rebuilt from the game's own
- * exported modules (theme, lighting, table, chairs, TV, chips, cards) and shot
- * from a low eye-level seat at the near rail.
+ * exported modules (theme, lighting, table, chairs, TV, chips, cards) plus the
+ * landing's dressing (back bar, sconces, posters, haze) and its title: HOME
+ * GAME in real neon tubes, centred high on the back wall. The table is framed
+ * whole and centred; every chair is in frame and an open one can be clicked to
+ * join (seats / onSeatClick), with small name tags over taken seats.
  *
  * Nothing here imports DesktopPokerRoom3D (that would pull the whole room into
  * the landing chunk). The basement look comes from applyTableTheme('basement')
  * running against a small shell built here with the names the theme layer
- * looks for, so the walls, floor, felt, rail, bulb, neon and props are the
- * exact ones in the game.
+ * looks for. The landing drops the theme's bare bulb (it hung in front of the
+ * title) and its old off-centre sign.
+ *
+ * Load: every program starts linking against a stand-in environment map, the
+ * reflections bake a frame later while those links run, and the frame loop
+ * waits (without blocking) for paints, links and uploads before the first draw.
  *
  * Motion: a slow, damped camera parallax toward the pointer (a few centimetres,
- * fixed look-at, never roll or shake), a very slow idle drift, dust and haze in
- * the bulb beam, the TV, and a gentle peek on hovered hole cards. Reduced
- * motion freezes all of it and draws only when something must be redrawn.
+ * fixed look-at, never roll or shake), a very slow idle drift, the neon's
+ * power-on, the TV, and a gentle peek on hovered hole cards. Reduced motion
+ * freezes all of it and draws only when something must be redrawn.
  */
 import * as THREE from 'three'
 import {
@@ -101,8 +108,8 @@ const TV_POINTS: readonly THREE.Vector3[] = [
 const DESK_POSITION = new THREE.Vector3(0, 3.1, 8.6)
 const DESK_LOOK = new THREE.Vector3(0, 1.0, -1.0)
 /** Portrait phones: higher and further back, looking down over the near rail. */
-const PHONE_POSITION = new THREE.Vector3(0, 6.6, 10.5)
-const PHONE_LOOK = new THREE.Vector3(0, 0.2, -1.0)
+const PHONE_POSITION = new THREE.Vector3(0, 7.15, 8.6)
+const PHONE_LOOK = new THREE.Vector3(0, -0.6, -1.6)
 
 const fitMatrix = new THREE.Matrix4()
 const fitPoint = new THREE.Vector3()
@@ -146,9 +153,10 @@ function getShot(width: number, height: number, out: Shot): Shot {
   // Wide enough for every chair: grow the span evenly when the width needs it.
   const needed = (2 * maxX) / aspect
   if (top - bottom < needed) {
-    const grow = (needed - (top - bottom)) / 2
-    top += grow
-    bottom -= grow
+    // Tall screens: the extra goes mostly below the table (floor), keeping the sign near the top.
+    const grow = needed - (top - bottom)
+    top += grow * 0.4
+    bottom -= grow * 0.6
   }
   const half = Math.max(Math.abs(top), Math.abs(bottom))
   const span = top - bottom
@@ -402,7 +410,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
 
   // The title: HOME GAME in real neon tubes, centred high on the back wall on
   // its own board (the game's smaller off-centre sign is hidden behind it).
-  const sign = createNeonSign({ text: 'HOME GAME', color: '#ff8a3c', letterHeight: 1, tubeRadius: 0.07, intensity: 2.6, halo: 0.5, light: false })
+  const sign = createNeonSign({ text: 'HOME GAME', color: '#ff8a3c', letterHeight: 1, tubeRadius: 0.07, intensity: 1.55, halo: 0.22, light: false })
   const signScale = (RESERVED.neon.w * 0.78) / Math.max(0.01, sign.width)
   sign.object.scale.setScalar(Math.min(signScale, (RESERVED.neon.h * 0.6) / Math.max(0.01, sign.height)))
   sign.object.position.set(RESERVED.neon.x, RESERVED.neon.y, ROOM.backZ + SIGN_BOARD_FRONT)
@@ -507,12 +515,12 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   // keeps faces readable): a hotter pool on the felt, darker walls and edges.
   // Applied with the render profile once the environment is baked (warmUp).
   const applyLandingLook = () => {
-    renderer.toneMappingExposure = 1.08
-    lights.fill.intensity = 0.2
-    lights.rimLeft.intensity = 42
-    lights.rimRight.intensity = 48
-    lights.wash.intensity = 8
-    lights.front.intensity = 5.5
+    renderer.toneMappingExposure = 1.22
+    lights.fill.intensity = 0.3
+    lights.rimLeft.intensity = 48
+    lights.rimRight.intensity = 54
+    lights.wash.intensity = 10
+    lights.front.intensity = 7.5
   }
   // The game's own sign (off-centre, smaller) sits behind the title board: drop its tubes.
   const oldSign: THREE.Mesh[] = []
@@ -774,12 +782,8 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     }
     if (warm) return true
     const paints = pendingTexturePaints()
-    const __w = window as unknown as { __tw?: Record<string, number> }; __w.__tw ??= {} // TEMPW
     if (paints > 0) return false
-    __w.__tw.paints ??= Math.round(now) // TEMPW
     const linking = programGate.poll(now)
-    if (linking === 0) __w.__tw.links ??= Math.round(now) // TEMPW
-    __w.__tw.programs = renderer.info.programs?.length ?? 0 // TEMPW
     if (warmUploads === null) {
       const textures = new Set<THREE.Texture>()
       collectTextures(scene, textures)
@@ -787,7 +791,6 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     }
     const uploading = uploadTextures(renderer, warmUploads, 6)
     if (linking > 0 || uploading > 0) return false
-    __w.__tw.uploads ??= Math.round(now) // TEMPW
     warm = true
     try {
       postFx?.precompile(false)
@@ -852,7 +855,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     if (postFx && quality < 2) {
       // No depth of field: the back wall carries the title sign, and it must stay crisp.
       postFx.setFocusPull(0, 10)
-      postFx.bloom.strength = 0.42 * getThemeBloomScale(themeHost)
+      postFx.bloom.strength = 0.3 * getThemeBloomScale(themeHost)
       postFx.composer.render(delta)
     } else if (postFx) {
       postFx.composer.render(delta)
