@@ -162,15 +162,53 @@ function withAgedWorld(vertexShader: string) {
  * back and forth over (about 4.6 to 6.4 from the table's centre) is flattened,
  * paler and less fuzzy. World-space, no textures, same draw.
  */
+const RUG_YARN = { value: 1 }
+/** 1 = specular antialiasing on the paneling's grooves (0 for an A/B). */
+const PANEL_SPECULAR_AA = { value: 1 }
+
+/**
+ * The 1024 bake stretches across a 9-unit rug (about 2 cm a texel), so near the
+ * camera the braid went to mush. The shader redraws the same braid analytically
+ * (rings, strands and lobes exactly as generateRug lays them out) as crisp crevices
+ * and ply lines over the bake, and fades that out once a lobe is only a few pixels.
+ */
+const RUG_YARN_GLSL = /* glsl */ `
+      #ifdef USE_MAP
+      if (uRugYarn > 0.0) {
+        vec2 rugP = (vMapUv - 0.5) * vec2(1.0, -1.0);
+        float rugQ = min(33.999, length(rugP) * 68.0);
+        float rugRing = floor(rugQ);
+        float rugAcross = rugQ - rugRing;
+        float rugLobes = max(6.0, floor(6.2831853 * ((rugRing + 0.5) / 34.0) * 512.0 / 60.0 + 0.5) * 3.0);
+        float rugTurn = (atan(rugP.y, rugP.x) / 6.2831853 + 0.5) * rugLobes;
+        float rugSide = step(0.5, rugAcross);
+        float rugLocal = rugSide > 0.5 ? (rugAcross - 0.5) * 2.0 : rugAcross * 2.0;
+        float rugLobeCoord = rugTurn + rugSide * 0.5 + (rugLocal - 0.5) * mix(-0.55, 0.55, rugSide);
+        float rugT = fract(rugLobeCoord);
+        // Rings per pixel: past ~0.3 a strand is a few pixels wide and the detail would only crawl.
+        float rugPx = length(fwidth(rugP)) * 68.0;
+        float rugFade = (1.0 - smoothstep(0.08, 0.3, rugPx)) * uRugYarn;
+        float rugCrevice = smoothstep(0.0, 0.32, sin(3.14159 * rugT)) * smoothstep(0.0, 0.3, sin(3.14159 * rugLocal));
+        float rugPly = 0.5 + 0.5 * sin(6.2831853 * (rugLobeCoord * 4.0 + rugLocal * 1.3));
+        float rugFibre = agedNoise(vec3(rugLobeCoord * 9.0, rugLocal * 4.0, rugRing * 3.1));
+        float rugYarn = mix(0.8, 1.0, rugCrevice) * (0.9 + 0.14 * rugPly) * (0.9 + 0.2 * rugFibre);
+        diffuseColor.rgb *= mix(1.0, rugYarn, rugFade);
+      }
+      #endif`
+
 function ageRug(material: THREE.MeshPhysicalMaterial) {
+  material.userData.rugYarn = RUG_YARN
   material.onBeforeCompile = shader => {
+    shader.uniforms.uRugYarn = RUG_YARN
     shader.vertexShader = withAgedWorld(shader.vertexShader)
     shader.fragmentShader = /* glsl */ `varying vec3 vAgedWorld;
+      uniform float uRugYarn;
       ${AGED_NOISE_GLSL}
       ${shader.fragmentShader}`
       .replace(
         '#include <map_fragment>',
         /* glsl */ `#include <map_fragment>
+      ${RUG_YARN_GLSL}
       float rugPatch = agedNoise(vec3(vAgedWorld.xz * 0.55, 1.7));
       float rugFine = agedNoise(vec3(vAgedWorld.xz * 2.3, 5.1));
       float rugRadius = length(vAgedWorld.xz * vec2(1.0, 1.25));
@@ -187,7 +225,7 @@ function ageRug(material: THREE.MeshPhysicalMaterial) {
       #endif`
       )
   }
-  material.customProgramCacheKey = () => 'basement-rug-aged-v1'
+  material.customProgramCacheKey = () => 'basement-rug-aged-v2'
 }
 
 /**
@@ -761,9 +799,24 @@ function buildPanelingSheets(kit: BasementKit, runs: readonly PanelRun[]) {
       #ifdef USE_COLOR
         roughnessFactor = clamp(roughnessFactor * (1.0 + 0.75 * (0.97 - vColor.r)), 0.0, 1.0);
       #endif`
+    ).replace(
+      '#include <lights_physical_fragment>',
+      // Specular antialiasing on the normal map: where the shading normal swings within
+      // a pixel (groove walls seen edge-on down the side walls) the varnish widens its
+      // lobe instead of lighting single-pixel white hairlines that crawl as the head moves.
+      /* glsl */ `{
+        vec3 panDx = dFdx(normal);
+        vec3 panDy = dFdy(normal);
+        float panVar = 0.5 * (dot(panDx, panDx) + dot(panDy, panDy));
+        roughnessFactor = sqrt(min(1.0, roughnessFactor * roughnessFactor + min(2.0 * panVar, 0.3) * uPanelAa));
+      }
+      #include <lights_physical_fragment>`
     )
+    shader.uniforms.uPanelAa = PANEL_SPECULAR_AA
+    shader.fragmentShader = `uniform float uPanelAa;\n${shader.fragmentShader}`
   }
-  material.customProgramCacheKey = () => 'basement-paneling-varnish-v1'
+  material.userData.panelAa = PANEL_SPECULAR_AA
+  material.customProgramCacheKey = () => 'basement-paneling-varnish-v2'
   // themeApply copies the back wall's freshly painted paneling maps, dye and reflection in.
   material.userData.shellMaps = { from: 'backWall', keys: ['map', 'normalMap', 'roughnessMap', 'color', 'envMapIntensity'] }
   const mesh = plain(geometry, material, kit.build.group, 'theme-paneling-sheets')
@@ -1457,7 +1510,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     metal.push([cylinder(0.045, 0.045, 0.05, 0, 0, 0, 10).rotateZ(Math.PI / 2).translate(x, ceilingY - 0.14, -7.9), '#6a6e72'])
     metal.push([box(0.02, 0.12, 0.02, x, ceilingY - 0.06, -7.9), '#6a6e72'])
   }
-  const ceilingSet = createSurfaceSet(build.textures, 'basement-ceiling', [10, 8])
+  const ceilingSet = createSurfaceSet(build.textures, 'basement-ceiling', [10, 8], 16)
   const ceiling = new THREE.Mesh(
     new THREE.PlaneGeometry(25, 20.85).rotateX(Math.PI / 2).translate(0, ceilingY, 0.975),
     new THREE.MeshStandardMaterial({
@@ -1599,7 +1652,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     const geometry = mergeGeometries([top, rim], false)
     top.dispose()
     rim.dispose()
-    const rugSet = createBasementRugSet(build.textures)
+    const rugSet = createBasementRugSet(build.textures, 16)
     const rug = plain(geometry, new THREE.MeshPhysicalMaterial({
       map: rugSet.map,
       // Worn and dusty: at full albedo the rug under the camera-side fill was the loudest,
@@ -1635,7 +1688,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   if (neon) buildNeonTubes(kit, neon, new THREE.Vector3(2.85, 4.9, wall))
 
   // ---- Merge the buckets ---------------------------------------------------
-  const trimSet = createTrimWoodSet(build.textures)
+  const trimSet = createTrimWoodSet(build.textures, 16)
   const woodMaterial = new THREE.MeshStandardMaterial({
     vertexColors: true,
     map: trimSet.map,

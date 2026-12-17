@@ -26,6 +26,8 @@ import { createTableBase, getPlaceholderOcclusionMap } from './tableStructure'
  * 1 = on. A shared uniform so a dev A/B can flip it live without a recompile.
  */
 const FELT_CRAFT = { value: 1 }
+/** 1 = board slot guides printed in the felt (0 for an A/B against the old flat frames). */
+const FELT_GUIDES = { value: 1 }
 
 /** Top of the felt surface. Chips, wagers and board cards rest on this plane. */
 export const FELT_TOP_Y = 0.4
@@ -368,9 +370,22 @@ export function createStylizedTable(): TableArt {
     sheenRoughness: 0.55,
     sheenColorMap: feltNap,
   })
+  // Board slot guides, printed in the cloth: a rounded-rect line per slot, lit by
+  // the lamp and broken by the fibre like the rest of the print (the old flat
+  // unlit 3D frames read as a UI overlay). Same size as those frames.
+  const slotPitch = BOARD_CARD_WIDTH + BOARD_CARD_GAP
+  const slotHalf = `vec2(${(BOARD_CARD_WIDTH * 0.52 + 0.006).toFixed(4)}, ${(BOARD_CARD_DEPTH * 0.52 + 0.006).toFixed(4)})`
   feltMaterial.onBeforeCompile = shader => {
     shader.uniforms.uFeltCraft = FELT_CRAFT
-    shader.fragmentShader = `uniform float uFeltCraft;\n${shader.fragmentShader}`
+    shader.uniforms.uFeltGuides = FELT_GUIDES
+    shader.vertexShader = `varying vec2 vFeltPos;\n${shader.vertexShader}`.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\n  vFeltPos = position.xz;'
+    )
+    shader.fragmentShader = /* glsl */ `uniform float uFeltCraft;
+      uniform float uFeltGuides;
+      varying vec2 vFeltPos;
+      ${shader.fragmentShader}`
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `#include <roughnessmap_fragment>
@@ -397,6 +412,23 @@ export function createStylizedTable(): TableArt {
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * feltCloth / max(sampledDiffuseColor.rgb, vec3(0.004)), feltInkLoss);
           // Printed ink sits flatter and a touch duller than the dyed pile around it.
           diffuseColor.rgb *= 1.0 - 0.08 * feltInk * uFeltCraft;
+        }
+
+        if (uFeltGuides > 0.0) {
+          // Nearest of the five slots, then a rounded-rect distance to its frame.
+          float slotIndex = clamp(floor(vFeltPos.x / ${slotPitch.toFixed(4)} + 0.5), -2.0, 2.0);
+          vec2 slotP = abs(vec2(vFeltPos.x - slotIndex * ${slotPitch.toFixed(4)}, vFeltPos.y - ${BOARD_Z.toFixed(4)}));
+          vec2 slotK = slotP - ${slotHalf} + 0.05;
+          float slotD = abs(length(max(slotK, 0.0)) + min(max(slotK.x, slotK.y), 0.0) - 0.05);
+          // A screen-aware edge: crisp up close, never thinner than a pixel far off (no crawl).
+          float slotAa = max(fwidth(slotD), 1e-4);
+          float slotLine = 1.0 - smoothstep(0.0055 - slotAa, 0.0055 + slotAa, slotD);
+          // The ink only takes on the raised fibres; it soaks a faint halo into the pile.
+          float slotHold = 0.45 + 0.55 * smoothstep(0.2, 0.7, feltFibre);
+          float slotHalo = (1.0 - smoothstep(0.0, 0.03, slotD)) * 0.18;
+          float slotInk = (slotLine * slotHold + slotHalo * (1.0 - slotLine)) * uFeltGuides;
+          // Worn cream-gold, the same ink as the betting line, in the cloth's own light.
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.37, 0.22), 0.5 * slotInk);
         }
 
         // Contact shadow where the cushion roll overhangs the cloth.
@@ -459,10 +491,27 @@ export function createStylizedTable(): TableArt {
       #include <opaque_fragment>`
       )
   }
-  feltMaterial.customProgramCacheKey = () => 'poker-felt-wool-v5'
+  feltMaterial.customProgramCacheKey = () => 'poker-felt-wool-v6'
   feltMaterial.userData.feltCraft = FELT_CRAFT
+  feltMaterial.userData.feltGuides = FELT_GUIDES
   const felt = new THREE.Mesh(feltGeometry, feltMaterial)
   felt.name = 'printed-felt'
+  // The felt now prints the slot guides, so the board's flat 3D frames (cardMeshes,
+  // 'board-slot-outlines') would double them: hide them once they are in the scene.
+  // TODO(hands): drop that mesh in cardMeshes.createBoardRuntime and remove this.
+  let guideLookups = 0
+  felt.onBeforeRender = (_renderer, scene) => {
+    if (FELT_GUIDES.value <= 0) return
+    // Rooms build the board with the table; a scene without one (the landing) stops looking soon.
+    if (++guideLookups > 240) felt.onBeforeRender = () => {}
+    let found = false
+    scene.traverse(object => {
+      if (object.name !== 'board-slot-outlines') return
+      found = true
+      object.visible = false
+    })
+    if (found) felt.onBeforeRender = () => {}
+  }
   felt.receiveShadow = true
   group.add(felt)
 
