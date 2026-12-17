@@ -1,0 +1,112 @@
+/* All-time leaderboard dialog (components/ui/LeaderboardLayer.tsx). Builds on ledger.css. */
+
+.leaderboard-card {
+  width: min(600px, 100%);
+}
+
+.leaderboard-sort {
+  display: inline-flex;
+  gap: 2px;
+  margin: 0 0 12px;
+  padding: 3px;
+  border: 1px solid var(--line-soft, rgba(255, 255, 255, 0.1));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.leaderboard-sort button {
+  min-width: 64px;
+  min-height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--c-text-2, #bdc6c1);
+  font: 700 12px / 1 var(--font-ui, system-ui);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.leaderboard-sort button:hover {
+  color: var(--c-text-1, #f4efe4);
+}
+
+.leaderboard-sort button[aria-pressed='true'] {
+  background: rgba(242, 199, 102, 0.16);
+  color: var(--c-brass-200, #ffe7ad);
+}
+
+.leaderboard-sort button:focus-visible {
+  outline: 2px solid rgba(242, 199, 102, 0.7);
+  outline-offset: 1px;
+}
+
+.leaderboard-scroll {
+  overflow-x: auto;
+  margin: 0 -2px;
+  padding: 0 2px;
+}
+
+.leaderboard-table th:nth-child(2) {
+  width: 100%;
+}
+
+.leaderboard-table .ledger-name {
+  max-width: 180px;
+}
+
+.leaderboard-table .leaderboard-minor {
+  color: var(--c-text-3, #8a9792);
+}
+
+.ledger-tag.is-live {
+  border-color: rgba(57, 199, 149, 0.4);
+  color: var(--c-felt-300, #39c795);
+}
+
+.leaderboard-card .leaderboard-empty {
+  margin: 8px 0 4px;
+  color: var(--c-text-2, #bdc6c1);
+  font-size: 14px;
+}
+
+.leaderboard-card .leaderboard-note {
+  margin: 12px 0 0;
+  color: var(--c-text-3, #8a9792);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* HUD trigger: same look as the sound button next to it. */
+.hud-leaders-trigger svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Phones keep every column: tighter cells, and the table scrolls sideways if it must. */
+@media (max-width: 520px) {
+  .leaderboard-table {
+    font-size: 13px;
+  }
+
+  .leaderboard-table th,
+  .leaderboard-table td {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  .leaderboard-table thead th {
+    font-size: 10px;
+    letter-spacing: 0.04em;
+  }
+
+  .leaderboard-table .ledger-name {
+    max-width: 96px;
+  }
+
+  .leaderboard-table .ledger-name-meta {
+    display: block;
+    margin: 2px 0 0;
+  }
+}

@@ -37,6 +37,7 @@ import { usePokerSoundscape } from '@/hooks/usePokerSoundscape'
 import { DrinkProvider } from '@/components/table/DrinkContext'
 import { MembershipLayer } from '@/components/ui/MembershipLayer'
 import { LedgerLayer } from '@/components/ui/LedgerLayer'
+import { LeaderboardLayer } from '@/components/ui/LeaderboardLayer'
 import type { LedgerC2SMessage } from '@/components/table/LedgerPanel'
 import { LeaveGameDialog } from '@/components/table/LeaveGameDialog'
 import { takeStartNewGameRequest } from '@/lib/tableStatus'
@@ -505,6 +506,8 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
         settingsOpen={settingsOpen}
         onSendLedgerMessage={handleLedgerMessage}
       />
+
+      <LeaderboardLayer tableState={tableState} yourId={yourId} />
 
       <LeaveGameDialog
         open={leaveDialogOpen}

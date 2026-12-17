@@ -1,6 +1,7 @@
 import type { PlayerAvatarCustomization } from '../profile'
 import type { PlayerDrinkState } from '../drinks'
 import type { LedgerSnapshot } from './ledger'
+import type { LeaderboardSnapshot } from './leaderboard'
 
 export type Suit = 'spades' | 'hearts' | 'diamonds' | 'clubs'
 export type Rank = '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'T' | 'J' | 'Q' | 'K' | 'A'
@@ -291,6 +292,8 @@ export interface TableState {
   companion?: LadyLuckCompanionState | null
   /** Buy-ins, rebuys, host adjustments and the settle-up for the night. */
   ledger?: LedgerSnapshot
+  /** All-time board: settled sessions plus the one in progress (humans only). */
+  leaderboard?: LeaderboardSnapshot
 }
 
 export type LadyLuckReason = 'big_win' | 'streak'

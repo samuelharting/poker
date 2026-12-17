@@ -136,6 +136,17 @@ import {
   type LedgerSettings,
   type LedgerSnapshot,
 } from '../lib/poker/ledger'
+import {
+  LIFETIME_STORAGE_KEY,
+  buildLeaderboard,
+  createLifetimeStore,
+  foldSession,
+  isBoardKey,
+  parseLifetimeStore,
+  type LeaderboardSnapshot,
+  type LifetimeStore,
+  type SessionPlayerInput,
+} from '../lib/poker/leaderboard'
 import { MAX_CHAT_LENGTH, parseC2S } from '../shared/protocol'
 
 interface TableSettings {
@@ -173,6 +184,8 @@ interface TrackedPlayerStats {
   folds: number
   wins: number
   totalWon: number
+  /** Largest single-hand win this session (optional: older saves lack it). */
+  biggestPot?: number
 }
 
 interface RoomData {
@@ -214,6 +227,12 @@ interface RoomData {
   humansPresent?: boolean
   /** STATE_VERSION this save was written with (see onStart). */
   stateVersion?: number
+  /**
+   * This table session's id. A session ends when the table resets; it is then
+   * folded into the all-time leaderboard once (see lib/poker/leaderboard).
+   * Optional so older saves load: a missing one is assigned on restore.
+   */
+  sessionId?: string
   /** Default turn clock last pushed onto this table (saved tables adopt a new default once). */
   timerDefaultApplied?: number
   /** Drinking default (off) applied once to a saved table. */
@@ -270,6 +289,10 @@ function isLocalDevConnection(conn: Connection): boolean {
   } catch {
     return false
   }
+}
+
+function generateSessionId(): string {
+  return `${Date.now().toString(36)}-${generateId(10)}`
 }
 
 function generateId(length = 8): string {
@@ -407,6 +430,8 @@ const ROOM_STORAGE_MAX_CHARS = 120_000
 
 export default class PokerRoom implements PartyServer {
   private data: RoomData
+  /** All-time leaderboard (settled sessions), stored under LIFETIME_STORAGE_KEY. */
+  private lifetime: LifetimeStore = createLifetimeStore()
   private autoFoldTimeout: ReturnType<typeof setTimeout> | null = null
   private autoFoldPlayerId: string | null = null
   private autoFoldDeadline: number | null = null
@@ -565,6 +590,7 @@ export default class PokerRoom implements PartyServer {
       lastHumanSeenAt: Date.now(),
       humansPresent: false,
       stateVersion: STATE_VERSION,
+      sessionId: generateSessionId(),
       timerDefaultApplied: DEFAULT_SETTINGS.actionTimerDuration,
       drinkDefaultOffApplied: true,
       hyperDefaultApplied: true,
@@ -580,12 +606,21 @@ export default class PokerRoom implements PartyServer {
   async onStart() {
     const storage = this.room.storage as Partial<Room['storage']> | undefined
     if (typeof storage?.get !== 'function') return
+    // The all-time board lives under its own key: table resets and save
+    // versions never touch it. Load it first, whatever happens to the table.
+    try {
+      this.lifetime = parseLifetimeStore(await storage.get<string>(LIFETIME_STORAGE_KEY))
+    } catch (error) {
+      console.warn('Could not load the leaderboard; starting it empty.', error)
+    }
     try {
       const saved = await storage.get<string>(ROOM_STORAGE_KEY)
       if (typeof saved !== 'string') return
       const restored = JSON.parse(saved) as Partial<RoomData>
       if (restored?.stateVersion !== STATE_VERSION) {
         // Unversioned or from another version: never load it, and remove it.
+        // Its session still counts on the board (best effort).
+        this.foldSavedSession(restored)
         void storage.delete?.(ROOM_STORAGE_KEY)?.catch?.(() => {})
         return
       }
@@ -598,6 +633,8 @@ export default class PokerRoom implements PartyServer {
         playerToConnection: {},
         social: { activeByPlayer: {}, chatLog: restored.social?.chatLog ?? [] },
         membership: { ...createMembershipData(), ...restored.membership },
+        // Saves from before the leaderboard: this running table becomes a session.
+        sessionId: typeof restored.sessionId === 'string' && restored.sessionId ? restored.sessionId : generateSessionId(),
       }
       for (const player of this.data.gameState.players) {
         if (!this.isBotPlayer(player.id)) player.isConnected = false
@@ -1012,6 +1049,8 @@ export default class PokerRoom implements PartyServer {
     this.spikedWaterKeys.clear()
     this.disconnectedHostId = null
     this.mushrooms = createMushroomTable(this.mushroomRandom)
+    // The session ends here: settle it onto the all-time board before the wipe.
+    this.safely(() => this.foldCurrentSession())
     this.data = this.createFreshData()
     this.safely(() => {
       const storage = this.room.storage as Partial<Room['storage']> | undefined
@@ -2439,6 +2478,99 @@ export default class PokerRoom implements PartyServer {
       add(account.key, account.cashedOut)
     }
     return chips
+  }
+
+  // -------------------------------------------------------------------------
+  // All-time leaderboard (lib/poker/leaderboard)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Every human's numbers for the session in progress: hands and wins from the
+   * session stats, P&L from the ledger (chips held or cashed out minus bought
+   * in, the same net the settle-up uses). Bots are left out.
+   */
+  private collectSessionInputs(ledger: LedgerSnapshot = this.buildLedgerSnapshot()): SessionPlayerInput[] {
+    const chipValue = ledger.settings.chipValue
+    const inputs = new Map<string, SessionPlayerInput>()
+    const nameFor = (key: string) => {
+      const id = Object.keys(this.data.playerNicknames).find(playerId => (
+        !this.isBotPlayer(playerId) && normalizePlayerUsername(this.data.playerNicknames[playerId] ?? '') === key
+      ))
+      return (id && this.data.playerNicknames[id]) || key
+    }
+    for (const row of ledger.rows) {
+      if (row.isBot || !isBoardKey(row.key)) continue
+      inputs.set(row.key, {
+        key: row.key,
+        name: row.name,
+        handsPlayed: 0,
+        wins: 0,
+        biggestPot: 0,
+        netChips: row.net,
+        chipValue,
+        live: row.where === 'seated',
+      })
+    }
+    for (const [key, stats] of Object.entries(this.data.statsByUsername)) {
+      if (!isBoardKey(key)) continue
+      const input = inputs.get(key) ?? {
+        key,
+        name: nameFor(key),
+        handsPlayed: 0,
+        wins: 0,
+        biggestPot: 0,
+        netChips: 0,
+        chipValue,
+        live: false,
+      }
+      input.handsPlayed = stats.handsPlayed
+      input.wins = stats.wins
+      input.biggestPot = stats.biggestPot ?? 0
+      inputs.set(key, input)
+    }
+    return [...inputs.values()]
+  }
+
+  private buildLeaderboardSnapshot(ledger?: LedgerSnapshot): LeaderboardSnapshot {
+    return buildLeaderboard(this.lifetime, this.data.sessionId, this.collectSessionInputs(ledger))
+  }
+
+  /** Settle the running session onto the board (once per session id) and save the board. */
+  private foldCurrentSession() {
+    const sessionId = this.data.sessionId
+    if (!sessionId) return
+    if (foldSession(this.lifetime, sessionId, this.collectSessionInputs())) {
+      this.persistLifetime()
+    }
+  }
+
+  /** A save that will not be restored: still fold its session in, best effort. */
+  private foldSavedSession(saved: Partial<RoomData> | null | undefined) {
+    if (!saved || typeof saved.sessionId !== 'string' || !saved.gameState || !saved.ledger) return
+    const live = this.data
+    try {
+      this.data = { ...this.createFreshData(), ...saved } as RoomData
+      this.foldCurrentSession()
+    } catch (error) {
+      console.warn('Could not fold the discarded session into the leaderboard.', error)
+    } finally {
+      this.data = live
+    }
+  }
+
+  private persistLifetime() {
+    const storage = this.room.storage as Partial<Room['storage']> | undefined
+    if (typeof storage?.put !== 'function') return
+    try {
+      const serialized = JSON.stringify(this.lifetime)
+      if (serialized.length > ROOM_STORAGE_MAX_CHARS) {
+        console.warn('Leaderboard is too large to save.')
+        return
+      }
+      void storage.put(LIFETIME_STORAGE_KEY, serialized)?.catch?.(() => {})
+    } catch (error) {
+      console.warn('Could not save the leaderboard.', error)
+    }
   }
 
   private buildLedgerSnapshot(): LedgerSnapshot {
@@ -4721,6 +4853,7 @@ export default class PokerRoom implements PartyServer {
         }
       : undefined
 
+    const ledger = this.buildLedgerSnapshot()
     return {
       type: 'room_snapshot',
       state: {
@@ -4741,7 +4874,8 @@ export default class PokerRoom implements PartyServer {
           return levelMs === null ? null : (this.data.tableSettings.blindsLevelStartedAt ?? Date.now()) + levelMs
         })(),
         companion: getVisibleLadyLuck(this.data.ladyLuck, this.getSeatedPlayerIds()),
-        ledger: this.buildLedgerSnapshot(),
+        ledger,
+        leaderboard: this.buildLeaderboardSnapshot(ledger),
       },
     }
   }
@@ -5085,6 +5219,7 @@ export default class PokerRoom implements PartyServer {
       if (wonAmount > 0) {
         stats.wins += 1
         stats.totalWon += wonAmount
+        stats.biggestPot = Math.max(stats.biggestPot ?? 0, wonAmount)
       }
     }
     this.maybeScheduleBotShot(winnerAmounts)

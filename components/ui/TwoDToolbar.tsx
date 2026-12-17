@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { TrophyGlyph, openLeaderboard } from '@/components/ui/LeaderboardLayer'
 
 /**
  * The 2D table's top bar (phones and the Chill room): plain icon buttons
@@ -109,6 +110,15 @@ export function TwoDToolbar({
         >
           <MenuGlyph />
           <span>Options</span>
+        </button>
+        <button
+          type="button"
+          className="pn-tool"
+          aria-label="Open all-time leaders"
+          onClick={openLeaderboard}
+        >
+          <TrophyGlyph />
+          <span>Leaders</span>
         </button>
         {isSeated && isAway && (
           <button

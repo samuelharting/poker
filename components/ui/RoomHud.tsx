@@ -1,6 +1,7 @@
 'use client'
 
 import type { GamePhase } from '@/lib/poker/types'
+import { TrophyGlyph, openLeaderboard } from '@/components/ui/LeaderboardLayer'
 
 interface RoomHudProps {
   isConnected: boolean
@@ -131,6 +132,15 @@ export function RoomHud({
           >
             <SoundGlyph muted={soundMuted} className="hud-sound-trigger-glyph" />
             <span>{soundMuted ? 'Muted' : 'Sound'}</span>
+          </button>
+          <button
+            type="button"
+            className="hud-sound-trigger hud-leaders-trigger"
+            aria-label="Open all-time leaders"
+            onClick={openLeaderboard}
+          >
+            <TrophyGlyph />
+            <span>Leaders</span>
           </button>
           <button
             type="button"
