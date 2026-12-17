@@ -329,10 +329,28 @@ describe('avatar bling', { timeout: 30_000 }, () => {
         const bling = build(person, seed)
         const count = triangles(bling)
         expect(count).toBeGreaterThan(15_000)
-        expect(count).toBeLessThan(70_000)
+        expect(count).toBeLessThan(50_000)
         disposeAvatarBling(bling)
       }
     }
+  })
+
+  it('builds the table set lighter than the close-up set, with the same pieces', () => {
+    // Seated (the default): fewer sides on rounds, no eye in a link, no underside where a piece
+    // lies on the body. Seen from a seat the picture is the same (same-frame pixel A/B).
+    let seatedTotal = 0
+    let fullTotal = 0
+    for (const person of PEOPLE) {
+      const rig = rigs.get(person)!
+      const seated = build(person, 'bot-2')
+      const full = createAvatarBling(rig.root, rig.bones, person, 'bot-2', { detail: 'full' })!
+      seatedTotal += triangles(seated)
+      fullTotal += triangles(full)
+      expect(seated.parts.map(part => part.name)).toEqual(full.parts.map(part => part.name))
+      disposeAvatarBling(seated)
+      disposeAvatarBling(full)
+    }
+    expect(seatedTotal).toBeLessThan(fullTotal * 0.75)
   })
 
   it('draws a whole set in a handful of calls', () => {

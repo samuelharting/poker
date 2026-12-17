@@ -32,6 +32,22 @@ import type { AvatarAccessorySet } from './avatarCustomization'
 
 export type BlingPersonId = 'male-adult-04' | 'male-adult-12' | 'male-adult-18' | 'business-male-05'
 
+/**
+ * How finely the pieces are modelled. `seated` (the default) is for the table: every player is
+ * seen from a seat at least a metre away, where a chain link is a few pixels and a glasses rim
+ * a pixel or two wide. There a round needs fewer sides and a link no eye: same picture, about
+ * half the triangles. `full` keeps every segment, for close-ups.
+ */
+export type BlingDetail = 'full' | 'seated'
+
+/** The detail of the set being built (createAvatarBling sets it for the length of one build). */
+let buildDetail: BlingDetail = 'seated'
+
+/** A segment count: `full` when building at full detail, else `seated`. */
+function lod(full: number, seated: number): number {
+  return buildDetail === 'full' ? full : seated
+}
+
 const BLING_PERSON_IDS: ReadonlySet<string> = new Set<BlingPersonId>([
   'male-adult-04',
   'male-adult-12',
@@ -471,7 +487,7 @@ function createPaveTemplate(): THREE.BufferGeometry {
  * face along +Z / -Z). Heavy and solid with a tight eye. About 140 triangles: a chain is a
  * hundred of these, and the old 400-triangle link made the jewelry most of the scene.
  */
-function createCubanLinkTemplate(solid = false): THREE.BufferGeometry {
+function createCubanLinkTemplate(solid = false, detail: BlingDetail = 'full'): THREE.BufferGeometry {
   const outerRx = 0.78
   const outerRy = 0.5
   const innerRx = 0.24
@@ -493,8 +509,11 @@ function createCubanLinkTemplate(solid = false): THREE.BufferGeometry {
   }
 
   // `solid`: the plain link for the back of the neck (behind the head and collar): no eye, fewer sides.
+  // Seated: the eye is a pixel or less across and the next link half covers it: no eye.
+  const seated = detail === 'seated'
+  // (Fewer outline sides do show: the bevel's highlights move. The eye does not.)
   const shape = new THREE.Shape(makeStadium(outerRx, outerRy, solid ? 8 : 12))
-  if (!solid) shape.holes.push(new THREE.Path(makeStadium(innerRx, innerRy, 6).reverse()))
+  if (!solid && !seated) shape.holes.push(new THREE.Path(makeStadium(innerRx, innerRy, 6).reverse()))
 
   const depth = 0.3
   const geo = new THREE.ExtrudeGeometry(shape, {
@@ -568,20 +587,36 @@ interface BlingTemplates {
   cup: THREE.BufferGeometry
 }
 
-let sharedTemplates: BlingTemplates | null = null
+/** `withoutUnderside`, disposing the source. */
+function frontOnly(template: THREE.BufferGeometry): THREE.BufferGeometry {
+  const front = withoutUnderside(template)
+  template.dispose()
+  return front
+}
 
-/** Stamp geometries, built once and shared by every rig (never drawn themselves, never disposed). */
+const sharedTemplates: Partial<Record<BlingDetail, BlingTemplates>> = {}
+
+/**
+ * Stamp geometries for the detail being built, built once and shared by every rig (never drawn
+ * themselves, never disposed).
+ */
 function getBlingTemplates(): BlingTemplates {
-  const link = sharedTemplates?.link ?? createCubanLinkTemplate()
-  sharedTemplates ??= {
-    link,
-    linkFront: withoutUnderside(link),
-    linkBack: createCubanLinkTemplate(true),
-    diamond: createDiamondTemplate(),
-    pave: createPaveTemplate(),
-    cup: createTennisCupTemplate(),
+  const detail = buildDetail
+  let templates = sharedTemplates[detail]
+  if (!templates) {
+    const link = createCubanLinkTemplate(false, detail)
+    templates = {
+      link,
+      linkFront: withoutUnderside(link),
+      // (Seated: the back-of-the-neck links and the tennis collets lose the side that lies on the body.)
+      linkBack: detail === 'full' ? createCubanLinkTemplate(true, detail) : frontOnly(createCubanLinkTemplate(true, detail)),
+      diamond: createDiamondTemplate(),
+      pave: createPaveTemplate(),
+      cup: detail === 'full' ? createTennisCupTemplate() : frontOnly(createTennisCupTemplate()),
+    }
+    sharedTemplates[detail] = templates
   }
-  return sharedTemplates
+  return templates
 }
 
 // ---------------------------------------------------------------------------
@@ -2194,8 +2229,8 @@ function createSculptedTempleArm(
     bevelEnabled: true,
     bevelThickness: thickness * 0.26,
     bevelSize: frontH * 0.08,
-    bevelSegments: 2,
-    curveSegments: 16,
+    bevelSegments: lod(2, 1),
+    curveSegments: lod(16, 8),
   })
   // Center thickness in Z, then rotate so shape +X maps to -Z (sweeping backward along head!)
   geo.translate(0, 0, -thickness * 0.5)
@@ -2237,7 +2272,7 @@ function addDesignerShades(
       bevelThickness: 0.03 * cm,
       bevelSize: 0.03 * cm,
       bevelSegments: 1,
-      curveSegments: 18,
+      curveSegments: lod(18, 10),
     })
     lensGeo.translate(0, 0, -0.055 * cm)
     lensBatch.add(lensGeo, makeTRS(center, q, new THREE.Vector3(1, 1, 1)))
@@ -2256,6 +2291,7 @@ function addDesignerShades(
           bevelThickness: 0.03 * cm,
           bevelSize: 0.025 * cm,
           bevelSegments: 1,
+          curveSegments: lod(12, 3),
         })
         plateGeo.translate(0, 0, -0.06 * cm)
         frameBatch.add(plateGeo, makeTRS(mp, q, new THREE.Vector3(1, 1, 1)))
@@ -2264,15 +2300,15 @@ function addDesignerShades(
       // Sleek Sculpted Navigator: continuous seamless beveled metallic rim around the lens!
       const rimPad = 0.18 * cm
       const outerRimShape = createDesignerLensShape(lensW + rimPad * 2, lensH + rimPad * 2, side, 'navigatorShades')
-      const holePts = lensShape.getPoints(24).reverse()
+      const holePts = lensShape.getPoints(lod(24, 12)).reverse()
       outerRimShape.holes.push(new THREE.Path(holePts))
       const rimGeo = new THREE.ExtrudeGeometry(outerRimShape, {
         depth: 0.22 * cm,
         bevelEnabled: true,
         bevelThickness: 0.045 * cm,
         bevelSize: 0.04 * cm,
-        bevelSegments: 2,
-        curveSegments: 18,
+        bevelSegments: lod(2, 1),
+        curveSegments: lod(18, 10),
       })
       rimGeo.translate(0, 0, -0.11 * cm)
       frameBatch.add(rimGeo, makeTRS(center, q, new THREE.Vector3(1, 1, 1)))
@@ -2289,7 +2325,7 @@ function addDesignerShades(
       outerLensEdge.z + 0.04 * cm
     )
     const hingeCurve = new THREE.CatmullRomCurve3([outerLensEdge, hingeMid, hingeEnd])
-    const hingeTube = new THREE.TubeGeometry(hingeCurve, 12, isCartier ? 0.125 * cm : 0.145 * cm, 8, false)
+    const hingeTube = new THREE.TubeGeometry(hingeCurve, lod(12, 6), isCartier ? 0.125 * cm : 0.145 * cm, lod(8, 6), false)
     frameBatch.add(hingeTube)
 
     // Angle temple arm smoothly outward from the tight front hinge right onto the top of the ear!
@@ -2319,6 +2355,7 @@ function addDesignerShades(
       bevelThickness: 0.02 * cm,
       bevelSize: 0.02 * cm,
       bevelSegments: 1,
+      curveSegments: lod(12, 3),
     })
     stripExtrude.translate(0, 0, -armThick * 0.59)
     stripExtrude.rotateY(Math.PI / 2)
@@ -2342,9 +2379,9 @@ function addDesignerShades(
       lensZ - 0.62 * cm
     )
     const padMid = padStart.clone().lerp(padEnd, 0.5).add(new THREE.Vector3(0, -0.18 * cm, -0.16 * cm))
-    const padArm = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([padStart, padMid, padEnd]), 8, 0.055 * cm, 6, false)
+    const padArm = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([padStart, padMid, padEnd]), lod(8, 4), 0.055 * cm, lod(6, 4), false)
     frameBatch.add(padArm)
-    const pad = new THREE.SphereGeometry(0.18 * cm, 8, 6)
+    const pad = new THREE.SphereGeometry(0.18 * cm, lod(8, 6), lod(6, 4))
     pad.scale(0.55, 1.35, 0.75)
     frameBatch.add(pad, makeTRS(padEnd, new THREE.Quaternion(), new THREE.Vector3(1, 1, 1)))
   }
@@ -2358,7 +2395,7 @@ function addDesignerShades(
     new THREE.Vector3(fit.teethCenterX, mainBridgeY + 0.22 * cm, bridgeZ + 0.12 * cm),
     new THREE.Vector3(fit.teethCenterX + innerSpan, mainBridgeY, bridgeZ - 0.08 * cm),
   ])
-  frameBatch.add(new THREE.TubeGeometry(mainBridgeCurve, 14, isCartier ? 0.115 * cm : 0.125 * cm, 8, false))
+  frameBatch.add(new THREE.TubeGeometry(mainBridgeCurve, lod(14, 8), isCartier ? 0.115 * cm : 0.125 * cm, lod(8, 6), false))
 
   // Sleek upper brow bar on navigator shades / delicate secondary Cartier C-bar
   const topBarY = glassY + (isCartier ? lensH * 0.30 : lensH * 0.44)
@@ -2368,7 +2405,7 @@ function addDesignerShades(
     new THREE.Vector3(fit.teethCenterX, topBarY + (isCartier ? 0.10 : 0.06) * cm, bridgeZ + 0.10 * cm),
     new THREE.Vector3(fit.teethCenterX + topBridgeSpan, topBarY, bridgeZ - 0.06 * cm),
   ])
-  frameBatch.add(new THREE.TubeGeometry(topBridgeCurve, 14, isCartier ? 0.085 * cm : 0.115 * cm, 8, false))
+  frameBatch.add(new THREE.TubeGeometry(topBridgeCurve, lod(14, 8), isCartier ? 0.085 * cm : 0.115 * cm, lod(8, 6), false))
 }
 
 function buildHeadBling(
@@ -2571,7 +2608,11 @@ function createWatchBraceletLink(
     curveSegments: 2,
   })
   geo.translate(0, 0, -radialThick * 0.26)
-  return geo
+  if (buildDetail === 'full') return geo
+  // Seated: the side that lies on the wrist is never seen.
+  const front = withoutUnderside(geo)
+  geo.dispose()
+  return front
 }
 
 function buildWristWatchAndBracelet(
@@ -2661,7 +2702,7 @@ function buildWristWatchAndBracelet(
       new THREE.Vector2(caseRadius * 0.78, caseHeight * 0.28),
       new THREE.Vector2(0.0, caseHeight * 0.28),
     ]
-    metalBatch.add(new THREE.LatheGeometry(caseProfile, 32), caseBasis)
+    metalBatch.add(new THREE.LatheGeometry(caseProfile, lod(32, 20)), caseBasis)
 
     // 4 sculpted tapered lugs seamlessly joining the round case into the bracelet
     for (const sA of [-1, 1]) {
@@ -2677,6 +2718,7 @@ function buildWristWatchAndBracelet(
           bevelThickness: 0.08 * cm,
           bevelSize: 0.06 * cm,
           bevelSegments: 1,
+          curveSegments: lod(12, 3),
         })
         lugGeo.translate(0, 0, -caseHeight * 0.28)
         metalBatch.add(lugGeo, makeBasis(fitL.across, fitL.axis, fitL.dorsal, lugPos))
@@ -2686,7 +2728,7 @@ function buildWristWatchAndBracelet(
     // Iced-out bezel (Players round 2): a full ring of stones on a polished seat, where the
     // fluted metal bezel was.
     const bezelPos = caseBase.clone().addScaledVector(fitL.dorsal, caseHeight * 0.42)
-    const bezelRing = new THREE.TorusGeometry(caseRadius * 0.9, 0.2 * cm, 8, 36)
+    const bezelRing = new THREE.TorusGeometry(caseRadius * 0.9, 0.2 * cm, lod(8, 6), lod(36, 22))
     accentBatch.add(bezelRing, makeBasis(fitL.across, fitL.axis, fitL.dorsal, bezelPos))
     const bezelStones = 22
     for (let f = 0; f < bezelStones; f += 1) {
@@ -2700,7 +2742,7 @@ function buildWristWatchAndBracelet(
     // Recessed deep sunray dial
     const dialPos = caseBase.clone().addScaledVector(fitL.dorsal, caseHeight * 0.36)
     dialBatch.add(
-      new THREE.CylinderGeometry(caseRadius * 0.78, caseRadius * 0.78, 0.08 * cm, 28),
+      new THREE.CylinderGeometry(caseRadius * 0.78, caseRadius * 0.78, 0.08 * cm, lod(28, 18)),
       makeBasis(fitL.across, fitL.dorsal, fitL.axis, dialPos)
     )
 
@@ -2755,7 +2797,7 @@ function buildWristWatchAndBracelet(
 
     // Subtle sapphire crystal sitting flush over dial
     crystalBatch.add(
-      new THREE.CylinderGeometry(caseRadius * 0.78, caseRadius * 0.78, 0.04 * cm, 28),
+      new THREE.CylinderGeometry(caseRadius * 0.78, caseRadius * 0.78, 0.04 * cm, lod(28, 18)),
       makeBasis(fitL.across, fitL.dorsal, fitL.axis, caseBase.clone().addScaledVector(fitL.dorsal, caseHeight * 0.54))
     )
 
@@ -2840,7 +2882,8 @@ function buildWristWatchAndBracelet(
       }
       q.premultiply(new THREE.Quaternion().setFromAxisAngle(fitR.axis, 0.34))
       q.premultiply(new THREE.Quaternion().setFromAxisAngle(tang, ((i & 1) === 0 ? 1 : -1) * 0.22))
-      metalBatch.addClone(linkTemplate, makeTRS(pos, q, new THREE.Vector3().setScalar(linkScale)))
+      // (Seated: the side of each link that lies on the wrist is left out, as on the chest chains.)
+      metalBatch.addClone(buildDetail === 'full' ? linkTemplate : getBlingTemplates().linkFront, makeTRS(pos, q, new THREE.Vector3().setScalar(linkScale)))
 
       // Subtle flush micro-pavé diamonds on the flat outer face of each Cuban link
       for (const sgn of [-0.24, 0.24]) {
@@ -3525,6 +3568,10 @@ function consolidateBling(
     merged.castShadow = false
     merged.receiveShadow = false
     merged.renderOrder = bucket === 'glass' ? 4 : 3
+    // The stones sit flush in the metal and the temple arms lie against the head: in the AO
+    // normal pass they only add triangles (same-frame A/B: no visible change). Read by the AO
+    // pass's skip test, if it honours `userData.skipAmbientOcclusion`.
+    if (bucket === 'stones' || bucket === 'temples') merged.userData.skipAmbientOcclusion = true
     // The set spans the whole upper body and moves with it: like the body's own meshes, it is
     // not culled (a bind-pose bounding sphere would be wrong the moment an arm moves).
     merged.frustumCulled = false
@@ -3591,9 +3638,25 @@ export function createAvatarBling(
   avatarRoot: THREE.Object3D,
   bones: ReadonlyMap<string, THREE.Bone>,
   personId: string | null | undefined,
-  variant?: string | number | null
+  variant?: string | number | null,
+  options: { detail?: BlingDetail } = {}
 ): AvatarBling | null {
   if (!isBlingPersonId(personId)) return null
+  const before = buildDetail
+  buildDetail = options.detail ?? 'seated'
+  try {
+    return buildAvatarBling(avatarRoot, bones, personId, variant)
+  } finally {
+    buildDetail = before
+  }
+}
+
+function buildAvatarBling(
+  avatarRoot: THREE.Object3D,
+  bones: ReadonlyMap<string, THREE.Bone>,
+  personId: BlingPersonId,
+  variant?: string | number | null
+): AvatarBling {
 
   const look = getBlingLook(personId, variant)
   const palette = resolvePalette(personId, look)
