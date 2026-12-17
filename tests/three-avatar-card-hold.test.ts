@@ -127,6 +127,11 @@ describe('hole cards: lifted the way a hand lifts them', () => {
         eyes.push({ x, y: up, z })
       }
     }
+    const worstDot = (n: CardPoint) => {
+      let worst = -Infinity
+      for (const eye of eyes) worst = Math.max(worst, n.x * eye.x + n.y * eye.y + n.z * eye.z)
+      return worst
+    }
     const lifts: HoleCardsLift[] = []
     for (let p = 0; p <= MAX_CARD_PITCH + 1e-9; p += 0.05) {
       for (const r of [-MAX_CARD_ROLL, -CORNER_ROLL, 0, CORNER_ROLL, MAX_CARD_ROLL]) lifts.push({ pitch: Math.max(p, Math.abs(r) * 0.6), roll: r })
@@ -135,23 +140,22 @@ describe('hole cards: lifted the way a hand lifts them', () => {
     for (const peek of [0, 0.5, 1]) for (const corner of [-1, 0, 1]) for (const tap of [0, 1]) lifts.push(getRequestedLift({ peek, corner, tap }, { pitch: 0, roll: 0 }))
     for (const lift of lifts) {
       const n = getLiftedFaceNormal(lift, P())
-      for (const eye of eyes) {
-        // From a point of the card toward the eye; the eye is far, so the direction is the same across the card.
-        expect(n.x * eye.x + n.y * eye.y + n.z * eye.z).toBeLessThan(0)
-      }
+      // From a point of the card toward the eye; the eye is far, so the direction is the same across the card.
+      // (One assertion per lift on the worst eye: thousands of expect calls timed out under a loaded run.)
+      expect(worstDot(n)).toBeLessThan(0)
     }
     // (Hands round 2) The two-hand pick-up, at every weight and blended over any hinge lift: the
     // face still looks down and back, never at another seat. The fan turns each card about its
     // own face normal, so it cannot change this.
     for (let h = 0; h <= 1 + 1e-9; h += 0.05) {
       const held = getHeldFaceNormal(h, P())
-      for (const eye of eyes) expect(held.x * eye.x + held.y * eye.y + held.z * eye.z).toBeLessThan(0)
+      expect(worstDot(held)).toBeLessThan(0)
       for (const lift of lifts) {
         const pose = blendHeldPose(getHoleCardsPose(lift, { offset: [0, 0, 0], rotation: [0, 0, 0] }), h, null, { offset: [0, 0, 0], rotation: [0, 0, 0] })
         // The face normal of a face-down card (0, -1, 0) under the group's XYZ Euler.
         const [a, , r] = pose.rotation
         const n = { x: Math.sin(r), y: -Math.cos(a) * Math.cos(r), z: -Math.sin(a) * Math.cos(r) }
-        for (const eye of eyes) expect(n.x * eye.x + n.y * eye.y + n.z * eye.z).toBeLessThan(0)
+        expect(worstDot(n)).toBeLessThan(0)
       }
     }
     expect(HOLD_PITCH).toBeLessThan(Math.PI / 4)

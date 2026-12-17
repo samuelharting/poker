@@ -1,0 +1,120 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { AdaptiveFrameBudget, boostPixelRatio } from '@/components/three/adaptiveFrameBudget'
+import { FINE_QUALITY_MAX } from '@/components/three/sceneLighting'
+
+type FrameMs = number | ((budget: AdaptiveFrameBudget, frame: number) => number)
+
+function run(budget: AdaptiveFrameBudget, clock: { time: number }, frameMs: FrameMs, seconds: number) {
+  const changes: string[] = []
+  const end = clock.time + seconds
+  let last = `${budget.level}.${budget.fine}`
+  let frame = 0
+  while (clock.time < end) {
+    const ms = typeof frameMs === 'number' ? frameMs : frameMs(budget, frame++)
+    clock.time += ms / 1000
+    budget.push(ms / 1000, clock.time)
+    const now = `${budget.level}.${budget.fine}`
+    if (now !== last) {
+      changes.push(now)
+      last = now
+    }
+  }
+  return changes
+}
+
+const store = new Map<string, string>()
+beforeEach(() => {
+  store.clear()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  }
+})
+
+describe('AdaptiveFrameBudget', () => {
+  it('holds full quality at 60 fps when there is nothing to boost', () => {
+    const budget = new AdaptiveFrameBudget(0)
+    const clock = { time: 0 }
+    expect(run(budget, clock, 16.7, 90)).toEqual([])
+  })
+
+  /** A pixel-bound GPU: each tier down is cheaper. */
+  const pixelBound = (budget: AdaptiveFrameBudget) => (budget.level === 0 ? 60 : budget.level === 1 ? 45 : 20)
+
+  it('drops a whole tier within seconds on a GPU far under 30 fps', () => {
+    const budget = new AdaptiveFrameBudget(0)
+    const clock = { time: 0 }
+    run(budget, clock, 60, 10)
+    expect(budget.level).toBe(1)
+    expect(budget.fine).toBe(FINE_QUALITY_MAX)
+    expect(budget.urgent).toBe(true)
+    run(budget, clock, 60, 6)
+    expect(budget.level).toBe(2)
+  })
+
+  it('gives the picture back when the drops buy nothing (CPU-bound or capped)', () => {
+    const budget = new AdaptiveFrameBudget(0)
+    const clock = { time: 0 }
+    run(budget, clock, 60, 60)
+    expect(`${budget.level}.${budget.fine}`).toBe('0.0')
+    // Remembered: the next visit does not try again.
+    const next = new AdaptiveFrameBudget(0)
+    run(next, { time: 0 }, 60, 12)
+    expect(`${next.level}.${next.fine}`).toBe('0.0')
+  })
+
+  it('leaves a 30 Hz capped display alone', () => {
+    const budget = new AdaptiveFrameBudget(0)
+    const clock = { time: 0 }
+    run(budget, clock, 33.4, 12)
+    expect(budget.level).toBe(0)
+  })
+
+  it('does not climb straight back out of a fast-dropped tier', () => {
+    const budget = new AdaptiveFrameBudget(0)
+    const clock = { time: 0 }
+    run(budget, clock, 60, 10)
+    expect(budget.level).toBe(1)
+    run(budget, clock, 16.7, 40)
+    expect(budget.level).toBe(1)
+  })
+
+  it('boosts a steady device to its full pixel ratio, and backs off for good when it slips', () => {
+    const budget = new AdaptiveFrameBudget(0)
+    budget.boostAvailable = true
+    const clock = { time: 0 }
+    expect(run(budget, clock, 16.7, 30)).toEqual(['0.-1'])
+    // Every other vsync missed: the median still reads 16.7 ms, the p80 does not.
+    expect(run(budget, clock, (_, frame) => (frame % 2 ? 33.4 : 16.7), 6)).toEqual(['0.0'])
+    expect(run(budget, clock, 16.7, 60)).toEqual([])
+    expect(JSON.parse(store.get('poker-night:render-step')!).boostFailed).toBe(true)
+  })
+
+  it('starts on the rung that held last visit', () => {
+    const first = new AdaptiveFrameBudget(0)
+    const clock = { time: 0 }
+    run(first, clock, pixelBound, 40)
+    expect(first.level).toBe(2)
+    const next = new AdaptiveFrameBudget(0)
+    expect(next.level).toBe(2)
+    expect(next.fine).toBe(FINE_QUALITY_MAX)
+  })
+
+  it('ignores a corrupt stored rung', () => {
+    store.set('poker-night:render-step', '{"level":7,"fine":"x"}')
+    const budget = new AdaptiveFrameBudget(0)
+    expect(budget.level).toBe(0)
+    expect(budget.fine).toBe(0)
+  })
+})
+
+describe('boostPixelRatio', () => {
+  it('is the device ratio up to 2x and a 4K frame, never below the capped ratio', () => {
+    expect(boostPixelRatio(2, 1440, 900, 1.35)).toBe(2)
+    expect(boostPixelRatio(3, 1440, 900, 1.35)).toBe(2)
+    // 2560x1440 CSS at 2x would be 5K: held to about 4K.
+    expect(boostPixelRatio(2, 2560, 1440, 1.15)).toBeCloseTo(1.5, 2)
+    expect(boostPixelRatio(1, 1920, 1080, 1)).toBe(1)
+  })
+})

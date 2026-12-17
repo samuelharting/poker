@@ -1,6 +1,6 @@
 import { TWO_D_LAYOUT_QUERY } from '@/lib/layoutMode'
 import { readStoredTableTheme } from '@/components/three/tableThemes'
-import { prebakeBasementPbr } from '@/components/three/themeTextureWorkerClient'
+import { prebakeBasementPbr, prebakeScenePixels } from '@/components/three/themeTextureWorkerClient'
 import { preloadRoomFirstFrameAssets } from '@/lib/roomAssets'
 
 /**
@@ -81,6 +81,8 @@ export function preloadDesktopRoom3D(): void {
   void loadDesktopRoom3D().catch(() => {})
   preloadRoomFirstFrameAssets()
   try {
+    // Table maps first (short), so a one-worker pool does not queue them behind the basement.
+    prebakeScenePixels()
     if (readStoredTableTheme() === 'basement') prebakeBasementPbr()
   } catch {
     // The room starts them itself.

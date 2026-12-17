@@ -42,8 +42,8 @@ import { BULB_PART_NAMES, createLightCone, disposeLightCone } from '@/components
 import { collectTextures, ProgramGate, uploadTextures } from '@/components/three/shaderWarmup'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from '@/components/three/texturePaintQueue'
 import { setPbrWorkerBaker } from '@/components/three/themeTextures'
-import { bakePbrInWorker, prebakeBasementPbr } from '@/components/three/themeTextureWorkerClient'
-import { disposeSceneTextures } from '@/components/three/sceneTextures'
+import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels } from '@/components/three/themeTextureWorkerClient'
+import { disposeSceneTextures, setScenePixelBaker } from '@/components/three/sceneTextures'
 import { disposeChipTextures } from '@/components/three/tableChipGeometry'
 import { disposeCardTextures } from '@/components/three/cardMeshes'
 import { createChipStacks, createHeroCards } from './landingProps'
@@ -374,7 +374,9 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   const deferLinks = renderer.extensions.has('KHR_parallel_shader_compile')
   beginDeferredTexturePaint()
   setPbrWorkerBaker(bakePbrInWorker)
+  setScenePixelBaker(bakeScenePixelsInWorker)
   // Usually already running (LandingScene starts them as its chunk loads).
+  prebakeScenePixels()
   prebakeBasementPbr()
 
   const scene = new THREE.Scene()
@@ -1032,6 +1034,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
       disposeChipTextures()
       disposeCardTextures()
       setPbrWorkerBaker(null)
+      setScenePixelBaker(null)
       endDeferredTexturePaint()
       renderer.dispose()
       renderer.forceContextLoss()

@@ -1,0 +1,252 @@
+import { FINE_QUALITY_MAX, FrameBudget, type RenderQuality } from './sceneLighting'
+
+/**
+ * The room's frame budget: FrameBudget's ladder plus three things it lacks.
+ *
+ * - Fast drop. FrameBudget judges 120-frame windows and moves one rung per two
+ *   slow ones, so a GPU at 15 fps walks five rungs for about a minute before it
+ *   reaches tier 2. Here frame times are also judged over short windows of
+ *   wall time: three seconds clearly under 30 fps skips the fine rungs and
+ *   drops a whole tier at once. A tier reached that way is held for a while
+ *   (doubling each time it has to happen again), so it does not bounce.
+ * - Boost ("4K"). Tier 0 renders at a capped pixel ratio (getSafePixelRatio).
+ *   A device that holds its frame rate there for a while gets one more rung on
+ *   top: the full device pixel ratio (fine step -1, see boostPixelRatio). If the
+ *   frame rate slips, it goes straight back, and is not tried again on this
+ *   device.
+ * - Memory. The last rung that held is kept in localStorage, so the next visit
+ *   starts on it instead of walking the ladder again.
+ */
+
+/** Wall-time window of the fast checks (seconds). */
+const SHORT_WINDOW_SECONDS = 1.5
+/** Median frame time (ms) over a short window that counts as clearly too slow (under about 28 fps; a 30 Hz cap is not it). */
+const VERY_SLOW_MS = 36
+/** Short windows in a row that must be very slow before a whole tier is dropped. */
+const VERY_SLOW_WINDOWS = 2
+/** How long a fast-dropped tier is held before FrameBudget may climb again (doubles on each repeat). */
+const FAST_DROP_HOLD_SECONDS = 60
+/** Boost: steady seconds at tier 0 before it is tried, and the frame times that count as steady. */
+const BOOST_STEADY_SECONDS = 15
+const BOOST_FAST_MS = 17.5
+const BOOST_FAST_P80_MS = 18.5
+/** While boosted: short windows whose p80 is over this (ms) undo the boost (the median hides missed vsyncs). */
+const BOOST_SLOW_MS = 17.8
+const BOOST_SLOW_WINDOWS = 2
+/** A rung is remembered once it has held this long (seconds). */
+const REMEMBER_AFTER_SECONDS = 20
+const STORAGE_KEY = 'poker-night:render-step'
+/** Never render more than about a 4K frame's pixels, and never above 2x. */
+const BOOST_MAX_PIXELS = 3840 * 2160
+const BOOST_MAX_DPR = 2
+
+interface StoredStep {
+  level: RenderQuality
+  fine: number
+  boostFailed: boolean
+  /** Fast drops bought nothing on this device (it is CPU-bound or capped). */
+  noFastDrop?: boolean
+}
+
+function readStored(): StoredStep | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return null
+    const value = JSON.parse(raw) as Partial<StoredStep>
+    const level = value.level
+    const fine = value.fine
+    if (level !== 0 && level !== 1 && level !== 2) return null
+    if (typeof fine !== 'number' || !Number.isInteger(fine) || fine < -1 || fine > FINE_QUALITY_MAX) return null
+    return { level, fine: level === 0 ? fine : FINE_QUALITY_MAX, boostFailed: value.boostFailed === true, noFastDrop: value.noFastDrop === true }
+  } catch {
+    return null
+  }
+}
+
+function writeStored(step: StoredStep) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(step))
+  } catch {
+    // Private mode or quota: the next visit walks the ladder again.
+  }
+}
+
+/**
+ * The pixel ratio of the boost rung: the device's own, up to 2x and about a 4K
+ * frame's pixels, and never below the capped tier-0 ratio it replaces.
+ */
+export function boostPixelRatio(devicePixelRatio: number, cssWidth: number, cssHeight: number, cappedRatio: number) {
+  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1
+  const area = Math.max(1, cssWidth * cssHeight)
+  return Math.max(cappedRatio, Math.min(dpr, BOOST_MAX_DPR, Math.sqrt(BOOST_MAX_PIXELS / area)))
+}
+
+export class AdaptiveFrameBudget extends FrameBudget {
+  /** Whether the boost rung would render more pixels than tier 0 already does (the room sets it on resize). */
+  boostAvailable = false
+  /** True when the last change was a fast drop: the room applies it without the long wait for a still table. */
+  urgent = false
+  private ownSettleUntil: number
+  private short: number[] = []
+  private shortStart = Number.NaN
+  private verySlowWindows = 0
+  private holdUntil = Number.NEGATIVE_INFINITY
+  private heldLevel: RenderQuality = 0
+  private fastDrops = 0
+  /** Short-window median at full quality when the first fast drop was taken (0: none). */
+  private fastDropFrom = 0
+  /** Fast drops are off until then (they bought nothing last time). */
+  private fastDropBlockedUntil = Number.NEGATIVE_INFINITY
+  /** FrameBudget's own slow walk down is held off until then (same reason, this session only). */
+  private walkBlockedUntil = Number.NEGATIVE_INFINITY
+  private steadySince = Number.NaN
+  private boostSlowWindows = 0
+  private boostFailed = false
+  private lastKey: string
+  private changedAt = 0
+  private savedKey = ''
+  private readonly remember: boolean
+
+  constructor(startTime = 0, options: { remember?: boolean } = {}) {
+    super(startTime)
+    this.ownSettleUntil = startTime + 5
+    this.remember = options.remember !== false
+    const stored = this.remember ? readStored() : null
+    if (stored) {
+      this.level = stored.level
+      this.fine = stored.fine
+      this.boostFailed = stored.boostFailed
+      if (stored.noFastDrop) this.fastDropBlockedUntil = Number.POSITIVE_INFINITY
+      if (this.boostFailed && this.fine < 0) this.fine = 0
+      this.savedKey = this.key()
+    }
+    this.lastKey = this.key()
+    this.changedAt = startTime
+  }
+
+  private stored(): StoredStep {
+    return { level: this.level, fine: this.fine, boostFailed: this.boostFailed, noFastDrop: this.fastDropBlockedUntil === Number.POSITIVE_INFINITY }
+  }
+
+  private key() {
+    return `${this.level}.${this.fine}`
+  }
+
+  settle(time: number, seconds = 2.5) {
+    super.settle(time, seconds)
+    this.ownSettleUntil = Math.max(this.ownSettleUntil, time + seconds)
+    this.short.length = 0
+    this.shortStart = Number.NaN
+    this.steadySince = Number.NaN
+  }
+
+  push(deltaSeconds: number, time: number): RenderQuality | null {
+    const before = this.level
+    const fineBefore = this.fine
+    let result = super.push(deltaSeconds, time)
+    // After drops that bought nothing, the picture stays: FrameBudget may not walk down again either.
+    if (time < this.walkBlockedUntil && (this.level > before || (this.level === before && this.fine > fineBefore))) {
+      this.level = before
+      this.fine = fineBefore
+      result = null
+    }
+    // FrameBudget gave up (the bottom of the ladder bought nothing): full quality, no hold.
+    if (before === 2 && result === 0) this.holdUntil = Number.NEGATIVE_INFINITY
+    // A tier reached by a fast drop is held: FrameBudget may not climb out of it yet.
+    if (result !== null && result < this.heldLevel && time < this.holdUntil) {
+      this.level = this.heldLevel
+      this.fine = FINE_QUALITY_MAX
+      result = null
+    }
+    if (result !== null) this.urgent = false
+    const fast = this.pushShort(deltaSeconds * 1000, time)
+    if (fast !== null) result = fast
+    const key = this.key()
+    if (key !== this.lastKey) {
+      this.lastKey = key
+      this.changedAt = time
+      this.steadySince = Number.NaN
+    } else if (this.remember && key !== this.savedKey && time - this.changedAt >= REMEMBER_AFTER_SECONDS) {
+      this.savedKey = key
+      writeStored(this.stored())
+    }
+    return result
+  }
+
+  /** The short-window checks; returns a new tier when it drops one. */
+  private pushShort(ms: number, time: number): RenderQuality | null {
+    if (time < this.ownSettleUntil || ms > 250) return null
+    if (Number.isNaN(this.shortStart)) this.shortStart = time
+    this.short.push(ms)
+    if (time - this.shortStart < SHORT_WINDOW_SECONDS || this.short.length < 8) return null
+    const sorted = this.short.slice().sort((a, b) => a - b)
+    this.short.length = 0
+    this.shortStart = time
+    const median = sorted[sorted.length >> 1]!
+    const p80 = sorted[Math.floor(sorted.length * 0.8)]!
+
+    // Boosted and slipping: back to the capped ratio, and never again on this device.
+    if (this.level === 0 && this.fine < 0) {
+      this.boostSlowWindows = p80 > BOOST_SLOW_MS ? this.boostSlowWindows + 1 : 0
+      if (this.boostSlowWindows >= BOOST_SLOW_WINDOWS) {
+        this.boostSlowWindows = 0
+        this.boostFailed = true
+        this.fine = 0
+        this.settle(time, 1.5)
+        if (this.remember) {
+          this.savedKey = this.key()
+          writeStored(this.stored())
+        }
+      }
+      return null
+    }
+
+    this.verySlowWindows = median > VERY_SLOW_MS ? this.verySlowWindows + 1 : 0
+    // At the bottom after fast drops and no faster: the pixels were never the
+    // cost (a CPU-bound or capped device). Give the picture back and stop.
+    if (this.verySlowWindows >= VERY_SLOW_WINDOWS && this.level === 2 && this.fastDropFrom > 0) {
+      this.verySlowWindows = 0
+      if (median > this.fastDropFrom * 0.9) {
+        this.fastDropFrom = 0
+        // For good on this device (kept with the stored rung): the frame time is not the pixels'.
+        this.fastDropBlockedUntil = Number.POSITIVE_INFINITY
+        this.walkBlockedUntil = time + 1800
+        this.holdUntil = Number.NEGATIVE_INFINITY
+        this.heldLevel = 0
+        this.level = 0
+        this.fine = 0
+        this.urgent = true
+        this.settle(time, 1.5)
+        return this.level
+      }
+    }
+    if (this.verySlowWindows >= VERY_SLOW_WINDOWS && this.level < 2 && time >= this.fastDropBlockedUntil) {
+      this.verySlowWindows = 0
+      if (this.level === 0 && this.fastDropFrom === 0) this.fastDropFrom = median
+      this.level = (this.level + 1) as RenderQuality
+      this.fine = FINE_QUALITY_MAX
+      this.fastDrops += 1
+      this.heldLevel = this.level
+      this.holdUntil = time + FAST_DROP_HOLD_SECONDS * 2 ** (this.fastDrops - 1)
+      this.urgent = true
+      this.settle(time, 1.5)
+      return this.level
+    }
+
+    // Steady at full quality: try the boost rung once.
+    if (this.level === 0 && this.fine === 0 && this.boostAvailable && !this.boostFailed) {
+      if (median < BOOST_FAST_MS && p80 < BOOST_FAST_P80_MS) {
+        if (Number.isNaN(this.steadySince)) this.steadySince = time
+        if (time - this.steadySince >= BOOST_STEADY_SECONDS && time - this.changedAt >= BOOST_STEADY_SECONDS) {
+          this.fine = -1
+          this.boostSlowWindows = 0
+          this.settle(time, 1.5)
+        }
+      } else {
+        this.steadySince = Number.NaN
+      }
+    }
+    return null
+  }
+}

@@ -33,6 +33,9 @@ import {
   createAvatarAnimatorState,
   getRealWinHandsFreeAt,
   FLIP_OFF_SECONDS,
+  CHIP_TRICK_ROLL,
+  CHIP_TRICK_SECONDS,
+  getChipTrickCarry,
   getFlipOffHand,
   setAvatarCalmMode,
   updateAvatarAnimator,
@@ -129,6 +132,7 @@ import { applyTableTheme, disposeTableTheme, getThemeBloomScale, setThemeQuality
 import { readStoredTableTheme } from './tableThemes'
 import { useTableThemeId } from './useTableTheme'
 import { ensureSafeCamera, getSafePixelRatio, getSafeViewportSize } from './cameraSafety'
+import { AdaptiveFrameBudget, boostPixelRatio } from './adaptiveFrameBudget'
 import {
   activateThreeFallback,
   createRenderFailureTracker,
@@ -222,7 +226,6 @@ import {
   FOCUS_FAR_MARGIN,
   FOCUS_SEAT_POINTS,
   FINE_QUALITY_STEPS,
-  FrameBudget,
   QualityChangeGate,
   KEY_SWAY_FOLLOW,
   setKeyShadowQuality,
@@ -232,11 +235,12 @@ import {
 } from './sceneLighting'
 import { collectTextures, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
 import { setPbrWorkerBaker } from './themeTextures'
-import { bakePbrInWorker, prebakeBasementPbr } from './themeTextureWorkerClient'
+import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels } from './themeTextureWorkerClient'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from './texturePaintQueue'
 import {
   disposeSceneTextures,
   drawSuit,
+  setScenePixelBaker,
   CHIP_DENOMINATIONS,
   type SuitColorMode,
 } from './sceneTextures'
@@ -589,7 +593,7 @@ interface SceneRuntime {
   postFx: PostFx | null
   /** Background shader links (shaderWarmup.ts): nothing here ever waits on the GPU. */
   shaders: ShaderLinks
-  frameBudget: FrameBudget
+  frameBudget: AdaptiveFrameBudget
   neonMaterials: THREE.MeshStandardMaterial[]
   overlayElements: Map<string, HTMLElement>
   /** Lady Luck, the win-streak companion. */
@@ -2118,11 +2122,260 @@ function updateCardProtector(seat: SeatRuntime, guard: number, foldT: number | n
   const dt = THREE.MathUtils.clamp(time - last, 0, 0.1)
   chip.userData.at = time
   const size = Number(chip.userData.size ?? 0)
-  const next = target < size ? Math.max(target, size - dt * 6) : target
+  // Eased both ways (set down over about a third of a second, taken off faster): never a pop.
+  const next = target < size ? Math.max(target, size - dt * 6) : Math.min(target, size + dt * 3)
   chip.userData.size = next
   chip.visible = next > 0.02
+  // It settles down onto the cards as it grows in, rather than swelling in place.
+  const baseY = Number(chip.userData.baseY ?? (chip.userData.baseY = chip.position.y))
+  const settle = 1 - next
+  chip.position.y = baseY + 0.03 * settle * settle
   chip.scale.setScalar(PROTECTOR_SCALE * Math.max(0.001, next))
 }
+/**
+ * (Hands round 3) Idle chip tricks (avatarAnimator.ts 4d): the stack hand takes the top chips of a
+ * column and riffles them on the felt (two short stacks shuffled into one and split again) or
+ * rolls one across the knuckles, then puts them back. The trick chips are proxies like the
+ * stack's (the chip instancer draws them, no draws of their own), laid over the real top chips at
+ * pick-up, which hide while they are away. In hand they follow the real finger bones.
+ */
+const CHIP_TRICK_CHIPS = 6
+/** Chip tricks are skipped on the lowest render tier (set by the room's quality steps). */
+let chipTricksEnabled = true
+interface ChipTrickRig {
+  chips: THREE.Mesh[]
+  /** The stack chips the trick took (hidden while away), and where they were (stack-group space). */
+  sources: THREE.Mesh[]
+  from: THREE.Vector3[]
+  fromQ: THREE.Quaternion[]
+  startedAt: number
+  kind: number
+  carry: number
+  count: number
+  at: number
+  /** Dev: why the last trick was dropped. */
+  abort?: string
+}
+const chipTrickRigs = new WeakMap<SeatRuntime, ChipTrickRig>()
+const trickA = new THREE.Vector3()
+const trickB = new THREE.Vector3()
+const trickC = new THREE.Vector3()
+const trickU = new THREE.Vector3()
+const trickN = new THREE.Vector3()
+const trickF = new THREE.Vector3()
+const trickPos = new THREE.Vector3()
+const trickPinch = new THREE.Vector3()
+const trickQ = new THREE.Quaternion()
+const trickQ2 = new THREE.Quaternion()
+const trickM = new THREE.Matrix4()
+const trickKnuckles = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]
+const TRICK_UP = new THREE.Vector3(0, 1, 0)
+/** Dev review: window.__chipTrick(visualSeat, kind?) plays a chip trick at that seat now (0 riffle, 1 knuckle roll). */
+const pendingChipTricks = new Map<number, number>()
+if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
+  ;(window as unknown as { __chipTrick?: (seat: number, kind?: number) => void }).__chipTrick = (seat: number, kind?: number) => {
+    pendingChipTricks.set(seat, typeof kind === 'number' ? kind : Math.floor(Math.random() * CHIP_TRICK_SECONDS.length))
+  }
+  ;(window as unknown as { __chipTrickRigs?: unknown }).__chipTrickRigs = chipTrickRigs
+}
+
+function createChipTrickRig(seat: SeatRuntime): ChipTrickRig {
+  const materials = getSharedChipMaterials()
+  const chips: THREE.Mesh[] = []
+  for (let index = 0; index < CHIP_TRICK_CHIPS; index += 1) {
+    const chip = new THREE.Mesh(getChipGeometry(), [materials[0]!, materials[1]!, materials[1]!])
+    chip.name = 'chip-trick'
+    chip.userData.denomination = 0
+    // Never a column's bottom chip on the felt: no contact blob.
+    chip.userData.level = 1
+    chip.layers.set(CHIP_PROXY_LAYER)
+    chip.castShadow = false
+    chip.visible = false
+    chip.matrixAutoUpdate = true
+    seat.stack.group.add(chip)
+    chipProxies.add(chip)
+    chips.push(chip)
+  }
+  return { chips, sources: [], from: [], fromQ: [], startedAt: Number.NEGATIVE_INFINITY, kind: 0, carry: 0, count: 0, at: 0 }
+}
+
+function releaseChipTrickSources(rig: ChipTrickRig, show: boolean) {
+  if (show) for (const source of rig.sources) source.visible = true
+  rig.sources.length = 0
+}
+
+/** Picks the column (of at least two chips) nearest `near` (stack-group space): its top chips, top first. */
+function takeChipTrickSources(seat: SeatRuntime, rig: ChipTrickRig, near: THREE.Vector3, want: number) {
+  rig.sources.length = 0
+  rig.from.length = 0
+  rig.fromQ.length = 0
+  // Columns: chips standing over the same spot (a stack leans a little, so a loose match).
+  const columns: THREE.Mesh[][] = []
+  for (const chip of seat.stack.chipMeshes) {
+    if (!chip.visible) continue
+    const column = columns.find(entry => Math.hypot(entry[0]!.position.x - chip.position.x, entry[0]!.position.z - chip.position.z) < CHIP_RADIUS * 0.8)
+    if (column) column.push(chip)
+    else columns.push([chip])
+  }
+  // Nearest columns first; each keeps its bottom chip unless the stack is only loose singles.
+  columns.sort((x, y) => Math.hypot(x[0]!.position.x - near.x, x[0]!.position.z - near.z) - Math.hypot(y[0]!.position.x - near.x, y[0]!.position.z - near.z))
+  const singles = columns.every(column => column.length < 2)
+  for (const column of columns) {
+    column.sort((x, y) => y.position.y - x.position.y)
+    const take = singles ? (columns.length > 1 ? column.length : 0) : column.length - 1
+    for (let index = 0; index < take && rig.sources.length < want; index += 1) {
+      const chip = column[index]!
+      rig.sources.push(chip)
+      rig.from.push(chip.position.clone())
+      rig.fromQ.push(chip.quaternion.clone())
+    }
+    if (rig.sources.length >= want) break
+  }
+}
+
+function boneLocal(seat: SeatRuntime, name: string, out: THREE.Vector3) {
+  const bone = seat.avatar?.bones.get(name)
+  if (!bone) return null
+  bone.getWorldPosition(out)
+  return seat.stack.group.worldToLocal(out)
+}
+
+function animateChipTricks(runtime: SceneRuntime, time: number, delta: number) {
+  for (const seat of runtime.seats.values()) {
+    const state = seat.animator
+    const active = Number.isFinite(state.chipTrickAt) && seat.root.visible && !seat.isHero && Boolean(seat.avatar)
+    let rig = chipTrickRigs.get(seat)
+    if (!active && (!rig || rig.carry <= 0.001)) continue
+    if (!rig) {
+      rig = createChipTrickRig(seat)
+      chipTrickRigs.set(seat, rig)
+    }
+    const side = seat.anchors.stack[0] < seat.anchors.cards[0] ? 'L' : 'R'
+    const duration = CHIP_TRICK_SECONDS[state.chipTrickKind] ?? 6
+    const elapsed = time - state.chipTrickAt
+    if (active && rig.startedAt !== state.chipTrickAt) {
+      // A new trick: take the chips off the column nearest the hand.
+      releaseChipTrickSources(rig, rig.carry > 0.02)
+      rig.startedAt = state.chipTrickAt
+      rig.kind = state.chipTrickKind
+      rig.count = seat.stackFx.count
+      const hand = boneLocal(seat, `Wrist${side}`, trickA) ?? trickA.set(0, 0, 0)
+      takeChipTrickSources(seat, rig, hand, rig.kind === CHIP_TRICK_ROLL ? 1 : CHIP_TRICK_CHIPS)
+      if (rig.kind !== CHIP_TRICK_ROLL && rig.sources.length < 2 && rig.sources.length > 0) {
+        // Too few chips to riffle: roll the one instead.
+        rig.kind = CHIP_TRICK_ROLL
+        state.chipTrickKind = CHIP_TRICK_ROLL
+      }
+      rig.chips.forEach((chip, index) => {
+        const source = rig!.sources[index]
+        chip.userData.denomination = source ? Number(source.userData.denomination ?? 0) : 0
+      })
+    }
+    // The stack changed under the trick (chips won or bet): the stack owns its chips again at once.
+    if (seat.stackFx.count !== rig.count || rig.sources.length === 0) {
+      if (active) rig.abort = `count ${seat.stackFx.count}/${rig.count} sources ${rig.sources.length} visible ${seat.stack.chipMeshes.filter(chip => chip.visible).length}`
+      releaseChipTrickSources(rig, false)
+      rig.carry = 0
+      for (const chip of rig.chips) chip.visible = false
+      if (active && rig.sources.length === 0) state.chipTrickAt = Number.NEGATIVE_INFINITY
+      continue
+    }
+    const target = active ? getChipTrickCarry(elapsed, duration) : 0
+    // Eased toward the timeline; an interrupted trick glides its chips home in a few tenths.
+    rig.carry += (target - rig.carry) * (1 - Math.exp(-delta * 16))
+    if (!active && rig.carry < 0.004) rig.carry = 0
+    const carry = rig.carry
+    const away = carry > 0.01
+    for (const source of rig.sources) source.visible = !away
+    if (carry <= 0) {
+      for (const chip of rig.chips) chip.visible = false
+      releaseChipTrickSources(rig, true)
+      continue
+    }
+    const thumb = boneLocal(seat, `Thumb4${side}`, trickA) ?? boneLocal(seat, `Thumb3${side}`, trickA)
+    const middle = boneLocal(seat, `Middle4${side}`, trickB)
+    const index4 = boneLocal(seat, `Index4${side}`, trickC)
+    if (!thumb || !middle || !index4) continue
+    const k0 = boneLocal(seat, `Pinky2${side}`, trickKnuckles[0]!)
+    const k1 = boneLocal(seat, `Ring2${side}`, trickKnuckles[1]!)
+    const k2 = boneLocal(seat, `Middle2${side}`, trickKnuckles[2]!)
+    const k3 = boneLocal(seat, `Index2${side}`, trickKnuckles[3]!)
+    const knuckles = Boolean(k0 && k1 && k2 && k3)
+    // Across the hand, pinky to index knuckle (or thumb to middle tip), level.
+    if (knuckles) trickU.subVectors(trickKnuckles[3]!, trickKnuckles[0]!)
+    else trickU.subVectors(middle, thumb)
+    trickU.y = 0
+    if (trickU.lengthSq() < 1e-8) trickU.set(1, 0, 0)
+    trickU.normalize()
+    trickF.crossVectors(trickU, TRICK_UP).normalize()
+    const sinceTrick = elapsed - 1.55
+    const step = CHIP_HEIGHT + 0.002
+    const roll = rig.kind === CHIP_TRICK_ROLL
+    rig.chips.forEach((chip, index) => {
+      const source = rig!.sources[index]
+      if (!source) {
+        chip.visible = false
+        return
+      }
+      if (!roll) {
+        // Two stacks of three under the fingers (thumb at one side, middle at the other), riffled
+        // into one stack and split again. Lower chips meet first: a cascade, not a block.
+        trickPos.addVectors(thumb, middle).multiplyScalar(0.5)
+        const half = index % 2 === 0 ? -1 : 1
+        const sideLevel = Math.floor(index / 2)
+        const on = active ? THREE.MathUtils.smoothstep(sinceTrick, 0, 0.3) * (1 - THREE.MathUtils.smoothstep(elapsed, duration - 1.95, duration - 1.65)) : 0
+        const cycle = 1.25
+        const p = ((Math.max(0, sinceTrick) % cycle) / cycle) - sideLevel * 0.03
+        const merge = on * THREE.MathUtils.smoothstep(p, 0.1, 0.42) * (1 - THREE.MathUtils.smoothstep(p, 0.7, 0.94))
+        const lateral = half * CHIP_RADIUS * 1.02 * (1 - merge)
+        trickPos.addScaledVector(trickU, lateral)
+        trickPos.y = CHIP_HEIGHT / 2 + (sideLevel + (index - sideLevel) * merge) * step + 0.012 * Math.sin(merge * Math.PI)
+        // As the stacks push together their inner edges ride up: a small tilt about the hand's forward line.
+        trickQ.setFromAxisAngle(trickF, -half * 0.3 * Math.sin(merge * Math.PI))
+        trickQ2.setFromAxisAngle(TRICK_UP, index * 0.7)
+        trickQ.multiply(trickQ2)
+      } else {
+        // Pinched between thumb and index, then walked over the knuckles (pinky to index), the
+        // thumb carrying it back under the hand. Stood on edge, it turns over at each knuckle.
+        const pinch = trickPinch.addVectors(index4, thumb).multiplyScalar(0.5)
+        const on = active && knuckles ? THREE.MathUtils.smoothstep(sinceTrick, 0, 0.45) * (1 - THREE.MathUtils.smoothstep(elapsed, duration - 2.0, duration - 1.6)) : 0
+        trickPos.copy(pinch)
+        trickQ.setFromAxisAngle(trickF, Math.PI / 2 * 0.3)
+        if (on > 0.001) {
+          // The back of the hand: up from the knuckle line.
+          trickN.subVectors(index4, trickKnuckles[3]!).cross(trickU)
+          if (trickN.y < 0) trickN.negate()
+          trickN.normalize()
+          const cycle = 1.7
+          const q = (Math.max(0, sinceTrick) % cycle) / cycle
+          if (q < 0.74) {
+            const t = (q / 0.74) * 3
+            const j = Math.min(2, Math.floor(t))
+            const f = THREE.MathUtils.smoothstep(t - j, 0, 1)
+            trickPos.lerpVectors(trickKnuckles[j]!, trickKnuckles[j + 1]!, f).addScaledVector(trickN, CHIP_RADIUS * 0.55)
+            trickQ2.setFromUnitVectors(TRICK_UP, trickU)
+            // Over each knuckle it flips about the line of the fingers.
+            trickM.makeRotationAxis(trickF, t * Math.PI)
+            trickQ2.premultiply(trickQ.setFromRotationMatrix(trickM))
+          } else {
+            const f = THREE.MathUtils.smoothstep((q - 0.74) / 0.26, 0, 1)
+            trickPos.lerpVectors(trickKnuckles[3]!, trickKnuckles[0]!, f).addScaledVector(trickN, -CHIP_RADIUS * 0.45)
+            trickQ2.setFromUnitVectors(TRICK_UP, trickU)
+          }
+          trickPos.lerpVectors(pinch, trickPos, on)
+          trickQ.setFromAxisAngle(trickF, Math.PI / 2 * 0.3).slerp(trickQ2, on)
+        }
+      }
+      // From the column top to the hand along a small arc, turning as it goes.
+      const from = rig!.from[index]!
+      chip.position.lerpVectors(from, trickPos, carry)
+      chip.position.y += 0.05 * Math.sin(carry * Math.PI)
+      chip.quaternion.copy(rig!.fromQ[index]!).slerp(trickQ, carry)
+      chip.visible = true
+    })
+  }
+}
+
 const DEALER_PUCK_RADIUS = 0.2
 const DEALER_PUCK_HEIGHT = 0.07
 /** Yaw that puts the cap's D upright as seen from the hero's seat. */
@@ -3844,6 +4097,10 @@ function animateSeat(
   // (Arms round) While a cigarette is in the hand or the lips the hands belong to it: no random
   // idles, no idle sip. Parked in the ashtray, the hands are free again.
   const onSmokeBreak = smokeTable !== null && !seat.isHero && isSmoking(seat.smoke) && seat.smoke.mode !== 'parked'
+  if (pendingChipTricks.size > 0 && pendingChipTricks.has(seat.visualSeat)) {
+    seat.animator.chipTrickRequest = pendingChipTricks.get(seat.visualSeat)!
+    pendingChipTricks.delete(seat.visualSeat)
+  }
   const pose = updateAvatarAnimator(seat.animator, {
     time,
     delta,
@@ -3894,6 +4151,7 @@ function animateSeat(
     // playing; nobody starts a random idle with a cigarette in hand.
     canSip: !seat.isHero && !seat.passedOut && time - seat.drinkStartedAt > DRINK_DURATION + 1 && !onSmokeBreak,
     idleBlocked: onSmokeBreak,
+    chipTricks: chipTricksEnabled && !seat.isHero && !reducedMotion,
     ...seat.funPose,
   })
   if (seat.animator.sipRequest) {
@@ -4268,7 +4526,8 @@ function getSeatCardHold(seat: SeatRuntime, pose: AvatarPose, restY: number): Ho
   request.peek = pose.cardLift
   request.corner = pose.cardCorner
   request.tap = pose.cardTap
-  const asked = Math.max(pose.cardLift, Math.abs(pose.cardCorner), pose.cardTap, pose.cardHold) > 0.002
+  // (A left-hand tap is negative: measured like any other, so the cards wait for that hand too.)
+  const asked = Math.max(pose.cardLift, Math.abs(pose.cardCorner), Math.abs(pose.cardTap), pose.cardHold) > 0.002
   cardRest[0] = 0
   cardRest[1] = restY
   cardRest[2] = seat.cardLocalZ
@@ -5197,6 +5456,10 @@ function createSceneRuntime(
     // start them now (if the room page has not already, see preloadRoom3D.ts)
     // so the pixels are in by the time the theme asks.
     setPbrWorkerBaker(bakePbrInWorker)
+    // The table's own maps (felt, rail, wood, chairs) go to the workers too.
+    setScenePixelBaker(bakeScenePixelsInWorker)
+    // Table maps first: they are short, and every theme needs them.
+    prebakeScenePixels()
     // (Only the basement has baked PBR surfaces.)
     if (readStoredTableTheme() === 'basement') prebakeBasementPbr()
   }
@@ -5387,7 +5650,7 @@ function createSceneRuntime(
     rit: createRunItTwice3D(scene),
     lights,
     postFx,
-    frameBudget: new FrameBudget(0),
+    frameBudget: new AdaptiveFrameBudget(0),
     neonMaterials,
     overlayElements: new Map<string, HTMLElement>(),
     companion,
@@ -5463,13 +5726,14 @@ function createSceneRuntime(
   let lastViewport: { width: number; height: number } | null = null
   /** The lens for the current aspect (what a broken camera is reset to). */
   let baseFov: number = DESKTOP_CAMERA_FRAMING.fov
-  /** Adaptive render quality from the frame budget (see FrameBudget). */
-  let quality: RenderQuality = 0
-  /** The fine step inside the top tier that is applied right now (FINE_QUALITY_STEPS). */
-  let fineQuality = 0
+  /** Adaptive render quality from the frame budget (see AdaptiveFrameBudget; it starts on the rung that held last visit). */
+  let quality: RenderQuality = runtime.frameBudget.level
+  /** The fine step inside the top tier that is applied right now (FINE_QUALITY_STEPS; -1 is the full-DPR boost). */
+  let fineQuality = runtime.frameBudget.fine
   /** What the frame budget has asked for; applied by resize() once the table is still. */
-  let wantedQuality: RenderQuality = 0
-  let wantedFine = 0
+  let wantedQuality: RenderQuality = quality
+  let wantedFine = fineQuality
+  chipTricksEnabled = quality < 2
   const qualityGate = new QualityChangeGate()
   const resize = () => {
     // A host that collapses to 0x0 for a moment (hidden, mid-layout) keeps the
@@ -5481,8 +5745,14 @@ function createSceneRuntime(
     const { width, height } = viewport
     viewportWidth = width
     viewportHeight = height
-    const fine = FINE_QUALITY_STEPS[quality === 0 ? fineQuality : 0]!
-    const pixelRatio = Math.max(0.75, getSafePixelRatio(window.devicePixelRatio, width * height, quality >= 1) * fine.pixelRatio)
+    const fine = FINE_QUALITY_STEPS[quality === 0 ? Math.max(0, fineQuality) : 0]!
+    const cappedRatio = getSafePixelRatio(window.devicePixelRatio, width * height, quality >= 1)
+    const fullRatio = boostPixelRatio(window.devicePixelRatio, width, height, cappedRatio)
+    // The boost rung only exists where the device has more pixels than the capped ratio draws.
+    runtime.frameBudget.boostAvailable = fullRatio > cappedRatio * 1.08
+    const pixelRatio = quality === 0 && fineQuality < 0
+      ? fullRatio
+      : Math.max(0.75, cappedRatio * fine.pixelRatio)
     renderer.setPixelRatio(pixelRatio)
     renderer.setSize(width, height, false)
     // Top tier: 4x MSAA on the composer (crisp card, chip and rail edges);
@@ -5686,8 +5956,10 @@ function createSceneRuntime(
     }
     // A whole tier swaps shadows and materials, so it waits much longer for a
     // still table than a small pixel-ratio step does.
-    if (qualityGate.release(time, isTableBusy(runtime, time), wantedQuality !== quality ? 45 : undefined)) {
+    // (A fast drop, under 30 fps, waits no longer than a fine step does.)
+    if (qualityGate.release(time, isTableBusy(runtime, time), wantedQuality !== quality && !runtime.frameBudget.urgent ? 45 : undefined)) {
       quality = wantedQuality
+      chipTricksEnabled = quality < 2
       fineQuality = wantedFine
       resize()
     }
@@ -5730,6 +6002,8 @@ function createSceneRuntime(
     animateWagers(runtime, time, reducedMotion)
     animatePot(runtime, time, reducedMotion, host)
     animatePersonalStacks(runtime, time, delta, reducedMotion)
+    // (After the stacks, which own their chips' places: a trick lays its chips over them.)
+    animateChipTricks(runtime, time, delta)
     animateBoardRuntime(runtime.board, time, reducedMotion)
     animateEffects(runtime, time, delta, reducedMotion)
     // Basement air replaces the lounge cone and the theme's own cone and dust
@@ -6214,6 +6488,7 @@ function createSceneRuntime(
     disposeChipTextures()
     disposeCardTextures()
     renderer.dispose()
+    // (The workers stay installed: only used while some room is deferring paints.)
     if (deferLinks) endDeferredTexturePaint()
   }
 
