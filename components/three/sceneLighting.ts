@@ -42,6 +42,18 @@ export const BASEMENT_ENV = {
   /** Faint cool and warm side cards (fridge glow left, lamp-lit wall right). */
   sideCool: [0.09, 0.115, 0.14],
   sideWarm: [0.24, 0.15, 0.085],
+  /**
+   * The wall TV (roomTv.ts, world (-2.4, 4.75, -9.45)) and the HOME GAME neon
+   * (world (2.85, 4.9, back wall)), as the probe sees them on its back wall: a
+   * cool screen rectangle and a hot orange strip, so the varnish, the waxed
+   * rail, chips and glasses reflect the lights that are really in the room.
+   */
+  tv: [0.3, 0.36, 0.52],
+  tvPosition: [-2.4, 3.35, -7.9],
+  tvSize: [3.6, 2.0],
+  neon: [3.2, 1.15, 0.32],
+  neonPosition: [2.85, 3.5, -7.9],
+  neonSize: [3.0, 0.32],
 } as const
 
 /** Blur of the PMREM source (all kinds use the same cube size, so a swap never recompiles a shader). */
@@ -96,6 +108,10 @@ function createBasementEnvironment(): THREE.Scene {
   const right = add(new THREE.PlaneGeometry(5, 2.2), env.sideWarm)
   right.position.set(7.9, 1.2, -1.5)
   right.rotation.y = -Math.PI / 2
+  const tv = add(new THREE.PlaneGeometry(env.tvSize[0], env.tvSize[1]), env.tv)
+  tv.position.set(env.tvPosition[0], env.tvPosition[1], env.tvPosition[2])
+  const neon = add(new THREE.PlaneGeometry(env.neonSize[0], env.neonSize[1]), env.neon)
+  neon.position.set(env.neonPosition[0], env.neonPosition[1], env.neonPosition[2])
   return scene
 }
 
@@ -199,16 +215,20 @@ export interface RenderProfile {
   edges: number
 }
 
-/** Basement: brighter exposure (the room is dim), gentler contrast so faces keep their mids, warm-neutral shadows. */
+/**
+ * Basement: brighter exposure (the room is dim), warm-neutral shadows. The
+ * blacks sit almost on the floor and the S-curve is firm: lifted blacks and a
+ * soft curve were what made the frame read as a flat game render.
+ */
 export const BASEMENT_EXPOSURE = 1.22
 export const BASEMENT_GRADE: Readonly<GradeSettings> = {
-  lift: 0.018,
-  contrast: 0.16,
+  lift: 0.006,
+  contrast: 0.32,
   warmth: 0.03,
   shadowTint: '#dcdcd6',
 }
-/** The bare bulb's spill on the panelled back wall, posters and dartboard. */
-export const BASEMENT_WASH_INTENSITY = 12
+/** The bare bulb's spill on the panelled back wall, posters and dartboard (low: the table is the brightest thing). */
+export const BASEMENT_WASH_INTENSITY = 5
 /** Range of the wash light (the back wall is ~2.5 away, the felt's far edge ~6.3). */
 export const WASH_DISTANCE = 5.5
 export const BASEMENT_STREAK = 0.16
@@ -248,6 +268,9 @@ export const KEY_SHADOW_BIAS = -0.00015
 export const KEY_SHADOW_NORMAL_BIAS = 0.008
 /** Shadow frustum = 0.92 of the spot cone: still covers the outer seats (x = +-5.3). */
 export const KEY_SHADOW_FOCUS = 0.92
+/** Key spot cone (radians) and penumbra: about a 4.6-unit pool from 11 units up. */
+export const KEY_CONE_ANGLE = 0.4
+export const KEY_CONE_PENUMBRA = 1
 
 /** Resizes the key shadow map for a quality tier (the map is reallocated on the next shadow pass). */
 export function setKeyShadowQuality(key: THREE.SpotLight, quality: RenderQuality) {
@@ -310,7 +333,9 @@ export function createStageLights(scene: THREE.Scene): StageLights {
 
   // Hot enough to pool light on the felt, not so hot that chips, cards and
   // brass clip to white under it (the front fill lifts the near side instead).
-  const key = new THREE.SpotLight('#ffe2b0', 88, 30, 0.6, 0.7, 1.6)
+  // A narrow cone with a full penumbra: a pool on the felt that falls off over
+  // the rail into a darker room (the old 0.6 cone lit the walls as evenly as the cloth).
+  const key = new THREE.SpotLight('#ffe2b0', 88, 30, KEY_CONE_ANGLE, KEY_CONE_PENUMBRA, 1.6)
   key.position.set(0.6, 11, 2.4)
   key.target.position.set(0, 0.2, -0.2)
   key.castShadow = true
@@ -578,6 +603,7 @@ function materialSkipsAmbientOcclusion(material: THREE.Material | undefined) {
 }
 
 function skipsAmbientOcclusion(object: THREE.Object3D) {
+  if (object.userData.skipAmbientOcclusion) return true
   if ((object as THREE.Sprite).isSprite) return true
   const mesh = object as THREE.Mesh
   if (!mesh.isMesh) return false

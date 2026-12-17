@@ -429,9 +429,14 @@ export function createStylizedTable(): TableArt {
     roughness: 0.52,
     metalness: 0,
     envMapIntensity: 1.05,
-    // A waxed top coat: a tight highlight riding over the grain.
+    // A waxed top coat: a highlight riding over the grain. It takes the hide's
+    // wear map (polished crest, dull creases) and a softened copy of its grain,
+    // so the coat's reflection breaks up like real leather, not a plastic band.
     clearcoat: 0.05,
     clearcoatRoughness: 0.5,
+    clearcoatRoughnessMap: hide.roughnessMap,
+    clearcoatNormalMap: hide.normalMap,
+    clearcoatNormalScale: new THREE.Vector2(0.5, 0.5),
   })
   // Cut the cup-holder mouths out of the cushion and shade the hide pressed
   // down around each flange. Positions are table-local (the rail never moves
@@ -461,8 +466,17 @@ export function createStylizedTable(): TableArt {
         /* glsl */ `#include <map_fragment>
       diffuseColor.rgb *= 1.0 - 0.42 * (1.0 - smoothstep(0.15, 0.215, railCup));`
       )
+      // Soft cap on the waxed coat's direct highlights: point and spot lights
+      // (front fill, rims) left hot white dots on the polished crest.
+      .replace(
+        '#include <lights_fragment_end>',
+        /* glsl */ `#include <lights_fragment_end>
+      #ifdef USE_CLEARCOAT
+        clearcoatSpecularDirect /= 1.0 + max(max(clearcoatSpecularDirect.r, clearcoatSpecularDirect.g), clearcoatSpecularDirect.b) * 0.8;
+      #endif`
+      )
   }
-  railMaterial.customProgramCacheKey = () => `poker-rail-cups-${cupList}`
+  railMaterial.customProgramCacheKey = () => `poker-rail-cups-v2-${cupList}`
   const rail = new THREE.Mesh(
     sweepAroundEllipse(railCushionProfile(), { segments: 192, uTile: 2.2 }),
     railMaterial

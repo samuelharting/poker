@@ -204,19 +204,22 @@ const BASEMENT: TableThemeDef = {
   background: '#0b0705',
   fog: { color: '#0b0705', density: 0.02 },
   // Scales the procedural basement probe (sceneLighting BASEMENT_ENV), which
-  // is far darker than the generic room the other themes reflect.
-  environmentIntensity: 1.4,
+  // is far darker than the generic room the other themes reflect. Kept low
+  // enough that the bulb's pool on the felt, not the ambient, lights the room.
+  environmentIntensity: 1.1,
   lights: {
     // Tungsten bulb, a little less orange so skin reads as skin, not tan.
-    key: { color: '#ffc488', intensity: 96 },
+    // Hotter, in a narrower cone (sceneLighting KEY_CONE_ANGLE): the felt is the brightest thing in the room.
+    key: { color: '#ffc488', intensity: 148 },
     // Faint warm backlight on hair and shoulders only (no stage rim look).
     rimLeft: { color: '#d8ad84', intensity: 16 },
     rimRight: { color: '#e2b68a', intensity: 17 },
     // Felt bounce under chins, desaturated (real bounce off green cloth).
     bounce: { color: '#86ad8e', intensity: 4.5 },
     // Soft fill from the camera side: hands, arms on the rail, near faces.
-    front: { color: '#ffd2a4', intensity: 12 },
-    fill: { sky: '#b09a80', ground: '#24170c', intensity: 0.5 },
+    front: { color: '#ffd2a4', intensity: 10 },
+    // Low sky fill: shadow sides of faces and the room corners stay dark (cinematic key-to-fill).
+    fill: { sky: '#b09a80', ground: '#24170c', intensity: 0.28 },
   },
   bloom: { scale: 1, threshold: 0.98, radius: 0.34 },
   cone: { color: '#ffcf8a' },
@@ -238,12 +241,15 @@ const BASEMENT: TableThemeDef = {
   // The rail albedo is a neutral hide grain, so `color` IS the leather dye: a deep saddle brown
   // (the earlier cognac tan read as one wide orange band, and the hero's hands lay on it tone on tone).
   // Rail, brass and apron carry roughness maps (means ~0.91, ~0.58, ~0.85): `roughness` multiplies them.
-  rail: { color: '#8a5234', roughness: 0.66, clearcoat: 0.14, clearcoatRoughness: 0.5, envMapIntensity: 0.6 },
+  // The waxed top coat rides the hide's own wear map and grain (tableArt.ts), so its highlight breaks up
+  // over the pebbles and polishes along the forearm crest instead of reading as one smooth plastic band.
+  rail: { color: '#8a5234', roughness: 0.55, clearcoat: 0.7, clearcoatRoughness: 0.5, envMapIntensity: 0.9 },
   // Old dulled brass, not brushed: with anisotropy the key light smeared along the inlay at
   // the felt's far left/right into a blown white neon-like streak.
   brass: { color: '#9a7850', roughness: 0.95, metalness: 0.8, envMapIntensity: 0.45, anisotropy: 0 },
-  // Satin-varnished oak: the tint is near white so the grain map's own browns show.
-  apron: { color: '#ecd8c0', roughness: 0.66, clearcoat: 0.5, clearcoatRoughness: 0.3, envMapIntensity: 0.6 },
+  // Gloss-varnished oak: the tint is near white so the grain map's own browns show. A full, tight
+  // clearcoat over the grain gives the apron a lacquer reflection (at roughness 0.1 the landing's rim spots blew out on it).
+  apron: { color: '#ecd8c0', roughness: 0.66, clearcoat: 0.8, clearcoatRoughness: 0.24, envMapIntensity: 0.85 },
   shell: {
     // Basement surfaces carry baked roughness maps, so `roughness` here is a multiplier (1 = as painted).
     // The braided rug is a separate mesh in the prop set; this is the bare sealed slab (8-unit tiles).
