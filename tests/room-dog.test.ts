@@ -1,3 +1,4 @@
+import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import {
   DOG_BED,
@@ -10,6 +11,8 @@ import {
   DOG_WALK_DISTANCE,
   DOG_WALL_X,
   DogBrain,
+  applyDogSkeleton,
+  createDogRig,
   createDogPose,
   createDogSkeleton,
   getDogPathLength,
@@ -186,5 +189,59 @@ describe('basement dog', () => {
     const brain = new DogBrain(3)
     const breaths = [0, 0.9, 1.8, 2.7].map(time => brain.update(time, true).breath)
     expect(Math.max(...breaths) - Math.min(...breaths)).toBeGreaterThan(1)
+  })
+})
+
+describe('basement dog mesh', () => {
+  const material = new THREE.MeshBasicMaterial()
+  const rig = createDogRig(material, material, material)
+  const geometry = rig.skin.geometry
+
+  it('is one skinned mesh in three groups (coat, eyes, nose), at a modest triangle count', () => {
+    expect(geometry.groups.map(group => group.materialIndex)).toEqual([0, 1, 2])
+    expect(rig.triangles).toBeGreaterThan(8000)
+    expect(rig.triangles).toBeLessThan(24000)
+    for (const name of ['position', 'normal', 'color', 'uv', 'skinIndex', 'skinWeight']) expect(geometry.getAttribute(name)).toBeTruthy()
+  })
+
+  it('every vertex is fully weighted to real bones', () => {
+    const index = geometry.getAttribute('skinIndex')
+    const weight = geometry.getAttribute('skinWeight')
+    for (let vertex = 0; vertex < weight.count; vertex += 1) {
+      let sum = 0
+      for (let slot = 0; slot < 4; slot += 1) {
+        sum += weight.getComponent(vertex, slot)
+        expect(index.getComponent(vertex, slot)).toBeLessThan(rig.skeleton.bones.length)
+      }
+      expect(sum).toBeCloseTo(1, 4)
+    }
+  })
+
+  it('posed, it stays on the bed and inside the reach the room tests assume', () => {
+    const skeleton = createDogSkeleton()
+    const v = new THREE.Vector3()
+    const position = geometry.getAttribute('position')
+    for (const pose of [{ ...createDogPose() }, { ...createDogPose(), head: 0.8 }, { ...createDogPose(), front: 1, rear: 1, head: 1 }]) {
+      solveDogSkeleton(pose, skeleton)
+      applyDogSkeleton(rig, skeleton, pose, 0, 0)
+      rig.root.updateMatrixWorld(true)
+      rig.skeleton.update()
+      let minY = Infinity
+      let maxZ = -Infinity
+      let minZ = Infinity
+      for (let vertex = 0; vertex < position.count; vertex += 1) {
+        v.fromBufferAttribute(position, vertex)
+        rig.skin.applyBoneTransform(vertex, v)
+        v.applyMatrix4(rig.skin.matrixWorld)
+        minY = Math.min(minY, v.y)
+        maxZ = Math.max(maxZ, v.z)
+        minZ = Math.min(minZ, v.z)
+      }
+      // World units from the dog's origin on the mattress.
+      expect(minY).toBeGreaterThan(-0.12)
+      // The nose reaches about 1.95 (the old model reached about 2.0): no further than before.
+      expect(maxZ).toBeLessThan(2.05)
+      expect(-minZ).toBeLessThan(TAIL_REACH + 0.1)
+    }
   })
 })
