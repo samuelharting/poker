@@ -320,6 +320,10 @@ describe('animator hook', () => {
   }
 
   it('moves the right hand to the deck while dealing and leaves it on the rail otherwise', () => {
+    // (Hands round 2: a player whose card rest keeps a hand on the cards rests it there instead; this one uses the rail.)
+    const G = globalThis as { __cardRest?: number }
+    G.__cardRest = 0
+    try {
     const schedule = holeSchedule()
     const dealing = createDealerPose()
     getDealerPose(schedule.cards[2]!.releaseAt, schedule, anchors, dealing, 0)
@@ -335,6 +339,9 @@ describe('animator hook', () => {
     const after = computeAvatarTargetPose(createAvatarAnimatorState('dealer'), animatorInput({ dealing: done }))
     expect(after.handR[0]).toBeCloseTo(idleHand[0]!, 5)
     expect(after.handR[2]).toBeCloseTo(idleHand[2]!, 5)
+    } finally {
+      delete G.__cardRest
+    }
   })
 
   it('adds no extra motion under reduced motion (the room never builds a pose; the wrist and head stay put)', () => {

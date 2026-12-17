@@ -1,9 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CORNER_GRIP_X,
   CORNER_PITCH,
   CORNER_ROLL,
   FINGER_PAD,
+  HOLD_FAN,
+  HOLD_GRIP_X,
+  HOLD_GRIP_Z,
+  HOLD_PITCH,
   HOLE_CARD_LENGTH,
+  HOLE_CARD_SPREAD,
+  HOLE_CARD_WIDTH,
+  HOLD_TIP_Z,
+  HOLE_CARD_STACK_GAP,
+  blendHeldPose,
+  followHoldFingers,
+  getHeldCentre,
+  getHeldFaceNormal,
+  getHeldPoint,
   HINGE_X,
   HINGE_Z,
   HOLE_PAIR_HALF_WIDTH,
@@ -36,8 +50,17 @@ const P = (): CardPoint => ({ x: 0, y: 0, z: 0 })
 const half = HOLE_CARD_LENGTH / 2
 
 describe('hole cards: lifted the way a hand lifts them', () => {
-  it('the card size matches the room (0.48 wide, poker proportions)', () => {
-    expect(HOLE_CARD_LENGTH).toBeCloseTo(0.48 * 88 / 63, 6)
+  it('the cards are sized to the hands: poker proportions, shorter than a hand, the pair narrower than two', () => {
+    expect(HOLE_CARD_LENGTH).toBeCloseTo(HOLE_CARD_WIDTH * 88 / 63, 9)
+    // An avatar's hand, wrist to middle fingertip, measured in the room: 0.39 seat units.
+    const HAND = 0.39
+    expect(HOLE_CARD_LENGTH).toBeLessThan(HAND)
+    expect(2 * HOLE_PAIR_HALF_WIDTH).toBeLessThan(2 * HAND * 0.6)
+    // Not toys either: still bigger than real cards (63 x 88 mm; a seat unit is about 0.48 m).
+    expect(HOLE_CARD_WIDTH).toBeGreaterThan(0.063 / 0.48)
+    // The two overlap like a dealt pair, the second never fully covering the first.
+    expect(HOLE_CARD_SPREAD * 2).toBeLessThan(HOLE_CARD_WIDTH)
+    expect(HOLE_CARD_SPREAD * 2).toBeGreaterThan(HOLE_CARD_WIDTH * 0.3)
   })
 
   it('a peek hinges on the far edge: it stays on the felt while the near edge comes up', () => {
@@ -64,9 +87,9 @@ describe('hole cards: lifted the way a hand lifts them', () => {
       for (const c of corners) expect(c.y).toBeGreaterThanOrEqual(-1e-9)
       const nearCorner = getLiftedPoint(lift, side * HINGE_X, half, P())
       expect(nearCorner.y).toBe(Math.max(...corners.map(c => c.y)))
-      // A few centimetres (seat units are about 0.6 m), not a card stood on end.
-      expect(nearCorner.y).toBeGreaterThan(0.08)
-      expect(nearCorner.y).toBeLessThan(0.2)
+      // A few centimetres (seat units are about 0.48 m), not a card stood on end.
+      expect(nearCorner.y).toBeGreaterThan(0.05)
+      expect(nearCorner.y).toBeLessThan(0.15)
     }
   })
 
@@ -117,6 +140,22 @@ describe('hole cards: lifted the way a hand lifts them', () => {
         expect(n.x * eye.x + n.y * eye.y + n.z * eye.z).toBeLessThan(0)
       }
     }
+    // (Hands round 2) The two-hand pick-up, at every weight and blended over any hinge lift: the
+    // face still looks down and back, never at another seat. The fan turns each card about its
+    // own face normal, so it cannot change this.
+    for (let h = 0; h <= 1 + 1e-9; h += 0.05) {
+      const held = getHeldFaceNormal(h, P())
+      for (const eye of eyes) expect(held.x * eye.x + held.y * eye.y + held.z * eye.z).toBeLessThan(0)
+      for (const lift of lifts) {
+        const pose = blendHeldPose(getHoleCardsPose(lift, { offset: [0, 0, 0], rotation: [0, 0, 0] }), h, null, { offset: [0, 0, 0], rotation: [0, 0, 0] })
+        // The face normal of a face-down card (0, -1, 0) under the group's XYZ Euler.
+        const [a, , r] = pose.rotation
+        const n = { x: Math.sin(r), y: -Math.cos(a) * Math.cos(r), z: -Math.sin(a) * Math.cos(r) }
+        for (const eye of eyes) expect(n.x * eye.x + n.y * eye.y + n.z * eye.z).toBeLessThan(0)
+      }
+    }
+    expect(HOLD_PITCH).toBeLessThan(Math.PI / 4)
+    expect(HOLD_FAN).toBeLessThan(0.2)
   })
 
   it('cards follow the fingers: a lagging hand lifts them less, an absent hand not at all, never above the tips', () => {
@@ -142,7 +181,7 @@ describe('hole cards: lifted the way a hand lifts them', () => {
   it('a corner follows the hand on its own side only', () => {
     const request = { peek: 0, corner: 1, tap: 0 }
     const asked = getRequestedLift(request, { pitch: 0, roll: 0 })
-    const corner = getLiftedPoint(asked, HOLE_PAIR_HALF_WIDTH - 0.06, NEAR_GRIP_Z, P())
+    const corner = getLiftedPoint(asked, CORNER_GRIP_X, NEAR_GRIP_Z, P())
     const right = followFingers(request, { right: { ...corner, y: corner.y + FINGER_PAD }, left: null }, { pitch: 0, roll: 0 })
     expect(right.roll).toBeCloseTo(asked.roll, 6)
     // The left hand at that spot does not lift the right corner.
@@ -277,5 +316,60 @@ describe('card fidgets (animator)', () => {
     } finally {
       g.__cardFidget = undefined
     }
+  })
+})
+
+describe('hole cards: the two-hand pick-up (hands round 2)', () => {
+  it('the pair comes up off the felt whole, the far edge never under it, the near edge highest', () => {
+    for (let h = 0.05; h <= 1 + 1e-9; h += 0.05) {
+      for (const x of [-HOLE_PAIR_HALF_WIDTH, 0, HOLE_PAIR_HALF_WIDTH]) {
+        const far = getHeldPoint(h, x, -half - 0.02, P())
+        const near = getHeldPoint(h, x, half, P())
+        expect(far.y).toBeGreaterThan(0)
+        expect(near.y).toBeGreaterThan(far.y)
+        // And toward the owner, not out over the table.
+        expect(getHeldPoint(h, x, 0, P()).z).toBeGreaterThan(0)
+      }
+    }
+    // Held, the pair is a hand's height off the felt, not up at the face.
+    const top = getHeldPoint(1, 0, half, P())
+    expect(top.y).toBeGreaterThan(0.18)
+    expect(top.y).toBeLessThan(0.4)
+  })
+
+  it('the pair is only carried while both hands are at the cards: one hand, or none, leaves it down', () => {
+    const at = (side: 1 | -1) => ({ x: side * 0.06, y: 0.15, z: HOLD_TIP_Z })
+    expect(followHoldFingers(1, { right: at(1), left: at(-1) })).toBeCloseTo(1, 6)
+    expect(followHoldFingers(1, { right: at(1), left: null })).toBe(0)
+    expect(followHoldFingers(1, { right: at(1), left: { x: -0.3, y: 0.3, z: half + 0.4 } })).toBe(0)
+    expect(followHoldFingers(0, { right: at(1), left: at(-1) })).toBe(0)
+    // No finger rig: the request as it is.
+    expect(followHoldFingers(0.7, null)).toBeCloseTo(0.7, 9)
+  })
+
+  it('held, the backs lie just under the fingertips, and the far edge never touches the felt', () => {
+    for (const h of [0.3, 0.6, 1]) {
+      const tips = { right: { x: 0.05, y: 0.3, z: 0.1 }, left: { x: -0.05, y: 0.3, z: 0.1 } }
+      const c = getHeldCentre(h, tips, P())
+      // The tip spot on the backs, turned by the hold's pitch, lands a finger's pad under the tips.
+      const a = HOLD_PITCH * h
+      const spotY = c.y + Math.cos(a) * (HOLE_CARD_STACK_GAP + 0.004 + FINGER_PAD) + Math.sin(a) * HOLD_TIP_Z
+      expect(spotY).toBeCloseTo(0.3, 6)
+      // Fingertips right down at the felt: the pair stops with its far edge just over it.
+      const low = getHeldCentre(h, { right: { x: 0.05, y: 0, z: 0.1 }, left: { x: -0.05, y: 0, z: 0.1 } }, P())
+      expect(low.y - Math.sin(a) * half).toBeGreaterThan(0)
+    }
+  })
+
+  it('a full hold replaces the hinge pose; none keeps it', () => {
+    const hinge = getHoleCardsPose({ pitch: PEEK_PITCH, roll: 0 }, { offset: [0, 0, 0], rotation: [0, 0, 0] })
+    const keep = blendHeldPose(hinge, 0, null, { offset: [0, 0, 0], rotation: [0, 0, 0] })
+    expect(keep.rotation[0]).toBeCloseTo(hinge.rotation[0], 9)
+    expect(keep.offset[1]).toBeCloseTo(hinge.offset[1], 9)
+    const full = blendHeldPose(hinge, 1, null, { offset: [0, 0, 0], rotation: [0, 0, 0] })
+    expect(full.rotation[0]).toBeCloseTo(-HOLD_PITCH, 9)
+    const centre = getHeldPoint(1, 0, 0, P())
+    expect(full.offset[1]).toBeCloseTo(centre.y, 9)
+    expect(full.offset[2]).toBeCloseTo(centre.z, 9)
   })
 })

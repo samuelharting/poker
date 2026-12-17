@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { isCanvasUnpainted } from './texturePaintQueue'
 
 /**
  * Shader warm-up that never freezes the page.
@@ -170,12 +171,21 @@ function canUploadNow(texture: THREE.Texture) {
  * Uploads queued textures to the GPU until `budgetMs` is spent, so the first
  * frame that draws them does not pay for all of them at once (a canvas upload
  * with mipmaps is 5-20 ms). Already-current textures cost nothing.
+ *
+ * With `skipUnpainted`, a texture whose canvas is still waiting for its pixels
+ * (texturePaintQueue.ts) stays in `pending` for a later call instead of going
+ * up blank: the rest can upload while the bakes are still running.
  * @returns how many are left in `pending`.
  */
-export function uploadTextures(renderer: THREE.WebGLRenderer, pending: THREE.Texture[], budgetMs: number) {
+export function uploadTextures(renderer: THREE.WebGLRenderer, pending: THREE.Texture[], budgetMs: number, skipUnpainted = false) {
   const start = performance.now()
+  const later: THREE.Texture[] = []
   while (pending.length > 0) {
     const texture = pending.pop()!
+    if (skipUnpainted && isCanvasUnpainted(texture.image)) {
+      later.push(texture)
+      continue
+    }
     if (canUploadNow(texture)) {
       try {
         renderer.initTexture(texture)
@@ -185,5 +195,6 @@ export function uploadTextures(renderer: THREE.WebGLRenderer, pending: THREE.Tex
     }
     if (performance.now() - start >= budgetMs) break
   }
+  for (const texture of later) pending.push(texture)
   return pending.length
 }

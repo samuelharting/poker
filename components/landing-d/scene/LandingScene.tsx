@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { prewarmPbrWorkers } from '@/components/three/themeTextureWorkerClient'
+import { prebakeBasementPbr } from '@/components/three/themeTextureWorkerClient'
 import type { LandingRuntime, SeatState } from './landingRuntime'
 
 export type { SeatState } from './landingRuntime'
@@ -12,10 +12,11 @@ let runtimeModule: Promise<typeof import('./landingRuntime')> | null = null
 const loadRuntime = () => (runtimeModule ??= import('./landingRuntime'))
 if (typeof window !== 'undefined') {
   void loadRuntime().catch(() => { runtimeModule = null })
-  // The room's wall and floor maps bake in workers: start their scripts now, in
-  // parallel with the runtime chunk, so they are ready when the scene asks.
+  // The room's wall and floor maps bake in workers (or come back from last
+  // visit's cache): start them now, in parallel with the runtime chunk, so the
+  // pixels are ready when the scene asks.
   try {
-    prewarmPbrWorkers()
+    prebakeBasementPbr()
   } catch {
     // The scene bakes on the main thread instead.
   }

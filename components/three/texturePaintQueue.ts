@@ -83,6 +83,25 @@ export function trackAsyncTexturePaint() {
   }
 }
 
+/**
+ * Canvases handed out blank whose pixels are still coming (a queued paint or a
+ * worker bake). Uploading one now would only send a blank image to the GPU and
+ * upload it again once painted, so warm-up uploads skip them until then.
+ */
+const unpainted = new WeakSet<object>()
+
+export function markCanvasUnpainted(canvas: object) {
+  unpainted.add(canvas)
+}
+
+export function markCanvasPainted(canvas: object) {
+  unpainted.delete(canvas)
+}
+
+export function isCanvasUnpainted(canvas: unknown) {
+  return typeof canvas === 'object' && canvas !== null && unpainted.has(canvas)
+}
+
 /** Bakes not on their canvas yet: queued here, or still out with a worker. */
 export function pendingTexturePaints() {
   return queue.length + asyncPending

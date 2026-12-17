@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { getFlipOffHand, type AvatarAnchors, type AvatarPose } from './avatarAnimator'
+import { HOLE_CARD_LENGTH, HOLE_PAIR_HALF_WIDTH } from './avatarCardHold'
 import { getHandRig, neutralizeHand } from './avatarHands'
 import { ARM_MAX_EXTENSION, solveArmIK, updateWorldOf, type ArmChain } from './avatarIK'
 
@@ -601,9 +602,9 @@ const STACK_CLEAR_RADIUS = 0.2
 /** Summed spine pitch (rad) beyond which the head counter-pitches, and how soft the knee is. */
 const HEAD_PITCH_CAP = 0.22
 const HEAD_PITCH_KNEE = 0.1
-/** Hole cards: half-width of the pair, half-depth of one card (seat units). */
-const CARD_HALF_WIDTH = 0.42
-const CARD_HALF_DEPTH = 0.34
+/** Hole cards: half-width of the pair, half-depth of one card (seat units), from the room's card size. */
+const CARD_HALF_WIDTH = HOLE_PAIR_HALF_WIDTH + 0.01
+const CARD_HALF_DEPTH = HOLE_CARD_LENGTH / 2 + 0.005
 /** How far the fingers reach ahead of / behind the wrist point (toward the table is -z). */
 const HAND_FORWARD = 0.4
 const HAND_BACK = 0.06
@@ -630,7 +631,7 @@ const dirLocal = new THREE.Vector3()
  * and if it would land on a card the direction is raised just enough (faded by
  * how far the fingers overlap the cards, limited to a modest bend).
  */
-function raiseFingersOffCards(ctx: ArmSolveContext, pose: AvatarPose, wrist: THREE.Vector3, direction: THREE.Vector3) {
+function raiseFingersOffCards(ctx: ArmSolveContext, pose: AvatarPose, wrist: THREE.Vector3, direction: THREE.Vector3, strength = 1) {
   const { anchors } = ctx
   tipLocal.copy(wrist).applyMatrix4(rootInverse)
   dirLocal.copy(direction).transformDirection(rootInverse)
@@ -653,7 +654,7 @@ function raiseFingersOffCards(ctx: ArmSolveContext, pose: AvatarPose, wrist: THR
     }
   }
   if (need <= 0 || weight <= 0.001) return
-  const lift = Math.min(0.7, need * weight)
+  const lift = Math.min(0.7, need * weight) * strength
   // Raise along seat-up (world up for an upright seat); keep the length.
   direction.y += lift
   direction.normalize()
@@ -883,7 +884,10 @@ function orientHand(
   }
 
   frameF.normalize()
-  if (ctx.cardsVisible !== false) raiseFingersOffCards(ctx, pose, wristWorld, frameF)
+  // (Hands round 2: a hand the animator lays on the cards on purpose, a cupped rest or a
+  // protecting palm, owns its frame fully and lifts no edge: its fingers may lie on the backs.)
+  const restingOnCards = smoothstep(0.85, 1, g) * clamp(pose.cardTouch, 0, 1) * (1 - clamp(pose.cardLift + pose.cardTap + Math.abs(pose.cardCorner) + pose.cardHold, 0, 1))
+  if (ctx.cardsVisible !== false && restingOnCards < 0.999) raiseFingersOffCards(ctx, pose, wristWorld, frameF, 1 - restingOnCards)
   // limit the wrist bend off the forearm line
   const cosBend = clamp(frameF.dot(forearm), -1, 1)
   if (cosBend < Math.cos(MAX_WRIST_BEND) && !(flipTarget && pose.middleFinger > 0.5)) {

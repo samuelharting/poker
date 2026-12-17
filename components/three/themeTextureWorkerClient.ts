@@ -5,7 +5,7 @@
  * and the caller bakes on the main thread instead, exactly as before.
  */
 
-import type { BakedPbrPixels } from './themeTextures'
+import type { BakedPbrPixels } from './themeTexturePbr'
 
 interface BakeReply {
   id: number
@@ -25,8 +25,16 @@ interface Waiting {
 const BAKE_TIMEOUT_MS = 20_000
 /** Idle workers are let go (they hold the noise tables and their own copy of the code). */
 const IDLE_SHUTDOWN_MS = 8_000
-/** One 1024 map takes a worker about a second; a theme has four or five of them. */
-const MAX_POOL_SIZE = 4
+/** One 1024 map takes a worker about a second; the basement has five bakes, one worker each. */
+const MAX_POOL_SIZE = 5
+/** A bake started ahead of the room (prebakeBasementPbr) that nobody picked up is let go after this. */
+const EARLY_BAKE_KEEP_MS = 90_000
+
+/**
+ * The basement's named bakes (PBR_RECIPES and the trim in themeTextures.ts),
+ * biggest first. Spelled out here so this file stays free of the bake code.
+ */
+export const BASEMENT_PBR_KEYS = ['basement-paneling', 'basement-floor', 'basement-rug', 'basement-ceiling', 'basement-trim'] as const
 
 let pool: Worker[] | null = null
 let unavailable = false
@@ -34,6 +42,8 @@ let nextId = 1
 let nextWorker = 0
 let idleTimer: ReturnType<typeof setTimeout> | null = null
 const waiting = new Map<number, Waiting>()
+/** Bakes started before anyone asked (prebakeBasementPbr), by name: the first ask takes the result. */
+const early = new Map<string, Promise<BakedPbrPixels | null>>()
 
 function settle(id: number, pixels: BakedPbrPixels | null) {
   const entry = waiting.get(id)
@@ -104,6 +114,16 @@ function startPool(): Worker[] | null {
 
 /** Bakes the named PBR recipe in a worker. Resolves to null when it has to be done on the main thread. */
 export function bakePbrInWorker(key: string): Promise<BakedPbrPixels | null> {
+  const started = early.get(key)
+  if (started) {
+    // Its pixels go to one canvas only (the buffers are handed over, not copied).
+    early.delete(key)
+    return started
+  }
+  return requestBake(key)
+}
+
+function requestBake(key: string): Promise<BakedPbrPixels | null> {
   const workers = startPool()
   if (!workers || workers.length === 0) return Promise.resolve(null)
   if (idleTimer !== null) {
@@ -133,4 +153,22 @@ export function bakePbrInWorker(key: string): Promise<BakedPbrPixels | null> {
  */
 export function prewarmPbrWorkers() {
   if (startPool() && waiting.size === 0) scheduleShutdown()
+}
+
+/**
+ * Starts the basement bakes now, before the 3D room or the landing scene
+ * exists (the room page calls it while the name gate is up), so the workers
+ * load and bake (or read last visit's pixels back) while the page is still
+ * busy with everything else. The room's own request then picks the result up.
+ */
+export function prebakeBasementPbr() {
+  if (unavailable || typeof Worker === 'undefined') return
+  for (const key of BASEMENT_PBR_KEYS) {
+    if (early.has(key)) continue
+    const bake = requestBake(key)
+    early.set(key, bake)
+    setTimeout(() => {
+      if (early.get(key) === bake) early.delete(key)
+    }, EARLY_BAKE_KEEP_MS)
+  }
 }

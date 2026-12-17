@@ -131,6 +131,65 @@ function vertexColorMaterial(options: Partial<THREE.MeshStandardMaterialParamete
   return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0, ...options })
 }
 
+/** Cheap smooth 3D value noise (0..1) for world-space wear on props: one octave, eight hashes. */
+const AGED_NOISE_GLSL = /* glsl */ `
+  float agedHash(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+  float agedNoise(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(agedHash(i), agedHash(i + vec3(1, 0, 0)), f.x), mix(agedHash(i + vec3(0, 1, 0)), agedHash(i + vec3(1, 1, 0)), f.x), f.y),
+      mix(mix(agedHash(i + vec3(0, 0, 1)), agedHash(i + vec3(1, 0, 1)), f.x), mix(agedHash(i + vec3(0, 1, 1)), agedHash(i + vec3(1, 1, 1)), f.x), f.y),
+      f.z);
+  }`
+
+/** World position for a fragment shader (adds `vAgedWorld`). */
+function withAgedWorld(vertexShader: string) {
+  return `varying vec3 vAgedWorld;\n${vertexShader}`.replace(
+    '#include <begin_vertex>',
+    '#include <begin_vertex>\n  vAgedWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+  )
+}
+
+/**
+ * A rug that has lived under a card table: the braid's print repeat is broken by
+ * faded and grubby patches a stride or two across, and the ring the chairs scrape
+ * back and forth over (about 4.6 to 6.4 from the table's centre) is flattened,
+ * paler and less fuzzy. World-space, no textures, same draw.
+ */
+function ageRug(material: THREE.MeshPhysicalMaterial) {
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = withAgedWorld(shader.vertexShader)
+    shader.fragmentShader = /* glsl */ `varying vec3 vAgedWorld;
+      ${AGED_NOISE_GLSL}
+      ${shader.fragmentShader}`
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `#include <map_fragment>
+      float rugPatch = agedNoise(vec3(vAgedWorld.xz * 0.55, 1.7));
+      float rugFine = agedNoise(vec3(vAgedWorld.xz * 2.3, 5.1));
+      float rugRadius = length(vAgedWorld.xz * vec2(1.0, 1.25));
+      float rugScuff = smoothstep(4.3, 5.2, rugRadius) * (1.0 - smoothstep(6.0, 7.0, rugRadius)) * (0.5 + 0.5 * rugFine);
+      diffuseColor.rgb *= 0.82 + 0.3 * rugPatch;
+      vec3 rugGrey = vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, rugGrey * 1.1, 0.3 * rugScuff);`
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        /* glsl */ `#include <lights_physical_fragment>
+      #ifdef USE_SHEEN
+        material.sheenColor *= 1.0 - 0.5 * rugScuff;
+      #endif`
+      )
+  }
+  material.customProgramCacheKey = () => 'basement-rug-aged-v1'
+}
+
 /**
  * Old appliance enamel (fridge, washer and dryer, water heater, cooler, door): the
  * clear coat no longer reads as one clean factory gloss. World-space noise breaks the
@@ -149,25 +208,9 @@ function createAgedEnamelMaterial() {
   })
   const floor = BASEMENT_FLOOR_Y.toFixed(3)
   material.onBeforeCompile = shader => {
-    shader.vertexShader = `varying vec3 vAgedWorld;\n${shader.vertexShader}`.replace(
-      '#include <begin_vertex>',
-      '#include <begin_vertex>\n  vAgedWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;'
-    )
+    shader.vertexShader = withAgedWorld(shader.vertexShader)
     shader.fragmentShader = /* glsl */ `varying vec3 vAgedWorld;
-      float agedHash(vec3 p) {
-        p = fract(p * 0.3183099 + 0.1);
-        p *= 17.0;
-        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-      }
-      float agedNoise(vec3 x) {
-        vec3 i = floor(x);
-        vec3 f = fract(x);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(mix(agedHash(i), agedHash(i + vec3(1, 0, 0)), f.x), mix(agedHash(i + vec3(0, 1, 0)), agedHash(i + vec3(1, 1, 0)), f.x), f.y),
-          mix(mix(agedHash(i + vec3(0, 0, 1)), agedHash(i + vec3(1, 0, 1)), f.x), mix(agedHash(i + vec3(0, 1, 1)), agedHash(i + vec3(1, 1, 1)), f.x), f.y),
-          f.z);
-      }
+      ${AGED_NOISE_GLSL}
       ${shader.fragmentShader}`
       .replace(
         '#include <color_fragment>',
@@ -700,12 +743,27 @@ function buildPanelingSheets(kit: BasementKit, runs: readonly PanelRun[]) {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 1,
+    // A satin varnish over the veneer (multiplies the paneling's baked roughness): the
+    // bulb now draws soft vertical sheens down the boards instead of one dead matte sheet.
+    // Below ~0.5 the groove edges sparkle as hard white hairlines on the side walls.
+    roughness: 0.64,
     metalness: 0,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   })
+  // Boards were swapped over the years: the darker, older ones (lower vertex tone) have
+  // lost their varnish and read duller, the newer pale ones a little glossier.
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      /* glsl */ `#include <roughnessmap_fragment>
+      #ifdef USE_COLOR
+        roughnessFactor = clamp(roughnessFactor * (1.0 + 0.75 * (0.97 - vColor.r)), 0.0, 1.0);
+      #endif`
+    )
+  }
+  material.customProgramCacheKey = () => 'basement-paneling-varnish-v1'
   // themeApply copies the back wall's freshly painted paneling maps, dye and reflection in.
   material.userData.shellMaps = { from: 'backWall', keys: ['map', 'normalMap', 'roughnessMap', 'color', 'envMapIntensity'] }
   const mesh = plain(geometry, material, kit.build.group, 'theme-paneling-sheets')
@@ -1556,7 +1614,10 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
       sheenColor: new THREE.Color('#8a6a50'),
       envMapIntensity: 0.25,
     }), build.group, 'theme-rug')
-    if (rug) rug.receiveShadow = true
+    if (rug) {
+      rug.receiveShadow = true
+      ageRug(rug.material as THREE.MeshPhysicalMaterial)
+    }
   }
 
   // ---- The rest of the room: paneling sheets, the fourth wall, the neon -----

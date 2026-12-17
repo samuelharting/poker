@@ -17,7 +17,7 @@ import {
   type HandShapeId,
   type HandTarget,
 } from './avatarHands'
-import { getLiftedPoint, PEEK_PITCH, HOLE_PAIR_HALF_WIDTH, CORNER_PITCH, CORNER_ROLL, TAP_PITCH, PEEK_GRIP_X, CORNER_GRIP_X, TAP_GRIP_X, NEAR_GRIP_Z, type CardPoint } from './avatarCardHold'
+import { getLiftedPoint, getHeldPoint, PEEK_PITCH, HOLE_PAIR_HALF_WIDTH, HOLE_CARD_LENGTH, CORNER_PITCH, CORNER_ROLL, TAP_PITCH, PEEK_GRIP_X, CORNER_GRIP_X, TAP_GRIP_X, NEAR_GRIP_Z, HOLD_GRIP_X, HOLD_GRIP_Z, type CardPoint } from './avatarCardHold'
 import {
   CHIP_BONK_REACT_SECONDS,
   CHIP_FLICK_GESTURE_SECONDS,
@@ -133,6 +133,12 @@ export interface AvatarPose {
   cardTap: number
   /** 0..1 both hands squaring the two hole cards into one neat pile. */
   cardSquare: number
+  /** 0..1 both hands holding the pair up off the felt (a pick-up, avatarCardHold.ts HOLD_*). */
+  cardHold: number
+  /** 0..1 a card protector (a chip) lying on the hole cards. */
+  cardGuard: number
+  /** 0..1 a hand laid on the hole cards on purpose (a cupped rest, a protecting palm): its fingers may touch the backs. */
+  cardTouch: number
   /** 0..1 how far a drink is raised to the mouth (for the prop's tilt). */
   drinkLift: number
   /** 0..1 middle finger extended (the flick-off gesture). */
@@ -349,6 +355,8 @@ export interface AvatarAnimatorState {
   cardHand: 1 | -1
   /** 0..1 how neatly the hole cards were squared up this hand (they stay put once pushed). */
   cardsSquared: number
+  /** How this player keeps their cards between actions (CARD_REST_*), by seed. */
+  cardRest: number
   /** Social reaction memory (odds history, when a bad beat began, ...) and this frame's weights. */
   reactions: ReactionState
   /** Output: the seat is taking part in its table-talk conversation right now (the face talks, smiles or laughs with it). */
@@ -372,7 +380,7 @@ const BONE_CHANNELS = ANIMATED_BONES.length * 3
 const BODY_CHANNEL_START = BONE_CHANNELS + 3 + 3 + 2
 const HAND_R_CHANNEL = BONE_CHANNELS
 const HAND_L_CHANNEL = BONE_CHANNELS + 3
-const CHANNEL_COUNT = BONE_CHANNELS + 3 + 3 + 2 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 8 + 1 + 1 + 1 + 3
+const CHANNEL_COUNT = BONE_CHANNELS + 3 + 3 + 2 + 3 + 3 + 1 + 1 + 1 + 1 + 1 + 8 + 1 + 1 + 1 + 3 + 3
 /** Wind-up, thrust + jab, a readable ~1.4s hold, and a relaxed return. */
 export const FLIP_OFF_SECONDS = 3.2
 const DRINK_SECONDS = 2.6
@@ -410,7 +418,47 @@ export const CARD_FIDGET_CORNER = 0
 export const CARD_FIDGET_TAP = 1
 export const CARD_FIDGET_SQUARE = 2
 export const CARD_FIDGET_PROTECT = 3
-export const CARD_FIDGET_SECONDS = [2.4, 1.7, 2.0, 2.8] as const
+/** (Hands round 2) Both hands pick the pair up off the felt, hold it a moment, and set it down. */
+export const CARD_FIDGET_HOLD = 4
+export const CARD_FIDGET_SECONDS = [2.4, 1.7, 2.0, 2.8, 3.6] as const
+/**
+ * How a player keeps their hole cards between actions (hands round 2), fixed per player:
+ * both hands on the rail, one hand cupped over the cards, a chip laid on them as a card
+ * protector, or the fingertips of one hand resting on the near corner.
+ * Dev review: window.__cardRest = kind overrides it for every seat.
+ */
+export const CARD_REST_RAIL = 0
+export const CARD_REST_CUP = 1
+export const CARD_REST_PROTECTOR = 2
+export const CARD_REST_TOUCH = 3
+function pickCardRest(hash: number) {
+  const r = ((hash >>> 24) & 0xff) / 255
+  return r < 0.18 ? CARD_REST_RAIL : r < 0.52 ? CARD_REST_CUP : r < 0.76 ? CARD_REST_PROTECTOR : CARD_REST_TOUCH
+}
+/**
+ * Hand targets near the cards were tuned on 0.48 wide cards (0.67 long). They are written from
+ * the near edge now: `nearZ(dz)` is the old offset `HALF_LEN_048 + dz` measured from the near edge,
+ * so a hand that held the near edge still does, whatever the card size. (The room places the pair
+ * from its near edge too, avatarCardHold.ts HOLE_CARD_NEAR_EDGE_INSET.)
+ */
+const HALF_LEN_048 = 0.48 * 88 / 63 / 2
+function nearZ(oldZ: number) {
+  return oldZ - HALF_LEN_048 + HOLE_CARD_LENGTH / 2
+}
+const CARDS_048: Vec3 = [0, 0, 0]
+function writeCards048(anchors: AvatarAnchors): Vec3 {
+  CARDS_048[0] = anchors.cards[0]
+  CARDS_048[1] = anchors.cards[1]
+  CARDS_048[2] = anchors.cards[2] + nearZ(0)
+  return CARDS_048
+}
+/** The pick-up's wrists, from the point of the pair each hand holds (seat units), and the hands' frame. */
+const HOLD_WRIST_OUT = 0.05
+const HOLD_WRIST_UP = 0.12
+const HOLD_WRIST_BACK = 0.2
+const HOLD_FRAME_YAW = 0.22
+const HOLD_FRAME_PITCH = -0.85
+const HOLD_FRAME_ROLL = 0.45
 /** A server-driven peek reads on screen for at least this long, however short the tap. */
 export const LIVE_PEEK_MIN_HOLD_SECONDS = 1.8
 /** Big idles (see 7c): how many kinds, and how long each lasts. */
@@ -549,6 +597,7 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
     cardFidgetKind: -1,
     cardHand: ((hash >>> 16) & 0xff) / 255 < 0.72 ? 1 : -1,
     cardsSquared: 0,
+    cardRest: pickCardRest(hash),
     reactions: createReactionState(),
     chatOn: false,
     peekTell: 0,
@@ -560,11 +609,19 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
   }
 }
 
+/** This player's card rest (the dev override wins). */
+export function getCardRest(state: Pick<AvatarAnimatorState, 'cardRest'>) {
+  const force = process.env.NODE_ENV !== 'production' ? (globalThis as { __cardRest?: number }).__cardRest : undefined
+  return typeof force === 'number' && force >= 0 && force <= 3 ? force : state.cardRest
+}
+
 /** The next card fidget: never the same one twice running; corners and taps are the common ones. */
 function pickCardFidget(state: AvatarAnimatorState) {
   const r = state.random()
-  let kind = r < 0.34 ? CARD_FIDGET_CORNER : r < 0.62 ? CARD_FIDGET_TAP : r < 0.84 ? CARD_FIDGET_SQUARE : CARD_FIDGET_PROTECT
-  if (kind === state.cardFidgetKind) kind = (kind + 1 + Math.floor(state.random() * 3)) % 4
+  // A protector player keeps the chip on: no pick-up (that would carry the chip off with the cards).
+  const holds = getCardRest(state) !== CARD_REST_PROTECTOR
+  let kind = r < 0.28 ? CARD_FIDGET_CORNER : r < 0.5 ? CARD_FIDGET_TAP : r < 0.66 ? CARD_FIDGET_SQUARE : r < 0.78 ? CARD_FIDGET_PROTECT : holds ? CARD_FIDGET_HOLD : CARD_FIDGET_CORNER
+  if (kind === state.cardFidgetKind) kind = (kind + 1 + Math.floor(state.random() * 3)) % (holds ? 5 : 4)
   return kind
 }
 
@@ -587,6 +644,9 @@ function emptyPose(handShapeR: HandTarget = NEUTRAL_HAND_TARGET, handShapeL: Han
     cardCorner: 0,
     cardTap: 0,
     cardSquare: 0,
+    cardHold: 0,
+    cardGuard: 0,
+    cardTouch: 0,
     drinkLift: 0,
     middleFinger: 0,
     elbowOut: 0,
@@ -665,6 +725,7 @@ function dropCards(pose: AvatarPose, keep: number) {
   pose.cardTap = Math.max(-k, Math.min(k, pose.cardTap))
   pose.cardCorner = Math.max(-k, Math.min(k, pose.cardCorner))
   pose.cardSquare = Math.min(pose.cardSquare, k)
+  pose.cardHold = Math.min(pose.cardHold, k)
 }
 
 /**
@@ -807,6 +868,27 @@ function restWristZ(railZ: number, shoulder: Vec3, shift: number) {
 }
 
 /** restingHands without allocating: writes the wrists into `right` / `left`, the curls into restCurl, returns the style. */
+/**
+ * The wrist of a hand that keeps the cards (hands round 2), seat space. Cup: the forearm on the
+ * rail's inner slope, the wrist just behind the near edge, the fingers draped over the backs.
+ * Touch: the wrist further back on the rail, only the fingertips on the near corner. Both breathe
+ * a few millimetres.
+ */
+const CARD_REST_GOAL: Vec3 = [0, 0, 0]
+function getCardRestTarget(anchors: AvatarAnchors, rest: number, side: 1 | -1, time: number, seed: number, motion: number): Vec3 {
+  const drift = 0.004 * Math.sin(time * 0.7 + seed * 11) * motion
+  if (rest === CARD_REST_CUP) {
+    CARD_REST_GOAL[0] = anchors.cards[0] + side * (HOLE_PAIR_HALF_WIDTH * 0.45)
+    CARD_REST_GOAL[1] = anchors.cards[1] + 0.085 + drift
+    CARD_REST_GOAL[2] = anchors.cards[2] + HOLE_CARD_LENGTH / 2 + 0.11
+  } else {
+    CARD_REST_GOAL[0] = anchors.cards[0] + side * (HOLE_PAIR_HALF_WIDTH * 0.95)
+    CARD_REST_GOAL[1] = anchors.cards[1] + 0.13 + drift
+    CARD_REST_GOAL[2] = anchors.cards[2] + HOLE_CARD_LENGTH / 2 + 0.08
+  }
+  return CARD_REST_GOAL
+}
+
 function writeRestingHands(anchors: AvatarAnchors, seed: number, right: Vec3, left: Vec3) {
   const style = Math.floor(seed * 4) % 4
   const railZ = (anchors.railR[2] + anchors.railL[2]) / 2
@@ -989,6 +1071,9 @@ function resetPose(pose: AvatarPose, shapeR: HandTarget, shapeL: HandTarget): Av
   pose.cardCorner = 0
   pose.cardTap = 0
   pose.cardSquare = 0
+  pose.cardHold = 0
+  pose.cardGuard = 0
+  pose.cardTouch = 0
   pose.drinkLift = 0
   pose.middleFinger = 0
   pose.elbowOut = 0
@@ -1067,6 +1152,9 @@ export function computeAvatarTargetPose(
   const { time, anchors } = input
   const motion = input.reducedMotion ? 0 : 1
   const seed = state.seed
+  // Where the old (0.48) cards' centre was for the same near edge: the hand targets tuned on
+  // those cards stay where they were in the seat (see nearZ).
+  const cards048 = writeCards048(anchors)
 
   // Transition bookkeeping.
   if (input.winner && !Number.isFinite(state.winnerSince)) {
@@ -1105,6 +1193,20 @@ export function computeAvatarTargetPose(
   // Written into the pose's own arrays (no per-frame allocation).
   writeRestingHands(anchors, seed, pose.handR, pose.handL)
   const rest = { curlR: restCurl.R, curlL: restCurl.L }
+  // (Hands round 2) Between actions the cards are kept the player's way (CARD_REST_*): a hand
+  // cupped over them, fingertips on a corner, a chip on them, or just hands on the rail. Written
+  // into the resting spot itself, so every gesture that goes home comes back to the cards.
+  const cardRest = getCardRest(state)
+  // (Not on the frame the cards arrive: the deal's clock, state.dealtAt, is set further down.)
+  const cardRestW = input.hasCards && state.hadCardsBefore && !input.folded && !input.winner && !input.loser && !input.passedOut && !input.dealing
+    ? smoothStep((time - state.dealtAt - 1.3) / 0.7)
+    : 0
+  const cardRestSide = state.cardHand
+  const cardRestHand = cardRestSide > 0 ? pose.handR : pose.handL
+  if (cardRestW > 0.001 && (cardRest === CARD_REST_CUP || cardRest === CARD_REST_TOUCH)) {
+    blendTo(cardRestHand, getCardRestTarget(anchors, cardRest, cardRestSide, time, seed, motion), cardRestW)
+  }
+  pose.cardGuard = cardRest === CARD_REST_PROTECTOR && input.hasCards && state.hadCardsBefore && !input.folded ? smoothStep((time - state.dealtAt - 1.1) / 0.35) : 0
   // (pose.handL is mutated in place below: keep the resting spot for gestures that return to it.)
   const restLx = pose.handL[0]
   const restLy = pose.handL[1]
@@ -1261,8 +1363,8 @@ export function computeAvatarTargetPose(
     const lifted = smoothStep((elapsed - 0.45) / 0.35) * peek
     add(bones.Chest, 0.09, 0.02, 0, peek)
     add(bones.Head, 0.26, 0.03, 0, peek)
-    blendTo(pose.handR, offset(anchors.cards, 0.17, 0.09 + 0.08 * lifted, 0.14), peek)
-    blendTo(pose.handL, offset(anchors.cards, -0.22, 0.1 + 0.04 * lifted, 0.2), peek * 0.85)
+    blendTo(pose.handR, offset(cards048, 0.17, 0.09 + 0.08 * lifted, 0.14), peek)
+    blendTo(pose.handL, offset(cards048, -0.22, 0.1 + 0.04 * lifted, 0.2), peek * 0.85)
     pose.fingerCurlR += 0.2 * peek
     // Both hands cup the near corners, fingertips tucked under the edge.
     handShape(pose, 'R', 'peek', peek)
@@ -1288,7 +1390,7 @@ export function computeAvatarTargetPose(
     add(bones.Head, 0.2 * look, 0, 0)
     add(bones.Neck, 0.06 * look, 0, 0)
     add(bones.Chest, 0.04 * look, 0, 0)
-    blendTo(pose.handR, offset(anchors.cards, 0.1, 0.07, 0.2), square * 0.85)
+    blendTo(pose.handR, offset(cards048, 0.1, 0.07, 0.2), square * 0.85)
     handShape(pose, 'R', 'card', square * 0.85)
     handFrame(pose, 'R', square * 0.85, 0, -0.05, 0.1)
   }
@@ -1348,8 +1450,9 @@ export function computeAvatarTargetPose(
         // two cards into one neat pile; then they let go and go back to the rail.
         const press = smoothStep((e - 0.55) / 0.3) * (1 - smoothStep((e - (duration - 0.75)) / 0.3)) * w
         // Hands on edge, fingers forward along the long sides, palms in toward the cards.
-        blendTo(pose.handR, cardPoint(anchors, 0, 0, HOLE_PAIR_HALF_WIDTH, 0.1, 0.08 - 0.045 * press, 0.09, 0.22), w)
-        blendTo(pose.handL, cardPoint(anchors, 0, 0, -HOLE_PAIR_HALF_WIDTH, 0.1, -0.08 + 0.045 * press, 0.09, 0.22), w)
+        // (Hands round 2: the wrists just behind the near corners, so the fingers run along the sides of the real pair.)
+        blendTo(pose.handR, cardPoint(anchors, 0, 0, HOLE_PAIR_HALF_WIDTH, 0, 0.08 - 0.045 * press, 0.09, 0.2), w)
+        blendTo(pose.handL, cardPoint(anchors, 0, 0, -HOLE_PAIR_HALF_WIDTH, 0, -0.08 + 0.045 * press, 0.09, 0.2), w)
         handShape(pose, 'R', 'flat', w * 0.8)
         handShape(pose, 'L', 'flat', w * 0.8)
         handFrame(pose, 'R', w, 0.12, -0.3, 1.05)
@@ -1358,9 +1461,37 @@ export function computeAvatarTargetPose(
         state.cardsSquared = Math.max(state.cardsSquared, press)
         add(bones.Head, 0.18, 0, 0, w)
         add(bones.Chest, 0.05, 0, 0, w)
+      } else if (kind === CARD_FIDGET_HOLD) {
+        // (Hands round 2) The pick-up: both hands to the long sides of the pair, thumbs under the
+        // near half, fingers over the backs; the pair comes up off the felt toward the chest, near
+        // edge up, is held and looked at for a beat with a small rock, and is set back down before
+        // the hands let go. The room carries the cards only as far as both hands really are
+        // (avatarCardHold.ts followHoldFingers).
+        const up = smoothStep((e - 0.5) / 0.55) * (1 - smoothStep((e - (duration - 1.2)) / 0.55))
+        const rock = 0.06 * Math.sin((e - 1.05) * 3.1) * smoothStep((e - 1.05) / 0.3) * up * motion
+        const h = clamp01(up * w * (1 + rock))
+        for (const s of [1, -1] as const) {
+          const grip = getHeldPoint(h, s * HOLD_GRIP_X, HOLD_GRIP_Z, liftedPoint)
+          // The wrist sits out to the side, a little up and behind the grip; it rises and tips with the pair.
+          blendTo(s > 0 ? pose.handR : pose.handL, offset(anchors.cards, grip.x + s * HOLD_WRIST_OUT, grip.y - CARDS_ANCHOR_UP + HOLD_WRIST_UP, grip.z + HOLD_WRIST_BACK), w)
+          const S: Side = s > 0 ? 'R' : 'L'
+          handShape(pose, S, 'card', w)
+          // Fingers steeply down onto the backs while the pair is on the felt (the forearm rides the
+          // rail), levelling out as it comes up into the hands.
+          handFrame(pose, S, w, HOLD_FRAME_YAW, HOLD_FRAME_PITCH + 0.62 * h, HOLD_FRAME_ROLL)
+        }
+        pose.fingerCurlR = pose.fingerCurlR * (1 - w) + 0.35 * w
+        pose.fingerCurlL = pose.fingerCurlL * (1 - w) + 0.35 * w
+        pose.cardHold = h
+        // Elbows in, a look down at the held cards, a small lean over them.
+        add(bones.Head, 0.2 + 0.06 * h, 0, 0, w)
+        add(bones.Neck, 0.06 * h, 0, 0, w)
+        add(bones.Chest, 0.05 + 0.03 * h, 0, 0, w)
       } else {
         // Protecting them: a flat hand laid over the cards, fingers over the far half.
-        blendTo(hand, offset(anchors.cards, side * 0.08, 0.07, 0.02), w)
+        // (Hands round 2: the wrist just behind the near edge; the hand now covers the whole pair.)
+        blendTo(hand, offset(anchors.cards, side * 0.03, 0.07, HOLE_CARD_LENGTH / 2 + 0.03), w)
+        pose.cardTouch = Math.max(pose.cardTouch, w)
         handShape(pose, S, 'flat', w * 0.85)
         handFrame(pose, S, w, 0.25, -0.12, 0)
         add(bones.Head, 0.08, 0, 0, w)
@@ -1593,8 +1724,8 @@ export function computeAvatarTargetPose(
       const lifted = smoothStep((since - 1.25) / 0.3) * recheck
       add(bones.Chest, 0.08, 0.02, 0, recheck)
       add(bones.Head, 0.24, 0.03, 0, recheck)
-      blendTo(pose.handR, offset(anchors.cards, 0.17, 0.09 + 0.07 * lifted, 0.14), recheck)
-      blendTo(pose.handL, offset(anchors.cards, -0.22, 0.1 + 0.03 * lifted, 0.2), recheck * 0.85)
+      blendTo(pose.handR, offset(cards048, 0.17, 0.09 + 0.07 * lifted, 0.14), recheck)
+      blendTo(pose.handL, offset(cards048, -0.22, 0.1 + 0.03 * lifted, 0.2), recheck * 0.85)
       handShape(pose, 'R', 'peek', recheck)
       handShape(pose, 'L', 'peek', recheck * 0.85)
       handFrame(pose, 'R', recheck, 0, -0.14, 0.08)
@@ -1674,13 +1805,16 @@ export function computeAvatarTargetPose(
       case 'check': {
         // Wind up, two crisp knuckle taps on the felt (head nods with them), lift away.
         const reach = envelope(t, 1, 0.16, 0.22)
-        const tap = Math.max(0, Math.sin(clamp01((t - 0.2) / 0.14) * Math.PI), Math.sin(clamp01((t - 0.42) / 0.14) * Math.PI))
+        // (Hands round 2: the first knock is the heavy one, the second an echo; each drops fast and
+        // lifts slow, as a hand with weight behind it does.)
+        const knock = (k: number) => k <= 0 || k >= 1 ? 0 : k < 0.4 ? Math.sin((k / 0.4) * Math.PI / 2) : Math.cos(((k - 0.4) / 0.6) * Math.PI / 2)
+        const tap = Math.max(0, knock((t - 0.2) / 0.15), 0.72 * knock((t - 0.43) / 0.13))
         const cock = smoothStep(t / 0.18) * (1 - smoothStep((t - 0.2) / 0.08))
         const lift = smoothStep((t - 0.58) / 0.2) * (1 - smoothStep((t - 0.8) / 0.2))
         // (Round 11, probed on every seat: the fingers tap the near half of the card backs. The old
         // spot was the cards' front edge with the wrist over the rail cushion, so by a few cm of
         // seat layout it either hovered 10 cm up or sank into the cards' edge.)
-        blendTo(pose.handR, offset(anchors.cards, 0.06, 0.215 + 0.05 * cock - 0.105 * tap + 0.06 * lift, 0.24 + 0.02 * lift), reach)
+        blendTo(pose.handR, offset(cards048, 0.06, 0.215 + 0.05 * cock - 0.105 * tap + 0.06 * lift, 0.24 + 0.02 * lift), reach)
         add(bones.WristR, 0.5 * tap - 0.35 * cock - 0.2 * lift, 0, 0, reach)
         pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + reach
         // Knuckle rap (a fist) or a two-finger tap, by the player's style; the
@@ -1717,6 +1851,9 @@ export function computeAvatarTargetPose(
         // is only part of the way when the cue ends; the springs carry it the rest, unhurried.)
         const back = 0.7 * smoothStep((t - 0.82) / 0.3)
         const flick = pulse(t, 0.8, 0.08, 0.16) * motion
+        // (Hands round 2) Weight: the push carries the hand on a little past the release, then it
+        // recoils before going home, and the eyes ride with the chips out to the line.
+        const follow = pulse(t, 0.74, 0.07, 0.2) * motion
         const hold = reach * (1 - back)
         pose.stackGrip = Math.max(pose.stackGrip, hold)
         // The wrist rides just above the top chips (the fingers curl over the
@@ -1741,7 +1878,12 @@ export function computeAvatarTargetPose(
           grabbed[1] - lift * smoothStep((push - 0.6) / 0.4) + (isCall ? 0 : Math.sin(push * Math.PI) * (0.05 + 0.05 * big)) + 0.07 * release,
           grabbed[2] + toBetZ * travel * push + 0.05 * release,
         ]
+        path[0] += toBetX / toBetLength * 0.035 * follow
+        path[1] -= 0.012 * follow
+        path[2] += toBetZ / toBetLength * 0.035 * follow
         blendTo(pose.handR, path, hold)
+        const chipsYaw = Math.atan2(-(anchors.betSpot[0] * 0.5 + anchors.stack[0] * 0.5), -(anchors.betSpot[2] * 0.5 + anchors.stack[2] * 0.5))
+        add(bones.Head, 0.08 * push * (1 - back), 0.35 * chipsYaw * push * (1 - back), 0)
         if (isCall) {
           // Flat hand behind the stack, palm down, fingers together.
           // (Round 11b: less wrist extension; the fingers lie on the top chips instead of 9 cm over them.)
@@ -1851,6 +1993,9 @@ export function computeAvatarTargetPose(
         // most of the work, sized to what the arms need; this is only the push from the hips.)
         add(bones.Chest, (0.12 * shove + 0.05 * slam) * (1 - settle), 0, 0)
         add(bones.Torso, 0.04 * shove * (1 - settle), 0, 0)
+        // (Hands round 2) The shove comes from the shoulders: both roll forward into it, and drop on the slam.
+        add(bones.ShoulderR, 0, 0, (-0.07 * shove - 0.04 * slam) * (1 - settle))
+        add(bones.ShoulderL, 0, 0, (0.07 * shove + 0.04 * slam) * (1 - settle))
         add(bones.Neck, -0.04 * hold * (1 - settle), 0, 0)
         add(bones.Head, (0.04 * shove - 0.1 * hold) * (1 - settle), 0, 0)
         pose.bodyPosition[2] -= (0.06 * shove + 0.03 * slam) * (1 - settle)
@@ -1868,18 +2013,18 @@ export function computeAvatarTargetPose(
         // (Arms round, measured: the toss reached a fifth of the way to the board, half a metre
         // past the cards and out of arm's reach, so the whole trunk dived after it and the head
         // dropped 35 cm. The hand now lets go a hand's length past the cards; the cards fly on.)
-        const boardX = anchors.board[0] - anchors.cards[0]
-        const boardZ = anchors.board[2] - anchors.cards[2]
+        const boardX = anchors.board[0] - cards048[0]
+        const boardZ = anchors.board[2] - cards048[2]
         const tossReach = Math.min(0.2, Math.hypot(boardX, boardZ) * 0.2) / (Math.hypot(boardX, boardZ) || 1)
         const toward: Vec3 = [
-          anchors.cards[0] + boardX * tossReach,
+          cards048[0] + boardX * tossReach,
           // (Round 11: a low muck skimming the felt, not a lob.)
-          anchors.cards[1] + 0.09 + 0.04 * follow,
-          anchors.cards[2] + 0.22 + boardZ * tossReach,
+          cards048[1] + 0.09 + 0.04 * follow,
+          cards048[2] + 0.22 + boardZ * tossReach,
         ]
         // (Round 12: wrist behind the near edge, fingers hooked down onto it, so from across the
         // table it reads as a pinch of the two cards, not a palm laid on top of them.)
-        blendTo(pose.handR, offset(anchors.cards, 0.06, 0.09 + 0.1 * cock, 0.3 + 0.06 * cock), reach * (1 - back))
+        blendTo(pose.handR, offset(cards048, 0.06, 0.09 + 0.1 * cock, 0.3 + 0.06 * cock), reach * (1 - back))
         blendTo(pose.handR, toward, flick * (1 - back))
         add(bones.WristR, 0.42 * cock - 0.55 * flick - 0.22 * follow, 0, 0.3 * flick, 1 - back)
         pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + (0.75 - 0.65 * flick) * reach
@@ -2069,7 +2214,9 @@ export function computeAvatarTargetPose(
       case 5: { // card protection: a flat hand resting on the hole cards, the other on the rail
         const settle = smoothStep((elapsed - 0.2) / 0.8)
         // Palm on the cards, fingers over their far edge; a lean to reach.
-        blendTo(pose.handR, offset(anchors.cards, 0.06, 0.07, 0.0), w)
+        // (Hands round 2: from the real card's near edge; the wrist just behind it, the palm over the backs.)
+        blendTo(pose.handR, offset(anchors.cards, 0.04, 0.07, HOLE_CARD_LENGTH / 2 + 0.03), w)
+        pose.cardTouch = Math.max(pose.cardTouch, w)
         pose.handR[1] += 0.004 * Math.sin(elapsed * 2.1) * motion
         pose.fingerCurlR = pose.fingerCurlR * (1 - w) + 0.12 * w
         handShape(pose, 'R', 'flat', w * 0.85)
@@ -2148,7 +2295,7 @@ export function computeAvatarTargetPose(
         add(bones.Chest, 0.05 * look, 0, 0, w)
         const touch = envelope(elapsed - 0.25, 2.0, 0.45, 0.55)
         const left = state.idleVariant % 2 === 1
-        blendTo(left ? pose.handL : pose.handR, offset(anchors.cards, left ? -0.11 : 0.11, 0.035, 0.15), touch * w)
+        blendTo(left ? pose.handL : pose.handR, offset(anchors.cards, left ? -0.06 : 0.06, 0.05, HOLE_CARD_LENGTH / 2 + 0.1), touch * w)
         handShape(pose, left ? 'L' : 'R', 'chipRest', touch * w)
         handFrame(pose, left ? 'L' : 'R', touch * w, 0.15, -0.22, 0)
         // A light double tap of the fingertips on the card backs mid-way.
@@ -2590,7 +2737,7 @@ export function computeAvatarTargetPose(
         const g = envelope(e - 0.25, 2.5, 0.45, 0.6) * motion
         const cock = smoothStep((e - 0.55) / 0.3) * (1 - smoothStep((e - 0.95) / 0.12))
         const flick = smoothStep((e - 0.95) / 0.16)
-        blendTo(hand, offset(anchors.cards, 0.1 * side, 0.05 + 0.04 * cock, 0.08 + 0.06 * cock - 0.16 * flick), g)
+        blendTo(hand, offset(cards048, 0.1 * side, 0.05 + 0.04 * cock, 0.08 + 0.06 * cock - 0.16 * flick), g)
         add(side === 1 ? bones.WristR : bones.WristL, 0.4 * cock - 0.55 * flick, 0, 0, g)
         handShape(pose, letter, 'chipRest', g * (1 - flick))
         handShape(pose, letter, 'open', g * flick * 0.6)
@@ -2613,11 +2760,11 @@ export function computeAvatarTargetPose(
       const pullR = smoothStep((sinceWin - 0.3) / 0.75)
       const pullL = smoothStep((sinceWin - 0.38) / 0.75)
       const far: Vec3 = [
-        anchors.cards[0] + (anchors.board[0] - anchors.cards[0]) * 0.22,
-        anchors.cards[1] + 0.055,
-        anchors.cards[2] + (anchors.board[2] - anchors.cards[2]) * 0.22,
+        cards048[0] + (anchors.board[0] - cards048[0]) * 0.22,
+        cards048[1] + 0.055,
+        cards048[2] + (anchors.board[2] - cards048[2]) * 0.22,
       ]
-      const near = offset(anchors.cards, 0, 0.045, 0.2)
+      const near = offset(cards048, 0, 0.045, 0.2)
       const sweep = (pull: number, x: number): Vec3 => [
         far[0] + (near[0] - far[0]) * pull + x,
         far[1] + 0.025 * Math.sin(pull * Math.PI),
@@ -2657,8 +2804,8 @@ export function computeAvatarTargetPose(
           const nod = (pulse(e, 0.4, 0.14, 0.3) + 0.75 * pulse(e, 0.95, 0.14, 0.35)) * motion
           add(bones.Head, 0.1 * nod, 0.06 * Math.sin(e * 1.1 + seed * 4), 0.07, g)
           add(bones.Neck, 0.04 * nod, 0, 0, g)
-          blendTo(pose.handR, offset(anchors.cards, 0.13, 0.045, 0.21), g * 0.8)
-          blendTo(pose.handL, offset(anchors.cards, -0.13, 0.045, 0.21), g * 0.8)
+          blendTo(pose.handR, offset(cards048, 0.13, 0.045, 0.21), g * 0.8)
+          blendTo(pose.handL, offset(cards048, -0.13, 0.045, 0.21), g * 0.8)
           handShape(pose, 'R', 'chipRest', g * 0.8)
           handShape(pose, 'L', 'chipRest', g * 0.8)
           break
@@ -2685,8 +2832,8 @@ export function computeAvatarTargetPose(
           // Squaring up the winnings: both hands cup the new pile and tap it tidy twice,
           // eyes down on the chips.
           const tap = (pulse(e, 0.55, 0.1, 0.2) + pulse(e, 1.15, 0.1, 0.2) + 0.6 * pulse(e, 1.7, 0.1, 0.2)) * motion
-          blendTo(pose.handR, offset(anchors.cards, 0.11 - 0.025 * tap, 0.05, 0.2), g)
-          blendTo(pose.handL, offset(anchors.cards, -0.11 + 0.025 * tap, 0.05, 0.2), g)
+          blendTo(pose.handR, offset(cards048, 0.11 - 0.025 * tap, 0.05, 0.2), g)
+          blendTo(pose.handL, offset(cards048, -0.11 + 0.025 * tap, 0.05, 0.2), g)
           handShape(pose, 'R', 'grab', g * 0.7)
           handShape(pose, 'L', 'grab', g * 0.7)
           handFrame(pose, 'R', g, 0.5, -0.1, 0.6)
@@ -2832,11 +2979,11 @@ export function computeAvatarTargetPose(
     if (rakeW > 0) {
       const pull = smoothStep((sinceWin - 0.3) / 0.65)
       const far: Vec3 = [
-        anchors.cards[0] + (anchors.board[0] - anchors.cards[0]) * 0.3,
-        anchors.cards[1] + 0.06,
-        anchors.cards[2] + (anchors.board[2] - anchors.cards[2]) * 0.3,
+        cards048[0] + (anchors.board[0] - cards048[0]) * 0.3,
+        cards048[1] + 0.06,
+        cards048[2] + (anchors.board[2] - cards048[2]) * 0.3,
       ]
-      const near = offset(anchors.cards, 0, 0.06, 0.25)
+      const near = offset(cards048, 0, 0.06, 0.25)
       const sweep: Vec3 = [far[0] + (near[0] - far[0]) * pull, far[1], far[2] + (near[2] - far[2]) * pull]
       blendTo(pose.handR, offset(sweep, 0.2, 0, 0), rakeW)
       blendTo(pose.handL, offset(sweep, -0.2, 0, 0), rakeW)
@@ -4045,6 +4192,30 @@ export function computeAvatarTargetPose(
     bones.WristL = [wrist[0], wrist[1], wrist[2]]
   }
 
+  // (Hands round 2) The card rest's hand frame and shape, only as far as the hand is still at its
+  // resting spot on the cards (a gesture that took it away owns the frame).
+  if (cardRestW > 0.001 && (cardRest === CARD_REST_CUP || cardRest === CARD_REST_TOUCH)) {
+    const goal = getCardRestTarget(anchors, cardRest, cardRestSide, time, seed, motion)
+    const d = Math.hypot(cardRestHand[0] - goal[0], cardRestHand[1] - goal[1], cardRestHand[2] - goal[2])
+    const on = cardRestW * (1 - smoothStep((d - 0.02) / 0.1))
+    if (on > 0.001) {
+      const S: Side = cardRestSide > 0 ? 'R' : 'L'
+      if (cardRest === CARD_REST_CUP) {
+        // Fingers draped forward over the backs, slightly cupped, angled in toward the middle.
+        handShape(pose, S, 'cup', on * 0.7)
+        handShape(pose, S, 'flat', on * 0.3)
+        handFrame(pose, S, on, 0.32, -0.58, 0.12)
+      } else {
+        // Index and middle fingertips on the near corner, the rest curled loosely.
+        handShape(pose, S, 'chipRest', on)
+        handFrame(pose, S, on, 0.2, -0.75, 0.06)
+      }
+      if (S === 'R') pose.fingerCurlR = pose.fingerCurlR * (1 - on) + 0.12 * on
+      else pose.fingerCurlL = pose.fingerCurlL * (1 - on) + 0.12 * on
+      pose.cardTouch = Math.max(pose.cardTouch, on)
+    }
+  }
+
   // Keep faces visible: clamp the stacked downward pitch of neck + head, and
   // keep the body close to the chair no matter what stacks up.
   // Leaning in, people keep their eyes up: counter a deep chest lean at the head.
@@ -4340,6 +4511,9 @@ function writeChannels(pose: AvatarPose, out: number[]) {
   out[index++] = pose.cardCorner
   out[index++] = pose.cardTap
   out[index++] = pose.cardSquare
+  out[index++] = pose.cardHold
+  out[index++] = pose.cardGuard
+  out[index++] = pose.cardTouch
 }
 
 function readChannels(values: readonly number[], state: AvatarAnimatorState): AvatarPose {
@@ -4375,6 +4549,9 @@ function readChannels(values: readonly number[], state: AvatarAnimatorState): Av
   pose.cardCorner = values[index++]!
   pose.cardTap = values[index++]!
   pose.cardSquare = values[index++]!
+  pose.cardHold = values[index++]!
+  pose.cardGuard = values[index++]!
+  pose.cardTouch = values[index++]!
   return pose
 }
 

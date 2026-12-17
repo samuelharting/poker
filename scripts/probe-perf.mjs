@@ -343,20 +343,9 @@ result.texturePaints = await page.evaluate(() => {
 result.dog = await page.evaluate(() => {
   const dog = window.__roomDog?.dog
   if (!dog) return null
-  const maps = []
-  dog.group.traverse(object => {
-    for (const material of [object.material].flat()) for (const key of ['map', 'normalMap', 'roughnessMap']) if (material?.[key]?.image?.data) maps.push(material[key].image.data)
-  })
-  const bake = performance.getEntriesByName('p3d-bake-worker:dog')[0]
-  const paintsDone = performance.getEntriesByName('p3d:paints-done')[0]
-  return {
-    triangles: dog.rig.triangles,
-    shown: dog.group.children.every(child => child.visible),
-    blankMaps: maps.filter(data => !data.some(value => value !== 0)).length,
-    maps: maps.length,
-    workerBakeMs: bake ? Math.round(bake.duration) : null,
-    bakeEndsBeforePaintsDone: bake && paintsDone ? bake.startTime + bake.duration <= paintsDone.startTime : null,
-  }
+  let triangles = 0
+  dog.model?.root.traverse(object => { if (object.isMesh) triangles += (object.geometry.index?.count ?? object.geometry.attributes.position.count) / 3 })
+  return { loaded: Boolean(dog.model), failed: dog.failed, shown: Boolean(dog.model?.root.visible), triangles }
 })
 result.wsRoom = (marks.ws.find(url => /part/.test(url)) ?? '').replace(/\?.*/, '')
 

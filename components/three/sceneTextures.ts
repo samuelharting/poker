@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { getSuitInk, type SuitColorMode } from '@/lib/suitColors'
-import { isTexturePaintDeferred, queueTexturePaint } from './texturePaintQueue'
+import { isTexturePaintDeferred, markCanvasPainted, markCanvasUnpainted, queueTexturePaint } from './texturePaintQueue'
 import { CARD_FACE_LAYOUTS, paintCardFace, paintSidewaysCardFace, type CardFaceLayout } from './cardFaceArt'
 
 /**
@@ -82,8 +82,10 @@ function cachedCanvasTexture(
 
   const texture = new THREE.CanvasTexture(canvas)
   if (paintLater) {
+    markCanvasUnpainted(canvas)
     queueTexturePaint(() => {
       redraw()
+      markCanvasPainted(canvas)
       texture.needsUpdate = true
     }, key)
   }

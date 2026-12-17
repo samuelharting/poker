@@ -43,7 +43,7 @@ import {
 import { getArmChain, solveArmIK } from './avatarIK'
 import { updateAvatarHands } from './avatarHands'
 import { solveAvatarArms, type ArmSolveContext } from './avatarBodyArms'
-import { followFingers, getHoleCardsPose, type CardHoldRequest, type HoleCardsLift, type HoleCardsPose } from './avatarCardHold'
+import { blendHeldPose, followFingers, followHoldFingers, getHeldCentre, getHoleCardsPose, HOLD_FAN, HOLE_CARD_LENGTH, HOLE_CARD_NEAR_EDGE_INSET, HOLE_CARD_SPREAD, HOLE_CARD_STACK_GAP, HOLE_CARD_WIDTH, type CardHoldRequest, type HoleCardsLift, type HoleCardsPose } from './avatarCardHold'
 import { measureCardFingers } from './avatarCardFingers'
 import { updateHatSecondary } from './avatarBodySecondary'
 import { createAvatarBling, disposeAvatarBling, updateAvatarBling, type AvatarBling } from './avatarBling'
@@ -231,7 +231,7 @@ import {
 } from './sceneLighting'
 import { collectTextures, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
 import { setPbrWorkerBaker } from './themeTextures'
-import { bakePbrInWorker, prewarmPbrWorkers } from './themeTextureWorkerClient'
+import { bakePbrInWorker, prebakeBasementPbr } from './themeTextureWorkerClient'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from './texturePaintQueue'
 import {
   disposeSceneTextures,
@@ -1065,7 +1065,8 @@ function setSeatPosition(seat: SeatRuntime, visualSeat: number) {
   const railRest = at(RAIL_WIDTH * 0.6, RAIL_PEAK_Y + 0.06)
   seat.anchors.railR = [HAND_SPREAD / scale, railRest[1], railRest[2]]
   seat.anchors.railL = [-HAND_SPREAD / scale, railRest[1], railRest[2]]
-  const cardSpot = at(-0.42, FELT_TOP_Y + 0.012)
+  // (Hands round 2) Placed from the near edge: it sits where the hands reach, whatever the card size.
+  const cardSpot = at(-(HOLE_CARD_NEAR_EDGE_INSET + HOLE_CARD_LENGTH / 2), FELT_TOP_Y + 0.012)
   seat.cardLocalZ = cardSpot[2]
   seat.anchors.cards = [0, cardSpot[1] + 0.02, cardSpot[2]]
   seat.cards.userData.restY = cardSpot[1]
@@ -1280,13 +1281,13 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
   root.add(cards)
   const cardMeshes: THREE.Object3D[] = []
   const holeCards: CardMesh[] = []
-  for (const [index, x] of [-0.17, 0.17].entries()) {
+  for (const [index, x] of [-HOLE_CARD_SPREAD, HOLE_CARD_SPREAD].entries()) {
     const card = createCardMesh(HOLE_CARD_WIDTH)
     // Face down by default; showdown flips each card over its long edge.
     // Each player squares their cards a little differently (fixed per player and card).
     const slop = getCardPlacementJitter(`${player.id}:${index}`)
     card.group.rotation.set(0, (index === 0 ? -0.16 : 0.12) + slop.yaw * 2, Math.PI)
-    card.group.position.set(x, index * 0.014, slop.z)
+    card.group.position.set(x, index * HOLE_CARD_STACK_GAP, slop.z)
     card.group.userData.baseX = x
     card.group.userData.baseZ = slop.z
     card.group.userData.baseYaw = card.group.rotation.y
@@ -1295,6 +1296,8 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
     cardMeshes.push(card.group)
     holeCards.push(card)
   }
+  cards.userData.protector = createCardProtector(player.id)
+  cards.add(cards.userData.protector as THREE.Object3D)
 
   // A thick white acrylic puck: polished (clearcoat) with a faint milky glow
   // standing in for light scattering inside it, so it also reads in the rail's
@@ -1795,10 +1798,10 @@ interface SeatDealInfo {
 
 function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal: SeatDealInfo = { order: 0, count: 1 }) {
   if (seat.visualSeat !== player.visualSeat) setSeatPosition(seat, player.visualSeat)
+  updateRealisticSuitSeat(seat.avatarStyle, seat.visualSeat)
   // Desktop is framed from the local player's chair. Their physical avatar would
   // sit between the camera and their DOM-rendered hole cards, so keep that seat
   // out of the 3D scene while retaining its readable fixed hand and stack HUD.
-  updateRealisticSuitSeat(seat.avatarStyle, seat.visualSeat)
   seat.root.visible = !player.isHero && !seat.linkHold
   seat.isHero = player.isHero
 
@@ -2071,8 +2074,52 @@ const OPPONENT_STACK_SIDES: Record<TableVisualSeat, number> = {
   6: 0.66,
   7: 0.66,
 }
-/** Opponents' hole cards: closer to the board cards' size so they don't read as toys. */
-const HOLE_CARD_WIDTH = 0.48
+// Opponents' hole cards: HOLE_CARD_WIDTH (avatarCardHold.ts), sized to the avatars' hands.
+
+/**
+ * (Hands round 2) A card protector: one of the player's chips laid on their hole cards (players
+ * whose card rest is CARD_REST_PROTECTOR, avatarAnimator.ts). A chip proxy like the stacks', so the
+ * chip instancer draws it (no draw of its own). Rides on the pair, toward its far end.
+ */
+const PROTECTOR_SCALE = 0.55
+function createCardProtector(playerId: string) {
+  const materials = getSharedChipMaterials()
+  const denomination = hashMotionSeed(`protector:${playerId}`) % CHIP_DENOMINATIONS.length
+  const chip = new THREE.Mesh(getChipGeometry(), [materials[denomination * 2]!, materials[denomination * 2 + 1]!, materials[denomination * 2 + 1]!])
+  chip.name = 'card-protector'
+  chip.userData.denomination = denomination
+  // Not a column's bottom chip: no felt contact blob (it lies on the cards).
+  chip.userData.level = 1
+  chip.userData.size = 0
+  chip.layers.set(CHIP_PROXY_LAYER)
+  chip.castShadow = false
+  chip.visible = false
+  chip.position.set(HOLE_CARD_SPREAD * 0.25, HOLE_CARD_STACK_GAP + 0.004 + CHIP_HEIGHT * PROTECTOR_SCALE / 2, -HOLE_CARD_LENGTH * 0.14)
+  chip.rotation.y = (hashMotionSeed(`protector-yaw:${playerId}`) % 360) * Math.PI / 180
+  chipProxies.add(chip)
+  return chip
+}
+
+/**
+ * Shows the protector while the player keeps one on their cards (pose.cardGuard), shrinking it
+ * away under the hand that takes the cards to fold and before any card is turned face up.
+ */
+function updateCardProtector(seat: SeatRuntime, guard: number, foldT: number | null, time: number) {
+  const chip = seat.cards.userData.protector as THREE.Mesh | undefined
+  if (!chip) return
+  let shown = !seat.isHero && !seat.folded
+  for (const card of seat.holeCards) if (card.face) shown = false
+  let target = shown ? THREE.MathUtils.clamp(guard, 0, 1) : 0
+  if (foldT !== null) target *= 1 - THREE.MathUtils.smoothstep(foldT, 0.12, 0.22)
+  const last = Number(chip.userData.at ?? time)
+  const dt = THREE.MathUtils.clamp(time - last, 0, 0.1)
+  chip.userData.at = time
+  const size = Number(chip.userData.size ?? 0)
+  const next = target < size ? Math.max(target, size - dt * 6) : target
+  chip.userData.size = next
+  chip.visible = next > 0.02
+  chip.scale.setScalar(PROTECTOR_SCALE * Math.max(0.001, next))
+}
 const DEALER_PUCK_RADIUS = 0.2
 const DEALER_PUCK_HEIGHT = 0.07
 /** Yaw that puts the cap's D upright as seen from the hero's seat. */
@@ -4079,6 +4126,7 @@ function animateSeat(
     // tilts the near edge up (hinged on the far edge) so only the owner sees the faces;
     // it goes only as high as the fingertips holding it (avatarCardHold.ts).
     const cardHold = getSeatCardHold(seat, pose, restY)
+    const cardHeld = Number(seat.cards.userData.held ?? 0)
     const foldToss = seat.avatar && playback.cue === 'fold' && playback.isActive && !seat.keepFoldedCardsVisible && !reducedMotion
       ? getFoldTossPose(seat, playback.elapsedMs / ACTION_ANIMATION_DURATION_MS, restY)
       : null
@@ -4098,6 +4146,7 @@ function animateSeat(
       )
     }
     if (!foldToss) seat.cards.userData.foldRelease = undefined
+    updateCardProtector(seat, pose.cardGuard, playback.cue === 'fold' && playback.isActive ? playback.elapsedMs / ACTION_ANIMATION_DURATION_MS : null, time)
     setHoleCardFade(seat, foldToss?.fade ?? 0)
     // Mucked cards slip apart as they skid.
     const foldSpread = foldToss?.spread ?? 0
@@ -4116,8 +4165,9 @@ function animateSeat(
       card.visible = cardProgress > 0
       // Squared up by both hands (pose.cardSquare) the pair closes into one neat pile; held up in a peek it fans a touch.
       const square = THREE.MathUtils.clamp(pose.cardSquare, 0, 1)
-      const baseX = Number(card.userData.baseX ?? (index === 0 ? -0.17 : 0.17)) * (1 - CARD_SQUARE_CLOSE * square)
-      const baseYaw = Number(card.userData.baseYaw ?? 0) * (1 - 0.85 * square) + (index === 0 ? -1 : 1) * CARD_PEEK_FAN * peekLift
+      const baseX = Number(card.userData.baseX ?? (index === 0 ? -HOLE_CARD_SPREAD : HOLE_CARD_SPREAD)) * (1 - CARD_SQUARE_CLOSE * square)
+      // Held up in both hands (a pick-up) the pair fans a little more, as fingers spread it.
+      const baseYaw = Number(card.userData.baseYaw ?? 0) * (1 - 0.85 * square) + (index === 0 ? -1 : 1) * (CARD_PEEK_FAN * peekLift + HOLD_FAN * cardHeld)
       // Showdown flips a card over its long edge once its face is known: a
       // timed ease with a small lift, not an exponential chase.
       const faceUp = Boolean(seat.holeCards[index]?.face)
@@ -4164,7 +4214,7 @@ function animateSeat(
       const side = index === 0 ? -1 : 1
       card.position.set(
         baseX * cardEase + fromX * travel + side * foldSpread * FOLD_CARD_DRIFT,
-        index * 0.014 + flipArc + fromY * dealt.height + dealt.lift,
+        index * HOLE_CARD_STACK_GAP + flipArc + fromY * dealt.height + dealt.lift,
         fromZ * travel + Number(card.userData.baseZ ?? 0) * (1 - square) * cardEase
       )
       // Spinning in flight, unwinding through the slide, flat and square at rest.
@@ -4182,19 +4232,24 @@ const cardHoldLift: HoleCardsLift = { pitch: 0, roll: 0 }
 const cardHoldPose: HoleCardsPose = { offset: [0, 0, 0], rotation: [0, 0, 0] }
 const cardRest: [number, number, number] = [0, 0, 0]
 const cardHoldRequest: CardHoldRequest = { peek: 0, corner: 0, tap: 0 }
+const cardHeldCentre = { x: 0, y: 0, z: 0 }
 /** The hole cards' lift this frame, after checking it against the fingertips really under it. */
 function getSeatCardHold(seat: SeatRuntime, pose: AvatarPose, restY: number): HoleCardsPose {
   const request = cardHoldRequest
   request.peek = pose.cardLift
   request.corner = pose.cardCorner
   request.tap = pose.cardTap
-  const asked = Math.max(pose.cardLift, Math.abs(pose.cardCorner), pose.cardTap) > 0.002
+  const asked = Math.max(pose.cardLift, Math.abs(pose.cardCorner), pose.cardTap, pose.cardHold) > 0.002
   cardRest[0] = 0
   cardRest[1] = restY
   cardRest[2] = seat.cardLocalZ
   const fingers = asked && seat.avatar ? measureCardFingers(seat.root, seat.avatar.bones, cardRest) : null
   followFingers(request, fingers, cardHoldLift)
-  return getHoleCardsPose(cardHoldLift, cardHoldPose)
+  getHoleCardsPose(cardHoldLift, cardHoldPose)
+  // A two-hand pick-up takes the pair off its hinge, as far as both hands are really there.
+  const held = pose.cardHold > 0.002 && seat.avatar ? followHoldFingers(pose.cardHold, fingers) : 0
+  seat.cards.userData.held = held
+  return held > 0.001 ? blendHeldPose(cardHoldPose, held, getHeldCentre(held, fingers, cardHeldCentre), cardHoldPose) : cardHoldPose
 }
 
 const foldWrist = new THREE.Vector3()
@@ -4248,7 +4303,8 @@ function getFoldTossPose(seat: SeatRuntime, t: number, restY: number): FoldTossP
     // over the cards and read as a palm on top, not a pinch.)
     heldX = foldWrist.x - 0.04
     heldY = Math.max(restY, foldWrist.y - 0.11)
-    heldZ = foldWrist.z - 0.36
+    // (Hands round 2: from the near edge, which stays just ahead of the wrist whatever the card size.)
+    heldZ = foldWrist.z - 0.025 - HOLE_CARD_LENGTH / 2
   }
   if (t < FOLD_RELEASE_AT) {
     const grip = THREE.MathUtils.smoothstep(t, 0.17, 0.27)
@@ -5108,10 +5164,11 @@ function createSceneRuntime(
   if (deferLinks) {
     beginDeferredTexturePaint()
     // The themes' big per-pixel bakes (paneling, floor, rug) run in workers:
-    // start them now so they are loaded by the time the theme asks.
+    // start them now (if the room page has not already, see preloadRoom3D.ts)
+    // so the pixels are in by the time the theme asks.
     setPbrWorkerBaker(bakePbrInWorker)
     // (Only the basement has baked PBR surfaces.)
-    if (readStoredTableTheme() === 'basement') prewarmPbrWorkers()
+    if (readStoredTableTheme() === 'basement') prebakeBasementPbr()
   }
   // Bake only the environment map the saved theme opens with (see applyRenderProfile).
   const environment = applyEnvironmentLighting(renderer, scene, getRenderProfile(readStoredTableTheme()).environment)
@@ -5209,6 +5266,8 @@ function createSceneRuntime(
   let holdLinksUntil = 0
   /** Textures to hand to the GPU, a few per frame, while drawing is held (null: not collected for this hold yet). */
   let warmUploads: THREE.Texture[] | null = null
+  /** The same, taken while bakes are still running: only the painted ones go up then. */
+  let earlyUploads: THREE.Texture[] | null = null
   let uploadsMarked = false
   /**
    * Textures of things waiting for their links mid-session (a new avatar's
@@ -5252,6 +5311,7 @@ function createSceneRuntime(
       if (!deferLinks) return
       holdLinksUntil = Math.max(holdLinksUntil, performance.now() + maxWaitMs)
       warmUploads = null
+      earlyUploads = null
     },
   }
   if (companion) {
@@ -5504,7 +5564,17 @@ function createSceneRuntime(
       // background, the queued texture bakes paint (one per task), and, once
       // they are in, the textures go up to the GPU a few milliseconds a frame.
       const linking = programGate.poll(now)
-      if (pendingTexturePaints() > 0) return false
+      if (pendingTexturePaints() > 0) {
+        // Meanwhile the textures that are already painted go up (never a blank canvas).
+        if (earlyUploads === null) {
+          const textures = new Set<THREE.Texture>()
+          collectTextures(scene, textures)
+          earlyUploads = [...textures]
+        }
+        uploadTextures(renderer, earlyUploads, WARM_UPLOAD_BUDGET_MS, true)
+        return false
+      }
+      earlyUploads = null
       if (warmUploads === null) {
         if (!sceneWarm) markLoad('paints-done')
         const textures = new Set<THREE.Texture>()
@@ -5521,6 +5591,7 @@ function createSceneRuntime(
     if (holdLinksUntil > 0) {
       holdLinksUntil = 0
       warmUploads = null
+      earlyUploads = null
       if (!sceneWarm) {
         sceneWarm = true
         markLoad('links-done')

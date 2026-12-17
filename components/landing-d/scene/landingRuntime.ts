@@ -41,7 +41,7 @@ import { BULB_PART_NAMES, createLightCone, disposeLightCone } from '@/components
 import { collectTextures, ProgramGate, uploadTextures } from '@/components/three/shaderWarmup'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from '@/components/three/texturePaintQueue'
 import { setPbrWorkerBaker } from '@/components/three/themeTextures'
-import { bakePbrInWorker, prewarmPbrWorkers } from '@/components/three/themeTextureWorkerClient'
+import { bakePbrInWorker, prebakeBasementPbr } from '@/components/three/themeTextureWorkerClient'
 import { disposeSceneTextures } from '@/components/three/sceneTextures'
 import { disposeChipTextures } from '@/components/three/tableChipGeometry'
 import { disposeCardTextures } from '@/components/three/cardMeshes'
@@ -369,10 +369,12 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
 
   // Texture bakes go off the main thread (workers) or into small queued jobs,
   // so building the scene never freezes the page.
+  markLoad('renderer')
   const deferLinks = renderer.extensions.has('KHR_parallel_shader_compile')
   beginDeferredTexturePaint()
   setPbrWorkerBaker(bakePbrInWorker)
-  prewarmPbrWorkers()
+  // Usually already running (LandingScene starts them as its chunk loads).
+  prebakeBasementPbr()
 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#0b0705')
@@ -551,6 +553,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   } catch {
     // Links on first draw.
   }
+  markLoad('precompile')
 
   // ---------------------------------------------------------------------------
   // Quality
@@ -761,6 +764,8 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   let dirty = true
   let warm = !deferLinks
   let warmUploads: THREE.Texture[] | null = null
+  let earlyUploads: THREE.Texture[] | null = null
+  let uploadsMarked = false
   let readyFrames = 0
   let readyCalled = false
   let frame = 0
@@ -778,19 +783,34 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
       environment = applyEnvironmentLighting(renderer, scene, 'basement')
       applyRenderProfile('basement', renderer, environment, postFx, lights)
       applyLandingLook()
+      markLoad('environment')
       return false
     }
     if (warm) return true
-    const paints = pendingTexturePaints()
-    if (paints > 0) return false
     const linking = programGate.poll(now)
+    if (pendingTexturePaints() > 0) {
+      // While the bakes run, the textures already painted go up (never a blank canvas).
+      if (earlyUploads === null) {
+        const textures = new Set<THREE.Texture>()
+        collectTextures(scene, textures)
+        earlyUploads = [...textures]
+      }
+      uploadTextures(renderer, earlyUploads, 6, true)
+      return false
+    }
     if (warmUploads === null) {
+      markLoad('paints-done')
       const textures = new Set<THREE.Texture>()
       collectTextures(scene, textures)
       warmUploads = [...textures]
     }
     const uploading = uploadTextures(renderer, warmUploads, 6)
+    if (uploading === 0 && !uploadsMarked) {
+      uploadsMarked = true
+      markLoad('uploads-done')
+    }
     if (linking > 0 || uploading > 0) return false
+    markLoad('links-done')
     warm = true
     try {
       postFx?.precompile(false)
@@ -884,6 +904,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     } catch (error) {
       console.error('Landing scene frame failed.', error)
     }
+    if (readyFrames === 0 && !readyCalled) markLoad('first-frame')
 
     if (!readyCalled) {
       readyFrames += 1
@@ -1013,6 +1034,11 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
       canvas.remove()
     },
   }
+}
+
+/** Load-phase marks (performance.mark 'p3d:<name>'), as the room sets them; read by the perf probes. */
+function markLoad(name: string) {
+  if (typeof performance !== 'undefined' && typeof performance.mark === 'function') performance.mark(`p3d:${name}`)
 }
 
 function isInside(object: THREE.Object3D, root: THREE.Object3D) {

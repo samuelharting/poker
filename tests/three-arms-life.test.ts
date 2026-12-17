@@ -42,10 +42,11 @@ function input(overrides: Partial<AvatarAnimatorInput> = {}): AvatarAnimatorInpu
   }
 }
 
-const G = globalThis as { __idleForce?: number; __animQuiet?: boolean }
+const G = globalThis as { __idleForce?: number; __animQuiet?: boolean; __cardRest?: number }
 afterEach(() => {
   delete G.__idleForce
   delete G.__animQuiet
+  delete G.__cardRest
 })
 
 /** Plays the table for `seconds` and reports every big idle that started. */
@@ -213,6 +214,8 @@ describe('life idles (arms round)', () => {
   it('the lean back comes back in: hands and body are home again after it', () => {
     G.__idleForce = IDLE_LEAN_BACK
     G.__animQuiet = true
+    // (Hands round 2: home is where the player keeps their hands; this one keeps them on the rail.)
+    G.__cardRest = 0
     const state = createAvatarAnimatorState('leaner')
     let farthest = 0
     let pose = updateAvatarAnimator(state, input({ time: 5 }))
