@@ -464,7 +464,7 @@ export function createStylizedTable(): TableArt {
   }
   railMaterial.customProgramCacheKey = () => `poker-rail-cups-${cupList}`
   const rail = new THREE.Mesh(
-    sweepAroundEllipse(railCushionProfile(), { segments: 256, uTile: 2.2 }),
+    sweepAroundEllipse(railCushionProfile(), { segments: 192, uTile: 2.2 }),
     railMaterial
   )
   rail.name = 'padded-leather-rail'
@@ -750,24 +750,24 @@ function stitchRow(
   centreAt: (t: number) => THREE.Vector3,
   count: number
 ) {
-  const dash = new THREE.BoxGeometry(0.042, 0.008, 0.008)
+  // A stitch is 4 cm by 8 mm of thread lying on the leather: one flat dash facing out of the
+  // hide (two triangles) reads the same as the little box it used to be (twelve).
+  const dash = new THREE.PlaneGeometry(0.042, 0.008)
   const parts: THREE.BufferGeometry[] = []
   const tangent = new THREE.Vector3()
   const outward = new THREE.Vector3()
-  const along = new THREE.Vector3(1, 0, 0)
-  const quaternion = new THREE.Quaternion()
+  const across = new THREE.Vector3()
+  const basis = new THREE.Matrix4()
   for (let index = 0; index < count; index += 1) {
     const t = (index + 0.5) / count
     const point = pointAt(t)
     tangent.subVectors(pointAt(Math.min(1, t + 0.004)), pointAt(Math.max(0, t - 0.004))).normalize()
-    outward.subVectors(point, centreAt(t)).normalize()
-    quaternion.setFromUnitVectors(along, tangent)
+    outward.subVectors(point, centreAt(t))
+    outward.addScaledVector(tangent, -outward.dot(tangent)).normalize()
+    across.crossVectors(outward, tangent)
+    basis.makeBasis(tangent, across, outward).setPosition(point.clone().addScaledVector(outward, 0.0052))
     const stitch = paint(dash.clone(), color)
-    parts.push(prepare(stitch, new THREE.Matrix4().compose(
-      point.clone().addScaledVector(outward, 0.0012),
-      quaternion,
-      new THREE.Vector3(1, 1, 1)
-    ), true))
+    parts.push(prepare(stitch, basis, true))
   }
   dash.dispose()
   return parts
@@ -779,6 +779,9 @@ function stitchRow(
  * Everything merges into one mesh with two material groups: upholstery, and a
  * vertex-coloured wood/brass frame.
  */
+/** One chair mesh per trim colour, shared by every seat (the room never disposes it: `userData.shared`). */
+const chairGeometries = new Map<string, THREE.BufferGeometry>()
+
 export function createStylizedChair(
   upholstery: THREE.ColorRepresentation,
   trim: THREE.ColorRepresentation
@@ -819,6 +822,21 @@ export function createStylizedChair(
   })
 
   const brass = new THREE.Color(trim)
+  const addChairMesh = (geometry: THREE.BufferGeometry) => {
+    const chairMesh = new THREE.Mesh(geometry, [upholsteryMaterial, frameMaterial])
+    chairMesh.castShadow = true
+    chairMesh.receiveShadow = true
+    chairMesh.name = 'club-chair-mesh'
+    group.add(chairMesh)
+  }
+  // Every seat's chair is the same shape: built once, then shared (eight builds of about
+  // 7,000 triangles each were part of the room's load).
+  const geometryKey = brass.getHexString()
+  const sharedGeometry = chairGeometries.get(geometryKey)
+  if (sharedGeometry) {
+    addChairMesh(sharedGeometry)
+    return { group, materials: [upholsteryMaterial, frameMaterial] }
+  }
   const upholsteryParts: THREE.BufferGeometry[] = []
   const frameParts: THREE.BufferGeometry[] = []
 
@@ -839,7 +857,7 @@ export function createStylizedChair(
   // Walnut seat rail under the cushion.
   const apron = paint(new THREE.CylinderGeometry(0.6, 0.56, 0.12, 36, 1, true), CHAIR_WOOD)
   frameParts.push(prepare(apron, composeMatrix([0, -0.2, 0.12], [0, 0, 0], [1, 1, 0.82]), true))
-  const piping = paint(new THREE.TorusGeometry(0.61, 0.018, 6, 48), brass)
+  const piping = paint(new THREE.TorusGeometry(0.61, 0.018, 5, 36), brass)
   frameParts.push(prepare(piping, composeMatrix([0, -0.145, 0.12], [Math.PI / 2, 0, 0], [1, 0.82, 1]), true))
 
   // Brass piping along both crest edges of the shell, from arm tip over the
@@ -849,7 +867,8 @@ export function createStylizedChair(
     for (let step = 0; step <= 48; step += 1) {
       points.push(shellCapPoint(((step / 48) * 2 - 1) * SHELL_MAX_ANGLE * 0.985, capAngle))
     }
-    const tube = paint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 96, 0.013, 6, false), brass)
+    // (A 1.3 cm tube: 56 spans and 5 sides hold the curve and the roundness at any seat's distance.)
+    const tube = paint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 56, 0.013, 5, false), brass)
     frameParts.push(prepare(tube, new THREE.Matrix4(), true))
   }
   // Contrast stitching just below the piping, on the inner face (the side the
@@ -861,7 +880,8 @@ export function createStylizedChair(
     frameParts.push(...stitchRow(thread, pointAt, centreAt, 84))
   }
   // Row of brass nailheads around the lower outer skirt of the shell.
-  const nailGeometry = new THREE.SphereGeometry(0.023, 8, 5)
+  // (Domes the size of a thumbnail, and only the outer half shows.)
+  const nailGeometry = new THREE.SphereGeometry(0.023, 6, 4)
   for (let step = 0; step <= 34; step += 1) {
     const theta = ((step / 34) * 2 - 1) * SHELL_MAX_ANGLE * 0.96
     const point = shellSidePoint(theta, 0.06, 0.004)
@@ -905,7 +925,7 @@ export function createStylizedChair(
   const hubZ = 0.12
   const plate = paint(new THREE.CylinderGeometry(0.34, 0.36, 0.05, 28), CHAIR_WOOD)
   frameParts.push(prepare(plate, composeMatrix([hubX, -0.29, hubZ]), true))
-  const plateRim = paint(new THREE.TorusGeometry(0.355, 0.012, 6, 32), brass)
+  const plateRim = paint(new THREE.TorusGeometry(0.355, 0.012, 5, 28), brass)
   frameParts.push(prepare(plateRim, composeMatrix([hubX, -0.29, hubZ], [Math.PI / 2, 0, 0]), true))
   const column = paint(new THREE.CylinderGeometry(0.07, 0.09, 0.3, 14), CHAIR_WOOD)
   frameParts.push(prepare(column, composeMatrix([hubX, -0.47, hubZ]), true))
@@ -920,7 +940,7 @@ export function createStylizedChair(
     frameParts.push(prepare(spoke, new THREE.Matrix4(), true))
   }
   // Brass foot ring where the players rest their feet.
-  const footRing = paint(new THREE.TorusGeometry(0.5, 0.022, 8, 48), brass)
+  const footRing = paint(new THREE.TorusGeometry(0.5, 0.022, 6, 36), brass)
   frameParts.push(prepare(footRing, composeMatrix([0, -1.25, 0.13], [Math.PI / 2, 0, 0], [1.04, 0.86, 1]), true))
 
   const upholsteryGeometry = mergeGeometries(upholsteryParts, false)
@@ -934,11 +954,9 @@ export function createStylizedChair(
     upholsteryGeometry.dispose()
     frameGeometry.dispose()
     if (merged) {
-      const chairMesh = new THREE.Mesh(merged, [upholsteryMaterial, frameMaterial])
-      chairMesh.castShadow = true
-      chairMesh.receiveShadow = true
-      chairMesh.name = 'club-chair-mesh'
-      group.add(chairMesh)
+      merged.userData.shared = true
+      chairGeometries.set(geometryKey, merged)
+      addChairMesh(merged)
     }
   }
 

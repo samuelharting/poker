@@ -417,7 +417,11 @@ interface DogLegRig {
 export interface DogRig {
   root: THREE.Group
   body: THREE.Group
-  torso: THREE.Mesh
+  /** The whole dog: one skinned mesh, each rigid part riding its own joint (one draw, not twelve). */
+  skin: THREE.SkinnedMesh
+  skeleton: THREE.Skeleton
+  /** The torso's joint (it swells with each breath). */
+  torso: THREE.Object3D
   neck: THREE.Group
   head: THREE.Group
   tail: THREE.Group
@@ -432,11 +436,26 @@ export function createDogRig(material: THREE.Material): DogRig {
   const body = new THREE.Group()
   root.add(body)
   let parts = 0
+  // Every part is rigid: its geometry stays in its own joint's space and follows that joint
+  // alone, so the merged skin moves exactly as the twelve separate meshes did.
+  const joints: THREE.Object3D[] = []
+  const pieces: THREE.BufferGeometry[] = []
   const mesh = (geometry: THREE.BufferGeometry, parent: THREE.Object3D) => {
-    const next = new THREE.Mesh(geometry, material)
-    parent.add(next)
+    const joint = new THREE.Object3D()
+    parent.add(joint)
+    const count = geometry.getAttribute('position').count
+    const skinIndex = new Uint8Array(count * 4)
+    const skinWeight = new Uint8Array(count * 4)
+    for (let index = 0; index < count; index += 1) {
+      skinIndex[index * 4] = joints.length
+      skinWeight[index * 4] = 255
+    }
+    geometry.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4))
+    geometry.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4, true))
+    joints.push(joint)
+    pieces.push(geometry)
     parts += 1
-    return next
+    return joint
   }
 
   // Torso: a deep chest, a tucked waist, a round rump. Paler under the belly.
@@ -490,7 +509,19 @@ export function createDogRig(material: THREE.Material): DogRig {
     mesh(lowerLimb(front ? 0.11 : 0.115, 0.08, spec.lower, 0.115), lower)
     legs.push({ upper, lower, side })
   }
-  return { root, body, torso, neck, head, tail, legs, parts }
+  const skinGeometry = mergeGeometries(pieces, false)
+  pieces.forEach(piece => piece.dispose())
+  if (!skinGeometry) throw new Error('room dog: skin merge failed')
+  // The joints are plain objects, not Bones: a Skeleton only reads their world matrices.
+  const skeleton = new THREE.Skeleton(joints as unknown as THREE.Bone[], joints.map(() => new THREE.Matrix4()))
+  const skin = new THREE.SkinnedMesh(skinGeometry, material)
+  skin.name = 'room-dog-skin'
+  skin.bind(skeleton, new THREE.Matrix4())
+  // Culled with the dog as a whole: a sphere round the body that covers every pose.
+  skin.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.6, 0), 2.4)
+  skin.raycast = () => {}
+  root.add(skin)
+  return { root, body, skin, skeleton, torso, neck, head, tail, legs, parts }
 }
 
 /** Puts a solved skeleton on the rig. `breath` is -1..1, `wagAngle` and `headYaw` in radians. */
@@ -635,10 +666,7 @@ export function createRoomDog(): RoomDog {
   const rig = createDogRig(coat)
   rig.root.position.y = DOG_GROUND_Y
   group.add(rig.root)
-  rig.root.traverse(object => {
-    const mesh = object as THREE.Mesh
-    if (mesh.isMesh) disposables.push(mesh.geometry)
-  })
+  disposables.push(rig.skin.geometry, rig.skeleton)
 
   const dog: RoomDog = { group, rig, brain: new DogBrain(), skeleton: createDogSkeleton(), shadow, shadowMaterial, disposables }
   updateRoomDog(dog, 0, true)

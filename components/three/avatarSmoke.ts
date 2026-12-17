@@ -866,7 +866,93 @@ export interface SmokeTable {
     butt: THREE.BufferGeometry
   }
   textures: { puff: THREE.DataTexture; flame: THREE.DataTexture; glow: THREE.DataTexture }
+  /** Every seat's ashtray, pack and lighter, drawn as four instanced meshes (see `syncSmokeProps`). */
+  props: SmokeProps
   disposables: Array<{ dispose: () => void }>
+}
+
+/**
+ * Draw-call budget: every seat keeps an ashtray, a pack and a lighter (body and lid) on the rail,
+ * which was four draws a seat all night long. The per-seat meshes are now placeholders on a layer
+ * no camera draws: they still carry the animation, and once a frame their world matrices are
+ * copied into one instanced mesh per prop (four draws for the whole table).
+ */
+interface SmokeProps {
+  rigs: Set<SeatSmokeRig>
+  tray: THREE.InstancedMesh
+  pack: THREE.InstancedMesh
+  lighterBody: THREE.InstancedMesh
+  lighterLid: THREE.InstancedMesh
+}
+
+/** Seats at a table, plus one to spare. */
+const SMOKE_PROP_CAPACITY = 10
+/** A layer no camera looks at (the chips' placeholders use 3). */
+const SMOKE_PROP_PROXY_LAYER = 4
+
+function createSmokeProps(table: Pick<SmokeTable, 'paper' | 'metal' | 'geometry' | 'group'>): SmokeProps {
+  const instanced = (geometry: THREE.BufferGeometry, material: THREE.Material, name: string, shadow: boolean) => {
+    const mesh = new THREE.InstancedMesh(geometry, material, SMOKE_PROP_CAPACITY)
+    mesh.name = name
+    mesh.castShadow = shadow
+    mesh.receiveShadow = true
+    mesh.frustumCulled = false
+    mesh.count = 0
+    table.group.add(mesh)
+    return mesh
+  }
+  return {
+    rigs: new Set(),
+    tray: instanced(table.geometry.tray, table.paper, 'smoke-ashtrays', true),
+    pack: instanced(table.geometry.pack, table.paper, 'smoke-packs', false),
+    lighterBody: instanced(table.geometry.lighterBody, table.metal, 'smoke-lighter-bodies', true),
+    lighterLid: instanced(table.geometry.lighterLid, table.metal, 'smoke-lighter-lids', false),
+  }
+}
+
+/** Shown all the way up to `root`? null: not under `root` at all (a removed seat, a rebuilt scene). */
+function shownUnder(object: THREE.Object3D, root: THREE.Object3D): boolean | null {
+  let shown = true
+  for (let node: THREE.Object3D | null = object; node; node = node.parent) {
+    if (node === root) return shown
+    if (!node.visible) shown = false
+  }
+  return null
+}
+
+function sceneRootOf(object: THREE.Object3D): THREE.Object3D {
+  let node = object
+  while (node.parent) node = node.parent
+  return node
+}
+
+/** Copies every shown seat prop into the instanced meshes. Once per frame, after the seats moved. */
+function syncSmokeProps(table: SmokeTable) {
+  const props = table.props
+  const root = sceneRootOf(table.group)
+  const meshes = [props.tray, props.pack, props.lighterBody, props.lighterLid] as const
+  const counts = [0, 0, 0, 0]
+  for (const rig of props.rigs) {
+    const proxies = [rig.tray, rig.pack, rig.lighterBody, rig.lid] as const
+    for (let kind = 0; kind < 4; kind += 1) {
+      const proxy = proxies[kind]!
+      const shown = shownUnder(proxy, root)
+      if (shown === null) {
+        // Not in this scene: a hand-held rig under another root keeps drawing its own meshes.
+        continue
+      }
+      if (!shown || counts[kind]! >= SMOKE_PROP_CAPACITY) continue
+      proxy.updateWorldMatrix(true, false)
+      meshes[kind]!.setMatrixAt(counts[kind]!, proxy.matrixWorld)
+      counts[kind]! += 1
+    }
+  }
+  for (let kind = 0; kind < 4; kind += 1) {
+    const mesh = meshes[kind]!
+    if (mesh.count === 0 && counts[kind] === 0) continue
+    mesh.count = counts[kind]!
+    mesh.instanceMatrix.needsUpdate = true
+  }
 }
 
 const LIGHTER_W = 0.105
@@ -990,6 +1076,19 @@ export function createSmokeTable(): SmokeTable {
     group.add(sprite)
     puffs.push({ age: 1, life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, from: 0, to: 0, alpha: 0, spin: 0, phase: 0, sway: 0, rise: 0 })
   }
+  const geometry = {
+    filter: filterGeometry,
+    paper: paperGeometry,
+    ash: ashGeometry,
+    ember: emberGeometry,
+    lighterBody,
+    lighterLid,
+    tray: trayGeometry,
+    pack: packGeometry,
+    butt: buttGeometry,
+  }
+  const props = createSmokeProps({ paper, metal, geometry, group })
+  disposables.push(props.tray, props.pack, props.lighterBody, props.lighterLid)
   return {
     roster: createSmokeRoster(),
     group,
@@ -999,18 +1098,9 @@ export function createSmokeTable(): SmokeTable {
     random: mulberry(90210),
     paper,
     metal,
-    geometry: {
-      filter: filterGeometry,
-      paper: paperGeometry,
-      ash: ashGeometry,
-      ember: emberGeometry,
-      lighterBody,
-      lighterLid,
-      tray: trayGeometry,
-      pack: packGeometry,
-      butt: buttGeometry,
-    },
+    geometry,
     textures: { puff, flame, glow },
+    props,
     disposables,
   }
 }
@@ -1063,6 +1153,7 @@ export const SMOKE_LIGHTER_WICK: readonly [number, number, number] = [-LIGHTER_W
 
 /** Moves and fades the shared smoke. Once per frame. */
 export function updateSmokeTable(table: SmokeTable, delta: number, reducedMotion: boolean) {
+  syncSmokeProps(table)
   const dt = Math.min(0.1, Math.max(0, delta))
   for (let index = 0; index < PUFF_COUNT; index += 1) {
     const puff = table.puffs[index]!
@@ -1110,15 +1201,18 @@ export interface SeatSmokeRig {
   emberMaterial: THREE.MeshBasicMaterial
   emberGlow: THREE.Sprite
   lighter: THREE.Group
+  lighterBody: THREE.Mesh
   lid: THREE.Mesh
   flame: THREE.Sprite
   flameGlow: THREE.Sprite
   butts: THREE.Mesh[]
   buttCursor: number
   materials: THREE.Material[]
+  /** Set when the table's instanced meshes draw this rig's props. */
+  table?: SmokeTable
 }
 
-export function createSeatSmokeRig(table: SmokeTable): SeatSmokeRig {
+export function createSeatSmokeRig(table: SmokeTable, options: { instanced?: boolean } = {}): SeatSmokeRig {
   const T = SMOKE_TUNE
   const group = new THREE.Group()
   group.name = 'seat-smoke'
@@ -1152,7 +1246,7 @@ export function createSeatSmokeRig(table: SmokeTable): SeatSmokeRig {
   const lighter = new THREE.Group()
   lighter.name = 'smoke-lighter'
   group.add(lighter)
-  mesh(table.geometry.lighterBody, table.metal, lighter, true)
+  const lighterBody = mesh(table.geometry.lighterBody, table.metal, lighter, true)
   const lid = mesh(table.geometry.lighterLid, table.metal, lighter)
   lid.position.set(-LIGHTER_W / 2, LIGHTER_H, 0)
   const flameMaterial = new THREE.SpriteMaterial({ map: table.textures.flame, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending })
@@ -1175,15 +1269,23 @@ export function createSeatSmokeRig(table: SmokeTable): SeatSmokeRig {
     butt.visible = false
     butts.push(butt)
   }
-  return {
-    group, tray, pack, cig, paper, ash, ember, emberMaterial, emberGlow, lighter, lid, flame, flameGlow, butts, buttCursor: 0,
+  const rig: SeatSmokeRig = {
+    group, tray, pack, cig, paper, ash, ember, emberMaterial, emberGlow, lighter, lighterBody, lid, flame, flameGlow, butts, buttCursor: 0,
     materials: [emberMaterial, emberGlowMaterial, flameMaterial, flameGlowMaterial],
   }
+  if (options.instanced !== false) {
+    // Placeholders: the table's instanced meshes draw these four (see SmokeProps).
+    for (const proxy of [tray, pack, lighterBody, lid]) proxy.layers.set(SMOKE_PROP_PROXY_LAYER)
+    table.props.rigs.add(rig)
+    rig.table = table
+  }
+  return rig
 }
 
 export function disposeSeatSmokeRig(rig: SeatSmokeRig | null | undefined) {
   if (!rig) return
   rig.group.removeFromParent()
+  rig.table?.props.rigs.delete(rig)
   // Geometry, textures and the two prop materials belong to the table.
   rig.materials.forEach(material => material.dispose())
 }

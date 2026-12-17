@@ -22,7 +22,13 @@ function buildPuckGeometry(
   filletSteps: number,
   faceProfile: readonly PuckFaceRing[],
   /** Cap UVs laid out like THREE.CylinderGeometry's (u along z) instead of the chip's (u along x). */
-  cylinderCapUv: boolean
+  cylinderCapUv: boolean,
+  /**
+   * `lean`: for pieces that always rest face up and are drawn by the hundred (chips). The
+   * underside becomes one flat fan (same print, no recess: it only shows for a moment in a
+   * toss) and both faces form one material group (index 1), so a piece is two draws, not three.
+   */
+  lean = false
 ) {
   const faceRadius = radius - fillet
   const half = height / 2
@@ -81,17 +87,20 @@ function buildPuckGeometry(
   groups.push({ start: sideStart, count: indices.length - sideStart, materialIndex: 0 })
 
   // Faces: a centre vertex fanned to concentric rings following the profile.
+  const flatProfile: readonly PuckFaceRing[] = [{ r: 0, sink: 0 }, { r: 1, sink: 0 }]
+  const capsStart = indices.length
   for (const [sign, materialIndex] of [[1, 1], [-1, 2]] as const) {
     const start = indices.length
+    const profile = lean && sign < 0 ? flatProfile : faceProfile
     const centre = positions.length / 3
-    positions.push(0, sign * (half - faceProfile[0]!.sink), 0)
+    positions.push(0, sign * (half - profile[0]!.sink), 0)
     normals.push(0, sign, 0)
     uvs.push(0.5, 0.5)
     const ringStart: number[] = []
-    for (let index = 1; index < faceProfile.length; index += 1) {
-      const entry = faceProfile[index]!
-      const before = faceProfile[index - 1]!
-      const after = faceProfile[Math.min(faceProfile.length - 1, index + 1)]!
+    for (let index = 1; index < profile.length; index += 1) {
+      const entry = profile[index]!
+      const before = profile[index - 1]!
+      const after = profile[Math.min(profile.length - 1, index + 1)]!
       // Height above the base plane is -sink, so d(height)/d(r) = -slope; the
       // shading normal leans against the climb.
       const slope = (after.sink - before.sink) / Math.max(1e-4, (after.r - before.r) * faceRadius)
@@ -120,8 +129,9 @@ function buildPuckGeometry(
         else indices.push(a, a + 1, b, a + 1, b + 1, b)
       }
     }
-    groups.push({ start, count: indices.length - start, materialIndex })
+    if (!lean) groups.push({ start, count: indices.length - start, materialIndex })
   }
+  if (lean) groups.push({ start: capsStart, count: indices.length - capsStart, materialIndex: 1 })
 
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
@@ -146,21 +156,28 @@ const CHIP_MOULD_COUNT = 24
  * flat face with the printed inlay set into a shallow recess. The edge inserts,
  * their seams and the moulded rim pattern live in the textures and normal maps
  * (getChipEdgeTexture, getChipFaceNormalTexture, ...), not in triangles: every
- * chip on the table is instanced and casts a shadow. Material groups match
- * THREE.CylinderGeometry (0 = side, 1 = top cap, 2 = bottom cap) so it is a
- * drop-in replacement and the whole chip stays one draw call per group.
+ * chip on the table is instanced and casts a shadow. Material groups: 0 = side,
+ * 1 = both faces (a [edge, face, face] material array still fits: the third entry
+ * is simply unused), so a denomination is two draws.
+ *
+ * Triangle budget: about 650 a chip (it was 1,344, and a full table holds some 180 chips,
+ * each drawn again into the shadow map). 36 sides keep the outline round to a third of a
+ * percent of the radius, well under a pixel even on the player's own stack; the rolled rim
+ * is 2 steps a side, shaded by its exact normals; the underside is a plain fan.
  */
+export const CHIP_MAX_SEGMENTS = 36
+
 export function createBeveledChipGeometry(radius: number, height: number, radialSegments = 48) {
-  const segments = Math.max(24, Math.min(radialSegments, 64))
+  const segments = Math.max(24, Math.min(radialSegments, CHIP_MAX_SEGMENTS))
   const fillet = Math.min(height * 0.24, radius * 0.09)
   const recess = height * 0.05
-  return buildPuckGeometry(radius, height, segments, fillet, 3, [
+  return buildPuckGeometry(radius, height, segments, fillet, 2, [
     { r: 0.0, sink: recess },
     { r: CHIP_INLAY_RADIUS - 0.012, sink: recess },
     { r: CHIP_INLAY_RADIUS + 0.022, sink: 0 },
     { r: 0.82, sink: 0 },
     { r: 1.0, sink: 0 },
-  ], false)
+  ], false, true)
 }
 
 /**

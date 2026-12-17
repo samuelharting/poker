@@ -21,7 +21,13 @@ import type { AvatarAccessorySet } from './avatarCustomization'
  *  - polished metal reflecting a small studio environment of its own (`getJewelryEnvMap`)
  *  - faceted stones whose reflections turn slowly
  *  - a handful of tiny star glints per piece that flash for a moment and go out
- *    (`GLINT_*`; one small Points draw per piece, one shared shader)
+ *    (`GLINT_*`; one shared shader)
+ *
+ * Draw calls: the pieces are modelled one by one (per bone, per material), then
+ * `consolidateBling` bakes a player's whole set into a handful of rigidly skinned meshes:
+ * metal, stones, temple arms, glass and one Points object for every glint. Each vertex rides
+ * exactly one mount (the group on its bone, the pendant hinge, the lower grill), so the
+ * picture is the same and a player costs about 6 jewelry draws instead of about 35.
  */
 
 export type BlingPersonId = 'male-adult-04' | 'male-adult-12' | 'male-adult-18' | 'business-male-05'
@@ -179,8 +185,14 @@ export interface AvatarBling {
   materials: THREE.Material[]
   /** The star glints' material (this rig's own uniforms, the shared program). */
   glintMaterial: THREE.ShaderMaterial
-  /** Every glint Points object of this rig. */
+  /** The rig's glints: one Points object for the whole set. */
   glints: THREE.Points[]
+  /** The merged meshes the set is drawn by (metal, stones, temple arms, glass). */
+  meshes: THREE.SkinnedMesh[]
+  /** Every modelled piece that went into the merged meshes. */
+  parts: BlingPart[]
+  /** The mounts the merged meshes are skinned to (its bone texture is this rig's own). */
+  skeleton: THREE.Skeleton | null
   /** Every GPU resource (geometries, textures, materials) owned by this bling rig. */
   disposables: Array<{ dispose(): void }>
   sparklePhase: number
@@ -516,8 +528,40 @@ function createTennisCupTemplate(): THREE.BufferGeometry {
   return nonIndexed
 }
 
+/**
+ * A copy of a stamp without the triangles that face -Z. On a chain that lies on the chest the
+ * underside of a link (its back cap and back bevel) only ever faces the body: nobody can see it.
+ */
+function withoutUnderside(template: THREE.BufferGeometry): THREE.BufferGeometry {
+  const position = template.getAttribute('position')
+  const normal = template.getAttribute('normal')
+  const keptPositions: number[] = []
+  const keptNormals: number[] = []
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  const c = new THREE.Vector3()
+  const face = new THREE.Vector3()
+  for (let i = 0; i < position.count; i += 3) {
+    a.fromBufferAttribute(position, i)
+    b.fromBufferAttribute(position, i + 1)
+    c.fromBufferAttribute(position, i + 2)
+    face.copy(c).sub(b).cross(a.sub(b)).normalize()
+    if (face.z < -0.3) continue
+    for (let k = 0; k < 3; k += 1) {
+      keptPositions.push(position.getX(i + k), position.getY(i + k), position.getZ(i + k))
+      keptNormals.push(normal.getX(i + k), normal.getY(i + k), normal.getZ(i + k))
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(keptPositions, 3))
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(keptNormals, 3))
+  return geo
+}
+
 interface BlingTemplates {
   link: THREE.BufferGeometry
+  /** The chest chains' link: `link` without its hidden underside. */
+  linkFront: THREE.BufferGeometry
   linkBack: THREE.BufferGeometry
   diamond: THREE.BufferGeometry
   pave: THREE.BufferGeometry
@@ -528,8 +572,10 @@ let sharedTemplates: BlingTemplates | null = null
 
 /** Stamp geometries, built once and shared by every rig (never drawn themselves, never disposed). */
 function getBlingTemplates(): BlingTemplates {
+  const link = sharedTemplates?.link ?? createCubanLinkTemplate()
   sharedTemplates ??= {
-    link: createCubanLinkTemplate(),
+    link,
+    linkFront: withoutUnderside(link),
     linkBack: createCubanLinkTemplate(true),
     diamond: createDiamondTemplate(),
     pave: createPaveTemplate(),
@@ -664,6 +710,14 @@ function paveInside(
 
 function scalePolygon(poly: readonly THREE.Vector2[], k: number, dy = 0): THREE.Vector2[] {
   return poly.map(p => new THREE.Vector2(p.x * k, p.y * k + dy))
+}
+
+let sharedHornTexture: THREE.CanvasTexture | null = null
+
+/** One horn grain for every pair of Buffs at the table (shared, never disposed with a rig). */
+function getBuffaloHornTexture(): THREE.CanvasTexture | null {
+  sharedHornTexture ??= createBuffaloHornTexture()
+  return sharedHornTexture
 }
 
 /** Procedural natural buffalo-horn subtle grain texture for Cartier Buff temples. */
@@ -1268,7 +1322,7 @@ function addCubanChain(
 
     scaleVec.set(spec.linkScale, spec.linkScale, spec.linkScale)
     linkMat.compose(linkCenter, baseQuat, scaleVec)
-    spec.metalBatch.addClone(rear ? templates.linkBack : templates.link, linkMat)
+    spec.metalBatch.addClone(rear ? templates.linkBack : templates.linkFront, linkMat)
 
     // Stones set on the flat top facet of the front links
     if (frontFactor > 0.22 && spec.diamondsPerLink > 0) {
@@ -3136,16 +3190,32 @@ export function getGlintPulse(phase: number): number {
 const GLINT_VERTEX = /* glsl */ `
 attribute vec3 aDir;
 attribute vec4 aSeed;
+attribute float aJoint;
+uniform highp sampler2D boneTexture;
 uniform float uTime;
 uniform float uGain;
 uniform float uHalfHeight;
 varying float vLevel;
 varying float vWarm;
+// The mount this glint rides (the same matrices the merged jewelry is skinned with).
+mat4 jointMatrix(float i) {
+  int size = textureSize(boneTexture, 0).x;
+  int j = int(i) * 4;
+  int x = j % size;
+  int y = j / size;
+  return mat4(
+    texelFetch(boneTexture, ivec2(x, y), 0),
+    texelFetch(boneTexture, ivec2(x + 1, y), 0),
+    texelFetch(boneTexture, ivec2(x + 2, y), 0),
+    texelFetch(boneTexture, ivec2(x + 3, y), 0)
+  );
+}
 void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vec3 n = normalize(normalMatrix * aDir);
+  mat4 joint = jointMatrix(aJoint);
+  vec4 mv = viewMatrix * (joint * vec4(position, 1.0));
+  vec3 n = normalize(mat3(viewMatrix) * (mat3(joint) * aDir));
   vec3 toEye = normalize(-mv.xyz);
-  float scale = length(modelMatrix[0].xyz);
+  float scale = length(joint[0].xyz);
   // Stand a little toward the eye, clear of the metal round the stone (the star is depth tested
   // as one point, so a neighbouring link would swallow it whole).
   mv.xyz += toEye * aSeed.z * scale * 0.3;
@@ -3190,8 +3260,21 @@ export const JEWELRY_DIRECT_CAP_STONE = 2.0
 
 const DIRECT_CAP_ANCHOR = '#include <lights_fragment_end>'
 
+/**
+ * Every merged vertex rides exactly one mount with full weight, so one bone matrix is the whole
+ * skin: three's stock chunk would fetch four.
+ */
+const SKINBASE_ANCHOR = '#include <skinbase_vertex>'
+const SINGLE_BONE_SKINBASE = `#ifdef USE_SKINNING
+  mat4 boneMatX = getBoneMatrix( skinIndex.x );
+  mat4 boneMatY = boneMatX;
+  mat4 boneMatZ = boneMatX;
+  mat4 boneMatW = boneMatX;
+#endif`
+
 function capDirectSpecular<T extends THREE.MeshStandardMaterial>(material: T, cap: number): T {
   material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace(SKINBASE_ANCHOR, SINGLE_BONE_SKINBASE)
     shader.fragmentShader = shader.fragmentShader.replace(
       DIRECT_CAP_ANCHOR,
       `${DIRECT_CAP_ANCHOR}
@@ -3205,6 +3288,57 @@ function capDirectSpecular<T extends THREE.MeshStandardMaterial>(material: T, ca
   return material
 }
 
+/** One of the two layers the watch crystal is drawn as: together they cover 8%. */
+const WATCH_CRYSTAL_LAYER_OPACITY = 1 - Math.sqrt(1 - 0.08)
+
+/** No cap on the lamp light a surface throws back (the dial, the glass). */
+const NO_DIRECT_CAP = 1000
+
+/**
+ * What one piece is made of, carried per vertex (`blingSurf`: roughness, metalness, reflection
+ * level, direct-light cap) next to its vertex colour. Pieces that differ only in these numbers
+ * (the two golds, the glasses frame, the dial, the onyx) can then share one material and one draw.
+ */
+interface BlingSurface {
+  color: THREE.Color
+  opacity: number
+  roughness: number
+  metalness: number
+  /** Reflection level, as a multiple of the merged material's own. */
+  env: number
+  cap: number
+}
+
+function surfaceOf(material: THREE.MeshStandardMaterial, env: number, cap: number, opacity = 1): BlingSurface {
+  return { color: material.color.clone(), opacity, roughness: material.roughness, metalness: material.metalness, env, cap }
+}
+
+/** A lit material that reads roughness, metalness, reflection level and cap from `blingSurf`. */
+function readSurfacePerVertex<T extends THREE.MeshStandardMaterial>(material: T): T {
+  material.vertexColors = true
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 blingSurf;\nvarying vec4 vBlingSurf;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vBlingSurf = blingSurf;')
+      .replace(SKINBASE_ANCHOR, SINGLE_BONE_SKINBASE)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec4 vBlingSurf;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = vBlingSurf.x;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = vBlingSurf.y;')
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n  radiance *= vBlingSurf.z;\n  iblIrradiance *= vBlingSurf.z;')
+      .replace(
+        DIRECT_CAP_ANCHOR,
+        `${DIRECT_CAP_ANCHOR}
+  {
+    float blingPeak = max(reflectedLight.directSpecular.r, max(reflectedLight.directSpecular.g, reflectedLight.directSpecular.b));
+    reflectedLight.directSpecular *= min(1.0, vBlingSurf.w / max(blingPeak, 0.0001));
+  }`
+      )
+  }
+  material.customProgramCacheKey = () => 'bling-surface-per-vertex'
+  return material
+}
+
 function createGlintMaterial(name: string): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     name,
@@ -3212,6 +3346,7 @@ function createGlintMaterial(name: string): THREE.ShaderMaterial {
       uTime: { value: 0 },
       uGain: { value: 1 },
       uHalfHeight: { value: 400 },
+      boneTexture: { value: null },
     },
     vertexShader: GLINT_VERTEX,
     fragmentShader: GLINT_FRAGMENT,
@@ -3222,6 +3357,228 @@ function createGlintMaterial(name: string): THREE.ShaderMaterial {
     toneMapped: false,
   })
 }
+
+// ---------------------------------------------------------------------------
+// One player's set as a handful of draws
+
+/** One modelled piece of a set, as it went into the merged meshes (what it is, how big, how heavy). */
+export interface BlingPart {
+  /** The piece's name, e.g. `avatar-bling-pendant-primary`. */
+  name: string
+  kind: 'mesh' | 'glints'
+  /** The merged object it is drawn by. */
+  drawnBy: string
+  /** Triangles (a mesh) or stars (glints). */
+  count: number
+  /** Its bounding box size in its mount's own units. */
+  size: THREE.Vector3
+}
+
+type BlingBucket = 'metal' | 'stones' | 'temples' | 'glass'
+
+interface BlingRoute {
+  bucket: BlingBucket
+  /** Per-vertex look, for the buckets whose material reads it. */
+  surface?: BlingSurface
+}
+
+interface ConsolidatedBling {
+  parts: BlingPart[]
+  meshes: THREE.SkinnedMesh[]
+  glints: THREE.Points | null
+  skeleton: THREE.Skeleton | null
+}
+
+const BUCKET_NAMES: Record<BlingBucket, string> = {
+  metal: 'avatar-bling-metal',
+  stones: 'avatar-bling-stones',
+  temples: 'avatar-bling-temples',
+  glass: 'avatar-bling-glass',
+}
+
+const noRaycast = () => {}
+
+/**
+ * Bakes every modelled piece (a mesh per bone group and material, a Points per piece) into one
+ * skinned mesh per bucket and one Points for all glints. The "bones" are the pieces' own mounts
+ * (the group on each body bone, the pendant hinge, the lower grill): each vertex keeps its
+ * position in its mount's space and follows that one mount, so nothing moves on screen.
+ */
+function consolidateBling(
+  groups: readonly THREE.Group[],
+  routes: ReadonlyMap<THREE.Material, BlingRoute>,
+  bucketMaterials: Record<BlingBucket, THREE.MeshStandardMaterial>,
+  glintMaterial: THREE.ShaderMaterial,
+  host: THREE.Object3D,
+  disposables: Array<{ dispose(): void }>
+): ConsolidatedBling {
+  const parts: BlingPart[] = []
+  const joints: THREE.Object3D[] = []
+  const jointIndex = new Map<THREE.Object3D, number>()
+  const jointOf = (mount: THREE.Object3D) => {
+    let index = jointIndex.get(mount)
+    if (index === undefined) {
+      index = joints.length
+      joints.push(mount)
+      jointIndex.set(mount, index)
+    }
+    return index
+  }
+
+  interface Source { geometry: THREE.BufferGeometry; joint: number; surface?: BlingSurface }
+  const meshSources: Record<BlingBucket, Source[]> = { metal: [], stones: [], temples: [], glass: [] }
+  const glintSources: Source[] = []
+  const consumed: Array<THREE.Mesh | THREE.Points> = []
+  const box = new THREE.Box3()
+
+  for (const group of groups) {
+    group.traverse(object => {
+      const mesh = object as THREE.Mesh
+      const points = object as THREE.Points
+      if (!mesh.isMesh && !points.isPoints) return
+      const mount = object.parent
+      if (!mount) return
+      object.updateMatrix()
+      let geometry = mesh.geometry
+      if (geometry.index) geometry = geometry.toNonIndexed()
+      // (The builders leave every piece at its mount's origin: this is only a guard.)
+      if (!object.matrix.equals(IDENTITY)) {
+        if (geometry === mesh.geometry) geometry = geometry.clone()
+        geometry.applyMatrix4(object.matrix)
+      }
+      box.setFromBufferAttribute(geometry.getAttribute('position') as THREE.BufferAttribute)
+      const count = geometry.getAttribute('position').count
+      if (points.isPoints) {
+        glintSources.push({ geometry, joint: jointOf(mount) })
+        parts.push({ name: object.name, kind: 'glints', drawnBy: 'avatar-bling-glints', count, size: box.getSize(new THREE.Vector3()) })
+      } else {
+        const route = routes.get(mesh.material as THREE.Material)
+        if (!route) return
+        meshSources[route.bucket].push({ geometry, joint: jointOf(mount), surface: route.surface })
+        parts.push({ name: object.name, kind: 'mesh', drawnBy: BUCKET_NAMES[route.bucket], count: count / 3, size: box.getSize(new THREE.Vector3()) })
+      }
+      consumed.push(mesh)
+    })
+  }
+  if (joints.length === 0) return { parts, meshes: [], glints: null, skeleton: null }
+
+  // The mounts are plain groups, not Bones: a Skeleton only ever reads their world matrices.
+  const skeleton = new THREE.Skeleton(joints as unknown as THREE.Bone[], joints.map(() => new THREE.Matrix4()))
+  skeleton.computeBoneTexture()
+
+  const meshes: THREE.SkinnedMesh[] = []
+  for (const bucket of Object.keys(meshSources) as BlingBucket[]) {
+    const sources = meshSources[bucket]
+    if (sources.length === 0) continue
+    const material = bucketMaterials[bucket]
+    const perVertex = material.vertexColors
+    const withAlpha = perVertex && material.transparent
+    const withUv = material.map !== null
+    let total = 0
+    for (const source of sources) total += source.geometry.getAttribute('position').count
+    const position = new Float32Array(total * 3)
+    const normal = new Float32Array(total * 3)
+    const uv = withUv ? new Float32Array(total * 2) : null
+    const skinIndex = new Uint8Array(total * 4)
+    const skinWeight = new Uint8Array(total * 4)
+    const colorSize = withAlpha ? 4 : 3
+    const color = perVertex ? new Float32Array(total * colorSize) : null
+    const surf = perVertex ? new Float32Array(total * 4) : null
+    let at = 0
+    for (const source of sources) {
+      const g = source.geometry
+      const count = g.getAttribute('position').count
+      position.set(g.getAttribute('position').array as Float32Array, at * 3)
+      normal.set(g.getAttribute('normal').array as Float32Array, at * 3)
+      const sourceUv = g.getAttribute('uv')
+      if (uv && sourceUv) uv.set(sourceUv.array as Float32Array, at * 2)
+      const surface = source.surface
+      for (let i = at; i < at + count; i += 1) {
+        skinIndex[i * 4] = source.joint
+        skinWeight[i * 4] = 255
+        if (color && surf && surface) {
+          color[i * colorSize] = surface.color.r
+          color[i * colorSize + 1] = surface.color.g
+          color[i * colorSize + 2] = surface.color.b
+          if (withAlpha) color[i * colorSize + 3] = surface.opacity
+          surf[i * 4] = surface.roughness
+          surf[i * 4 + 1] = surface.metalness
+          surf[i * 4 + 2] = surface.env
+          surf[i * 4 + 3] = surface.cap
+        }
+      }
+      at += count
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3))
+    if (uv) geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+    geometry.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4))
+    geometry.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4, true))
+    if (color) geometry.setAttribute('color', new THREE.BufferAttribute(color, colorSize))
+    if (surf) geometry.setAttribute('blingSurf', new THREE.BufferAttribute(surf, 4))
+    disposables.push(geometry)
+    const merged = new THREE.SkinnedMesh(geometry, material)
+    merged.name = BUCKET_NAMES[bucket]
+    // Identity bind: the vertices already sit in their mounts' own spaces.
+    merged.bind(skeleton, new THREE.Matrix4())
+    merged.castShadow = false
+    merged.receiveShadow = false
+    merged.renderOrder = bucket === 'glass' ? 4 : 3
+    // The set spans the whole upper body and moves with it: like the body's own meshes, it is
+    // not culled (a bind-pose bounding sphere would be wrong the moment an arm moves).
+    merged.frustumCulled = false
+    merged.raycast = noRaycast
+    host.add(merged)
+    meshes.push(merged)
+  }
+
+  let glints: THREE.Points | null = null
+  if (glintSources.length > 0) {
+    let total = 0
+    for (const source of glintSources) total += source.geometry.getAttribute('position').count
+    const position = new Float32Array(total * 3)
+    const dir = new Float32Array(total * 3)
+    const seed = new Float32Array(total * 4)
+    const joint = new Float32Array(total)
+    let at = 0
+    for (const source of glintSources) {
+      const g = source.geometry
+      const count = g.getAttribute('position').count
+      position.set(g.getAttribute('position').array as Float32Array, at * 3)
+      dir.set(g.getAttribute('aDir').array as Float32Array, at * 3)
+      seed.set(g.getAttribute('aSeed').array as Float32Array, at * 4)
+      joint.fill(source.joint, at, at + count)
+      at += count
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
+    geometry.setAttribute('aDir', new THREE.BufferAttribute(dir, 3))
+    geometry.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4))
+    geometry.setAttribute('aJoint', new THREE.BufferAttribute(joint, 1))
+    disposables.push(geometry)
+    glintMaterial.uniforms.boneTexture!.value = skeleton.boneTexture
+    glints = new THREE.Points(geometry, glintMaterial)
+    glints.name = 'avatar-bling-glints'
+    glints.renderOrder = 5
+    glints.castShadow = false
+    glints.receiveShadow = false
+    glints.frustumCulled = false
+    glints.raycast = noRaycast
+    host.add(glints)
+  }
+
+  // The modelled pieces themselves are no longer drawn: only their mounts stay in the rig.
+  for (const object of consumed) {
+    object.removeFromParent()
+    object.geometry.dispose()
+    const kept = disposables.indexOf(object.geometry)
+    if (kept >= 0) disposables.splice(kept, 1)
+  }
+  return { parts, meshes, glints, skeleton }
+}
+
+const IDENTITY = new THREE.Matrix4()
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -3248,23 +3605,29 @@ export function createAvatarBling(
   // Polished metal (full metalness) and icy faceted stones, reflecting the jewelry's own small
   // studio. No emissive anywhere: nothing glows, it only reflects.
   const jewelryEnv = getJewelryEnvMap()
-  const primaryMetal = capDirectSpecular(new THREE.MeshStandardMaterial({
-    name: `bling-metal-primary-${personId}`,
-    color: palette.primaryMetal,
-    metalness: 1,
-    roughness: palette.primaryRoughness,
-    envMap: jewelryEnv,
-    envMapIntensity: JEWELRY_METAL_ENV,
-  }), JEWELRY_DIRECT_CAP_METAL)
 
-  const accentMetal = capDirectSpecular(new THREE.MeshStandardMaterial({
-    name: `bling-metal-accent-${personId}`,
-    color: palette.accentMetal,
+  // What each piece is made of. The builders hand these to the pieces they model; they are
+  // never drawn themselves: `consolidateBling` folds the pieces into the four drawn materials below.
+  const primaryMetal = new THREE.MeshStandardMaterial({ color: palette.primaryMetal, metalness: 1, roughness: palette.primaryRoughness })
+  const accentMetal = new THREE.MeshStandardMaterial({ color: palette.accentMetal, metalness: 1, roughness: palette.accentRoughness })
+  const onyx = new THREE.MeshStandardMaterial({ color: palette.onyxColor, metalness: 0.06, roughness: 0.42 })
+  // (The frames sit on the face: kept satin so no highlight flares over the eyes.)
+  const glassesFrame = new THREE.MeshStandardMaterial({ color: palette.glassesFrame, metalness: 1, roughness: 0.3 })
+  const watchDial = new THREE.MeshStandardMaterial({ color: palette.watchDial, metalness: 0.5, roughness: 0.34 })
+  // (Round 12: a lens roughness of 0.08 focused a lamp into a pin-point highlight that the bloom blew
+  // into a white flare across the lens at some angles. A touch rougher keeps the sheen without the glare.)
+  const lensSource = new THREE.MeshStandardMaterial({ color: palette.glassesLens, metalness: 0.12, roughness: 0.2 })
+  const watchCrystal = new THREE.MeshStandardMaterial({ color: '#dce8f5', metalness: 0.1, roughness: 0.06 })
+
+  // Drawn: polished metal (full metalness by default; each vertex carries its own piece's numbers).
+  const metal = readSurfacePerVertex(new THREE.MeshStandardMaterial({
+    name: `bling-metal-${personId}`,
+    color: '#ffffff',
     metalness: 1,
-    roughness: palette.accentRoughness,
+    roughness: BLING_METAL_ROUGHNESS,
     envMap: jewelryEnv,
     envMapIntensity: JEWELRY_METAL_ENV,
-  }), JEWELRY_DIRECT_CAP_METAL)
+  }))
 
   // Icy stones: a white, near-mirror body. The stone geometry has flat facets, so each facet
   // reflects a different patch of the studio: some dark, some white, a few a hard pin light.
@@ -3279,26 +3642,7 @@ export function createAvatarBling(
   }), JEWELRY_DIRECT_CAP_STONE)
   diamond.envMapRotation.set(0, look.sparklePhase, 0)
 
-  const onyx = new THREE.MeshStandardMaterial({
-    name: `bling-onyx-${personId}`,
-    color: palette.onyxColor,
-    metalness: 0.06,
-    roughness: 0.42,
-    envMapIntensity: 0.32,
-  })
-
-  // (The frames sit on the face: kept satin so no highlight flares over the eyes.)
-  const glassesFrame = capDirectSpecular(new THREE.MeshStandardMaterial({
-    name: `bling-glasses-frame-${personId}`,
-    color: palette.glassesFrame,
-    metalness: 1,
-    roughness: 0.3,
-    envMap: jewelryEnv,
-    envMapIntensity: 0.7,
-  }), JEWELRY_DIRECT_CAP_METAL)
-
-  const hornTex = palette.glassesKind === 'cartierBuff' ? createBuffaloHornTexture() : null
-  if (hornTex) disposables.push(hornTex)
+  const hornTex = palette.glassesKind === 'cartierBuff' ? getBuffaloHornTexture() : null
 
   const glassesTemple = new THREE.MeshStandardMaterial({
     name: `bling-glasses-temple-${personId}`,
@@ -3309,54 +3653,38 @@ export function createAvatarBling(
     envMapIntensity: 0.68,
   })
 
-  const glassesLens = new THREE.MeshStandardMaterial({
-    name: `bling-glasses-lens-${personId}`,
-    color: palette.glassesLens,
+  // Lenses and the watch crystal: see-through, reflecting the room.
+  const glass = readSurfacePerVertex(new THREE.MeshStandardMaterial({
+    name: `bling-glass-${personId}`,
+    color: '#ffffff',
     metalness: 0.12,
-    // (Round 12: 0.08 focused a lamp into a pin-point highlight that the bloom blew into a white flare
-    // across the lens at some angles. A touch rougher keeps the sheen without the glare.)
     roughness: 0.2,
     transparent: true,
-    opacity: palette.glassesLensOpacity,
     depthWrite: false,
     side: THREE.DoubleSide,
     envMapIntensity: 0.90,
-  })
-
-  const watchDial = new THREE.MeshStandardMaterial({
-    name: `bling-watch-dial-${personId}`,
-    color: palette.watchDial,
-    metalness: 0.5,
-    roughness: 0.34,
-    envMap: jewelryEnv,
-    envMapIntensity: 0.6,
-  })
-
-  const watchCrystal = new THREE.MeshStandardMaterial({
-    name: `bling-watch-crystal-${personId}`,
-    color: '#dce8f5',
-    metalness: 0.10,
-    roughness: 0.06,
-    transparent: true,
-    opacity: 0.08,
-    depthWrite: false,
-    envMapIntensity: 0.85,
-  })
+  }))
 
   const glint = createGlintMaterial(`bling-glints-${personId}`)
 
-  const allMaterials: THREE.Material[] = [
-    primaryMetal,
-    accentMetal,
-    diamond,
-    onyx,
-    glassesFrame,
-    glassesTemple,
-    glassesLens,
-    watchDial,
-    watchCrystal,
-  ]
+  const allMaterials: THREE.Material[] = [metal, diamond, glassesTemple, glass]
   disposables.push(...allMaterials, glint)
+
+  const routes = new Map<THREE.Material, BlingRoute>([
+    [primaryMetal, { bucket: 'metal', surface: surfaceOf(primaryMetal, 1, JEWELRY_DIRECT_CAP_METAL) }],
+    [accentMetal, { bucket: 'metal', surface: surfaceOf(accentMetal, 1, JEWELRY_DIRECT_CAP_METAL) }],
+    [glassesFrame, { bucket: 'metal', surface: surfaceOf(glassesFrame, 0.7 / JEWELRY_METAL_ENV, JEWELRY_DIRECT_CAP_METAL) }],
+    [watchDial, { bucket: 'metal', surface: surfaceOf(watchDial, 0.6 / JEWELRY_METAL_ENV, NO_DIRECT_CAP) }],
+    // (A near-black stone: what little it reflects, it now reflects from the jewelry's studio.)
+    [onyx, { bucket: 'metal', surface: surfaceOf(onyx, 1, NO_DIRECT_CAP) }],
+    [diamond, { bucket: 'stones' }],
+    [glassesTemple, { bucket: 'temples' }],
+    [lensSource, { bucket: 'glass', surface: surfaceOf(lensSource, 1, NO_DIRECT_CAP, palette.glassesLensOpacity) }],
+    // The crystal is a thin closed disc and the glass is drawn two-sided: two layers of this
+    // opacity add up to the crystal's 8%.
+    [watchCrystal, { bucket: 'glass', surface: surfaceOf(watchCrystal, 1, NO_DIRECT_CAP, WATCH_CRYSTAL_LAYER_OPACITY) }],
+  ])
+  const glassesLens = lensSource
 
   const templates = getBlingTemplates()
   const linkTemplate = templates.link
@@ -3420,6 +3748,15 @@ export function createAvatarBling(
   groups.push(...ringGroups)
 
   const primaryGroup = chestGroup ?? headBuilt?.headGroup ?? groups[0] ?? new THREE.Group()
+  const consolidated = consolidateBling(
+    groups,
+    routes,
+    { metal, stones: diamond, temples: glassesTemple, glass },
+    glint,
+    primaryGroup,
+    disposables
+  )
+  for (const source of [primaryMetal, accentMetal, onyx, glassesFrame, watchDial, lensSource, watchCrystal]) source.dispose()
   const hatSet: AvatarAccessorySet = {
     groups: [],
     materials: [],
@@ -3437,7 +3774,10 @@ export function createAvatarBling(
     diamondMaterials: [diamond],
     materials: allMaterials,
     glintMaterial: glint,
-    glints: glintPoints,
+    glints: consolidated.glints ? [consolidated.glints] : [],
+    meshes: consolidated.meshes,
+    parts: consolidated.parts,
+    skeleton: consolidated.skeleton,
     disposables,
     sparklePhase: look.sparklePhase,
     pendant: (chestGroup?.userData.pendantSwing as PendantSwing | undefined) ?? null,
@@ -3558,4 +3898,5 @@ export function disposeAvatarBling(bling: AvatarBling | null): void {
   if (!bling) return
   for (const group of bling.groups) group.removeFromParent()
   for (const resource of bling.disposables) resource.dispose()
+  bling.skeleton?.dispose()
 }

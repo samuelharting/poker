@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { parseGltf } from '@/components/three/gltfLoader'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { indexAvatarBones } from '@/components/three/avatarAssetLoader'
 import { adaptRocketboxRig } from '@/components/three/avatarRigAdapter'
@@ -22,6 +22,7 @@ import {
   getJewelryEnvMap,
   updateAvatarBling,
   type AvatarBling,
+  type BlingPart,
   type BlingPersonId,
 } from '@/components/three/avatarBling'
 
@@ -39,7 +40,7 @@ const rigs = new Map<string, { root: THREE.Group; bones: ReadonlyMap<string, THR
 async function loadGlb(file: string) {
   const buffer = readFileSync(path.resolve(__dirname, `../public/models/avatars/${file}`))
   const data = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
-  return new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => new GLTFLoader().parse(data, '', resolve, reject))
+  return parseGltf(data)
 }
 
 beforeAll(async () => {
@@ -81,15 +82,9 @@ function triangles(bling: AvatarBling): number {
   return total
 }
 
-function meshNamed(bling: AvatarBling, name: string): THREE.Mesh | null {
-  let found: THREE.Mesh | null = null
-  for (const group of bling.groups) group.traverse(object => { if (object.name === name) found = object as THREE.Mesh })
-  return found
-}
-
-function size(mesh: THREE.Mesh): THREE.Vector3 {
-  mesh.geometry.computeBoundingBox()
-  return mesh.geometry.boundingBox!.getSize(new THREE.Vector3())
+/** One modelled piece of the set (the pieces are drawn merged: see `consolidateBling`). */
+function partNamed(bling: AvatarBling, name: string): BlingPart | null {
+  return bling.parts.find(part => part.name === name) ?? null
 }
 
 // Each case builds full rigs from the real models, which is slow when the whole suite runs at once.
@@ -127,9 +122,9 @@ describe('avatar bling', { timeout: 30_000 }, () => {
       if (look.pendant !== a.look.pendant && look.chains !== a.look.chains) { other = build('male-adult-12', seed); break }
     }
     expect(other).not.toBeNull()
-    const pa = meshNamed(a, 'avatar-bling-pendant-diamonds')!
-    const pb = meshNamed(other!, 'avatar-bling-pendant-diamonds')!
-    expect(pa.geometry.getAttribute('position').count).not.toBe(pb.geometry.getAttribute('position').count)
+    const pa = partNamed(a, 'avatar-bling-pendant-diamonds')!
+    const pb = partNamed(other!, 'avatar-bling-pendant-diamonds')!
+    expect(pa.count).not.toBe(pb.count)
     disposeAvatarBling(a)
     disposeAvatarBling(other)
   })
@@ -141,7 +136,7 @@ describe('avatar bling', { timeout: 30_000 }, () => {
       for (const material of bling.materials as THREE.MeshStandardMaterial[]) {
         // No emissive anywhere: a glow under the bloom is the white blowout this must never be.
         expect(material.emissive.getHex()).toBe(0)
-        if (/metal-(primary|accent)/.test(material.name)) {
+        if (/^bling-metal-/.test(material.name)) {
           expect(material.metalness).toBe(1)
           expect(material.roughness).toBe(BLING_METAL_ROUGHNESS)
           expect(material.envMap).toBe(env)
@@ -152,6 +147,18 @@ describe('avatar bling', { timeout: 30_000 }, () => {
       const stones = bling.diamondMaterials[0]!
       expect(stones.envMap).toBe(env)
       expect(stones.roughness).toBeLessThan(0.15)
+      // Both golds ride the metal mesh as vertex colours, each vertex with its own polish.
+      const metal = bling.meshes.find(mesh => mesh.name === 'avatar-bling-metal')!
+      const colour = metal.geometry.getAttribute('color')
+      const surf = metal.geometry.getAttribute('blingSurf')
+      const seen = new Set<string>()
+      let polished = 0
+      for (let i = 0; i < colour.count; i += 97) {
+        seen.add([colour.getX(i), colour.getY(i), colour.getZ(i)].map(v => v.toFixed(3)).join())
+        if (surf.getY(i) === 1 && Math.abs(surf.getX(i) - BLING_METAL_ROUGHNESS) < 1e-6) polished += 1
+      }
+      expect(seen.size).toBeGreaterThanOrEqual(2)
+      expect(polished).toBeGreaterThan(colour.count / 97 / 2)
       disposeAvatarBling(bling)
     }
     // Bright yellow gold, not brown: strong red and green, little blue.
@@ -163,20 +170,28 @@ describe('avatar bling', { timeout: 30_000 }, () => {
 
   it('caps the lamp light a polished surface throws back, so no white flare crosses a face', () => {
     const bling = build('male-adult-12', 'bot-2')
-    const source = 'void main() {\n  #include <lights_fragment_begin>\n  #include <lights_fragment_end>\n  #include <aomap_fragment>\n}'
-    const capped = (bling.materials as THREE.MeshStandardMaterial[]).filter(material => /metal-|diamond|glasses-frame/.test(material.name))
-    expect(capped.length).toBe(4)
+    const source = 'void main() {\n  #include <lights_fragment_begin>\n  #include <lights_fragment_maps>\n  #include <lights_fragment_end>\n  #include <aomap_fragment>\n}'
+    const capped = (bling.materials as THREE.MeshStandardMaterial[]).filter(material => /metal-|diamond/.test(material.name))
+    expect(capped.length).toBe(2)
     for (const material of capped) {
       const shader = { fragmentShader: source, vertexShader: '', uniforms: {} }
       material.onBeforeCompile(shader as never, null as never)
-      const cap = /diamond/.test(material.name) ? JEWELRY_DIRECT_CAP_STONE : JEWELRY_DIRECT_CAP_METAL
+      // Stones share one cap. Metal carries its cap per vertex (the dial under its crystal has none).
+      const stone = /diamond/.test(material.name)
+      const cap = stone ? JEWELRY_DIRECT_CAP_STONE.toFixed(2) : 'vBlingSurf.w'
       // The cap sits after the lights are summed and before anything else reads them.
-      const at = shader.fragmentShader.indexOf('reflectedLight.directSpecular *= min(1.0, ' + cap.toFixed(2))
+      const at = shader.fragmentShader.indexOf('reflectedLight.directSpecular *= min(1.0, ' + cap)
       expect(at).toBeGreaterThan(shader.fragmentShader.indexOf('#include <lights_fragment_end>'))
       expect(at).toBeLessThan(shader.fragmentShader.indexOf('#include <aomap_fragment>'))
       // Same cap, same program: every player's metal shares one shader.
-      expect(material.customProgramCacheKey()).toBe('bling-direct-cap-' + cap.toFixed(2))
+      expect(material.customProgramCacheKey()).toBe(stone ? 'bling-direct-cap-' + cap : 'bling-surface-per-vertex')
     }
+    // The chains, the pendant and the frames are capped at paper white, vertex by vertex.
+    const metal = bling.meshes.find(mesh => mesh.name === 'avatar-bling-metal')!
+    const surf = metal.geometry.getAttribute('blingSurf')
+    let cappedVertices = 0
+    for (let i = 0; i < surf.count; i += 1) if (surf.getW(i) === JEWELRY_DIRECT_CAP_METAL) cappedVertices += 1
+    expect(cappedVertices / surf.count).toBeGreaterThan(0.95)
     expect(JEWELRY_DIRECT_CAP_METAL).toBeLessThanOrEqual(1)
     expect(JEWELRY_DIRECT_CAP_STONE).toBeLessThanOrEqual(2)
     disposeAvatarBling(bling)
@@ -228,15 +243,19 @@ describe('avatar bling', { timeout: 30_000 }, () => {
 
   it('puts glints on every piece and runs their clock from one uniform', () => {
     const bling = build('male-adult-12', 'bot-1')
-    const names = bling.glints.map(points => points.name)
+    const names = bling.parts.filter(part => part.kind === 'glints').map(part => part.name)
     for (const piece of ['chains', 'pendant', 'head', 'watch', 'bracelet']) {
       expect(names.some(name => name.includes(piece))).toBe(true)
     }
     expect(names.filter(name => name.includes('ring')).length).toBe(4)
+    // One Points object draws them all, each star riding its own piece's mount.
+    expect(bling.glints.length).toBe(1)
     let count = 0
     for (const points of bling.glints) {
       expect(points.material).toBe(bling.glintMaterial)
       count += points.geometry.getAttribute('position').count
+      expect(new Set(points.geometry.getAttribute('aJoint').array as Float32Array).size).toBeGreaterThanOrEqual(8)
+      expect(bling.glintMaterial.uniforms.boneTexture!.value).toBe(bling.skeleton!.boneTexture)
     }
     expect(count).toBeGreaterThan(30)
     expect(count).toBeLessThan(160)
@@ -293,7 +312,7 @@ describe('avatar bling', { timeout: 30_000 }, () => {
         const bling = build(person, seed)
         const scale = bling.group.getWorldScale(new THREE.Vector3()).x
         const cm = (unit / scale) / 28
-        const pendant = size(meshNamed(bling, 'avatar-bling-pendant-primary')!)
+        const pendant = partNamed(bling, 'avatar-bling-pendant-primary')!.size
         const tall = Math.max(pendant.x, pendant.y, pendant.z) / cm
         // About 8.5 cm of pendant plus its bail (the old one was 5.4).
         expect(tall).toBeGreaterThan(7.5)
@@ -314,6 +333,78 @@ describe('avatar bling', { timeout: 30_000 }, () => {
         disposeAvatarBling(bling)
       }
     }
+  })
+
+  it('draws a whole set in a handful of calls', () => {
+    for (const person of PEOPLE) {
+      const bling = build(person, 'bot-3')
+      // Metal, stones, temple arms, glass and the glints (the modelled pieces number about 35).
+      expect(bling.meshes.length + bling.glints.length).toBeLessThanOrEqual(5)
+      expect(bling.parts.length).toBeGreaterThan(20)
+      const drawn = new Set<THREE.Object3D>([...bling.meshes, ...bling.glints])
+      let objects = 0
+      for (const group of bling.groups) {
+        group.traverse(object => {
+          if ((object as THREE.Mesh).isMesh || (object as THREE.Points).isPoints) {
+            objects += 1
+            expect(drawn.has(object)).toBe(true)
+          }
+        })
+      }
+      expect(objects).toBe(drawn.size)
+      // Nothing was lost on the way in: the merged meshes hold every modelled triangle.
+      const modelled = bling.parts.filter(part => part.kind === 'mesh').reduce((sum, part) => sum + part.count, 0)
+      expect(triangles(bling)).toBe(modelled)
+      const joints = bling.skeleton!.bones.length
+      for (const mesh of bling.meshes) {
+        expect(mesh.skeleton).toBe(bling.skeleton)
+        expect(mesh.castShadow).toBe(false)
+        const index = mesh.geometry.getAttribute('skinIndex')
+        const weight = mesh.geometry.getAttribute('skinWeight')
+        for (let i = 0; i < index.count; i += 53) {
+          expect(index.getX(i)).toBeLessThan(joints)
+          // One mount, full weight: a piece stays rigid.
+          expect(weight.getX(i)).toBe(1)
+          expect(weight.getY(i) + weight.getZ(i) + weight.getW(i)).toBe(0)
+        }
+      }
+      disposeAvatarBling(bling)
+    }
+  })
+
+  it('keeps every piece where it was modelled, and the moving ones moving', () => {
+    const rig = rigs.get('male-adult-12')!
+    const bling = build('male-adult-12', 'bot-1')
+    rig.root.updateMatrixWorld(true)
+    bling.skeleton!.update()
+    const metal = bling.meshes.find(mesh => mesh.name === 'avatar-bling-metal')!
+    const joints = bling.skeleton!.bones as THREE.Object3D[]
+    const pendantJoint = joints.indexOf(bling.pendant!.pivot)
+    const grillJoint = joints.indexOf(bling.lowerGrill!)
+    expect(pendantJoint).toBeGreaterThanOrEqual(0)
+    expect(grillJoint).toBeGreaterThanOrEqual(0)
+    const index = metal.geometry.getAttribute('skinIndex')
+    const position = metal.geometry.getAttribute('position')
+    const first = (joint: number) => { for (let i = 0; i < index.count; i += 1) if (index.getX(i) === joint) return i; return -1 }
+    const skinned = (i: number) => metal.applyBoneTransform(i, new THREE.Vector3().fromBufferAttribute(position, i)).applyMatrix4(metal.matrixWorld)
+    for (const joint of [pendantJoint, grillJoint, 0]) {
+      const i = first(joint)
+      expect(i).toBeGreaterThanOrEqual(0)
+      // Skinned, a vertex lands exactly where its mount would have put the separate piece.
+      const expected = new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(joints[joint]!.matrixWorld)
+      expect(skinned(i).distanceTo(expected)).toBeLessThan(1e-4 * expected.length() + 1e-6)
+    }
+    // The jaw drops: the lower grill's vertices follow, the rest stay.
+    const grillVertex = first(grillJoint)
+    const chestVertex = first(0)
+    const grillBefore = skinned(grillVertex)
+    const chestBefore = skinned(chestVertex)
+    updateAvatarBling(bling, 1, 0, true)
+    rig.root.updateMatrixWorld(true)
+    bling.skeleton!.update()
+    expect(skinned(grillVertex).distanceTo(grillBefore)).toBeGreaterThan(0)
+    expect(skinned(chestVertex).distanceTo(chestBefore)).toBeLessThan(1e-9)
+    disposeAvatarBling(bling)
   })
 
   it('leaves nothing behind when disposed', () => {
