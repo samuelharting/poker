@@ -104,7 +104,7 @@ uniform vec4 uAvatarSurface;
 // Body role: tone multiplier for the bare skin of the body texture (matches it to the face).
 uniform vec3 uAvatarSkinTone;
 // Realistic players only (zero elsewhere, which is the old look): x colour-map LOD bias,
-// y body-texture cloth weave relief, z body-texture cloth sheen, w unused.
+// y body-texture cloth weave relief, z body-texture cloth sheen, w seated mid-scale detail.
 uniform vec4 uAvatarDetail;
 // Realistic players only (zero elsewhere): rgb linear suit dye for the body texture's dark cloth, w its strength.
 uniform vec4 uAvatarDye;
@@ -352,6 +352,33 @@ const AVATAR_SURFACE = /* glsl */ `
         roughnessFactor = clamp(roughnessFactor * (0.85 + 0.3 * avOil) + avPit * avPoreFine * 0.1, 0.4, 0.95);
         diffuseColor.rgb *= 1.0 - avPit * avPoreFine * 0.06;
       }
+      if (uAvatarDetail.w > 0.0 && avRole < 1.5) {
+        // (Players round 3) Seated detail. From the hero's seat a head is about 70 to 140 px tall
+        // (2 to 4 mm a pixel), where the pores and fine relief above have faded out. Mid-scale
+        // relief (~1 cm and ~2.6 cm) and patchy oil keep the highlight breaking up over the form
+        // instead of sliding over a smooth plastic sheet. Faded by its own footprint (no shimmer).
+        float avSkinD = uAvatarDetail.w * (1.0 - vAvatarEye) * (1.0 - vAvatarScalp);
+        vec4 avMid = fabricNoiseD(avP * 95.0 + 11.3);
+        vec4 avBig = fabricNoiseD(avP * 38.0 + 2.7);
+        float avMidFine = 1.0 - smoothstep(0.35, 0.9, length(fwidth(avP * 95.0)));
+        vec3 avMG = avMid.yzw * (95.0 * 0.00016 * avMidFine) + avBig.yzw * (38.0 * 0.0003);
+        normal = avatarBump(normal, avMG * avSkinD, avP);
+        float avPatch = avBig.x * 0.6 + mix(0.5, avMid.x, avMidFine) * 0.4;
+        roughnessFactor = clamp(roughnessFactor * (1.0 + (avPatch - 0.5) * 0.55 * avSkinD), 0.3, 0.98);
+        // Painted short hair on the scalp: tight curls with dark gaps and a soft hair sheen across
+        // the crown, instead of a flat matte cap. (No derivatives below: the mask is per pixel.)
+        float avCurlFine = 1.0 - smoothstep(0.25, 0.8, length(fwidth(avP * 420.0)));
+        float avScalpD = uAvatarDetail.w * vAvatarScalp;
+        float avCurl = fabricNoise(avP * 420.0 + 6.1) * 0.6 + fabricNoise(avP * 150.0 + 2.2) * 0.4;
+        diffuseColor.rgb *= 1.0 + (mix(0.5, avCurl, 0.35 + 0.65 * avCurlFine) - 0.5) * 0.7 * avScalpD;
+        vec3 avScalpUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+        vec3 avScalpT = avScalpUp - normal * dot(avScalpUp, normal);
+        float avScalpTl = length(avScalpT);
+        avatarStrand = mix(avatarStrand, avScalpT / max(avScalpTl, 1e-3), step(0.001, avScalpD));
+        float avScalpPeak = max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 0.04));
+        avatarHairTint = mix(avatarHairTint, diffuseColor.rgb / avScalpPeak * 0.8, step(0.001, avScalpD));
+        avatarHairGloss = max(avatarHairGloss, avScalpD * 0.32 * smoothstep(0.1, 0.45, avScalpTl) * (0.55 + 0.9 * avCurl));
+      }
       // Eyeballs: a wet, glossy cornea (the bulb and the room reflect in it), no skin scatter.
       roughnessFactor = mix(roughnessFactor, 0.07, vAvatarEye);
       avatarWrap *= 1.0 - vAvatarEye;
@@ -408,6 +435,18 @@ const AVATAR_SURFACE = /* glsl */ `
         normal = avatarBump(normal, avWG, avP);
         diffuseColor.rgb *= 1.0 + sin(6.2832 * (avC.x + avC.y)) * 0.035 * uAvatarDetail.y * avCloth * avWeaveFine;
       }
+      if (uAvatarDetail.w > 0.0) {
+        // (Players round 3) Seated cloth detail: the weave above fades out at the seat. A soft nap
+        // (~1.7 cm patches of lighter and glossier pile) and thread slubs along the warp keep the
+        // cloth from reading as a flat dyed sheet.
+        float avNapM = (1.0 - avatarSkinMask) * (1.0 - metalnessFactor) * uAvatarDetail.w;
+        vec4 avNap = fabricNoiseD(avP * 60.0 + 1.3);
+        float avSlubFine = 1.0 - smoothstep(0.3, 0.85, length(fwidth(avP * 220.0)));
+        float avSlub = mix(0.5, fabricNoise(avP * vec3(220.0, 38.0, 220.0) + 4.4), avSlubFine);
+        diffuseColor.rgb *= 1.0 + ((avNap.x - 0.5) * 0.08 + (avSlub - 0.5) * 0.1) * avNapM;
+        roughnessFactor = clamp(roughnessFactor * (1.0 - (avNap.x - 0.5) * 0.3 * avNapM), 0.25, 1.0);
+        normal = avatarBump(normal, avNap.yzw * (60.0 * 0.00022 * avNapM), avP);
+      }
     } else if (avRole > 1.5) {
       // ---- hair ----
       #ifdef DOUBLE_SIDED
@@ -441,6 +480,17 @@ const AVATAR_SURFACE = /* glsl */ `
         roughnessFactor = max(roughnessFactor, 0.9);
         avatarWrap *= 0.5;
       #endif
+      if (uAvatarDetail.w > 0.0) {
+        // (Players round 3) Hair cards read as one helmet: break them into clumps (~1.5 cm wide,
+        // longer along the fall) and tufts with darker gaps, and let the sheen sit on the clumps only,
+        // so the highlight breaks up instead of lighting whole cards.
+        float avClumpN = fabricNoise(avP * vec3(68.0, 15.0, 68.0) + 5.0);
+        float avTuft = fabricNoise(avP * vec3(240.0, 45.0, 240.0) + 1.3);
+        float avTuftFine = 1.0 - smoothstep(0.3, 0.85, length(fwidth(avP * 240.0)));
+        float avLump = avClumpN * (0.75 + 0.5 * mix(0.5, avTuft, avTuftFine));
+        diffuseColor.rgb *= mix(1.0, 0.68 + 0.62 * avLump, uAvatarDetail.w);
+        avatarHairGloss += uAvatarDetail.w * 0.5 * smoothstep(0.38, 0.8, avLump) * smoothstep(0.1, 0.45, avTl) * uAvatarSurface.z;
+      }
     } else {
       avatarWrap = vec3(${CLOTH_WRAP.toFixed(3)}) * uAvatarSurface.y;
     }
@@ -546,7 +596,7 @@ function getPatchedPhysicalLights() {
   return patchedPhysicalLights
 }
 
-const AVATAR_PROGRAM_KEY = 'avatar-surface-pbr-v8'
+const AVATAR_PROGRAM_KEY = 'avatar-surface-pbr-v9'
 
 const MAP_SAMPLE_LINE = 'vec4 sampledDiffuseColor = texture2D( map, vMapUv );'
 let biasedMapChunk: string | null = null
@@ -810,16 +860,18 @@ const FINISH_KEY = 'avatarFinish'
 
 /**
  * The realistic players' extra sharpness, per surface role: [colour-map LOD bias,
- * cloth weave relief, cloth sheen, unused]. Seated heads are only ~35 to 45 px tall
+ * cloth weave relief, cloth sheen, seated mid-scale detail (skin relief and oil, scalp curls,
+ * hair clumps, cloth nap; players round 3)]. Seated heads are only ~35 to 45 px tall
  * at 900p, so trilinear filtering sampled the face 3 or more mips down and it read
  * soft; a small negative bias keeps one more level of brows, stubble and eye rims.
  * Hair keeps 0 (a sharper alpha map breaks the strands into crawling dots).
  * Everything else (stylised rigs, Lady Luck, accessories) stays at zero: the old look.
  */
 export const REALISTIC_AVATAR_DETAIL: Partial<Record<AvatarSurfaceRole, readonly [number, number, number, number]>> = {
-  skin: [-0.6, 0, 0, 0],
+  skin: [-0.6, 0, 0, 1],
   lips: [-0.6, 0, 0, 0],
-  body: [-0.45, 1, 0.32, 0],
+  body: [-0.45, 1, 0.32, 1],
+  hair: [0, 0, 0, 1],
 }
 
 /** Sets a material's uAvatarDetail (see REALISTIC_AVATAR_DETAIL); live uniforms update. */

@@ -44,6 +44,8 @@ export interface FaceDirectorSeat {
   yawn?: number
   /** The winner's animator state (the point-at-the-pot beat puts the eyes on the pot). */
   animator?: { winnerSince: number; winFlair: number }
+  /** The seat's latest action (chips going in draw the table's eyes to them). */
+  playback?: { cue: string; startedAtMs: number }
 }
 
 /** Seconds of a drink (matches drinkProps DRINK_DURATION); the "aah" follows the swallow near the end. */
@@ -67,6 +69,32 @@ export interface FaceDirectorEnv {
   /** Legacy head-relative look (eye counter-rotation) used if no gaze target is available. */
   fallbackYaw: number
   fallbackPitch: number
+  /** Seconds since new community cards landed (the table looks at the board). */
+  boardRevealAge?: number
+}
+
+/**
+ * (Players round 3) Table moments that pull the eyes, and with them the head (avatarLook.ts):
+ * a new player to act, new cards on the board, chips going in. Each seat notices at its own beat.
+ */
+interface AttentionMemo {
+  acting: number | null
+  actorUntil: number
+  boardAge: number
+  boardUntil: number
+  chipKey: number
+  chipUntil: number
+  chip: THREE.Vector3
+}
+const attention = new WeakMap<AvatarFaceRig, AttentionMemo>()
+/** Chips going in: how long after the action starts the eyes go to them, and for how long. */
+const CHIP_LOOK_FROM = 0.2
+const CHIP_LOOK_TO = 1.5
+const CHIP_CUES = new Set(['bet', 'raise', 'call', 'all_in'])
+
+function seatBeat(seed: number, salt: number) {
+  const s = Math.sin(seed * 91.7 + salt * 17.3) * 43758.5453
+  return s - Math.floor(s)
 }
 
 const scene = {
@@ -414,6 +442,66 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
     if (!st.prevChatting) face.gazeState.fixUntil = Math.min(face.gazeState.fixUntil, face.emotion.time + 0.15)
   }
   st.prevChatting = chatting
+
+  // (Players round 3) Moments that pull the eyes, outside a chat, a peek, a win or a loss.
+  {
+    const now = face.emotion.time
+    let memo = attention.get(face)
+    if (!memo) {
+      memo = { acting: env.actingVisualSeat, actorUntil: 0, boardAge: Infinity, boardUntil: 0, chipKey: 0, chipUntil: 0, chip: new THREE.Vector3() }
+      attention.set(face, memo)
+    }
+    const free = !chatting && !seat.passedOut && !(seat.peeking && inHand) && !seat.winner && !seat.loser && !env.punching
+    const gaze = face.gazeState
+    const beat = seatBeat(face.state.seed, 1)
+    // A new player to act: a beat later the eyes go to them and mostly stay for a couple of seconds.
+    if (env.actingVisualSeat !== memo.acting) {
+      memo.acting = env.actingVisualSeat
+      if (actingSeat && !seat.acting && free) {
+        memo.actorUntil = now + 2.2 + beat
+        gaze.fixUntil = Math.min(gaze.fixUntil, now + 0.12 + 0.4 * beat)
+        gaze.returnKind = -1
+      }
+    }
+    if (free && actingSeat && now < memo.actorUntil) w[GAZE.acting] = w[GAZE.acting]! + 2.2
+    // New cards on the board: everybody looks down at them, each at their own beat.
+    const age = env.boardRevealAge ?? Infinity
+    if (age < 0.6 && age < memo.boardAge - 0.05 && free) {
+      memo.boardUntil = now + 1.8 + 0.9 * seatBeat(face.state.seed, 2)
+      gaze.fixUntil = Math.min(gaze.fixUntil, now + 0.08 + 0.3 * seatBeat(face.state.seed, 3))
+      gaze.returnKind = -1
+    }
+    memo.boardAge = age
+    if (free && now < memo.boardUntil) w[GAZE.board] = w[GAZE.board]! + 4
+    // Chips going in (another seat's bet, raise, call or all-in): a glance at where they land.
+    let chipSeat: FaceDirectorSeat | null = null
+    let chipStart = 0
+    for (let i = 0; i < frameSeats.length; i += 1) {
+      const other = frameSeats[i]!
+      const pb = other.playback
+      if (other === seat || !pb || !CHIP_CUES.has(pb.cue) || !Number.isFinite(pb.startedAtMs)) continue
+      const since = env.time - pb.startedAtMs / 1000
+      if (since >= CHIP_LOOK_FROM && since < CHIP_LOOK_TO && pb.startedAtMs > chipStart) {
+        chipSeat = other
+        chipStart = pb.startedAtMs
+      }
+    }
+    if (chipSeat && chipStart !== memo.chipKey) {
+      memo.chipKey = chipStart
+      if (free && !seat.acting) {
+        const e = chipSeat.root.matrixWorld.elements
+        // Bets land between the player and the pot.
+        memo.chip.set(e[12]! + (scene.pot.x - e[12]!) * 0.38, FELT_TOP_Y + 0.04, e[14]! + (scene.pot.z - e[14]!) * 0.38)
+        memo.chipUntil = now + 1 + 0.5 * beat
+        gaze.fixUntil = Math.min(gaze.fixUntil, now + 0.1 + 0.35 * seatBeat(face.state.seed, 4))
+        gaze.returnKind = -1
+      }
+    }
+    if (free && now < memo.chipUntil) {
+      pos[GAZE.pot]!.copy(memo.chip)
+      w[GAZE.pot] = w[GAZE.pot]! + 3
+    }
+  }
 
   // Punching: lock eyes onto the punched target's head (or the camera if punching the hero).
   if (env.punching && env.punchTargetId && !seat.passedOut) {

@@ -127,7 +127,7 @@ export function loadRocketboxSource(modelId: RocketboxAvatarModelId): Promise<GL
  * Trilinear mipmaps stay on. Only the Rocketbox players load through here, so
  * Lady Luck (companionRig) is not affected.
  */
-export const AVATAR_TEXTURE_ANISOTROPY = 8
+export const AVATAR_TEXTURE_ANISOTROPY = 16
 
 export function sharpenAvatarTextures(root: THREE.Object3D) {
   root.traverse(object => {

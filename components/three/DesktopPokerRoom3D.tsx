@@ -53,6 +53,7 @@ import { isRealisticAvatarRig } from './avatarRigAdapter'
 import { ROCKETBOX_AVATAR_MODELS } from './avatarModelCatalog'
 import { createAvatarFace, disposeAvatarFace, updateAvatarFace, type AvatarFaceRig } from './avatarFace'
 import { buildFaceInput, setFaceViewer, triggerFaceEmote } from './avatarFaceDirector'
+import { createAvatarLookOffsets, createAvatarLookState, setAvatarLookCalm, stepAvatarLook, type AvatarLookOffsets, type AvatarLookState } from './avatarLook'
 import {
   createDealerPose,
   DEAL_POSE_LEAD_FIRST_PERSON_SECONDS,
@@ -446,6 +447,8 @@ interface SeatRuntime {
   avatarRetryAt: number
   avatarFailureCount: number
   avatarBoneOffsets: Map<THREE.Bone, THREE.Euler>
+  /** (Players round 3) Head follows the eyes (avatarLook.ts), allocated on first use. */
+  look?: { state: AvatarLookState; offsets: AvatarLookOffsets }
   fallbackAccessories: AvatarAccessorySet
   riggedAccessories: AvatarAccessorySet | null
   bling: AvatarBling | null
@@ -3984,6 +3987,31 @@ function animateSeat(
       const offset = poseBones[name]
       applyAvatarBoneOffset(seat, bones.get(name), offset[0], offset[1], offset[2])
     }
+    // (Players round 3) Head, neck and spine turn toward what the eyes are on (avatarLook.ts),
+    // before the arm solve so the hands stay planted. Not the hero, not under reduced motion.
+    if (seat.face && !seat.isHero) {
+      const look = seat.look ??= { state: createAvatarLookState(seat.animator.seed), offsets: createAvatarLookOffsets() }
+      const gaze = seat.face.gazeState
+      const lookTargets = seat.face.targets
+      const lookOffsets = stepAvatarLook(look.state, {
+        time,
+        delta,
+        enabled: !reducedMotion && !seat.passedOut && !seat.peeking && !dealing && !flipOff && !prank?.punch && prank?.punchedElapsed == null &&
+          time - seat.drinkStartedAt > DRINK_DURATION,
+        seatInverse: lookInverse.copy(seat.root.matrixWorld).invert(),
+        chin: seat.anchors.chin,
+        gazeKind: gaze.kind,
+        target: lookTargets.available[gaze.kind] ? lookTargets.positions[gaze.kind]! : null,
+        awayYaw: gaze.awayYaw,
+        awayPitch: gaze.awayPitch,
+        animYaw: poseBones.Head[1] + poseBones.Neck[1] + poseBones.Chest[1] + poseBones.Torso[1],
+        animPitch: poseBones.Head[0] + poseBones.Neck[0],
+      }, look.offsets)
+      applyAvatarBoneOffset(seat, bones.get('Torso'), ...lookOffsets.torso)
+      applyAvatarBoneOffset(seat, bones.get('Chest'), ...lookOffsets.chest)
+      applyAvatarBoneOffset(seat, bones.get('Neck'), ...lookOffsets.neck)
+      applyAvatarBoneOffset(seat, bones.get('Head'), ...lookOffsets.head)
+    }
     seat.body.updateMatrixWorld(true)
     if (!seat.anchorsFromRig) measureRigAnchors(seat)
     solveSeatArms(seat, pose, flipOff?.target ?? null, delta)
@@ -4016,6 +4044,7 @@ function animateSeat(
         cheers: prank?.cheersRaise ?? 0,
         fallbackYaw: -(poseBones.Head[1] + poseBones.Neck[1]) * 1.6,
         fallbackPitch: (poseBones.Head[0] + poseBones.Neck[0]) * 1.4,
+        boardRevealAge,
       }))
       seat.sticky = syncStickyNoteFx(seat.sticky, seat.face, seat.stickyText, delta, reducedMotion, seat.avatar?.root ?? null)
     } else if (seat.avatarStyle) {
@@ -4834,6 +4863,7 @@ const SHADOW_CASTER_MIN_VERTICES = 300
  */
 const mergedAccessorySets = new WeakSet<AvatarAccessorySet>()
 const accessoryInverse = new THREE.Matrix4()
+const lookInverse = new THREE.Matrix4()
 const accessoryRelative = new THREE.Matrix4()
 
 /**
@@ -5685,6 +5715,7 @@ function createSceneRuntime(
     updateTableSocialFrame(tableSocialFrame, runtime.seats.values(), runtime.camera, time)
     let winnerSeat: SeatRuntime | null = null
     setAvatarCalmMode(runtime.chill)
+    setAvatarLookCalm(runtime.chill)
     for (const seat of runtime.seats.values()) {
       animateSeat(
         seat, time, delta, actingSeat, reducedMotion, seat.playerId === sourceId ? 0 : heat, runtime.seats,
