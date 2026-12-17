@@ -1,7 +1,8 @@
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
 import { shareClonedSkeletons } from './avatarAssetLoader'
+import { createGltfLoader, loadGltf } from './gltfLoader'
 import {
   AVATAR_INDIRECT_FILL,
   AVATAR_RECEIVE_SHADOWS,
@@ -236,9 +237,9 @@ const templateCache = new Map<string, Promise<CompanionBodyTemplate>>()
 export function loadCompanionBodyTemplate(url: string = COMPANION_BODY_MODELS.primary): Promise<CompanionBodyTemplate> {
   const cached = templateCache.get(url)
   if (cached) return cached
-  loader ??= new GLTFLoader()
+  loader ??= createGltfLoader()
   let request: Promise<CompanionBodyTemplate>
-  request = withTimeout(loader.loadAsync(url), LOAD_TIMEOUT_MS, `Timed out loading ${url}`)
+  request = withTimeout(loadGltf(loader, url), LOAD_TIMEOUT_MS, `Timed out loading ${url}`)
     .then(gltf => prepareCompanionBodyTemplate(gltf.scene, url))
     .catch(error => {
       // Failed requests stay retryable (next room / runtime).

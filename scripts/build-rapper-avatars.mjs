@@ -35,10 +35,10 @@ const flag = (name, fallback) => {
 const defaultBackupDir = 'C:\\Users\\samue\\.gemini\\antigravity\\brain\\92186627-3c74-43ba-a9e0-b966c3301415\\scratch\\src-backups'
 const defaultSrcDir = existsSync(path.join(defaultBackupDir, 'male-adult-12.glb'))
   ? defaultBackupDir
-  : path.join(repo, 'public/models/avatars/rocketbox')
+  : path.join(repo, 'assets-src/avatars/rocketbox')
 
 const srcDir = path.resolve(repo, flag('src-dir', defaultSrcDir))
-const outDir = path.resolve(repo, flag('out-dir', 'public/models/avatars/rocketbox'))
+const outDir = path.resolve(repo, flag('out-dir', 'assets-src/avatars/rocketbox') // then: npm run assets:models)
 
 // --- GLB io -------------------------------------------------------------------
 function readGlb(buffer) {

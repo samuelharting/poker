@@ -27,8 +27,17 @@ The files were converted with `scripts/convert-rocketbox.mjs` (checked by
 the mesh split by material into Body / Head / Hair, vertices welded, textures
 resized and re-encoded as WebP, the specular maps turned into glTF roughness
 maps, and the one-frame FBX take removed. Skeleton, skin weights, UVs and all
-facial blendshapes are unchanged. `manifest.json` lists the bones, meshes,
-materials and morph targets of every file.
+facial blendshapes are unchanged at that stage; those converted files and
+their `manifest.json` (bones, meshes, materials and morph targets of every
+file) live in `assets-src/avatars/rocketbox/`.
+
+The files in this folder are the copies the app serves, made from them by
+`scripts/optimize-models.mjs` (`npm run assets:models`): the facial
+blendshapes the app does not drive are removed, the head, hair and roughness
+textures are resized and re-encoded as WebP, normals and UVs are
+stored as 16-bit integers, and the geometry is compressed with
+`EXT_meshopt_compression`. Vertex positions, triangles, the skeleton and the
+kept blendshapes are unchanged.
 
 ## License text
 

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { parseGltf } from '@/components/three/gltfLoader'
 import {
   attachCompanionBody,
   createCompanion,
@@ -49,7 +49,7 @@ let stockTemplate: CompanionBodyTemplate
 const parseScene = async (file: string) => {
   const buffer = readFileSync(file)
   const data = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
-  return (await new Promise<{ scene: THREE.Group }>((resolve, reject) => new GLTFLoader().parse(data, '', resolve, reject))).scene
+  return (await parseGltf(data)).scene
 }
 
 beforeAll(async () => {

@@ -1,8 +1,9 @@
 // Builds Lady Luck's sculpted, glamorous Vegas swimsuit / showgirl variant of the
 // Rocketbox "Female_Party_01" GLB.
 //
-// usage: node scripts/build-lady-luck.mjs [--src public/models/avatars/rocketbox/female-party-01.glb]
-//                                         [--out public/models/avatars/rocketbox/lady-luck.glb]
+// usage: node scripts/build-lady-luck.mjs [--src assets-src/avatars/rocketbox/female-party-01.glb]
+//                                         [--out assets-src/avatars/rocketbox/lady-luck.glb]
+// The app serves the optimized copies: run `npm run assets:models` afterwards (scripts/optimize-models.mjs).
 //                                         [--no-head] [--no-tattoo]
 //
 // Evelyn (the character's name since 2026-12-15) also gets, by default:
@@ -66,8 +67,8 @@ const flag = (name, fallback) => {
   const index = args.indexOf(`--${name}`)
   return index >= 0 ? args[index + 1] : fallback
 }
-const src = path.resolve(repo, flag('src', 'public/models/avatars/rocketbox/female-party-01.glb'))
-const out = path.resolve(repo, flag('out', 'public/models/avatars/rocketbox/lady-luck.glb'))
+const src = path.resolve(repo, flag('src', 'assets-src/avatars/rocketbox/female-party-01.glb'))
+const out = path.resolve(repo, flag('out', 'assets-src/avatars/rocketbox/lady-luck.glb'))
 
 // --- GLB io -------------------------------------------------------------------
 function readGlb(buffer) {

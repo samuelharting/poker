@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
 import {
   getAvatarModelConfig,
@@ -13,6 +13,7 @@ import {
 } from './avatarModelCatalog'
 import { adaptRocketboxRig, REALISTIC_RIG_KEY } from './avatarRigAdapter'
 import { attachHairSway, prepareHairSwayTemplate } from './avatarBodyHair'
+import { createGltfLoader, loadGltf } from './gltfLoader'
 
 export const AVATAR_CLIP_NAMES = {
   idleNeutral: 'CharacterArmature|Idle_Neutral',
@@ -54,7 +55,7 @@ export interface DisposeAvatarAssetInstanceOptions {
   mixerRoot?: THREE.Object3D
 }
 
-const avatarLoader = new GLTFLoader()
+const avatarLoader = createGltfLoader()
 const avatarTemplateCache = new Map<string, Promise<AvatarAssetTemplate>>()
 const disposedAvatarRoots = new WeakSet<THREE.Object3D>()
 const AVATAR_LOAD_TIMEOUT_MS = 20_000
@@ -75,7 +76,7 @@ export function loadAvatarAssetTemplate(
   let request: Promise<AvatarAssetTemplate>
 
   request = withTimeout(
-    avatarLoader.loadAsync(config.path),
+    loadGltf(avatarLoader, config.path),
     AVATAR_LOAD_TIMEOUT_MS,
     `Timed out loading avatar asset ${config.path}`
   )
@@ -107,7 +108,7 @@ export function loadRocketboxSource(modelId: RocketboxAvatarModelId): Promise<GL
   const cached = rocketboxSourceCache.get(modelId)
   if (cached) return cached
   const path = ROCKETBOX_AVATAR_MODELS[modelId].path
-  const request = withTimeout(avatarLoader.loadAsync(path), AVATAR_LOAD_TIMEOUT_MS, `Timed out loading avatar asset ${path}`)
+  const request = withTimeout(loadGltf(avatarLoader, path), AVATAR_LOAD_TIMEOUT_MS, `Timed out loading avatar asset ${path}`)
   request.catch(() => {
     if (rocketboxSourceCache.get(modelId) === request) rocketboxSourceCache.delete(modelId)
   })

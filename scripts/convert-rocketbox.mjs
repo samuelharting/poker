@@ -1,7 +1,8 @@
 // Converts Microsoft Rocketbox avatars (FBX + TGA, MIT licence) into web-ready
 // GLB files for three's GLTFLoader.
 //
-// usage: node scripts/convert-rocketbox.mjs <sourceDir> [--only Male_Adult_03,...] [--out public/models/avatars/rocketbox]
+// usage: node scripts/convert-rocketbox.mjs <sourceDir> [--only Male_Adult_03,...] [--out assets-src/avatars/rocketbox]
+// The app serves the optimized copies: run `npm run assets:models` afterwards (scripts/optimize-models.mjs).
 //   <sourceDir>/<Name>/<Name>_facial.fbx plus the 2048px TGA maps
 //   (*_body_color/_normal/_specular, *_head_color/_normal/_specular, *_opacity_color).
 //
@@ -46,7 +47,7 @@ if (!sourceDir) {
   console.error('usage: node scripts/convert-rocketbox.mjs <sourceDir> [--only A,B] [--out dir]')
   process.exit(1)
 }
-const outDir = path.resolve(repo, flag('out', 'public/models/avatars/rocketbox'))
+const outDir = path.resolve(repo, flag('out', 'assets-src/avatars/rocketbox'))
 const only = flag('only', '')?.split(',').filter(Boolean) ?? []
 
 // --- tunables ---------------------------------------------------------------

@@ -1,6 +1,6 @@
 // Checks the GLBs written by scripts/convert-rocketbox.mjs.
 //
-// usage: node scripts/verify-rocketbox.mjs [--dir public/models/avatars/rocketbox] [--src <rocketbox sourceDir>] [--only Male_Adult_03,...]
+// usage: node scripts/verify-rocketbox.mjs [--dir assets-src/avatars/rocketbox] [--src <rocketbox sourceDir>] [--only Male_Adult_03,...]
 //
 // For every model in manifest.json it loads the GLB with three's GLTFLoader
 // (the same loader the app uses, with createImageBitmap backed by sharp so the
@@ -24,7 +24,7 @@ const flag = (name, fallback) => {
   const index = args.indexOf(`--${name}`)
   return index >= 0 ? args[index + 1] : fallback
 }
-const dir = path.resolve(repo, flag('dir', 'public/models/avatars/rocketbox'))
+const dir = path.resolve(repo, flag('dir', 'assets-src/avatars/rocketbox'))
 const src = flag('src', null)
 const only = flag('only', '')?.split(',').filter(Boolean) ?? []
 const SIZE_BUDGET = 5 * 1048576

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { parseGltf } from '@/components/three/gltfLoader'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   buildRealisticHandGeometry,
@@ -30,7 +30,7 @@ beforeAll(async () => {
   for (const person of PEOPLE) {
     const buffer = readFileSync(path.resolve(__dirname, `../public/models/avatars/rocketbox/${person}.glb`))
     const data = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
-    const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => new GLTFLoader().parse(data, '', resolve, reject))
+    const gltf = await parseGltf(data)
     const source = createRealisticHandSource(gltf.scene)!
     const names = new Map([...source.boneIndex].map(([name, index]) => [index, name.replace('Bip01_R_', '')]))
     const count = source.position.length / 3
