@@ -1289,7 +1289,8 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   can(5.2, floor, -7.6, '#b8322a')
   can(-5.6, floor, -7.8, '#d4a72c')
   can(-6.2, floor, -7.2, '#2f5fa8', true, 0.7)
-  can(10.2, floor, -6.4, '#bfc5c9', true, 2.2)
+  // Moved clear of the dog's bed by the right wall (roomDog.ts).
+  can(8.6, floor, -6.9, '#bfc5c9', true, 2.2)
   can(-10.4, floor, -4.8, '#b8322a')
   can(10.8, floor, -2.6, '#2f8f4e')
   {

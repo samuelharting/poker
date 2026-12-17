@@ -801,12 +801,6 @@
     display: none;
   }
 
-  /* Run it twice: the pot sits just below the two boards, never under them
-     (above them it would cover the far player's plate). */
-  .table-scene[data-desktop-three='true'][data-run-it-twice='accepted'] .table-surface .pot-display {
-    transform: translate3d(50vw, calc(50vh + 146px), 0) translate(-50%, 0);
-  }
-
   /* The vote says "Heads-up all-in" itself: no all-in card behind it. */
   .table-scene[data-desktop-three='true']:has(> .run-it-twice-prompt) > .all-in-announcement {
     display: none;
@@ -2653,7 +2647,7 @@
   }
 }
 
-/* 3D pot pill: a bit smaller, and it sits just under the board cards (owner, 2026-12-15). */
+/* 3D pot pill: compact pill anchored right above the board cards (owner, 2026-12-16). */
 .table-scene[data-desktop-three='true'] .pot-display-card,
 .desktop-3d-stage .payout-pot-readout {
   gap: 7px !important;
@@ -2689,4 +2683,108 @@
 @keyframes ui-bet-fade {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+
+/* Desktop 3D HUD declutter (owner, 2026-12-15): nothing but the cards and hands
+   in the middle. The show-cards picker sits just above the action box, right-aligned with it,
+   and your name / stack sits beside it in the same quiet row; with no action box (lobby panel
+   showing) they stack beside that panel. */
+.table-scene[data-desktop-three='true'] {
+  /* Mirrors the desktop action box in action-area.css. */
+  --hud-tray-right: clamp(14px, 1.4vw, 20px);
+  --hud-tray-bottom: clamp(14px, 2vh, 20px);
+  --hud-tray-w: clamp(400px, 32vw, 460px);
+  --hud-tray-h: 196px;
+  --hud-dock-gap: 10px;
+  /* The lobby panel (.table-side-panels): 20px in, 276px wide. */
+  --hud-side-panel-edge: calc(20px + 276px + 10px);
+}
+
+@media (min-width: 1024px) and (max-width: 1180px) {
+  .table-scene[data-desktop-three='true'] {
+    --hud-tray-w: 360px;
+  }
+}
+
+.table-scene[data-desktop-three='true'] .own-hand-show-cards.show-cards-dock {
+  position: fixed;
+  inset: auto var(--hud-tray-right) calc(var(--hud-tray-bottom) + var(--hud-tray-h) + var(--hud-dock-gap)) auto;
+  z-index: calc(var(--room-layer-action-tray, 220) + 1);
+  transform: none;
+  pointer-events: auto;
+}
+
+.table-scene[data-desktop-three='true'][data-tray-open='false'] .own-hand-show-cards.show-cards-dock {
+  right: var(--hud-side-panel-edge);
+  bottom: 20px;
+}
+
+.table-scene[data-desktop-three='true'] .hero-bottom-summary,
+.table-scene[data-desktop-three='true'] .hero-bottom-summary.is-acting,
+.table-scene[data-desktop-three='true'] .hero-bottom-summary.is-winner {
+  left: auto;
+  /* Just left of the picker's slot (208px wide on screen), so neither moves when the picker shows. */
+  right: calc(var(--hud-tray-right) + 208px + var(--hud-dock-gap));
+  bottom: calc(var(--hud-tray-bottom) + var(--hud-tray-h) + var(--hud-dock-gap));
+  transform: none;
+  gap: 8px;
+  min-height: 0;
+  padding: 5px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(9, 13, 15, 0.86);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.4);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  font-size: 12px;
+}
+
+.table-scene[data-desktop-three='true'][data-tray-open='false'] .hero-bottom-summary {
+  right: var(--hud-side-panel-edge);
+  bottom: 20px;
+  transform: none;
+}
+
+/* Lobby panel plus the picker (hand just ended, table short): name / stack steps above the picker. */
+.table-scene[data-desktop-three='true'][data-tray-open='false'][data-show-cards='true'] .hero-bottom-summary {
+  bottom: 74px;
+}
+
+.table-scene[data-desktop-three='true'] .hero-bottom-summary .hero-bottom-summary-name,
+.table-scene[data-desktop-three='true'] .hero-bottom-summary.is-winner .hero-bottom-summary-name {
+  min-height: 16px;
+  color: rgba(238, 242, 243, 0.72);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.table-scene[data-desktop-three='true'] .hero-bottom-summary .hero-bottom-summary-stack {
+  min-height: 16px;
+  padding-left: 8px;
+  border-left-color: rgba(255, 255, 255, 0.2);
+  color: #eef2f3;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+/* The action box already says "$20 to call": no second pill under the pot. */
+.table-scene[data-desktop-three='true'] .table-surface .pot-display .pot-to-call {
+  display: none;
+}
+
+/* Your own bet: the same small dark pill as every other bet. */
+.table-scene[data-desktop-three='true'] .hero-table-bet,
+.table-scene[data-desktop-three='true'] .hero-table-bet::before {
+  border-color: rgba(255, 255, 255, 0.4);
+  background: rgba(9, 13, 15, 0.86);
+}
+
+.table-scene[data-desktop-three='true'] .hero-table-bet {
+  padding: 1px 8px 2px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+}
+
+.table-scene[data-desktop-three='true'] .hero-table-bet .hero-table-bet-value {
+  color: #eef2f3;
+  font-size: 13px;
+  font-weight: 800;
 }

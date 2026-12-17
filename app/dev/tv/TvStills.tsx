@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { IDENT_SECONDS, paintTvFrame, TV_CANVAS, type TvMode } from '@/components/three/roomTvScreen'
+import { IDENT_SECONDS, paintTvFrame, shuffledIndex, TV_CANVAS, type TvMode } from '@/components/three/roomTvScreen'
 import { TV_CHANNEL, TV_HEADLINES, TV_SCHEDULE, TV_SCREENSAVER_TEXT, TV_TICKER } from '@/lib/tvNews'
 
 type Still = { key: string; title: string; detail: string; mode: TvMode; t: number }
@@ -10,15 +10,17 @@ function stills(): Still[] {
   const list: Still[] = [
     { key: 'ident', title: 'Channel ident', detail: `${TV_CHANNEL.fullName} / ${TV_CHANNEL.slogan}`, mode: 'news', t: 1.2 },
   ]
-  TV_HEADLINES.forEach((headline, index) => {
+  const count = TV_HEADLINES.length
+  for (let slot = 0; slot < count; slot += 1) {
+    const headline = TV_HEADLINES[shuffledIndex(slot, count)]!
     list.push({
-      key: `story-${index}`,
-      title: `${index + 1}. ${headline.tag}`,
+      key: `story-${slot}`,
+      title: `${slot + 1}. ${headline.tag}`,
       detail: `${headline.text}  (background: ${headline.scene})`,
       mode: 'news',
-      t: IDENT_SECONDS + index * TV_SCHEDULE.headlineSeconds + 5,
+      t: IDENT_SECONDS + slot * TV_SCHEDULE.headlineSeconds + 5,
     })
-  })
+  }
   list.push({ key: 'nosignal', title: 'No signal screensaver', detail: `Logo: ${TV_SCREENSAVER_TEXT}`, mode: 'nosignal', t: 4 })
   return list
 }

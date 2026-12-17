@@ -11,7 +11,15 @@
 // Preserves 100% of their original skeletons, morph targets, meshes, hair, and natural Black skin
 // tones (faces, necks, beards, hands).
 //
-// usage: node scripts/build-rapper-avatars.mjs [--src-dir <dir>] [--out-dir <dir>]
+//  - male-adult-18.glb: blacked-out pullover hoodie with the hood up (the model has no head under
+//    the hood), black pants, black-and-white sneakers, iced platinum grillz.
+//  - business-male-05.glb (Rocketbox Professions/Business_Male_05): matte black tailored jacket
+//    with gold buttons over a white tee (the dress shirt and tie repainted), black trousers and
+//    shoes, 18k gold grillz.
+//
+// usage: node scripts/build-rapper-avatars.mjs [--src-dir <dir>] [--out-dir <dir>] [--only male-adult-18,business-male-05]
+//   The source must be the unpainted GLB written by scripts/convert-rocketbox.mjs (a painted
+//   file is refused). For a new body: convert it, copy the GLB to a folder, pass that as --src-dir.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -827,11 +835,214 @@ function paintMale04Body(bodyColor, bodyRough, uvMap) {
   }
 }
 
+// ==============================================================================
+// AVATAR 3: male-adult-18.glb (Blacked-Out Pullover Hoodie, Hood Up)
+// ==============================================================================
+// The hood is part of the body mesh and the model has no skull, ears or hair under it,
+// so the hood stays up. The white tee collar lives in the head texture and is kept.
+function paintMale18Body(bodyColor, bodyRough, uvMap) {
+  const { data, width, height } = bodyColor
+  const rData = bodyRough.data
+  const src = new Uint8Array(data)
+  const srcR = new Uint8Array(rData)
+  const { part } = uvMap
+
+  for (let p = 0; p < rData.length; p += 4) rData[p + 2] = 0
+
+  // Henley placket buttons (measured on the 1024 body texture).
+  const buttons = [[510, 423, 4.6], [511, 459, 4.6]]
+
+  for (let y = 0; y < height; y += 1) {
+    const ay = (y / height) * 1024
+    for (let x = 0; x < width; x += 1) {
+      const ax = (x / width) * 1024
+      const o = y * width + x
+      const pId = part[o]
+      const i = o * 4
+
+      // Never touch the hands.
+      if (pId === PART_HAND) continue
+      if (ay >= 840 && (ax < 244 || ax > 780) && pId !== PART_SHOE) continue
+
+      const sr = src[i], sg = src[i + 1], sb = src[i + 2]
+      const lum = (0.3 * sr + 0.59 * sg + 0.11 * sb) / 255
+      const { s: sat } = hsv(sr, sg, sb)
+      // The source pads its islands with light grey cloth: dye that too (unless it is skin
+      // coloured), or the mipmaps pull a pale line onto every seam of the black hoodie.
+      if (pId === PART_NONE && (lum < 0.02 || (sr > sb + 24 && sat > 0.25))) continue
+      let outRgb = [sr, sg, sb]
+      let outRough = srcR[i + 1] / 255
+      let outMetal = 0.0
+
+      if (pId === PART_PANTS) {
+        const isBelt = ay < 44 && lum > 0.3
+        if (isBelt) {
+          // Woven belt -> black leather.
+          const bf = clamp((lum - 0.3) / 0.5, 0, 1)
+          outRgb = [14 + 10 * bf, 15 + 10 * bf, 18 + 12 * bf]
+          outRough = 0.46
+        } else {
+          // Already black: even it out to the same washed charcoal as the others.
+          const f = Math.pow(clamp((lum - 0.02) / 0.2, 0.0, 1.25), 0.9)
+          outRgb = [13 + 26 * f, 14 + 27 * f, 17 + 31 * f]
+          outRough = lerp(0.84, 0.74, clamp(f, 0, 1))
+        }
+      } else if (pId === PART_SHOE) {
+        if (lum > 0.5 && sat < 0.22) {
+          // Sole print and trim -> optic white.
+          const f = clamp((lum - 0.5) / 0.45, 0, 1.05)
+          const w = clamp(Math.round(184 + 68 * f), 176, 254)
+          outRgb = [w, w, Math.min(255, w + 1)]
+          outRough = 0.38
+        } else {
+          // Olive uppers -> matte black leather.
+          const f = clamp(lum / 0.5, 0, 1)
+          outRgb = [15 + 24 * f, 16 + 24 * f, 20 + 26 * f]
+          outRough = 0.44
+        }
+      } else {
+        // Hoodie body, sleeves and hood: deep matte black fleece, folds and seams kept.
+        const fold = clamp((lum - 0.16) / 0.46, 0.0, 1.3)
+        const f = Math.pow(fold, 1.05)
+        const fleece = (valueNoise(ax * 0.42, ay * 0.42) - 0.5) * 3.0
+        let col = [
+          clamp(11 + 25 * f + fleece, 8, 52),
+          clamp(12 + 26 * f + fleece, 9, 54),
+          clamp(15 + 30 * f + fleece, 11, 62),
+        ]
+        outRough = lerp(0.88, 0.76, clamp(f, 0, 1))
+        for (const [bx, by, br] of buttons) {
+          const d = Math.hypot(ax - bx, ay - by)
+          if (d < br) {
+            const dome = Math.sqrt(Math.max(0, 1 - (d / br) * (d / br)))
+            col = platinumSilver(0.42 + 0.42 * dome, dome * 0.5)
+            outRough = 0.22
+            outMetal = 1.0
+          } else if (d < br + 1.6) {
+            col = [9, 9, 12]
+            outRough = 0.7
+          }
+        }
+        outRgb = col
+      }
+
+      data[i] = clamp(Math.round(outRgb[0]))
+      data[i + 1] = clamp(Math.round(outRgb[1]))
+      data[i + 2] = clamp(Math.round(outRgb[2]))
+      rData[i + 1] = clamp(Math.round(outRough * 255))
+      rData[i + 2] = clamp(Math.round(outMetal * 255))
+    }
+  }
+}
+
+// ==============================================================================
+// AVATAR 4: business-male-05.glb (Black Tailored Jacket + Crisp White Tee)
+// ==============================================================================
+// Rocketbox Professions/Business_Male_05. The purple dress shirt and the tie are painted as one
+// white tee; the checked suit becomes a matte black jacket and trousers with gold buttons.
+function paintBusiness05Body(bodyColor, bodyRough, uvMap) {
+  const { data, width, height } = bodyColor
+  const rData = bodyRough.data
+  const src = new Uint8Array(data)
+  const srcR = new Uint8Array(rData)
+  const { part, posY } = uvMap
+
+  for (let p = 0; p < rData.length; p += 4) rData[p + 2] = 0
+
+  // Jacket front buttons (measured on the 1024 body texture).
+  const buttons = [[523, 663, 5.2], [523, 725, 5.2]]
+
+  for (let y = 0; y < height; y += 1) {
+    const ay = (y / height) * 1024
+    for (let x = 0; x < width; x += 1) {
+      const ax = (x / width) * 1024
+      const o = y * width + x
+      const pId = part[o]
+      const i = o * 4
+
+      if (pId === PART_HAND) continue
+      if (ay >= 840 && (ax < 256 || ax > 768) && pId !== PART_SHOE) continue
+
+      const sr = src[i], sg = src[i + 1], sb = src[i + 2]
+      const lum = (0.3 * sr + 0.59 * sg + 0.11 * sb) / 255
+      let outRgb = [sr, sg, sb]
+      let outRough = srcR[i + 1] / 255
+      let outMetal = 0.0
+
+      // Purple shirt (collar pieces and the chest V), anti-aliased edges included.
+      const inShirtArea = ay >= 396 && ay <= 644 && ax >= 296 && ax <= 728
+      const { h: hue, s: sat } = hsv(sr, sg, sb)
+      // Purple cloth, or the light shirt buttons and stitching inside it (the suit is far darker).
+      const purple = !inShirtArea ? 0 : Math.max(
+        hue >= 240 && hue <= 335 ? smooth(0.1, 0.22, sat) * smooth(0.05, 0.14, lum) : 0,
+        smooth(0.3, 0.4, lum),
+      )
+      // Island padding: only the purple padding is repainted (it would bleed onto the tee's edge).
+      if (pId === PART_NONE && purple < 0.02) continue
+      // The tie: its own island at the bottom of the texture, up at chest height on the body.
+      const isTie = pId === PART_TORSO && ay > 850 && ax > 360 && ax < 650 && posY[o] > 1.15
+
+      if (pId === PART_SHOE) {
+        // Black dress shoes -> clean black leather, a touch glossier.
+        const f = clamp(lum / 0.45, 0, 1.1)
+        outRgb = [13 + 30 * f, 14 + 30 * f, 17 + 33 * f]
+        outRough = 0.34
+      } else if (isTie) {
+        const w = clamp(Math.round(214 + 26 * smooth(0.05, 0.4, lum)), 206, 244)
+        outRgb = [w, w, w]
+        outRough = 0.84
+      } else {
+        // Matte black jacket, sleeves and trousers; the suit's check stays as a faint weave.
+        const fold = clamp((lum - 0.03) / 0.24, 0.0, 1.3)
+        const f = Math.pow(fold, 0.95)
+        let col = [12 + 26 * f, 13 + 27 * f, 16 + 31 * f]
+        let rough = lerp(0.82, 0.7, clamp(f, 0, 1))
+        let metal = 0.0
+        if (pId !== PART_PANTS && pId !== PART_SLEEVE) {
+          for (const [bx, by, br] of buttons) {
+            const d = Math.hypot(ax - bx, ay - by)
+            if (d < br) {
+              const dome = Math.sqrt(Math.max(0, 1 - (d / br) * (d / br)))
+              col = gold18k(0.46 + 0.46 * dome, dome * 0.55)
+              rough = 0.22
+              metal = 1.0
+            } else if (d < br + 1.8) {
+              col = [9, 9, 12]
+              rough = 0.66
+            }
+          }
+        }
+        if (inShirtArea && purple > 0.02) {
+          // Soft cloth shading from the shirt's own folds, no purple left.
+          const shade = clamp((lum - 0.25) / 0.5, 0.0, 1.05)
+          const w = clamp(Math.round(204 + 44 * shade), 198, 250)
+          col = mixRgb(col, [w, w, w], purple)
+          rough = lerp(rough, 0.84, purple)
+          metal *= 1 - purple
+        }
+        outRgb = col
+        outRough = rough
+        outMetal = metal
+      }
+
+      data[i] = clamp(Math.round(outRgb[0]))
+      data[i + 1] = clamp(Math.round(outRgb[1]))
+      data[i + 2] = clamp(Math.round(outRgb[2]))
+      rData[i + 1] = clamp(Math.round(outRough * 255))
+      rData[i + 2] = clamp(Math.round(outMetal * 255))
+    }
+  }
+}
+
 // --- Build Driver -------------------------------------------------------------
 async function buildAvatar(filename, painterFn, grillzStyle, label) {
   const srcPath = path.join(srcDir, filename)
   const outPath = path.join(outDir, filename)
   const glb = readGlb(readFileSync(srcPath))
+  // A painted file as the source would be dyed twice (the painters read the original cloth colours).
+  if (glb.json.asset?.extras?.rapperDrip) {
+    throw new Error(`${srcPath} is already painted. Pass --src-dir with the unpainted GLB from scripts/convert-rocketbox.mjs`)
+  }
 
   const imageIndex = name => glb.json.images.findIndex(image => image.name === name)
   const replaced = new Map()
@@ -876,5 +1087,14 @@ async function buildAvatar(filename, painterFn, grillzStyle, label) {
   console.log(`wrote ${path.relative(repo, outPath)} (${bytes.length} bytes) [${label}]`)
 }
 
-await buildAvatar('male-adult-12.glb', paintMale12Body, 'gold-diamond', 'Clean Luxury Dark Streetwear — Matte Black Denim, White Tee & 18k Grillz')
-await buildAvatar('male-adult-04.glb', paintMale04Body, 'platinum-diamond', 'Clean Luxury Dark Streetwear — Obsidian Zip Hoodie, Slate Tee & Iced Platinum Grillz')
+const AVATARS = [
+  ['male-adult-12.glb', paintMale12Body, 'gold-diamond', 'Clean Luxury Dark Streetwear — Matte Black Denim, White Tee & 18k Grillz'],
+  ['male-adult-04.glb', paintMale04Body, 'platinum-diamond', 'Clean Luxury Dark Streetwear — Obsidian Zip Hoodie, Slate Tee & Iced Platinum Grillz'],
+  ['male-adult-18.glb', paintMale18Body, 'platinum-diamond', 'Blacked-Out Streetwear — Black Pullover Hoodie (Hood Up), White Tee & Iced Platinum Grillz'],
+  ['business-male-05.glb', paintBusiness05Body, 'gold-diamond', 'Clean Luxury Dark Streetwear — Black Tailored Jacket, White Tee & 18k Grillz'],
+]
+const only = (flag('only', '') ?? '').split(',').map(name => name.trim().replace(/\.glb$/i, '')).filter(Boolean)
+for (const [filename, painter, grillz, label] of AVATARS) {
+  if (only.length && !only.includes(filename.replace(/\.glb$/i, ''))) continue
+  await buildAvatar(filename, painter, grillz, label)
+}

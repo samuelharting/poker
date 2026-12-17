@@ -65,7 +65,7 @@ export function getAvatarModelConfig(key: RealisticAvatarModelKey) {
 /**
  * Realistic people (Microsoft Rocketbox, MIT) shown for the saved model keys.
  * Each key maps to one or two people, picked per player so a full table shows
- * all eight; the Quaternius GLB of the same key stays the fallback. The
+ * all of them; the Quaternius GLB of the same key stays the fallback. The
  * female-party models are reserved for the win-streak companion.
  */
 export interface RocketboxAvatarModel {
@@ -77,17 +77,19 @@ export interface RocketboxAvatarModel {
 export const ROCKETBOX_AVATAR_MODELS = {
   'male-adult-04': { label: 'Platinum Drip', path: '/models/avatars/rocketbox/male-adult-04.glb', gender: 'male' },
   'male-adult-12': { label: 'Gold Drip', path: '/models/avatars/rocketbox/male-adult-12.glb', gender: 'male' },
+  'male-adult-18': { label: 'Diamond Drip', path: '/models/avatars/rocketbox/male-adult-18.glb', gender: 'male' },
+  'business-male-05': { label: 'Rose Gold Drip', path: '/models/avatars/rocketbox/business-male-05.glb', gender: 'male' },
 } as const satisfies Record<PlayerAvatarPerson, RocketboxAvatarModel>
 
 export type RocketboxAvatarModelId = keyof typeof ROCKETBOX_AVATAR_MODELS
 
 export const ROCKETBOX_MODELS_BY_KEY: Record<RealisticAvatarModelKey, readonly RocketboxAvatarModelId[]> = {
-  business_man: ['male-adult-04', 'male-adult-12'],
-  casual: ['male-adult-12', 'male-adult-04'],
-  hoodie: ['male-adult-04', 'male-adult-12'],
-  worker: ['male-adult-12', 'male-adult-04'],
-  punk: ['male-adult-04', 'male-adult-12'],
-  adventurer: ['male-adult-12', 'male-adult-04'],
+  business_man: ['business-male-05', 'male-adult-12', 'male-adult-04', 'male-adult-18'],
+  casual: ['male-adult-12', 'male-adult-04', 'business-male-05', 'male-adult-18'],
+  hoodie: ['male-adult-18', 'male-adult-04', 'male-adult-12', 'business-male-05'],
+  worker: ['male-adult-12', 'male-adult-18', 'male-adult-04', 'business-male-05'],
+  punk: ['male-adult-04', 'male-adult-18', 'business-male-05', 'male-adult-12'],
+  adventurer: ['business-male-05', 'male-adult-04', 'male-adult-18', 'male-adult-12'],
 }
 
 /** The Quaternius rig the Rocketbox bodies are fitted to (bones, bind rotations, idle clip, seat calibration). */
@@ -105,13 +107,15 @@ export function pickRocketboxModel(key: RealisticAvatarModelKey, seed: string): 
 }
 
 /**
- * One realistic person per table seat (0-7), alternating men and women round the
+ * One realistic person per table seat (0-7), the four men in turn round the
  * table. The absolute seat index is the same on every client and stays fixed while
  * a player sits, so each person is unique at the table and stable for the session.
  */
 export const ROCKETBOX_PERSON_BY_SEAT: readonly RocketboxAvatarModelId[] = [
   'male-adult-04',
   'male-adult-12',
+  'male-adult-18',
+  'business-male-05',
 ]
 
 export function rocketboxPersonForSeat(seatIndex: number): RocketboxAvatarModelId {
@@ -187,4 +191,6 @@ export function assignRealisticPeople(players: readonly RealisticSeatClaim[]): M
 export const ROCKETBOX_BODY_SKIN_TONE: Record<RocketboxAvatarModelId, readonly [number, number, number]> = {
   'male-adult-04': [0.608, 0.612, 0.609],
   'male-adult-12': [0.534, 0.516, 0.505],
+  'male-adult-18': [0.46, 0.45, 0.445],
+  'business-male-05': [0.7, 0.7, 0.7],
 }

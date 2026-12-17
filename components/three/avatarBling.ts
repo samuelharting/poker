@@ -3,26 +3,34 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { AvatarAccessorySet } from './avatarCustomization'
 
 /**
- * Luxury 3D jewelry for select Rocketbox realistic avatars (`male-adult-04`
- * and `male-adult-12`). Every piece is measured directly from the avatar's live
- * SkinnedMesh bind geometry in bone-local space so scales (including the 100x
- * CharacterArmature scale) and surface offsets are exact with zero clipping.
+ * Loud 3D jewelry for the Rocketbox realistic avatars (`male-adult-04`, `male-adult-12`,
+ * `male-adult-18` and `business-male-05`): "rappers playing poker". Every piece is measured from the
+ * avatar's live SkinnedMesh bind geometry in bone-local space, so scales
+ * (including the 100x CharacterArmature scale) and surface offsets are exact.
  *
- * Includes per blinged avatar:
- *  - 2 layered flat-beveled Miami Cuban link chains + sculpted 3D pendant (Chest)
- *  - Anatomical curved dental-arch grillz: upper + jaw-tracking lower (Head)
- *  - Realistic 6mm 4-prong solitaire diamond stud earrings seated on earlobes (Head)
- *  - Sculpted designer shades: rimless Cartier Buffs (`male-adult-12`) /
- *    brushed-platinum dark navigator shades (`male-adult-04`) (Head)
- *  - 41mm luxury fluted-bezel watch (LowerArmL), tightly interlocked Cuban
- *    bracelet (LowerArmR), and beveled cushion/octagon signet rings (fingers)
+ * Per avatar:
+ *  - a stack of heavy Cuban link and tennis chains with a big iced pendant (Chest)
+ *  - dental-arch grillz: upper + jaw-tracking lower (Head)
+ *  - solitaire ear studs, designer shades (Head)
+ *  - an iced watch (LowerArmL), a Cuban or tennis bracelet (LowerArmR), signet rings
+ *
+ * The look (metal, pendant, chain stack, watch) comes from the player's seed, so
+ * two players on the same body do not match (`getBlingLook`).
+ *
+ * Shine, in three cheap layers:
+ *  - polished metal reflecting a small studio environment of its own (`getJewelryEnvMap`)
+ *  - faceted stones whose reflections turn slowly
+ *  - a handful of tiny star glints per piece that flash for a moment and go out
+ *    (`GLINT_*`; one small Points draw per piece, one shared shader)
  */
 
-export type BlingPersonId = 'male-adult-04' | 'male-adult-12'
+export type BlingPersonId = 'male-adult-04' | 'male-adult-12' | 'male-adult-18' | 'business-male-05'
 
 const BLING_PERSON_IDS: ReadonlySet<string> = new Set<BlingPersonId>([
   'male-adult-04',
   'male-adult-12',
+  'male-adult-18',
+  'business-male-05',
 ])
 
 export function isBlingPersonId(id: string | null | undefined): id is BlingPersonId {
@@ -36,8 +44,125 @@ export function getBlingPersonIdFromPath(path: string | null | undefined): Bling
   return isBlingPersonId(id) ? id : null
 }
 
+export type BlingMetalTone = 'gold' | 'ice' | 'rose'
+export type BlingPendantKind = 'spade' | 'crownChip' | 'dollar' | 'diamondSuit'
+export type BlingChainLayout = 'doubleCuban' | 'cubanTennis' | 'tripleStack'
+
+/** What one player wears. */
+export interface BlingLook {
+  /** Main metal: yellow gold, white gold ("ice") or rose gold. The accent metal is the opposite. */
+  tone: BlingMetalTone
+  pendant: BlingPendantKind
+  chains: BlingChainLayout
+  /** Watch dial colour. `icedDial` paves the dial with stones as well. */
+  watchDial: string
+  icedDial: boolean
+  /** A ring of small stones round each ear stud. */
+  studHalo: boolean
+  /** Bigger stones on the grill. */
+  icedGrill: boolean
+  /** A Cuban link bracelet, or one row of stones. */
+  bracelet: 'cuban' | 'tennis'
+  /** Start phase of this player's sparkle, so the table never flashes in step. */
+  sparklePhase: number
+}
+
+const TONE_CYCLE: readonly BlingMetalTone[] = ['gold', 'ice', 'gold', 'gold', 'rose', 'gold']
+const PENDANT_CYCLE: readonly BlingPendantKind[] = ['spade', 'crownChip', 'dollar', 'diamondSuit']
+const CHAIN_CYCLE: readonly BlingChainLayout[] = ['doubleCuban', 'cubanTennis', 'tripleStack']
+/** Black, emerald, navy, oxblood. */
+const DIAL_CYCLE: readonly string[] = ['#090c12', '#0b3a29', '#0e2750', '#3b0f16']
+
+/** With no seed each body keeps one fixed look. */
+const PERSON_DEFAULT_LOOKS: Record<BlingPersonId, BlingLook> = {
+  'male-adult-12': {
+    tone: 'gold',
+    pendant: 'spade',
+    chains: 'doubleCuban',
+    watchDial: DIAL_CYCLE[0]!,
+    icedDial: false,
+    studHalo: false,
+    icedGrill: false,
+    bracelet: 'cuban',
+    sparklePhase: 0.7,
+  },
+  'male-adult-04': {
+    tone: 'ice',
+    pendant: 'crownChip',
+    chains: 'cubanTennis',
+    watchDial: DIAL_CYCLE[2]!,
+    icedDial: true,
+    studHalo: true,
+    icedGrill: true,
+    bracelet: 'tennis',
+    sparklePhase: 2.4,
+  },
+  // Hood up, all ice: diamond pendant on a triple stack.
+  'male-adult-18': {
+    tone: 'ice',
+    pendant: 'diamondSuit',
+    chains: 'tripleStack',
+    watchDial: DIAL_CYCLE[0]!,
+    icedDial: true,
+    studHalo: false,
+    icedGrill: true,
+    bracelet: 'cuban',
+    sparklePhase: 4.1,
+  },
+  // Black jacket, white tee, rose gold.
+  'business-male-05': {
+    tone: 'rose',
+    pendant: 'dollar',
+    chains: 'doubleCuban',
+    watchDial: DIAL_CYCLE[3]!,
+    icedDial: false,
+    studHalo: true,
+    icedGrill: false,
+    bracelet: 'tennis',
+    sparklePhase: 5.3,
+  },
+}
+
+function hashVariant(text: string): number {
+  // FNV-1a, then a mix so short seeds ("1", "2") still spread over every bit.
+  let h = 2166136261
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  h ^= h >>> 16
+  h = Math.imul(h, 2246822507)
+  h ^= h >>> 13
+  h = Math.imul(h, 3266489909)
+  h ^= h >>> 16
+  return h >>> 0
+}
+
+/**
+ * The jewelry a player wears. `variant` is the player's seed (their id): the same seed always
+ * gives the same look, on every screen. With no seed the body's own default look is used.
+ */
+export function getBlingLook(personId: BlingPersonId, variant?: string | number | null): BlingLook {
+  if (variant === null || variant === undefined || variant === '') return PERSON_DEFAULT_LOOKS[personId]
+  const n = hashVariant(`${personId}:${variant}`)
+  const tone = TONE_CYCLE[n % TONE_CYCLE.length]!
+  return {
+    tone,
+    pendant: PENDANT_CYCLE[(n >>> 5) % PENDANT_CYCLE.length]!,
+    chains: CHAIN_CYCLE[(n >>> 9) % CHAIN_CYCLE.length]!,
+    watchDial: DIAL_CYCLE[(n >>> 13) % DIAL_CYCLE.length]!,
+    icedDial: ((n >>> 16) % 3) === 0,
+    studHalo: ((n >>> 19) & 1) === 1,
+    icedGrill: tone === 'ice' || ((n >>> 20) & 1) === 1,
+    bracelet: ((n >>> 22) % 3) === 0 ? 'tennis' : 'cuban',
+    sparklePhase: ((n >>> 8) % 628) / 100,
+  }
+}
+
 export interface AvatarBling {
   personId: BlingPersonId
+  /** What this player wears (from their seed). */
+  look: BlingLook
   /** Primary Chest group (for quick reference). */
   group: THREE.Group
   /** All mounted bone-child groups (for cleanup and visibility). */
@@ -48,10 +173,14 @@ export interface AvatarBling {
   lowerGrill: THREE.Group | null
   lowerGrillBaseY: number
   lowerGrillJawDrop: number
-  /** Diamond PBR materials gently modulated in updateAvatarBling for live glint. */
+  /** Stone materials: their reflections turn slowly in updateAvatarBling. */
   diamondMaterials: THREE.MeshStandardMaterial[]
-  /** All materials owned by this bling rig (for fold tinting and disposal). */
+  /** All lit materials owned by this bling rig (for fold tinting and disposal). */
   materials: THREE.Material[]
+  /** The star glints' material (this rig's own uniforms, the shared program). */
+  glintMaterial: THREE.ShaderMaterial
+  /** Every glint Points object of this rig. */
+  glints: THREE.Points[]
   /** Every GPU resource (geometries, textures, materials) owned by this bling rig. */
   disposables: Array<{ dispose(): void }>
   sparklePhase: number
@@ -76,57 +205,100 @@ interface PendantSwing {
 }
 
 interface BlingPalette {
+  look: BlingLook
   primaryMetal: string
   primaryRoughness: number
   accentMetal: string
   accentRoughness: number
+  /** The white metal stones are set in (whichever of the two metals is white). */
+  whiteIsPrimary: boolean
   onyxColor: string
-  diamondEmissive: string
-  diamondEmissiveBase: number
   glassesFrame: string
   glassesTemple: string
   glassesLens: string
   glassesLensOpacity: number
   watchDial: string
-  pendantKind: 'spade' | 'crownChip'
+  pendantKind: BlingPendantKind
   glassesKind: 'cartierBuff' | 'navigatorShades'
+  /** The body wears its hood up: the ears are under cloth, so no ear studs. */
+  hoodUp?: boolean
 }
 
-const BLING_PALETTES: Record<BlingPersonId, BlingPalette> = {
+/** Polished yellow gold: bright and saturated, not the brown of a dim reflection. */
+export const BLING_YELLOW_GOLD = '#ffc640'
+export const BLING_WHITE_GOLD = '#eef2f8'
+export const BLING_ROSE_GOLD = '#f2a983'
+/** Polished, but not a mirror: the studio's strip lights stay soft bands, not hard lines. */
+export const BLING_METAL_ROUGHNESS = 0.17
+
+const TONE_METALS: Record<BlingMetalTone, { primary: string; accent: string }> = {
+  gold: { primary: BLING_YELLOW_GOLD, accent: BLING_WHITE_GOLD },
+  ice: { primary: BLING_WHITE_GOLD, accent: BLING_YELLOW_GOLD },
+  rose: { primary: BLING_ROSE_GOLD, accent: BLING_WHITE_GOLD },
+}
+
+const PERSON_GLASSES: Record<BlingPersonId, Pick<BlingPalette, 'glassesTemple' | 'glassesLens' | 'glassesLensOpacity' | 'glassesKind' | 'onyxColor' | 'hoodUp'>> = {
+  // Rimless Cartier Buffs with horn temples.
   'male-adult-12': {
-    // "Gold Drip" — rich heavyweight 18k yellow gold, satin black onyx, rimless Cartier Buffs
-    primaryMetal: '#c6932e',
-    primaryRoughness: 0.35,
-    accentMetal: '#a8b1be',
-    accentRoughness: 0.34,
     onyxColor: '#0b0d12',
-    diamondEmissive: '#8cb8ee',
-    diamondEmissiveBase: 0.018,
-    glassesFrame: '#c6932e',
     glassesTemple: '#ded3be',
     glassesLens: '#483219',
     glassesLensOpacity: 0.46,
-    watchDial: '#090c12',
-    pendantKind: 'spade',
     glassesKind: 'cartierBuff',
   },
+  // Dark navigators.
   'male-adult-04': {
-    // "Platinum Drip" — cool heavyweight platinum, 18k gold accents, satin obsidian, dark navigators
-    primaryMetal: '#9aa4b2',
-    primaryRoughness: 0.37,
-    accentMetal: '#c2902d',
-    accentRoughness: 0.37,
     onyxColor: '#0b0e15',
-    diamondEmissive: '#8cb8ee',
-    diamondEmissiveBase: 0.015,
-    glassesFrame: '#9aa4b2',
     glassesTemple: '#14161c',
     glassesLens: '#12161e',
     glassesLensOpacity: 0.64,
-    watchDial: '#0a0e16',
-    pendantKind: 'crownChip',
     glassesKind: 'navigatorShades',
   },
+  // Blacked-out navigators under the hood.
+  'male-adult-18': {
+    onyxColor: '#0a0c12',
+    glassesTemple: '#101216',
+    glassesLens: '#0b0d12',
+    glassesLensOpacity: 0.8,
+    glassesKind: 'navigatorShades',
+    hoodUp: true,
+  },
+  // Rimless Buffs, dark horn temples, rose-brown lens.
+  'business-male-05': {
+    onyxColor: '#0b0d12',
+    glassesTemple: '#3a2a20',
+    glassesLens: '#4a2a22',
+    glassesLensOpacity: 0.52,
+    glassesKind: 'cartierBuff',
+  },
+}
+
+function resolvePalette(personId: BlingPersonId, look: BlingLook): BlingPalette {
+  const metals = TONE_METALS[look.tone]
+  return {
+    look,
+    primaryMetal: metals.primary,
+    primaryRoughness: BLING_METAL_ROUGHNESS,
+    accentMetal: metals.accent,
+    accentRoughness: BLING_METAL_ROUGHNESS,
+    whiteIsPrimary: look.tone === 'ice',
+    glassesFrame: metals.primary,
+    watchDial: look.watchDial,
+    pendantKind: look.pendant,
+    ...PERSON_GLASSES[personId],
+  }
+}
+
+/** A small seeded random stream (mulberry32). */
+function seededRandom(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -255,49 +427,243 @@ function createDiamondTemplate(): THREE.BufferGeometry {
 }
 
 /**
- * True flat-beveled Miami Cuban link template (unit scale: elongated along X,
- * width along Y, flat diamond-cut shaved face along +Z / -Z).
- * Dense solid proportions with crisp 45-degree chamfers and tight aperture —
- * never a puffy hollow swim-ring torus.
+ * A small pavé stone: table and crown only (unit girdle radius, table facing +Z). It sits flush
+ * in the metal, so the girdle and pavilion would never be seen. 24 triangles.
  */
-function createCubanLinkTemplate(): THREE.BufferGeometry {
-  const outerRx = 0.78
-  const outerRy = 0.46
-  const innerRx = 0.23
-  const innerRy = 0.10
+function createPaveTemplate(): THREE.BufferGeometry {
+  const segs = 8
+  const rTable = 0.54
+  const zTable = 0.36
+  const positions: number[] = []
+  for (let i = 0; i < segs; i += 1) {
+    const a0 = (i / segs) * Math.PI * 2
+    const a1 = ((i + 1) / segs) * Math.PI * 2
+    const g0 = a0 + Math.PI / segs
+    const g1 = a1 + Math.PI / segs
+    const t0 = [Math.cos(a0) * rTable, Math.sin(a0) * rTable, zTable]
+    const t1 = [Math.cos(a1) * rTable, Math.sin(a1) * rTable, zTable]
+    const e0 = [Math.cos(g0), Math.sin(g0), 0]
+    const e1 = [Math.cos(g1), Math.sin(g1), 0]
+    positions.push(0, 0, zTable, ...t0, ...t1)
+    positions.push(...t0, ...e0, ...t1)
+    positions.push(...t1, ...e0, ...e1)
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.computeVertexNormals()
+  return geo
+}
 
-  const makeStadium = (rx: number, ry: number, steps = 20): THREE.Vector2[] => {
+/**
+ * Flat-beveled Miami Cuban link (unit scale: long along X, wide along Y, the flat diamond-cut
+ * face along +Z / -Z). Heavy and solid with a tight eye. About 140 triangles: a chain is a
+ * hundred of these, and the old 400-triangle link made the jewelry most of the scene.
+ */
+function createCubanLinkTemplate(solid = false): THREE.BufferGeometry {
+  const outerRx = 0.78
+  const outerRy = 0.5
+  const innerRx = 0.24
+  const innerRy = 0.11
+
+  const makeStadium = (rx: number, ry: number, steps: number): THREE.Vector2[] => {
     const pts: THREE.Vector2[] = []
-    // Slightly squared stadium oval (superellipse exponent 2.4) for authentic heavy Cuban profile
+    // Slightly squared oval (superellipse) for the heavy Cuban profile.
     for (let i = 0; i < steps; i += 1) {
       const a = (i / steps) * Math.PI * 2
       const c = Math.cos(a)
       const s = Math.sin(a)
-      const x = Math.sign(c) * Math.pow(Math.abs(c), 0.84) * rx
-      const y = Math.sign(s) * Math.pow(Math.abs(s), 0.84) * ry
-      pts.push(new THREE.Vector2(x, y))
+      pts.push(new THREE.Vector2(
+        Math.sign(c) * Math.pow(Math.abs(c), 0.8) * rx,
+        Math.sign(s) * Math.pow(Math.abs(s), 0.8) * ry
+      ))
     }
     return pts
   }
 
-  const shape = new THREE.Shape(makeStadium(outerRx, outerRy, 20))
-  const hole = new THREE.Path(makeStadium(innerRx, innerRy, 14).reverse())
-  shape.holes.push(hole)
+  // `solid`: the plain link for the back of the neck (behind the head and collar): no eye, fewer sides.
+  const shape = new THREE.Shape(makeStadium(outerRx, outerRy, solid ? 8 : 12))
+  if (!solid) shape.holes.push(new THREE.Path(makeStadium(innerRx, innerRy, 6).reverse()))
 
-  const depth = 0.24
+  const depth = 0.3
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: true,
     bevelThickness: 0.14,
-    bevelSize: 0.10,
-    bevelSegments: 2,
-    curveSegments: 12,
+    bevelSize: 0.11,
+    bevelSegments: 1,
   })
   geo.translate(0, 0, -depth * 0.5)
   const nonIndexed = geo.index ? geo.toNonIndexed() : geo
   if (nonIndexed !== geo) geo.dispose()
   nonIndexed.computeVertexNormals()
   return nonIndexed
+}
+
+/** The little collet a tennis-chain stone sits in (unit: the stone's girdle radius, open end +Z). */
+function createTennisCupTemplate(): THREE.BufferGeometry {
+  const profile: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.5),
+    new THREE.Vector2(0.8, -0.5),
+    new THREE.Vector2(1.14, 0.1),
+    new THREE.Vector2(0.96, 0.12),
+  ]
+  const geo = new THREE.LatheGeometry(profile, 8)
+  // Lathe turns about Y: stand it up along +Z.
+  geo.rotateX(Math.PI / 2)
+  const nonIndexed = geo.index ? geo.toNonIndexed() : geo
+  if (nonIndexed !== geo) geo.dispose()
+  nonIndexed.computeVertexNormals()
+  return nonIndexed
+}
+
+interface BlingTemplates {
+  link: THREE.BufferGeometry
+  linkBack: THREE.BufferGeometry
+  diamond: THREE.BufferGeometry
+  pave: THREE.BufferGeometry
+  cup: THREE.BufferGeometry
+}
+
+let sharedTemplates: BlingTemplates | null = null
+
+/** Stamp geometries, built once and shared by every rig (never drawn themselves, never disposed). */
+function getBlingTemplates(): BlingTemplates {
+  sharedTemplates ??= {
+    link: createCubanLinkTemplate(),
+    linkBack: createCubanLinkTemplate(true),
+    diamond: createDiamondTemplate(),
+    pave: createPaveTemplate(),
+    cup: createTennisCupTemplate(),
+  }
+  return sharedTemplates
+}
+
+// ---------------------------------------------------------------------------
+// Star glints
+
+/**
+ * Collects the spots on one piece (one bone group) where a stone may flash. Built into a single
+ * small Points object: one draw call, no per-frame work on the CPU.
+ */
+class GlintBatch {
+  private readonly positions: number[] = []
+  private readonly dirs: number[] = []
+  private readonly seeds: number[] = []
+
+  constructor(private readonly rand: () => number) {}
+
+  /**
+   * `dir`: the way the stone faces (a glint only shows from the front). `size`: the star's
+   * width in the group's own units. `warm` 0..1: icy white to candle white.
+   */
+  add(position: THREE.Vector3, dir: THREE.Vector3, size: number, warm = 0.15) {
+    this.positions.push(
+      position.x + dir.x * size * 0.04,
+      position.y + dir.y * size * 0.04,
+      position.z + dir.z * size * 0.04
+    )
+    this.dirs.push(dir.x, dir.y, dir.z)
+    this.seeds.push(
+      this.rand(),
+      GLINT_RATE_MIN + this.rand() * (GLINT_RATE_MAX - GLINT_RATE_MIN),
+      size,
+      THREE.MathUtils.clamp(warm + (this.rand() - 0.5) * 0.3, 0, 1)
+    )
+  }
+
+  get count() {
+    return this.seeds.length / 4
+  }
+
+  build(
+    material: THREE.ShaderMaterial,
+    name: string,
+    parent: THREE.Object3D,
+    disposables: Array<{ dispose(): void }>,
+    offset?: THREE.Vector3
+  ): THREE.Points | null {
+    if (this.seeds.length === 0) return null
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3))
+    geometry.setAttribute('aDir', new THREE.Float32BufferAttribute(this.dirs, 3))
+    geometry.setAttribute('aSeed', new THREE.Float32BufferAttribute(this.seeds, 4))
+    if (offset) geometry.translate(-offset.x, -offset.y, -offset.z)
+    disposables.push(geometry)
+    const points = new THREE.Points(geometry, material)
+    points.name = name
+    points.renderOrder = 5
+    points.castShadow = false
+    points.receiveShadow = false
+    parent.add(points)
+    return points
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pavé fields
+
+function pointInPolygon(x: number, y: number, poly: readonly THREE.Vector2[]): boolean {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const a = poly[i]!
+    const b = poly[j]!
+    if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside
+  }
+  return inside
+}
+
+function distanceToPolygonEdge(x: number, y: number, poly: readonly THREE.Vector2[]): number {
+  let best = Infinity
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const a = poly[i]!
+    const b = poly[j]!
+    const ex = b.x - a.x
+    const ey = b.y - a.y
+    const len = ex * ex + ey * ey
+    const t = len > 1e-20 ? THREE.MathUtils.clamp(((x - a.x) * ex + (y - a.y) * ey) / len, 0, 1) : 0
+    best = Math.min(best, Math.hypot(x - (a.x + ex * t), y - (a.y + ey * t)))
+  }
+  return best
+}
+
+/**
+ * Stone centres packed (honeycomb) inside a flat outline, each at least `inset` from the edge:
+ * an "iced out" field. `skip` cuts a hole (a raised centre piece).
+ */
+function paveInside(
+  poly: readonly THREE.Vector2[],
+  spacing: number,
+  inset: number,
+  skip?: readonly THREE.Vector2[]
+): THREE.Vector2[] {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  for (const p of poly) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x)
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y)
+  }
+  const out: THREE.Vector2[] = []
+  if (!(spacing > 0) || !Number.isFinite(minX)) return out
+  const rowStep = spacing * 0.866
+  const cx = (minX + maxX) * 0.5
+  let row = 0
+  for (let y = minY; y <= maxY; y += rowStep, row += 1) {
+    const shift = (row & 1) === 0 ? 0 : spacing * 0.5
+    const cols = Math.ceil((maxX - minX) / spacing) + 1
+    for (let c = -cols; c <= cols; c += 1) {
+      const x = cx + c * spacing + shift
+      if (x < minX || x > maxX) continue
+      if (!pointInPolygon(x, y, poly)) continue
+      if (distanceToPolygonEdge(x, y, poly) < inset) continue
+      if (skip && (pointInPolygon(x, y, skip) || distanceToPolygonEdge(x, y, skip) < inset)) continue
+      out.push(new THREE.Vector2(x, y))
+      if (out.length >= 260) return out
+    }
+  }
+  return out
+}
+
+function scalePolygon(poly: readonly THREE.Vector2[], k: number, dy = 0): THREE.Vector2[] {
+  return poly.map(p => new THREE.Vector2(p.x * k, p.y * k + dy))
 }
 
 /** Procedural natural buffalo-horn subtle grain texture for Cartier Buff temples. */
@@ -371,8 +737,8 @@ function createCushionOctagonShape(w: number, h: number, chamfer: number): THREE
   return s
 }
 
-/** Extruded 3D Ace-of-Spades silhouette centered around origin, facing +Z. */
-function createSpadeGeometry(height: number, depth: number, bevel = 0.08): THREE.BufferGeometry {
+/** Ace-of-Spades outline centred on the origin (`height` tall). */
+function createSpadeShape(height: number): THREE.Shape {
   const s = height * 0.5
   const shape = new THREE.Shape()
   shape.moveTo(0, s * 1.0)
@@ -383,17 +749,71 @@ function createSpadeGeometry(height: number, depth: number, bevel = 0.08): THREE
   shape.bezierCurveTo(-s * 0.26, -s * 0.86, -s * 0.15, -s * 0.64, -s * 0.13, -s * 0.34)
   shape.bezierCurveTo(-s * 0.34, -s * 0.59, -s * 0.80, -s * 0.55, -s * 0.84, -s * 0.16)
   shape.bezierCurveTo(-s * 0.90, s * 0.28, -s * 0.22, s * 0.62, 0, s * 1.0)
+  return shape
+}
 
-  const extrude = new THREE.ExtrudeGeometry(shape, {
+/** Extruded 3D Ace-of-Spades silhouette centered around origin, facing +Z. */
+function createSpadeGeometry(height: number, depth: number, bevel = 0.08): THREE.BufferGeometry {
+  const extrude = new THREE.ExtrudeGeometry(createSpadeShape(height), {
     depth,
     bevelEnabled: true,
     bevelThickness: depth * bevel * 2.2,
     bevelSize: height * bevel * 0.28,
-    bevelSegments: 2,
-    curveSegments: 16,
+    bevelSegments: 1,
+    curveSegments: 8,
   })
   extrude.translate(0, 0, -depth * 0.5)
   return extrude
+}
+
+/** The diamond suit: a tall rhombus with slightly hollow sides, centred on the origin. */
+function createDiamondSuitShape(height: number): THREE.Shape {
+  const h = height * 0.5
+  const w = height * 0.37
+  const pull = 0.3
+  const shape = new THREE.Shape()
+  shape.moveTo(0, h)
+  shape.quadraticCurveTo(w * pull, h * pull, w, 0)
+  shape.quadraticCurveTo(w * pull, -h * pull, 0, -h)
+  shape.quadraticCurveTo(-w * pull, -h * pull, -w, 0)
+  shape.quadraticCurveTo(-w * pull, h * pull, 0, h)
+  return shape
+}
+
+/** The S of a dollar sign as a centre line (two arcs), `height` tall over all with stroke `stroke`. */
+function createDollarCentreLine(height: number, stroke: number, steps = 30): THREE.Vector2[] {
+  const r = (height - stroke) * 0.25
+  const pts: THREE.Vector2[] = []
+  const half = Math.floor(steps / 2)
+  // Upper bowl: from the upper right tip, over the top, round the left, down to the middle.
+  for (let i = 0; i <= half; i += 1) {
+    const a = THREE.MathUtils.lerp(Math.PI * 0.14, Math.PI * 1.5, i / half)
+    pts.push(new THREE.Vector2(Math.cos(a) * r, r + Math.sin(a) * r))
+  }
+  // Lower bowl: from the middle, round the right, under, up to the lower left tip.
+  for (let i = 1; i <= half; i += 1) {
+    const a = THREE.MathUtils.lerp(Math.PI * 0.5, -Math.PI * 0.86, i / half)
+    pts.push(new THREE.Vector2(Math.cos(a) * r, -r + Math.sin(a) * r))
+  }
+  return pts
+}
+
+/** A flat ribbon of width `stroke` along a centre line, as a closed outline. */
+function createRibbonShape(line: readonly THREE.Vector2[], stroke: number): THREE.Shape {
+  const left: THREE.Vector2[] = []
+  const right: THREE.Vector2[] = []
+  for (let i = 0; i < line.length; i += 1) {
+    const prev = line[Math.max(0, i - 1)]!
+    const next = line[Math.min(line.length - 1, i + 1)]!
+    const tx = next.x - prev.x
+    const ty = next.y - prev.y
+    const len = Math.hypot(tx, ty) || 1
+    const nx = -ty / len
+    const ny = tx / len
+    left.push(new THREE.Vector2(line[i]!.x + nx * stroke * 0.5, line[i]!.y + ny * stroke * 0.5))
+    right.push(new THREE.Vector2(line[i]!.x - nx * stroke * 0.5, line[i]!.y - ny * stroke * 0.5))
+  }
+  return new THREE.Shape([...left, ...right.reverse()])
 }
 
 /** Extruded 3D 5-Pointed Royal Crown silhouette centered around origin, facing +Z. */
@@ -666,8 +1086,11 @@ interface CubanChainSpec {
   clearance: number
   linkScale: number
   diamondsPerLink: number
+  /** `tennis`: one row of stones in small collets, in place of Cuban links. */
+  style?: 'cuban' | 'tennis'
   metalBatch: GeomBatch
   diamondBatch: GeomBatch
+  glints: GlintBatch
 }
 
 /** Smooth a closed 3D loop with a circular 5-point weighted filter. */
@@ -692,8 +1115,7 @@ function smoothClosedLoop(pts: THREE.Vector3[], passes: number): THREE.Vector3[]
 function addCubanChain(
   fit: ChestFit,
   spec: CubanChainSpec,
-  linkTemplate: THREE.BufferGeometry,
-  diamondTemplate: THREE.BufferGeometry
+  templates: BlingTemplates
 ): { lowestPoint: THREE.Vector3; lowestH: number } {
   const u = fit.unit
   const sampleCount = 64
@@ -778,8 +1200,11 @@ function addCubanChain(
 
   const curve = new THREE.CatmullRomCurve3(points, true, 'centripetal')
   const curveLen = curve.getLength()
-  // Densely interlocked flat-beveled Miami Cuban weave -> continuous solid curb ribbon, ZERO gaps!
-  const linkCount = THREE.MathUtils.clamp(Math.round(curveLen / (spec.linkScale * 0.62)), 72, 118)
+  // Cuban: densely overlapped links, a solid curb ribbon with no gaps. Tennis: stones edge to edge.
+  const tennis = spec.style === 'tennis'
+  const linkCount = tennis
+    ? THREE.MathUtils.clamp(Math.round(curveLen / (spec.linkScale * 1.02)), 40, 150)
+    : THREE.MathUtils.clamp(Math.round(curveLen / (spec.linkScale * 0.7)), 32, 110)
 
   let lowestH = Infinity
   let lowestPoint = new THREE.Vector3()
@@ -814,6 +1239,7 @@ function addCubanChain(
     outward.addScaledVector(fit.up, -outward.dot(fit.up))
     if (outward.lengthSq() < 1e-12) outward.copy(fit.forward)
     outward.normalize()
+    const rear = outward.dot(fit.forward) < -0.25
     const frontFactor = THREE.MathUtils.clamp(outward.dot(fit.forward), 0, 1)
     outward.lerp(fit.forward, frontFactor * 0.78).normalize()
     outward.addScaledVector(tangent, -outward.dot(tangent)).normalize()
@@ -822,6 +1248,19 @@ function addCubanChain(
     // Authentic Miami Cuban curb interlock: tight uniform curb pitch + crisp alternating weave
     const basisMat = makeBasis(tangent, binormal, outward, new THREE.Vector3())
     baseQuat.setFromRotationMatrix(basisMat)
+    if (tennis) {
+      // A stone in a collet, facing out. Round the back of the neck the collets go bare.
+      const stoneR = spec.linkScale * 0.47
+      scaleVec.set(stoneR, stoneR, stoneR)
+      linkMat.compose(linkCenter, baseQuat, scaleVec)
+      spec.metalBatch.addClone(templates.cup, linkMat)
+      if (frontFactor > 0.02) {
+        spec.diamondBatch.addClone(templates.pave, linkMat)
+        if (i % 2 === 0) spec.glints.add(linkCenter, outward, spec.linkScale * 2.8)
+      }
+      continue
+    }
+
     const tiltSign = (i & 1) === 0 ? 1 : -1
     pitchQuat.setFromAxisAngle(binormal, 0.34)
     rollQuat.setFromAxisAngle(tangent, tiltSign * 0.22)
@@ -829,20 +1268,21 @@ function addCubanChain(
 
     scaleVec.set(spec.linkScale, spec.linkScale, spec.linkScale)
     linkMat.compose(linkCenter, baseQuat, scaleVec)
-    spec.metalBatch.addClone(linkTemplate, linkMat)
+    spec.metalBatch.addClone(rear ? templates.linkBack : templates.link, linkMat)
 
-    // Delicate flush micro-pavé diamonds set neatly on the flat top facet of front links
+    // Stones set on the flat top facet of the front links
     if (frontFactor > 0.22 && spec.diamondsPerLink > 0) {
-      const dRad = spec.linkScale * 0.12
+      const dRad = spec.linkScale * 0.15
       scaleVec.set(dRad, dRad, dRad)
       for (let d = 0; d < spec.diamondsPerLink; d += 1) {
         const spread = spec.diamondsPerLink === 1 ? 0 : ((d / (spec.diamondsPerLink - 1)) - 0.5) * 0.64
         dPos.copy(linkCenter)
           .addScaledVector(tangent, spread * spec.linkScale * 0.70)
           .addScaledVector(binormal, ((d & 1) === 0 ? 1 : -1) * spec.linkScale * 0.18)
-          .addScaledVector(outward, spec.linkScale * 0.24)
+          .addScaledVector(outward, spec.linkScale * 0.27)
         linkMat.compose(dPos, baseQuat, scaleVec)
-        spec.diamondBatch.addClone(diamondTemplate, linkMat)
+        spec.diamondBatch.addClone(templates.pave, linkMat)
+        if (d === 0 && i % 3 === 0) spec.glints.add(dPos, outward, spec.linkScale * 1.9, 0.45)
       }
     }
   }
@@ -859,9 +1299,10 @@ function buildChestChains(
     accentMetal: THREE.MeshStandardMaterial
     diamond: THREE.MeshStandardMaterial
     onyx: THREE.MeshStandardMaterial
+    glint: THREE.ShaderMaterial
   },
-  linkTemplate: THREE.BufferGeometry,
-  diamondTemplate: THREE.BufferGeometry,
+  rand: () => number,
+  glintPoints: THREE.Points[],
   disposables: Array<{ dispose(): void }>
 ): THREE.Group | null {
   const chest = bones.get('Chest')
@@ -869,44 +1310,50 @@ function buildChestChains(
   const fit = measureRocketboxChest(avatarRoot, bones)
   if (!fit) return null
 
+  const templates = getBlingTemplates()
   const u = fit.unit // ~0.00280 (= ~28 cm)
   const primaryBatch = new GeomBatch()
   const accentBatch = new GeomBatch()
   const diamondBatch = new GeomBatch()
   const onyxBatch = new GeomBatch()
+  const chainGlints = new GlintBatch(rand)
+  // Stones are set in white metal, whichever of the two metals that is.
+  const whiteBatch = palette.whiteIsPrimary ? primaryBatch : accentBatch
 
-  // Chain 1: Collarbone Heavy Miami Cuban (~11.5mm sleek flat-beveled curb links)
-  addCubanChain(fit, {
-    baseH: -u * 0.03,
-    drop: u * 0.24,
-    widthScale: 0.98,
-    vPinch: 0.06,
-    dropPower: 1.50,
-    clearance: u * 0.015,
-    linkScale: u * 0.035,
-    diamondsPerLink: 2,
-    metalBatch: primaryBatch,
-    diamondBatch,
-  }, linkTemplate, diamondTemplate)
+  // ---- The chain stack (thick: it has to read from across the table) ----
+  const fatLink = u * 0.056 // ~17 mm wide heavy Miami Cuban (was ~11.5 mm)
+  const midLink = u * 0.041 // ~12 mm
+  const tennisStone = u * 0.03 // ~8 mm stones in a row
+  const layout = palette.look.chains
+  const chain = (spec: Omit<CubanChainSpec, 'metalBatch' | 'diamondBatch' | 'glints' | 'clearance'>) =>
+    addCubanChain(fit, {
+      metalBatch: spec.style === 'tennis' ? whiteBatch : primaryBatch,
+      diamondBatch,
+      glints: chainGlints,
+      clearance: spec.linkScale * (spec.style === 'tennis' ? 0.95 : 0.46),
+      ...spec,
+    }, templates)
 
-  // Chain 2: Upper/Mid-Chest V-Catenary Pendant Chain (~9mm sleek Cuban links, visible above poker rail!)
-  const chain2 = addCubanChain(fit, {
-    baseH: -u * 0.045,
-    drop: u * 0.48,
-    widthScale: 1.05,
-    vPinch: 0.30,
-    dropPower: 1.24,
-    clearance: u * 0.018,
-    linkScale: u * 0.027,
-    diamondsPerLink: 2,
-    metalBatch: primaryBatch,
-    diamondBatch,
-  }, linkTemplate, diamondTemplate)
+  let pendantChain: { lowestPoint: THREE.Vector3; lowestH: number }
+  if (layout === 'doubleCuban') {
+    // A fat collar Cuban and a second Cuban carrying the pendant.
+    chain({ baseH: -u * 0.03, drop: u * 0.25, widthScale: 0.98, vPinch: 0.06, dropPower: 1.5, linkScale: fatLink, diamondsPerLink: 2 })
+    pendantChain = chain({ baseH: -u * 0.06, drop: u * 0.45, widthScale: 1.12, vPinch: 0.3, dropPower: 1.24, linkScale: midLink, diamondsPerLink: 2 })
+  } else if (layout === 'cubanTennis') {
+    // A fat collar Cuban, and the pendant on a row of stones.
+    chain({ baseH: -u * 0.03, drop: u * 0.25, widthScale: 0.98, vPinch: 0.06, dropPower: 1.5, linkScale: fatLink, diamondsPerLink: 2 })
+    pendantChain = chain({ baseH: -u * 0.06, drop: u * 0.45, widthScale: 1.12, vPinch: 0.3, dropPower: 1.24, linkScale: tennisStone, diamondsPerLink: 1, style: 'tennis' })
+  } else {
+    // Three deep: a tennis choker, a fat Cuban, a long Cuban with the pendant.
+    chain({ baseH: -u * 0.02, drop: u * 0.15, widthScale: 1.0, vPinch: 0.02, dropPower: 1.6, linkScale: tennisStone * 0.9, diamondsPerLink: 1, style: 'tennis' })
+    chain({ baseH: -u * 0.045, drop: u * 0.3, widthScale: 1.08, vPinch: 0.08, dropPower: 1.45, linkScale: fatLink * 0.94, diamondsPerLink: 2 })
+    pendantChain = chain({ baseH: -u * 0.07, drop: u * 0.47, widthScale: 1.2, vPinch: 0.32, dropPower: 1.22, linkScale: midLink * 0.9, diamondsPerLink: 2 })
+  }
 
-  // ---- Refined Sculptural 5.4cm 3D Pendant resting snugly on the upper-mid chest ----
-  const pendantSize = u * (palette.pendantKind === 'spade' ? 0.190 : 0.194) // ~5.3-5.4 cm
-  const bailHeight = u * 0.042
-  const pendantH = chain2.lowestH - bailHeight * 0.70 - pendantSize * 0.48
+  // ---- A big iced pendant (~8.5 cm, was ~5.4) on the upper-mid chest ----
+  const pendantSize = u * 0.3
+  const bailHeight = u * 0.058
+  const pendantH = pendantChain.lowestH - bailHeight * 0.70 - pendantSize * 0.48
 
   // Measure chest slope right beneath the pendant footprint
   const topSurf = Math.max(
@@ -925,16 +1372,16 @@ function buildChestChains(
     fit.frontAt(pendantSize * 0.24, pendantH - pendantSize * 0.32)
   )
   const validSurfs = [topSurf, midSurf, botSurf].filter(Number.isFinite)
-  const chainLowF = chain2.lowestPoint.clone().sub(fit.neckOrigin).dot(fit.forward)
+  const chainLowF = pendantChain.lowestPoint.clone().sub(fit.neckOrigin).dot(fit.forward)
   const chestFront = validSurfs.length > 0 ? Math.max(...validSurfs) : chainLowF
   const slope = (Number.isFinite(topSurf) && Number.isFinite(botSurf))
     ? THREE.MathUtils.clamp(Math.atan2(topSurf - botSurf, pendantSize * 0.84), -0.16, 0.14)
     : 0
 
-  const pendantDepth = u * 0.018
+  const pendantDepth = u * 0.024
   const pendantCenter = fit.neckOrigin.clone()
     .addScaledVector(fit.up, pendantH)
-    .addScaledVector(fit.forward, Math.max(chestFront + u * 0.024, chainLowF - u * 0.004))
+    .addScaledVector(fit.forward, Math.max(chestFront + u * 0.03, chainLowF - u * 0.004))
 
   const pForward = fit.forward.clone().applyAxisAngle(fit.right, slope).normalize()
   const pUp = fit.up.clone().applyAxisAngle(fit.right, slope).normalize()
@@ -948,7 +1395,36 @@ function buildChestChains(
   const pendAccent = new GeomBatch()
   const pendDiamond = new GeomBatch()
   const pendOnyx = new GeomBatch()
-  // Sculpted beveled tapered box-bail linking Chain 2 seamlessly to the pendant top
+  const pendGlints = new GlintBatch(rand)
+  const pendWhite = palette.whiteIsPrimary ? pendPrimary : pendAccent
+  const pendGold = palette.whiteIsPrimary ? pendAccent : pendPrimary
+
+  /** A point in the pendant's own frame (x right, y up, z off the chest). */
+  const at = (x: number, y: number, z: number) => pendantCenter.clone()
+    .addScaledVector(pRight, x)
+    .addScaledVector(pUp, y)
+    .addScaledVector(pForward, z)
+  const glintSize = pendantSize * 0.5
+  /** One stone on the pendant; `flash` is the chance it gets a star glint of its own. */
+  const stone = (x: number, y: number, z: number, radius: number, flash: number, big = false) => {
+    const p = at(x, y, z)
+    pendDiamond.addClone(big ? templates.diamond : templates.pave, makeTRS(p, pendantQuat, new THREE.Vector3().setScalar(radius)))
+    if (flash >= 1 || rand() < flash) pendGlints.add(at(x, y, z + radius * 0.4), pForward, big ? glintSize * 1.5 : glintSize)
+  }
+  const extrudeFlat = (shape: THREE.Shape, depth: number, bevel: number) => {
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth,
+      bevelEnabled: bevel > 0,
+      bevelThickness: bevel,
+      bevelSize: bevel * 0.8,
+      bevelSegments: 1,
+      curveSegments: 8,
+    })
+    geo.translate(0, 0, -depth * 0.5)
+    return geo
+  }
+
+  // Sculpted beveled tapered box-bail linking the pendant chain to the pendant top
   const bailCenter = pendantCenter.clone().addScaledVector(pUp, pendantSize * 0.50 + bailHeight * 0.30)
   const bailShape = new THREE.Shape()
   const bwTop = bailHeight * 0.34
@@ -969,127 +1445,134 @@ function buildChestChains(
   bailGeo.translate(0, 0, -bailHeight * 0.29)
   pendPrimary.add(bailGeo, makeBasis(pRight, pUp, pForward, bailCenter))
 
-  // 3 fine flush micro-pavé diamonds vertically down the front of the tapered bail
+  // 3 stones down the front of the bail
   for (let b = -1; b <= 1; b += 1) {
     const bp = bailCenter.clone()
       .addScaledVector(pUp, b * bailHeight * 0.26)
       .addScaledVector(pForward, bailHeight * 0.37)
-    const dScale = new THREE.Vector3().setScalar(bailHeight * 0.145)
-    pendDiamond.addClone(diamondTemplate, makeTRS(bp, pendantQuat, dScale))
+    pendDiamond.addClone(templates.pave, makeTRS(bp, pendantQuat, new THREE.Vector3().setScalar(bailHeight * 0.17)))
   }
 
+  const S = pendantSize
+  const D = pendantDepth
   if (palette.pendantKind === 'spade') {
-    // male-adult-12: Sleek 18k Gold & Recessed Black Onyx Ace-of-Spades Medallion (~5.4 cm)
-    // outerSpade front surface sits at z = +0.5*depth + bevel(0.176*depth) = +0.676*depth
-    const outerSpade = createSpadeGeometry(pendantSize, pendantDepth, 0.08)
-    pendPrimary.add(outerSpade, pendantFrame)
-
-    // Satin black onyx inlay seated cleanly proud of outerSpade's front face (+0.68 -> +0.86*depth)
-    const onyxSpade = createSpadeGeometry(pendantSize * 0.78, pendantDepth * 0.16, 0.03)
-    onyxSpade.translate(0, 0, pendantDepth * 0.74)
-    pendOnyx.add(onyxSpade, pendantFrame)
-
-    // Raised inner 18k gold mini-spade centerpiece cleanly proud of the black onyx field (+0.86 -> +1.18*depth)
-    const innerGoldSpade = createSpadeGeometry(pendantSize * 0.42, pendantDepth * 0.24, 0.06)
-    innerGoldSpade.translate(0, pendantSize * 0.01, pendantDepth * 0.96)
-    pendPrimary.add(innerGoldSpade, pendantFrame)
-
-    // Delicate micro-pavé brilliant diamond border tracing the gold outer bezel + center solitaire
-    const borderCoords: Array<[number, number, number]> = [
-      [0, 0.43, 0.90],
-      [-0.10, 0.30, 0.84], [0.10, 0.30, 0.84],
-      [-0.23, 0.17, 0.84], [0.23, 0.17, 0.84],
-      [-0.35, 0.02, 0.84], [0.35, 0.02, 0.84],
-      [-0.36, -0.14, 0.84], [0.36, -0.14, 0.84],
-      [-0.24, -0.24, 0.82], [0.24, -0.24, 0.82],
-      [-0.10, -0.22, 0.80], [0.10, -0.22, 0.80],
-      [0, -0.36, 0.82], [-0.12, -0.43, 0.80], [0.12, -0.43, 0.80],
-      // Crisp center solitaire inside the raised inner gold spade
-      [0, 0.01, 1.32],
-    ]
-    const baseDRad = pendantSize * 0.029
-    for (const [nx, ny, mult] of borderCoords) {
-      const zOff = mult > 1.2 ? pendantDepth * 1.15 : pendantDepth * 0.76
-      const dp = pendantCenter.clone()
-        .addScaledVector(pRight, nx * pendantSize)
-        .addScaledVector(pUp, ny * pendantSize)
-        .addScaledVector(pForward, zOff)
-      pendDiamond.addClone(diamondTemplate, makeTRS(dp, pendantQuat, new THREE.Vector3().setScalar(baseDRad * mult)))
+    // Ace of spades: a polished rim, the whole face paved with stones, a raised spade in the middle.
+    pendPrimary.add(createSpadeGeometry(S, D, 0.08), pendantFrame)
+    const field = createSpadeShape(S * 0.8).getPoints(6)
+    const plate = extrudeFlat(new THREE.Shape(field), D * 0.14, 0)
+    plate.translate(0, 0, D * 0.74)
+    pendWhite.add(plate, pendantFrame)
+    const mini = createSpadeShape(S * 0.36).getPoints(5)
+    const miniGeo = createSpadeGeometry(S * 0.36, D * 0.3, 0.06)
+    miniGeo.translate(0, S * 0.01, D * 1.0)
+    pendGold.add(miniGeo, pendantFrame)
+    const spots = paveInside(field, S * 0.064, S * 0.028, scalePolygon(mini, 1.08, S * 0.01))
+    for (const p of spots) stone(p.x, p.y, D * 0.8, S * 0.031, 0.14)
+    stone(0, S * 0.02, D * 1.2, S * 0.05, 1, true)
+  } else if (palette.pendantKind === 'diamondSuit') {
+    // The diamond suit, iced: a gold rim, a paved field, one big stone in a raised collet.
+    const rim = extrudeFlat(createDiamondSuitShape(S), D, D * 0.18)
+    pendPrimary.add(rim, pendantFrame)
+    const field = createDiamondSuitShape(S * 0.84).getPoints(6)
+    const plate = extrudeFlat(new THREE.Shape(field), D * 0.14, 0)
+    plate.translate(0, 0, D * 0.72)
+    pendWhite.add(plate, pendantFrame)
+    const colletR = S * 0.105
+    const collet = new THREE.CylinderGeometry(colletR, colletR * 1.12, D * 0.5, 10)
+    pendGold.add(collet, makeBasis(pRight, pForward, pUp.clone().negate(), at(0, 0, D * 0.95)))
+    const skip: THREE.Vector2[] = []
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * Math.PI * 2
+      skip.push(new THREE.Vector2(Math.cos(a) * colletR * 1.1, Math.sin(a) * colletR * 1.1))
+    }
+    const spots = paveInside(field, S * 0.064, S * 0.028, skip)
+    for (const p of spots) stone(p.x, p.y, D * 0.8, S * 0.031, 0.14)
+    stone(0, 0, D * 1.22, colletR * 0.86, 1, true)
+  } else if (palette.pendantKind === 'dollar') {
+    // A fat dollar sign: the bar in polished metal behind, the S a ribbon of stones.
+    const stroke = S * 0.2
+    const line = createDollarCentreLine(S * 0.92, stroke)
+    const ribbon = extrudeFlat(createRibbonShape(line, stroke), D, D * 0.2)
+    pendPrimary.add(ribbon, pendantFrame)
+    const bar = extrudeFlat(createRoundedRectShape(S * 0.085, S * 1.04, S * 0.03), D * 0.8, D * 0.12)
+    bar.translate(0, 0, -D * 0.5)
+    pendGold.add(bar, pendantFrame)
+    const inner = extrudeFlat(createRibbonShape(line, stroke * 0.72), D * 0.14, 0)
+    inner.translate(0, 0, D * 0.72)
+    pendWhite.add(inner, pendantFrame)
+    // Two rows of stones along the S.
+    let travelled = 0
+    let next = 0
+    const step = S * 0.062
+    for (let i = 1; i < line.length; i += 1) {
+      const a = line[i - 1]!
+      const b = line[i]!
+      const seg = a.distanceTo(b)
+      while (next <= travelled + seg) {
+        const t = (next - travelled) / seg
+        const x = THREE.MathUtils.lerp(a.x, b.x, t)
+        const y = THREE.MathUtils.lerp(a.y, b.y, t)
+        const nx = -(b.y - a.y) / seg
+        const ny = (b.x - a.x) / seg
+        for (const side of [-1, 1]) {
+          stone(x + nx * side * stroke * 0.18, y + ny * side * stroke * 0.18, D * 0.8, S * 0.031, 0.16)
+        }
+        next += step
+      }
+      travelled += seg
     }
   } else {
-    // male-adult-04: Two-Tone Platinum & 18k Gold Royal Crown Obsidian Medallion (~5.5 cm)
-    const chipRadius = pendantSize * 0.50
+    // A casino chip medallion: knurled rim, a ring of stones, a crown on a dark face.
+    const chipRadius = S * 0.50
 
-    // Stepped beveled Platinum coin medallion (LatheGeometry around Y, mapped to pForward)
+    // Stepped beveled coin (LatheGeometry around Y, mapped to pForward)
     const coinProfile: THREE.Vector2[] = [
-      new THREE.Vector2(0.0, -pendantDepth * 0.5),
-      new THREE.Vector2(chipRadius * 0.96, -pendantDepth * 0.5),
-      new THREE.Vector2(chipRadius * 1.0, -pendantDepth * 0.32),
-      new THREE.Vector2(chipRadius * 1.0, pendantDepth * 0.34),
-      new THREE.Vector2(chipRadius * 0.94, pendantDepth * 0.54),
-      new THREE.Vector2(chipRadius * 0.78, pendantDepth * 0.54),
-      new THREE.Vector2(chipRadius * 0.74, pendantDepth * 0.34),
-      new THREE.Vector2(0.0, pendantDepth * 0.34),
+      new THREE.Vector2(0.0, -D * 0.5),
+      new THREE.Vector2(chipRadius * 0.96, -D * 0.5),
+      new THREE.Vector2(chipRadius * 1.0, -D * 0.32),
+      new THREE.Vector2(chipRadius * 1.0, D * 0.34),
+      new THREE.Vector2(chipRadius * 0.94, D * 0.54),
+      new THREE.Vector2(chipRadius * 0.7, D * 0.54),
+      new THREE.Vector2(chipRadius * 0.66, D * 0.34),
+      new THREE.Vector2(0.0, D * 0.34),
     ]
-    const coinGeo = new THREE.LatheGeometry(coinProfile, 36)
-    pendPrimary.add(coinGeo, makeBasis(pRight, pForward, pUp.clone().negate(), pendantCenter))
+    pendPrimary.add(new THREE.LatheGeometry(coinProfile, 28), makeBasis(pRight, pForward, pUp.clone().negate(), pendantCenter))
 
-    // 24 crisp coin-edge knurled notches around the platinum outer rim
-    for (let i = 0; i < 24; i += 1) {
-      const ang = (i / 24) * Math.PI * 2
+    // 20 coin-edge notches round the rim
+    for (let i = 0; i < 20; i += 1) {
+      const ang = (i / 20) * Math.PI * 2
       const radial = pRight.clone().multiplyScalar(Math.cos(ang)).addScaledVector(pUp, Math.sin(ang))
       const tang = pRight.clone().multiplyScalar(-Math.sin(ang)).addScaledVector(pUp, Math.cos(ang))
       const ridgePos = pendantCenter.clone().addScaledVector(radial, chipRadius * 1.005)
-      const ridge = new THREE.CylinderGeometry(pendantDepth * 0.10, pendantDepth * 0.10, pendantDepth * 0.68, 6)
+      const ridge = new THREE.CylinderGeometry(D * 0.10, D * 0.10, D * 0.68, 5)
       pendPrimary.add(ridge, makeBasis(radial, pForward, tang, ridgePos))
     }
 
-    // Recessed deep satin obsidian center face (proud of 0.34 floor, sitting cleanly at +0.44*depth)
-    const innerDisc = new THREE.CylinderGeometry(chipRadius * 0.74, chipRadius * 0.74, pendantDepth * 0.16, 32)
-    pendOnyx.add(innerDisc, makeBasis(pRight, pForward, pUp.clone().negate(), pendantCenter.clone().addScaledVector(pForward, pendantDepth * 0.44)))
+    // Dark centre face
+    const innerDisc = new THREE.CylinderGeometry(chipRadius * 0.66, chipRadius * 0.66, D * 0.16, 24)
+    pendOnyx.add(innerDisc, makeBasis(pRight, pForward, pUp.clone().negate(), at(0, 0, D * 0.44)))
 
-    // Delicate 28-stone micro-pavé diamond halo seated flush in the platinum bezel channel
-    const haloCount = 28
-    const haloRad = chipRadius * 0.855
-    const haloS = new THREE.Vector3().setScalar(chipRadius * 0.056)
-    for (let i = 0; i < haloCount; i += 1) {
-      const ang = (i / haloCount) * Math.PI * 2
-      const dp = pendantCenter.clone()
-        .addScaledVector(pRight, Math.cos(ang) * haloRad)
-        .addScaledVector(pUp, Math.sin(ang) * haloRad)
-        .addScaledVector(pForward, pendantDepth * 0.56)
-      pendDiamond.addClone(diamondTemplate, makeTRS(dp, pendantQuat, haloS))
+    // Two rings of stones in the wide bezel
+    for (const [count, rad, size] of [[30, 0.9, 0.05], [24, 0.76, 0.052]] as const) {
+      for (let i = 0; i < count; i += 1) {
+        const ang = (i / count) * Math.PI * 2 + (rad < 0.8 ? Math.PI / count : 0)
+        stone(Math.cos(ang) * chipRadius * rad, Math.sin(ang) * chipRadius * rad, D * 0.58, chipRadius * size, 0.16)
+      }
     }
 
-    // Crisp 18k Yellow Gold 5-Point Royal Crown centered cleanly on the dark obsidian face
-    const crownW = chipRadius * 1.08
-    const crownH = chipRadius * 0.76
-    const crownGeo = createCrownGeometry(crownW, crownH, pendantDepth * 0.38)
-    const crownPos = pendantCenter.clone()
-      .addScaledVector(pUp, -chipRadius * 0.03)
-      .addScaledVector(pForward, pendantDepth * 0.74)
-    pendAccent.add(crownGeo, makeBasis(pRight, pUp, pForward, crownPos))
+    // Crown in the other metal on the dark face
+    const crownW = chipRadius * 1.0
+    const crownH = chipRadius * 0.72
+    const crownGeo = createCrownGeometry(crownW, crownH, D * 0.38)
+    const crownY = -chipRadius * 0.03
+    pendAccent.add(crownGeo, makeBasis(pRight, pUp, pForward, at(0, crownY, D * 0.74)))
 
-    // Delicate diamond tips + band jewels on the gold crown
-    const tipS = new THREE.Vector3().setScalar(chipRadius * 0.052)
+    // Stones on the crown's tips and band
     const tipOffsets: Array<[number, number]> = [
       [-0.49, 0.33], [-0.19, 0.44], [0, 0.52], [0.19, 0.44], [0.49, 0.33],
     ]
-    for (const [tx, ty] of tipOffsets) {
-      const jp = crownPos.clone()
-        .addScaledVector(pRight, tx * crownW)
-        .addScaledVector(pUp, ty * crownH)
-        .addScaledVector(pForward, pendantDepth * 0.28)
-      pendDiamond.addClone(diamondTemplate, makeTRS(jp, pendantQuat, tipS))
-    }
-    const bandS = new THREE.Vector3().setScalar(chipRadius * 0.046)
-    for (const k of [-1, 0, 1]) {
-      const bp = crownPos.clone()
-        .addScaledVector(pRight, k * crownW * 0.22)
-        .addScaledVector(pUp, -crownH * 0.28)
-        .addScaledVector(pForward, pendantDepth * 0.30)
-      pendDiamond.addClone(diamondTemplate, makeTRS(bp, pendantQuat, bandS))
-    }
+    for (const [tx, ty] of tipOffsets) stone(tx * crownW, crownY + ty * crownH, D * 1.02, chipRadius * 0.06, tx === 0 ? 1 : 0.3)
+    for (const k of [-1, 0, 1]) stone(k * crownW * 0.22, crownY - crownH * 0.28, D * 1.04, chipRadius * 0.055, 0.2)
   }
 
   const group = new THREE.Group()
@@ -1111,6 +1594,8 @@ function buildChestChains(
   addBatchMesh(accentBatch, materials.accentMetal, 'avatar-bling-chains-accent')
   addBatchMesh(diamondBatch, materials.diamond, 'avatar-bling-chains-diamonds')
   addBatchMesh(onyxBatch, materials.onyx, 'avatar-bling-chains-onyx')
+  const chainPoints = chainGlints.build(materials.glint, 'avatar-bling-chains-glints', group, disposables)
+  if (chainPoints) glintPoints.push(chainPoints)
 
   const hinge = bailCenter.clone().addScaledVector(pUp, bailHeight * 0.5)
   const pivot = new THREE.Group()
@@ -1133,6 +1618,8 @@ function buildChestChains(
   addPendantMesh(pendAccent, materials.accentMetal, 'avatar-bling-pendant-accent')
   addPendantMesh(pendDiamond, materials.diamond, 'avatar-bling-pendant-diamonds')
   addPendantMesh(pendOnyx, materials.onyx, 'avatar-bling-pendant-onyx')
+  const pendantPoints = pendGlints.build(materials.glint, 'avatar-bling-pendant-glints', pivot, disposables, hinge)
+  if (pendantPoints) glintPoints.push(pendantPoints)
   group.userData.pendantSwing = {
     pivot,
     right: pRight.clone(),
@@ -1403,8 +1890,8 @@ function createToothCapGeometry(
     bevelEnabled: true,
     bevelThickness: depth * 0.35,
     bevelSize: Math.min(width, height) * 0.08,
-    bevelSegments: 2,
-    curveSegments: 8,
+    bevelSegments: 1,
+    curveSegments: 3,
   })
   geo.translate(0, 0, -depth * 0.275)
 
@@ -1430,7 +1917,9 @@ function buildGrillArch(
   isUpper: boolean,
   metalBatch: GeomBatch,
   diamondBatch: GeomBatch,
-  diamondTemplate: THREE.BufferGeometry
+  diamondTemplate: THREE.BufferGeometry,
+  iced: boolean,
+  glints: GlintBatch | null
 ) {
   const cm = fit.eyeSpacing / 6.7
   const toothCount = 8
@@ -1463,13 +1952,14 @@ function buildGrillArch(
     // Flush subtle micro-pavé diamond inlays on the front 6 teeth (zero protruding spikes!)
     if (absU < 0.78) {
       const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw))
-      const dRadius = tw * 0.145
+      const dRadius = tw * (iced ? 0.21 : 0.165)
       const dScale = new THREE.Vector3(dRadius, dRadius, dRadius * 0.65)
       for (const dy of [-0.16, 0.16]) {
         const dp = pos.clone()
           .addScaledVector(forward, toothThick * 0.66)
           .add(new THREE.Vector3(0, dy * th, 0))
         diamondBatch.addClone(diamondTemplate, makeTRS(dp, quat, dScale))
+        if (glints && isCentral && dy > 0) glints.add(dp, forward, tw * 1.9, 0.3)
       }
     }
   }
@@ -1482,10 +1972,12 @@ function addEarStuds(
   fit: HeadBlingFit,
   metalBatch: GeomBatch,
   diamondBatch: GeomBatch,
-  diamondTemplate: THREE.BufferGeometry
+  diamondTemplate: THREE.BufferGeometry,
+  halo: boolean,
+  glints: GlintBatch
 ) {
   const cm = fit.eyeSpacing / 6.7
-  const studRadius = 0.34 * cm // Realistic ~6.8mm luxury solitaire diamond stud
+  const studRadius = (halo ? 0.4 : 0.47) * cm // a loud ~9 mm stud (or ~8 mm inside a ring of stones)
 
   for (const [lobe, side] of [[fit.lobeL, 1], [fit.lobeR, -1]] as const) {
     const out = new THREE.Vector3(side, -0.05, 0.16).normalize()
@@ -1520,6 +2012,20 @@ function addEarStuds(
     const gemPos = seat.clone().addScaledVector(out, studRadius * 0.42)
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), out)
     diamondBatch.addClone(diamondTemplate, makeTRS(gemPos, q, new THREE.Vector3(studRadius, studRadius, studRadius)))
+    glints.add(gemPos.clone().addScaledVector(out, studRadius * 0.4), out, studRadius * 5.5)
+    if (halo) {
+      const pave = getBlingTemplates().pave
+      const haloR = studRadius * 1.42
+      metalBatch.add(new THREE.TorusGeometry(haloR, studRadius * 0.24, 5, 14), makeBasis(tangent, orthoUp, out, seat.clone().addScaledVector(out, studRadius * 0.22)))
+      for (let h = 0; h < 12; h += 1) {
+        const ang = (h / 12) * Math.PI * 2
+        const hp = seat.clone()
+          .addScaledVector(tangent, Math.cos(ang) * haloR)
+          .addScaledVector(orthoUp, Math.sin(ang) * haloR)
+          .addScaledVector(out, studRadius * 0.4)
+        diamondBatch.addClone(pave, makeTRS(hp, q, new THREE.Vector3().setScalar(studRadius * 0.26)))
+      }
+    }
   }
 }
 
@@ -1821,8 +2327,11 @@ function buildHeadBling(
     glassesFrame: THREE.MeshStandardMaterial
     glassesTemple: THREE.MeshStandardMaterial
     glassesLens: THREE.MeshStandardMaterial
+    glint: THREE.ShaderMaterial
   },
   diamondTemplate: THREE.BufferGeometry,
+  rand: () => number,
+  glintPoints: THREE.Points[],
   disposables: Array<{ dispose(): void }>
 ): {
   headGroup: THREE.Group
@@ -1845,8 +2354,9 @@ function buildHeadBling(
   const templeBatch = new GeomBatch()
   const lensBatch = new GeomBatch()
 
-  buildGrillArch(fit, true, primaryBatch, diamondBatch, diamondTemplate)
-  addEarStuds(fit, primaryBatch, diamondBatch, diamondTemplate)
+  const headGlints = new GlintBatch(rand)
+  buildGrillArch(fit, true, primaryBatch, diamondBatch, diamondTemplate, palette.look.icedGrill, headGlints)
+  if (!palette.hoodUp) addEarStuds(fit, primaryBatch, diamondBatch, diamondTemplate, palette.look.studHalo, headGlints)
   addDesignerShades(fit, palette, frameBatch, templeBatch, lensBatch, diamondBatch, diamondTemplate)
 
   const addFixedMesh = (batch: GeomBatch, mat: THREE.MeshStandardMaterial, name: string, renderOrder = 3) => {
@@ -1866,6 +2376,8 @@ function buildHeadBling(
   addFixedMesh(frameBatch, materials.glassesFrame, 'avatar-bling-glasses-frame')
   addFixedMesh(templeBatch, materials.glassesTemple, 'avatar-bling-glasses-temple')
   addFixedMesh(lensBatch, materials.glassesLens, 'avatar-bling-glasses-lens', 4)
+  const headPoints = headGlints.build(materials.glint, 'avatar-bling-head-glints', headGroup, disposables)
+  if (headPoints) glintPoints.push(headPoints)
 
   // Articulated Lower Grill (tracks AK_25_JawOpen every frame)
   const cm = fit.eyeSpacing / 6.7
@@ -1876,7 +2388,7 @@ function buildHeadBling(
 
   const lowerMetalBatch = new GeomBatch()
   const lowerDiamondBatch = new GeomBatch()
-  buildGrillArch(fit, false, lowerMetalBatch, lowerDiamondBatch, diamondTemplate)
+  buildGrillArch(fit, false, lowerMetalBatch, lowerDiamondBatch, diamondTemplate, palette.look.icedGrill, null)
 
   const lMetalGeom = lowerMetalBatch.build()
   if (lMetalGeom) {
@@ -2001,8 +2513,8 @@ function createWatchBraceletLink(
     bevelEnabled: true,
     bevelThickness: radialThick * 0.24,
     bevelSize: Math.min(tangW, axialW) * 0.08,
-    bevelSegments: 2,
-    curveSegments: 8,
+    bevelSegments: 1,
+    curveSegments: 2,
   })
   geo.translate(0, 0, -radialThick * 0.26)
   return geo
@@ -2011,17 +2523,22 @@ function createWatchBraceletLink(
 function buildWristWatchAndBracelet(
   avatarRoot: THREE.Object3D,
   bones: ReadonlyMap<string, THREE.Bone>,
+  palette: BlingPalette,
   materials: {
     primaryMetal: THREE.MeshStandardMaterial
     accentMetal: THREE.MeshStandardMaterial
     diamond: THREE.MeshStandardMaterial
     watchDial: THREE.MeshStandardMaterial
     watchCrystal: THREE.MeshStandardMaterial
+    glint: THREE.ShaderMaterial
   },
   linkTemplate: THREE.BufferGeometry,
   diamondTemplate: THREE.BufferGeometry,
+  rand: () => number,
+  glintPoints: THREE.Points[],
   disposables: Array<{ dispose(): void }>
 ): THREE.Group[] {
+  const paveTemplate = getBlingTemplates().pave
   const bodyMesh = findSkinnedMeshByName(avatarRoot, /^body$/i)
   if (!bodyMesh) return []
 
@@ -2036,6 +2553,7 @@ function buildWristWatchAndBracelet(
     const diamondBatch = new GeomBatch()
     const dialBatch = new GeomBatch()
     const crystalBatch = new GeomBatch()
+    const watchGlints = new GlintBatch(rand)
 
     const cm = fitL.length / 28.4
     const t = fitL.length * 0.96
@@ -2045,11 +2563,11 @@ function buildWristWatchAndBracelet(
       .addScaledVector(fitL.dorsal, fitL.centerDorsal)
 
     // Beveled 3-link Oyster/President bracelet wrapping snugly around the wrist
-    const linkCount = 22
+    const linkCount = 16
     const bandCircum = Math.PI * (3 * (fitL.halfAcross + fitL.halfDorsal) - Math.sqrt((3 * fitL.halfAcross + fitL.halfDorsal) * (fitL.halfAcross + 3 * fitL.halfDorsal))) * grow
     const linkStep = bandCircum / linkCount
-    const linkAxial = 1.72 * cm
-    const linkThick = 0.34 * cm
+    const linkAxial = 2.15 * cm
+    const linkThick = 0.4 * cm
     const sideLinkGeo = createWatchBraceletLink(linkStep * 0.96, linkAxial * 0.30, linkThick)
     const centerLinkGeo = createWatchBraceletLink(linkStep * 0.96, linkAxial * 0.36, linkThick * 1.12)
 
@@ -2072,8 +2590,8 @@ function buildWristWatchAndBracelet(
     centerLinkGeo.dispose()
 
     // Realistic 40mm watch case (1.92 cm radius, sleek 0.72 cm profile) on dorsal wrist
-    const caseRadius = 1.92 * cm
-    const caseHeight = 0.72 * cm
+    const caseRadius = 2.35 * cm // a 47 mm statement watch (was 40)
+    const caseHeight = 0.86 * cm
     const caseBase = bandCentre.clone().addScaledVector(fitL.dorsal, fitL.halfDorsal * grow + caseHeight * 0.30)
     const caseBasis = makeBasis(fitL.across, fitL.dorsal, fitL.axis, caseBase)
     const caseQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), fitL.dorsal)
@@ -2111,18 +2629,18 @@ function buildWristWatchAndBracelet(
       }
     }
 
-    // Crisp 36-flute sculpted luxury bezel catching clean metallic facets
+    // Iced-out bezel (Players round 2): a full ring of stones on a polished seat, where the
+    // fluted metal bezel was.
     const bezelPos = caseBase.clone().addScaledVector(fitL.dorsal, caseHeight * 0.42)
-    const bezelRing = new THREE.TorusGeometry(caseRadius * 0.88, 0.15 * cm, 8, 36)
+    const bezelRing = new THREE.TorusGeometry(caseRadius * 0.9, 0.2 * cm, 8, 36)
     accentBatch.add(bezelRing, makeBasis(fitL.across, fitL.axis, fitL.dorsal, bezelPos))
-    const fluteCount = 36
-    for (let f = 0; f < fluteCount; f += 1) {
-      const ang = (f / fluteCount) * Math.PI * 2
+    const bezelStones = 22
+    for (let f = 0; f < bezelStones; f += 1) {
+      const ang = (f / bezelStones) * Math.PI * 2
       const radial = fitL.across.clone().multiplyScalar(Math.cos(ang)).addScaledVector(fitL.axis, Math.sin(ang))
-      const tang = fitL.across.clone().multiplyScalar(-Math.sin(ang)).addScaledVector(fitL.axis, Math.cos(ang))
-      const fp = bezelPos.clone().addScaledVector(radial, caseRadius * 0.91).addScaledVector(fitL.dorsal, 0.06 * cm)
-      const flute = new THREE.CylinderGeometry(0.055 * cm, 0.085 * cm, 0.24 * cm, 4)
-      accentBatch.add(flute, makeBasis(tang, radial, fitL.dorsal, fp))
+      const fp = bezelPos.clone().addScaledVector(radial, caseRadius * 0.9).addScaledVector(fitL.dorsal, 0.16 * cm)
+      diamondBatch.addClone(paveTemplate, makeTRS(fp, caseQuat, new THREE.Vector3().setScalar(caseRadius * 0.12)))
+      if (f % 4 === 0) watchGlints.add(fp, fitL.dorsal, caseRadius * 1.5)
     }
 
     // Recessed deep sunray dial
@@ -2131,6 +2649,23 @@ function buildWristWatchAndBracelet(
       new THREE.CylinderGeometry(caseRadius * 0.78, caseRadius * 0.78, 0.08 * cm, 28),
       makeBasis(fitL.across, fitL.dorsal, fitL.axis, dialPos)
     )
+
+    if (palette.look.icedDial) {
+      // Iced-out dial: the whole face paved with stones under the hands.
+      const ring: THREE.Vector2[] = []
+      for (let k = 0; k < 16; k += 1) {
+        const a = (k / 16) * Math.PI * 2
+        ring.push(new THREE.Vector2(Math.cos(a) * caseRadius * 0.56, Math.sin(a) * caseRadius * 0.56))
+      }
+      for (const spot of paveInside(ring, caseRadius * 0.17, caseRadius * 0.02)) {
+        const sp = dialPos.clone()
+          .addScaledVector(fitL.across, spot.x)
+          .addScaledVector(fitL.axis, spot.y)
+          .addScaledVector(fitL.dorsal, 0.045 * cm)
+        diamondBatch.addClone(paveTemplate, makeTRS(sp, caseQuat, new THREE.Vector3().setScalar(caseRadius * 0.08)))
+      }
+    }
+    watchGlints.add(dialPos.clone().addScaledVector(fitL.dorsal, 0.3 * cm), fitL.dorsal, caseRadius * 2.2)
 
     // 12 fine metallic baton hour indices (double baton at 12 o'clock)
     for (let h = 0; h < 12; h += 1) {
@@ -2143,10 +2678,9 @@ function buildWristWatchAndBracelet(
       const bp = dialPos.clone().addScaledVector(radial, caseRadius * 0.62).addScaledVector(fitL.dorsal, 0.06 * cm)
       const baton = new THREE.CylinderGeometry(bW * 0.5, bW * 0.55, bLen, 6)
       accentBatch.add(baton, makeBasis(tang, radial, fitL.dorsal, bp))
-      if (isCard) {
-        const dp = dialPos.clone().addScaledVector(radial, caseRadius * 0.72).addScaledVector(fitL.dorsal, 0.09 * cm)
-        diamondBatch.addClone(diamondTemplate, makeTRS(dp, caseQuat, new THREE.Vector3().setScalar(0.085 * cm)))
-      }
+      // A stone at every hour (bigger at the quarters).
+      const dp = dialPos.clone().addScaledVector(radial, caseRadius * 0.72).addScaledVector(fitL.dorsal, 0.09 * cm)
+      diamondBatch.addClone(paveTemplate, makeTRS(dp, caseQuat, new THREE.Vector3().setScalar((isCard ? 0.15 : 0.1) * cm)))
     }
 
     // Real metallic tapered hour hand & minute hand set to classic 10:10 watchmaker pose!
@@ -2204,6 +2738,8 @@ function buildWristWatchAndBracelet(
     addM(diamondBatch, materials.diamond, 'avatar-bling-watch-diamonds')
     addM(dialBatch, materials.watchDial, 'avatar-bling-watch-dial')
     addM(crystalBatch, materials.watchCrystal, 'avatar-bling-watch-crystal', 4)
+    const watchPoints = watchGlints.build(materials.glint, 'avatar-bling-watch-glints', groupL, disposables)
+    if (watchPoints) glintPoints.push(watchPoints)
     leftArm.add(groupL)
     created.push(groupL)
   }
@@ -2222,9 +2758,14 @@ function buildWristWatchAndBracelet(
       .addScaledVector(fitR.across, fitR.centerAcross)
       .addScaledVector(fitR.dorsal, fitR.centerDorsal)
 
-    const linkScale = 0.78 * cm // ~9.5mm sleek heavy Miami Cuban bracelet
+    const braceletGlints = new GlintBatch(rand)
+    const tennisBracelet = palette.look.bracelet === 'tennis'
+    const linkScale = (tennisBracelet ? 0.66 : 1.1) * cm // a fat ~13 mm Cuban, or a row of ~6 mm stones
     const circum = Math.PI * (3 * (fitR.halfAcross + fitR.halfDorsal) - Math.sqrt((3 * fitR.halfAcross + fitR.halfDorsal) * (fitR.halfAcross + 3 * fitR.halfDorsal))) * grow
-    const count = THREE.MathUtils.clamp(Math.round(circum / (linkScale * 0.62)), 32, 48)
+    const count = tennisBracelet
+      ? THREE.MathUtils.clamp(Math.round(circum / (linkScale * 1.02)), 20, 60)
+      : THREE.MathUtils.clamp(Math.round(circum / (linkScale * 0.7)), 18, 44)
+    const cupTemplate = getBlingTemplates().cup
 
     for (let i = 0; i < count; i += 1) {
       const ang = (i / count) * Math.PI * 2
@@ -2236,6 +2777,13 @@ function buildWristWatchAndBracelet(
       const tang = new THREE.Vector3().crossVectors(fitR.axis, out).normalize()
       const basisM = makeBasis(tang, fitR.axis, out, new THREE.Vector3())
       const q = new THREE.Quaternion().setFromRotationMatrix(basisM)
+      if (tennisBracelet) {
+        const stoneScale = new THREE.Vector3().setScalar(linkScale * 0.47)
+        metalBatch.addClone(cupTemplate, makeTRS(pos, q, stoneScale))
+        diamondBatch.addClone(paveTemplate, makeTRS(pos, q, stoneScale))
+        if (i % 3 === 0) braceletGlints.add(pos, out, linkScale * 3.2)
+        continue
+      }
       q.premultiply(new THREE.Quaternion().setFromAxisAngle(fitR.axis, 0.34))
       q.premultiply(new THREE.Quaternion().setFromAxisAngle(tang, ((i & 1) === 0 ? 1 : -1) * 0.22))
       metalBatch.addClone(linkTemplate, makeTRS(pos, q, new THREE.Vector3().setScalar(linkScale)))
@@ -2244,8 +2792,9 @@ function buildWristWatchAndBracelet(
       for (const sgn of [-0.24, 0.24]) {
         const dp = pos.clone()
           .addScaledVector(tang, sgn * linkScale)
-          .addScaledVector(out, linkScale * 0.24)
-        diamondBatch.addClone(diamondTemplate, makeTRS(dp, q, new THREE.Vector3().setScalar(linkScale * 0.12)))
+          .addScaledVector(out, linkScale * 0.27)
+        diamondBatch.addClone(paveTemplate, makeTRS(dp, q, new THREE.Vector3().setScalar(linkScale * 0.15)))
+        if (sgn > 0 && i % 4 === 0) braceletGlints.add(dp, out, linkScale * 2.0, 0.4)
       }
     }
 
@@ -2271,6 +2820,8 @@ function buildWristWatchAndBracelet(
       mesh.renderOrder = 3
       groupR.add(mesh)
     }
+    const braceletPoints = braceletGlints.build(materials.glint, 'avatar-bling-bracelet-glints', groupR, disposables)
+    if (braceletPoints) glintPoints.push(braceletPoints)
     rightArm.add(groupR)
     created.push(groupR)
   }
@@ -2286,10 +2837,14 @@ function buildFingerRings(
     accentMetal: THREE.MeshStandardMaterial
     diamond: THREE.MeshStandardMaterial
     onyx: THREE.MeshStandardMaterial
+    glint: THREE.ShaderMaterial
   },
   diamondTemplate: THREE.BufferGeometry,
+  rand: () => number,
+  glintPoints: THREE.Points[],
   disposables: Array<{ dispose(): void }>
 ): THREE.Group[] {
+  const paveTemplate = getBlingTemplates().pave
   const bodyMesh = findSkinnedMeshByName(avatarRoot, /^body$/i)
   if (!bodyMesh) return []
 
@@ -2343,7 +2898,7 @@ function buildFingerRings(
     const onyxBatch = new GeomBatch()
 
     // Smooth comfort-fit tapered ring band (wider toward dorsal signet, sleeker underneath)
-    const ringBand = new THREE.TorusGeometry(1, 0.22, 10, 22)
+    const ringBand = new THREE.TorusGeometry(1, 0.27, 7, 18)
     ringBand.rotateX(Math.PI / 2)
     ringBand.scale(rx, bandWidth * 1.05, rz)
     ringBand.translate(cx, yPos, cz)
@@ -2351,9 +2906,10 @@ function buildFingerRings(
 
     // Sleek beveled octagonal/cushion signet bezel seated low & flush on top (+Z) of the band
     const topPos = new THREE.Vector3(cx, yPos, cz + rz + bandWidth * 0.12)
-    const signetW = rx * 1.06
-    const signetH = bandWidth * 1.12
-    const signetDepth = bandWidth * 0.30
+    // Big signets: they have to show on a hand across the table.
+    const signetW = rx * 1.55
+    const signetH = bandWidth * 1.9
+    const signetDepth = bandWidth * 0.4
     const signetShape = createCushionOctagonShape(signetW, signetH, Math.min(signetW, signetH) * 0.28)
     const signetGeo = new THREE.ExtrudeGeometry(signetShape, {
       depth: signetDepth,
@@ -2374,10 +2930,18 @@ function buildFingerRings(
     onyxGeo.translate(topPos.x, topPos.y, topPos.z + signetDepth * 0.80)
     onyxBatch.add(onyxGeo)
 
-    // Crisp single flush solitaire diamond set in the dark onyx signet face
+    // A big solitaire in the onyx face with a halo of small stones round it (Players round 2).
     const dCenter = topPos.clone().add(new THREE.Vector3(0, 0, signetDepth * 0.96))
     const q = new THREE.Quaternion()
-    diamondBatch.addClone(diamondTemplate, makeTRS(dCenter, q, new THREE.Vector3().setScalar(signetW * 0.21)))
+    diamondBatch.addClone(diamondTemplate, makeTRS(dCenter, q, new THREE.Vector3().setScalar(signetW * 0.27)))
+    const haloStones = 10
+    for (let h = 0; h < haloStones; h += 1) {
+      const ang = (h / haloStones) * Math.PI * 2
+      const hp = dCenter.clone().add(new THREE.Vector3(Math.cos(ang) * signetW * 0.43, Math.sin(ang) * signetH * 0.4, -signetDepth * 0.08))
+      diamondBatch.addClone(paveTemplate, makeTRS(hp, q, new THREE.Vector3().setScalar(signetW * 0.08)))
+    }
+    const ringGlints = new GlintBatch(rand)
+    ringGlints.add(dCenter.clone().add(new THREE.Vector3(0, 0, signetW * 0.12)), new THREE.Vector3(0, 0, 1), signetW * 3.4)
 
     const ringGroup = new THREE.Group()
     ringGroup.name = `avatar-bling-ring-${spec.boneName}`
@@ -2413,6 +2977,8 @@ function buildFingerRings(
       ringGroup.add(mesh)
     }
 
+    const ringPoints = ringGlints.build(materials.glint, `avatar-bling-ring-${spec.boneName}-glints`, ringGroup, disposables)
+    if (ringPoints) glintPoints.push(ringPoints)
     fBone.add(ringGroup)
     created.push(ringGroup)
   }
@@ -2421,70 +2987,315 @@ function buildFingerRings(
 }
 
 // ---------------------------------------------------------------------------
+// Shine: the jewelry's own studio environment, and the star glints
+
+/** envMapIntensity of the polished metals and of the stones in the jewelry's own environment. */
+export const JEWELRY_METAL_ENV = 1.0
+export const JEWELRY_DIAMOND_ENV = 1.5
+/** Radians per second the stones' reflections turn. */
+export const DIAMOND_SPARKLE_TURN = 0.55
+
+const JEWELRY_ENV_WIDTH = 512
+const JEWELRY_ENV_HEIGHT = 256
+
+let jewelryEnvMap: THREE.DataTexture | null = null
+
+/**
+ * A small painted studio for the jewelry to reflect, in real light units (half float, so the
+ * lights can be brighter than white): a dim warm room, a big soft light overhead, tall strip
+ * lights all round (every seat faces a different way, so the studio is the same from every
+ * side), a little green from the felt below, and a scatter of hard pin lights for the stones.
+ *
+ * Why the jewelry has its own: gold only looks like bright yellow gold when it has something
+ * bright to reflect, and the basement is dark. And with no envMap of its own, three swaps a
+ * material's envMapIntensity for the scene's, so the jewelry could not be tuned apart from the room.
+ *
+ * Shared by every rig and never disposed. three prefilters it once on first use.
+ */
+export function getJewelryEnvMap(): THREE.DataTexture {
+  if (jewelryEnvMap) return jewelryEnvMap
+  const W = JEWELRY_ENV_WIDTH
+  const H = JEWELRY_ENV_HEIGHT
+  const rgb = new Float32Array(W * H * 3)
+  const stripCount = 6
+  const smooth = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
+  }
+  for (let j = 0; j < H; j += 1) {
+    // Row 0 is straight down, the last row straight up.
+    const elev = ((j + 0.5) / H - 0.5) * Math.PI
+    const deg = THREE.MathUtils.radToDeg(elev)
+    for (let i = 0; i < W; i += 1) {
+      const az = ((i + 0.5) / W) * 360
+      // The room: dim and warm, a touch brighter at eye level.
+      const room = 0.05 + 0.1 * Math.exp(-(deg * deg) / (2 * 22 * 22))
+      let r = room * 1.0
+      let g = room * 0.78
+      let b = room * 0.58
+      // Felt bounce from below.
+      const felt = smooth(-12, -45, deg) * 0.1
+      r += felt * 0.35
+      g += felt * 1.0
+      b += felt * 0.5
+      // The soft box overhead.
+      const top = smooth(48, 72, deg) * JEWELRY_ENV_TOP_LIGHT
+      r += top * 1.0
+      g += top * 0.93
+      b += top * 0.8
+      // Tall strip lights all round, warm and cool in turn, dark between them (contrast is what
+      // makes metal read as polished).
+      const cell = 360 / stripCount
+      const k = Math.floor(az / cell)
+      const off = Math.abs(az - (k + 0.5) * cell)
+      const strip = (1 - smooth(5, 11, off)) * smooth(-6, 4, deg) * (1 - smooth(34, 46, deg)) * JEWELRY_ENV_STRIP_LIGHT
+      const cool = (k & 1) === 1
+      r += strip * (cool ? 0.86 : 1.0)
+      g += strip * (cool ? 0.93 : 0.95)
+      b += strip * (cool ? 1.0 : 0.84)
+      const o = (j * W + i) * 3
+      rgb[o] = r
+      rgb[o + 1] = g
+      rgb[o + 2] = b
+    }
+  }
+  // Pin lights (a fixed scatter, the same on every machine): what a facet flashes when it lines up.
+  const rand = seededRandom(7)
+  for (let n = 0; n < 44; n += 1) {
+    const cx = rand() * W
+    const cy = H * (0.44 + 0.42 * rand())
+    const radius = 1.3 + rand() * 1.5
+    const power = JEWELRY_ENV_PIN_LIGHT * (0.5 + rand())
+    const coolPin = n % 3 === 0
+    const reach = Math.ceil(radius * 2.5)
+    for (let dy = -reach; dy <= reach; dy += 1) {
+      const y = Math.round(cy) + dy
+      if (y < 0 || y >= H) continue
+      for (let dx = -reach; dx <= reach; dx += 1) {
+        const x = ((Math.round(cx) + dx) % W + W) % W
+        const fall = Math.exp(-(dx * dx + dy * dy) / (radius * radius))
+        const o = (y * W + x) * 3
+        rgb[o] += power * fall * (coolPin ? 0.9 : 1.0)
+        rgb[o + 1] += power * fall * 0.97
+        rgb[o + 2] += power * fall * (coolPin ? 1.0 : 0.9)
+      }
+    }
+  }
+  const data = new Uint16Array(W * H * 4)
+  const one = THREE.DataUtils.toHalfFloat(1)
+  for (let p = 0; p < W * H; p += 1) {
+    data[p * 4] = THREE.DataUtils.toHalfFloat(Math.min(rgb[p * 3]!, 60000))
+    data[p * 4 + 1] = THREE.DataUtils.toHalfFloat(Math.min(rgb[p * 3 + 1]!, 60000))
+    data[p * 4 + 2] = THREE.DataUtils.toHalfFloat(Math.min(rgb[p * 3 + 2]!, 60000))
+    data[p * 4 + 3] = one
+  }
+  const texture = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.HalfFloatType)
+  texture.mapping = THREE.EquirectangularReflectionMapping
+  texture.colorSpace = THREE.LinearSRGBColorSpace
+  texture.magFilter = THREE.LinearFilter
+  texture.minFilter = THREE.LinearFilter
+  texture.generateMipmaps = false
+  texture.name = 'bling-jewelry-env'
+  texture.needsUpdate = true
+  jewelryEnvMap = texture
+  return texture
+}
+
+/** Light levels of the painted studio (1 = paper white). */
+export const JEWELRY_ENV_TOP_LIGHT = 1.1
+export const JEWELRY_ENV_STRIP_LIGHT = 1.7
+export const JEWELRY_ENV_PIN_LIGHT = 5
+
+/**
+ * Star glints. Each one is a tiny four-point star that sits dark, flares for a moment and goes
+ * out again: a sparkle that catches the light, never a steady glow. When it fires depends on how
+ * the stone is turned to the eye (so a moving hand or a breathing chest sets them off) plus a slow
+ * clock of its own (so a still player still twinkles now and then).
+ */
+/** How sharp a flash is: brightness = sin(phase) ^ this. Higher = shorter flashes. */
+export const GLINT_SHARPNESS = 90
+/** Each glint's own clock, radians of phase per second (one flash per full turn). */
+export const GLINT_RATE_MIN = 0.7
+export const GLINT_RATE_MAX = 1.6
+/** How much one radian of turning the stone moves its phase. */
+export const GLINT_ORIENT_GAIN = 22
+/** Peak light of a glint's core (1 = paper white; over it, so the very centre goes white and blooms a little). */
+export const GLINT_PEAK = 3
+/** Star size limits on screen, in pixels. */
+export const GLINT_MIN_PX = 6
+export const GLINT_MAX_PX = 34
+/** Under reduced motion the glints hold still, and dimmer. */
+export const GLINT_REDUCED_GAIN = 0.55
+
+/** Brightness (0..1) of a glint at a phase angle. The same curve the shader runs. */
+export function getGlintPulse(phase: number): number {
+  const s = Math.sin(phase)
+  return s <= 0 ? 0 : Math.pow(s, GLINT_SHARPNESS)
+}
+
+const GLINT_VERTEX = /* glsl */ `
+attribute vec3 aDir;
+attribute vec4 aSeed;
+uniform float uTime;
+uniform float uGain;
+uniform float uHalfHeight;
+varying float vLevel;
+varying float vWarm;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vec3 n = normalize(normalMatrix * aDir);
+  vec3 toEye = normalize(-mv.xyz);
+  float scale = length(modelMatrix[0].xyz);
+  // Stand a little toward the eye, clear of the metal round the stone (the star is depth tested
+  // as one point, so a neighbouring link would swallow it whole).
+  mv.xyz += toEye * aSeed.z * scale * 0.3;
+  float facing = smoothstep(0.05, 0.4, dot(n, toEye));
+  float phase = dot(n, vec3(0.71, 0.46, 0.54)) * ${GLINT_ORIENT_GAIN.toFixed(1)} + aSeed.x * 6.2832 + uTime * aSeed.y;
+  float level = pow(max(0.0, sin(phase)), ${GLINT_SHARPNESS.toFixed(1)}) * facing * uGain;
+  vLevel = level;
+  vWarm = aSeed.w;
+  float px = aSeed.z * scale * projectionMatrix[1][1] * uHalfHeight / max(0.05, -mv.z);
+  if (level < 0.02) {
+    gl_PointSize = 0.0;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  } else {
+    gl_PointSize = clamp(px, ${GLINT_MIN_PX.toFixed(1)}, ${GLINT_MAX_PX.toFixed(1)}) * (0.6 + 0.4 * level);
+    gl_Position = projectionMatrix * mv;
+  }
+}
+`
+
+const GLINT_FRAGMENT = /* glsl */ `
+varying float vLevel;
+varying float vWarm;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float core = exp(-dot(p, p) * 18.0);
+  float rays = exp(-abs(p.x) * 22.0 - abs(p.y) * 3.0) + exp(-abs(p.y) * 22.0 - abs(p.x) * 3.0);
+  float edge = 1.0 - smoothstep(0.7, 1.0, max(abs(p.x), abs(p.y)));
+  float a = (core + rays * 0.5) * edge * vLevel;
+  vec3 tint = mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.95, 0.84), vWarm);
+  gl_FragColor = vec4(tint * a * ${GLINT_PEAK.toFixed(2)}, 1.0);
+}
+`
+
+/**
+ * The most direct light (the table lamp, the neon) a jewelry surface may throw back, 1 = paper
+ * white. Polished metal and stones mirror a lamp as a pin of light thousands of times over white,
+ * and the bloom smears that into a white flare across a face or a hand. Capped, the surface
+ * still catches the lamp, and the shine comes from the studio reflections, whose levels are ours.
+ */
+export const JEWELRY_DIRECT_CAP_METAL = 1.0
+export const JEWELRY_DIRECT_CAP_STONE = 2.0
+
+const DIRECT_CAP_ANCHOR = '#include <lights_fragment_end>'
+
+function capDirectSpecular<T extends THREE.MeshStandardMaterial>(material: T, cap: number): T {
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      DIRECT_CAP_ANCHOR,
+      `${DIRECT_CAP_ANCHOR}
+  {
+    float blingPeak = max(reflectedLight.directSpecular.r, max(reflectedLight.directSpecular.g, reflectedLight.directSpecular.b));
+    reflectedLight.directSpecular *= min(1.0, ${cap.toFixed(2)} / max(blingPeak, 0.0001));
+  }`
+    )
+  }
+  material.customProgramCacheKey = () => `bling-direct-cap-${cap.toFixed(2)}`
+  return material
+}
+
+function createGlintMaterial(name: string): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    name,
+    uniforms: {
+      uTime: { value: 0 },
+      uGain: { value: 1 },
+      uHalfHeight: { value: 400 },
+    },
+    vertexShader: GLINT_VERTEX,
+    fragmentShader: GLINT_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  })
+}
+
+// ---------------------------------------------------------------------------
 // Public API
 
+/**
+ * Builds one player's jewelry onto their avatar. `variant` is the player's seed (their id): it
+ * picks the look, so two players on the same body wear different pieces.
+ */
 export function createAvatarBling(
   avatarRoot: THREE.Object3D,
   bones: ReadonlyMap<string, THREE.Bone>,
-  personId: string | null | undefined
+  personId: string | null | undefined,
+  variant?: string | number | null
 ): AvatarBling | null {
   if (!isBlingPersonId(personId)) return null
 
-  const palette = BLING_PALETTES[personId]
+  const look = getBlingLook(personId, variant)
+  const palette = resolvePalette(personId, look)
+  const rand = seededRandom(hashVariant(`${personId}:${variant ?? ''}:glints`))
   avatarRoot.updateMatrixWorld(true)
 
   const disposables: Array<{ dispose(): void }> = []
 
-  // Physically grounded luxury PBR materials — ZERO emissive on metals & satin roughness so UnrealBloomPass NEVER blows out!
-  const primaryMetal = new THREE.MeshStandardMaterial({
+  // Polished metal (full metalness) and icy faceted stones, reflecting the jewelry's own small
+  // studio. No emissive anywhere: nothing glows, it only reflects.
+  const jewelryEnv = getJewelryEnvMap()
+  const primaryMetal = capDirectSpecular(new THREE.MeshStandardMaterial({
     name: `bling-metal-primary-${personId}`,
     color: palette.primaryMetal,
-    metalness: 0.87,
+    metalness: 1,
     roughness: palette.primaryRoughness,
-    emissive: '#000000',
-    emissiveIntensity: 0,
-    envMapIntensity: 0.72,
-  })
+    envMap: jewelryEnv,
+    envMapIntensity: JEWELRY_METAL_ENV,
+  }), JEWELRY_DIRECT_CAP_METAL)
 
-  const accentMetal = new THREE.MeshStandardMaterial({
+  const accentMetal = capDirectSpecular(new THREE.MeshStandardMaterial({
     name: `bling-metal-accent-${personId}`,
     color: palette.accentMetal,
-    metalness: 0.88,
+    metalness: 1,
     roughness: palette.accentRoughness,
-    emissive: '#000000',
-    emissiveIntensity: 0,
-    envMapIntensity: 0.72,
-  })
+    envMap: jewelryEnv,
+    envMapIntensity: JEWELRY_METAL_ENV,
+  }), JEWELRY_DIRECT_CAP_METAL)
 
-  const diamond = new THREE.MeshStandardMaterial({
+  // Icy stones: a white, near-mirror body. The stone geometry has flat facets, so each facet
+  // reflects a different patch of the studio: some dark, some white, a few a hard pin light.
+  // Not full metal: the white body underneath keeps a facet that faces the dark from going black.
+  const diamond = capDirectSpecular(new THREE.MeshStandardMaterial({
     name: `bling-diamond-${personId}`,
-    color: '#d0ddf0',
-    metalness: 0.32,
-    roughness: 0.22,
-    emissive: palette.diamondEmissive,
-    emissiveIntensity: palette.diamondEmissiveBase,
-    envMapIntensity: 0.76,
-  })
+    color: '#f2f7ff',
+    metalness: 0.72,
+    roughness: 0.07,
+    envMap: jewelryEnv,
+    envMapIntensity: JEWELRY_DIAMOND_ENV,
+  }), JEWELRY_DIRECT_CAP_STONE)
+  diamond.envMapRotation.set(0, look.sparklePhase, 0)
 
   const onyx = new THREE.MeshStandardMaterial({
     name: `bling-onyx-${personId}`,
     color: palette.onyxColor,
     metalness: 0.06,
-    roughness: 0.58,
-    emissive: '#000000',
-    emissiveIntensity: 0,
+    roughness: 0.42,
     envMapIntensity: 0.32,
   })
 
-  const glassesFrame = new THREE.MeshStandardMaterial({
+  // (The frames sit on the face: kept satin so no highlight flares over the eyes.)
+  const glassesFrame = capDirectSpecular(new THREE.MeshStandardMaterial({
     name: `bling-glasses-frame-${personId}`,
     color: palette.glassesFrame,
-    metalness: 0.87,
-    roughness: 0.30,
-    emissive: '#000000',
-    emissiveIntensity: 0,
-    envMapIntensity: 0.76,
-  })
+    metalness: 1,
+    roughness: 0.3,
+    envMap: jewelryEnv,
+    envMapIntensity: 0.7,
+  }), JEWELRY_DIRECT_CAP_METAL)
 
   const hornTex = palette.glassesKind === 'cartierBuff' ? createBuffaloHornTexture() : null
   if (hornTex) disposables.push(hornTex)
@@ -2515,9 +3326,10 @@ export function createAvatarBling(
   const watchDial = new THREE.MeshStandardMaterial({
     name: `bling-watch-dial-${personId}`,
     color: palette.watchDial,
-    metalness: 0.22,
-    roughness: 0.42,
-    envMapIntensity: 0.55,
+    metalness: 0.5,
+    roughness: 0.34,
+    envMap: jewelryEnv,
+    envMapIntensity: 0.6,
   })
 
   const watchCrystal = new THREE.MeshStandardMaterial({
@@ -2531,6 +3343,8 @@ export function createAvatarBling(
     envMapIntensity: 0.85,
   })
 
+  const glint = createGlintMaterial(`bling-glints-${personId}`)
+
   const allMaterials: THREE.Material[] = [
     primaryMetal,
     accentMetal,
@@ -2542,20 +3356,22 @@ export function createAvatarBling(
     watchDial,
     watchCrystal,
   ]
-  disposables.push(...allMaterials)
+  disposables.push(...allMaterials, glint)
 
-  const linkTemplate = createCubanLinkTemplate()
-  const diamondTemplate = createDiamondTemplate()
+  const templates = getBlingTemplates()
+  const linkTemplate = templates.link
+  const diamondTemplate = templates.diamond
 
   const groups: THREE.Group[] = []
+  const glintPoints: THREE.Points[] = []
 
   const chestGroup = buildChestChains(
     avatarRoot,
     bones,
     palette,
-    { primaryMetal, accentMetal, diamond, onyx },
-    linkTemplate,
-    diamondTemplate,
+    { primaryMetal, accentMetal, diamond, onyx, glint },
+    rand,
+    glintPoints,
     disposables
   )
   if (chestGroup) groups.push(chestGroup)
@@ -2570,8 +3386,11 @@ export function createAvatarBling(
       glassesFrame,
       glassesTemple,
       glassesLens,
+      glint,
     },
     diamondTemplate,
+    rand,
+    glintPoints,
     disposables
   )
   if (headBuilt) groups.push(headBuilt.headGroup)
@@ -2579,9 +3398,12 @@ export function createAvatarBling(
   const wristGroups = buildWristWatchAndBracelet(
     avatarRoot,
     bones,
-    { primaryMetal, accentMetal, diamond, watchDial, watchCrystal },
+    palette,
+    { primaryMetal, accentMetal, diamond, watchDial, watchCrystal, glint },
     linkTemplate,
     diamondTemplate,
+    rand,
+    glintPoints,
     disposables
   )
   groups.push(...wristGroups)
@@ -2589,14 +3411,13 @@ export function createAvatarBling(
   const ringGroups = buildFingerRings(
     avatarRoot,
     bones,
-    { primaryMetal, accentMetal, diamond, onyx },
+    { primaryMetal, accentMetal, diamond, onyx, glint },
     diamondTemplate,
+    rand,
+    glintPoints,
     disposables
   )
   groups.push(...ringGroups)
-
-  linkTemplate.dispose()
-  diamondTemplate.dispose()
 
   const primaryGroup = chestGroup ?? headBuilt?.headGroup ?? groups[0] ?? new THREE.Group()
   const hatSet: AvatarAccessorySet = {
@@ -2606,6 +3427,7 @@ export function createAvatarBling(
 
   return {
     personId,
+    look,
     group: primaryGroup,
     groups,
     hatSet,
@@ -2614,16 +3436,19 @@ export function createAvatarBling(
     lowerGrillJawDrop: headBuilt?.lowerGrillJawDrop ?? 0,
     diamondMaterials: [diamond],
     materials: allMaterials,
+    glintMaterial: glint,
+    glints: glintPoints,
     disposables,
-    sparklePhase: personId === 'male-adult-12' ? 0.7 : 2.4,
+    sparklePhase: look.sparklePhase,
     pendant: (chestGroup?.userData.pendantSwing as PendantSwing | undefined) ?? null,
   }
 }
 
+const FOLD_BASELINE_GREEN = new THREE.Color('#f2f7ff').g
+
 /**
- * Updates the articulated lower grill to track the live AK_25_JawOpen morph
- * weight 1:1 and adds a restrained diamond specular glint under the table lamps.
- * Allocation-free per frame.
+ * Per frame: the lower grill follows the jaw, the stones' reflections turn, the glints' clock
+ * runs, the pendant swings. No allocation.
  */
 export function updateAvatarBling(
   bling: AvatarBling | null,
@@ -2636,12 +3461,19 @@ export function updateAvatarBling(
     const jaw = jawOpenWeight < 0 ? 0 : jawOpenWeight > 1 ? 1 : jawOpenWeight
     bling.lowerGrill.position.y = bling.lowerGrillBaseY - jaw * bling.lowerGrillJawDrop
   }
-  const base = BLING_PALETTES[bling.personId].diamondEmissiveBase
-  const wave = Math.max(0, Math.sin(time * 3.0 + bling.sparklePhase))
-  const glint = base + 0.025 * wave * wave * wave
+  // The stones' reflections turn slowly, so each facet meets the studio's lights at its own
+  // moment (nothing in the scene moves). Held still under reduced motion.
+  const turn = reducedMotion ? bling.sparklePhase : bling.sparklePhase + time * DIAMOND_SPARKLE_TURN
+  let fold = 1
   for (let i = 0; i < bling.diamondMaterials.length; i += 1) {
-    bling.diamondMaterials[i]!.emissiveIntensity = glint
+    const mat = bling.diamondMaterials[i]!
+    mat.envMapRotation.set(0.3 * Math.sin(turn * 0.7), turn, 0)
+    // A folded player's jewelry is dimmed through its material colours: the glints follow.
+    if (i === 0) fold = Math.min(1, mat.color.g / FOLD_BASELINE_GREEN)
   }
+  const uniforms = bling.glintMaterial.uniforms
+  uniforms.uTime!.value = reducedMotion ? bling.sparklePhase : time + bling.sparklePhase * 10
+  uniforms.uGain!.value = fold * fold * (reducedMotion ? GLINT_REDUCED_GAIN : 1)
   if (bling.pendant) {
     if (reducedMotion) {
       // Reduced motion: the pendant lies still on the chest.

@@ -20,7 +20,7 @@ import { getHandShapePoses } from '@/components/three/firstPersonHandMesh'
  * last segment lies across the curled fingers (not buried in them, not stuck out), and the fist's
  * fingertips are rolled into the palm. Hand frame: fingers along -Z, little finger +X, back +Y.
  */
-const PEOPLE = ['male-adult-04', 'male-adult-12', 'female-party-01', 'female-party-02'] as const
+const PEOPLE = ['male-adult-04', 'male-adult-12', 'male-adult-18', 'business-male-05', 'female-party-01', 'female-party-02'] as const
 const bodies = new Map<string, { source: RealisticHandSource; groups: Record<string, number[]>; solid: number[] }>()
 
 beforeAll(async () => {

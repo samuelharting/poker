@@ -657,7 +657,7 @@ describe('PokerTable desktop 3D gate', () => {
       }),
     ]
 
-    const markup = renderToStaticMarkup(
+    const table = (
       <PokerTable
         state={state}
         socialState={socialState}
@@ -685,8 +685,10 @@ describe('PokerTable desktop 3D gate', () => {
         onFeedback={noop}
       />
     )
+    const markup = renderToStaticMarkup(table)
 
     expect(markup).toContain('own-hand-show-cards')
+    expect(markup).not.toContain('show-cards-dock')
     expect(markup).toContain('show-cards-toggle')
     expect(markup).toContain('aria-label="Choose which cards to reveal after this hand"')
     expect(markup).toContain('aria-label="Muck both cards"')
@@ -698,6 +700,12 @@ describe('PokerTable desktop 3D gate', () => {
     expect(markup).not.toContain('Face-down card')
     expect(markup).toContain('A of spades')
     expect(markup).toContain('Hidden from table')
+
+    // Desktop 3D: the picker docks by the action area, outside the hero hand (it sat on the cards and hands).
+    const threeMarkup = renderWithMedia({ '(min-width: 1024px)': true, [TWO_D_LAYOUT_QUERY]: false }, table)
+    expect(threeMarkup).toContain('class="own-hand-show-cards show-cards-dock"')
+    expect(threeMarkup.match(/own-hand-show-cards/g)).toHaveLength(1)
+    expect(threeMarkup).toContain('aria-label="Muck both cards"')
   })
 
   it('uses a separate fixed 2D hero summary in the desktop 3D card view', () => {

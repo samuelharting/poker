@@ -56,6 +56,23 @@ function seeded(seed: number) {
   }
 }
 
+/**
+ * Maps a story slot to a headline slot through a per-lap shuffle, so the news
+ * loop plays the headlines in a random order and never repeats one in a lap.
+ */
+export function shuffledIndex(slot: number, count: number) {
+  const lap = Math.floor(slot / count)
+  const order = Array.from({ length: count }, (_, i) => i)
+  const rand = seeded(lap * 2654435761 + 1013904223)
+  for (let i = count - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1))
+    const tmp = order[i]!
+    order[i] = order[j]!
+    order[j] = tmp
+  }
+  return order[slot % count]!
+}
+
 function fitFont(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, size: number, weight = 'bold') {
   let px = size
   ctx.font = `${weight} ${px}px ${FONT}`
@@ -94,7 +111,7 @@ function paintNews(ctx: CanvasRenderingContext2D, local: number): TvFrameInfo {
   if (local < IDENT_SECONDS) return paintIdent(ctx, local)
   const story = local - IDENT_SECONDS
   const index = Math.floor(story / TV_SCHEDULE.headlineSeconds)
-  const headline = TV_HEADLINES[index % TV_HEADLINES.length]!
+  const headline = TV_HEADLINES[shuffledIndex(index, TV_HEADLINES.length)]!
   const into = story - index * TV_SCHEDULE.headlineSeconds
 
   // Slow Ken Burns pan and zoom over the drawn background.

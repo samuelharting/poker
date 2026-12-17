@@ -675,7 +675,7 @@ export const REAL_FIST = {
     [1.5, 1.8, 1.1],
     [1.5, 1.8, 1.1],
   ] as Array<[number, number, number]>,
-  /** Men (male-adult-04, -12). */
+  /** Men (male-adult-04, -12, -18, business-male-05). */
   thumbYaw: [0.1, -0.63, -0.52] as [number, number, number],
   thumbCurl: [0.17, 0.41, -0.98] as [number, number, number],
   /** Women (female-party-01, -02). */
@@ -1165,7 +1165,7 @@ export const SHIRT_CUFF = { width: 0.015, color: [0.62, 0.62, 0.6] as [number, n
  * The outfits worn over a shirt (a jacket or a cardigan): only these show a shirt cuff. A shirt or a
  * blouse is its own cuff; a hoodie or a track jacket ends in a knit band at the wrist.
  */
-export const SHIRT_UNDER = new Set(['male-adult-03', 'male-adult-04', 'male-adult-12', 'female-adult-09'])
+export const SHIRT_UNDER = new Set(['male-adult-03', 'male-adult-04', 'male-adult-12', 'business-male-05', 'female-adult-09'])
 const outfitOf = new WeakMap<RealisticHandSource, string>()
 /** Says whose arm a source is (firstPersonHands, before it makes the material): it decides the shirt cuff. */
 export function setSleeveOutfit(source: RealisticHandSource, person: string) {

@@ -8,7 +8,7 @@ License:
 - Licence file: https://github.com/microsoft/Microsoft-Rocketbox/blob/master/LICENSE.md
 
 Source avatars (each avatar's `<Name>_facial.fbx` plus its TGA texture maps),
-downloaded on 2026-11-30:
+downloaded on 2026-11-30 (`male-adult-18.glb` and `business-male-05.glb` on 2026-12-15):
 
 | File | Rocketbox avatar |
 |---|---|
@@ -16,6 +16,8 @@ downloaded on 2026-11-30:
 | `female-party-02.glb` | Female_Party_02 |
 | `male-adult-04.glb` | Male_Adult_04 |
 | `male-adult-12.glb` | Male_Adult_12 |
+| `male-adult-18.glb` | Male_Adult_18 (Adults) |
+| `business-male-05.glb` | Business_Male_05 (Professions) |
 | `lady-luck.glb` | Female_Party_01 (textures repainted by `scripts/build-lady-luck.mjs`) |
 
 ## Modifications

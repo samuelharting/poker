@@ -5,7 +5,8 @@
 // Needs the dev server running (it films the live table) and a full table (8 seated),
 // so every person is on screen. Uses headless Chromium only.
 //
-// usage: node scripts/capture-rocketbox-portraits.mjs [--url http://localhost:3000/room/1]
+// usage: node scripts/capture-rocketbox-portraits.mjs [--url http://localhost:3000/room/1] [--only male-adult-18,business-male-05]
+//   --only writes just those people and leaves the other portraits as they are.
 import { createRequire } from 'node:module'
 import { mkdirSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -20,6 +21,7 @@ const arg = (name, fallback) => {
   return index > 0 ? process.argv[index + 1] : fallback
 }
 const url = arg('url', 'http://localhost:3000/room/1')
+const only = (arg('only', '') ?? '').split(',').filter(Boolean)
 const outDir = path.join(repo, 'public/models/avatars/rocketbox/portraits')
 mkdirSync(outDir, { recursive: true })
 
@@ -57,6 +59,7 @@ const seats = await page.evaluate(() => {
 const done = new Set()
 for (const { person, head } of seats) {
   if (done.has(person)) continue
+  if (only.length && !only.includes(person)) continue
   const [x, y, z] = head
   const len = Math.hypot(x, z) || 1
   const fx = -x / len
@@ -82,7 +85,7 @@ for (const { person, head } of seats) {
   console.log(`${person}: ${statSync(file).size} bytes (q${quality})`)
   done.add(person)
 }
-const missing = ['male-adult-04', 'male-adult-12'].filter(id => !done.has(id))
+const missing = (only.length ? only : ['male-adult-04', 'male-adult-12', 'male-adult-18', 'business-male-05']).filter(id => !done.has(id))
 if (missing.length) console.warn('Not seated, no portrait:', missing.join(', '))
 await page.evaluate(() => { window.__animQuiet = false })
 await browser.close()

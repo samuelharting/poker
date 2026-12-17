@@ -90,6 +90,7 @@ import {
   createSmokeTable,
   disposeSeatSmokeRig,
   disposeSmokeTable,
+  isSmoking,
   SMOKE_ENABLED,
   stepSeatSmoke,
   stepSmokeSprings,
@@ -121,8 +122,8 @@ import {
 } from './firstPersonHands'
 import { getHeroPushStyle, getHeroRakePull, HERO_RAKE } from './firstPersonHandPose'
 import { CHILL_BLOOM_SCALE, applySceneMode, type SceneMode } from './sceneMode'
-import { applyTableTheme, disposeTableTheme, getThemeBloomScale, setThemeQuality, type ThemeState } from './themeApply'
 import { createRoomTv } from './roomTv'
+import { applyTableTheme, disposeTableTheme, getThemeBloomScale, setThemeQuality, type ThemeState } from './themeApply'
 import { readStoredTableTheme } from './tableThemes'
 import { useTableThemeId } from './useTableTheme'
 import { ensureSafeCamera, getSafePixelRatio, getSafeViewportSize } from './cameraSafety'
@@ -158,6 +159,7 @@ import {
   type Shockwave,
 } from './sceneEffects'
 import { BulbSway } from './roomLifeMotion'
+import { createRoomDog, disposeRoomDog, exposeRoomDogDev, updateRoomDog } from './roomDog'
 import {
   createCompanion,
   disposeCompanion,
@@ -311,7 +313,7 @@ import { StickyNoteChip } from '@/components/table/StickyNoteChip'
 import { OddsPill } from '@/components/table/HandOdds'
 import { estimateBetLabelBox, getBetLabelFontPx, getBetMarker, getBetTagForCue, resolveBetLabelOverlaps, type BetLabelBox } from './tableBetMarkers'
 import { getSeatedLegStyle, hasSeatedLegRig, solveSeatedLegs, type SeatedLegContext } from './avatarLegs'
-import { createRunItTwice3D, disposeRunItTwice3D, getRunItTwiceMainBoardCards, getRunItTwicePotLabelZ, syncRunItTwice3D, updateRunItTwice3D, type RunItTwice3D } from './runItTwice3D'
+import { createRunItTwice3D, disposeRunItTwice3D, getRunItTwiceMainBoardCards, syncRunItTwice3D, updateRunItTwice3D, type RunItTwice3D } from './runItTwice3D'
 
 type Vec3 = [number, number, number]
 type WebGLStatus = 'loading' | 'ready' | 'error'
@@ -1662,7 +1664,7 @@ async function requestRiggedAvatar(
       { ...seat.avatarProfile, seed: playerId }
     )
     applyAvatarAccessoryFabrics(seat.riggedAccessories)
-    seat.bling = createAvatarBling(avatar.root, avatar.bones, seat.avatarProfile.realisticPerson)
+    seat.bling = createAvatarBling(avatar.root, avatar.bones, seat.avatarProfile.realisticPerson, playerId)
     if (seat.bling) {
       avatar.model.traverse(object => {
         if (seat.blingJawMesh) return
@@ -3622,6 +3624,9 @@ function animateSeat(
     getDealerPose(time - dealer.schedule.startedAt, dealer.schedule, seat.anchors, dealPose, seat.isHero ? DEAL_POSE_LEAD_FIRST_PERSON_SECONDS : DEAL_POSE_LEAD_SECONDS)
     if (dealPose.weight > 0) dealing = dealPose
   }
+  // (Arms round) While a cigarette is in the hand or the lips the hands belong to it: no random
+  // idles, no idle sip. Parked in the ashtray, the hands are free again.
+  const onSmokeBreak = smokeTable !== null && !seat.isHero && isSmoking(seat.smoke) && seat.smoke.mode !== 'parked'
   const pose = updateAvatarAnimator(seat.animator, {
     time,
     delta,
@@ -3668,8 +3673,25 @@ function animateSeat(
     dealing,
     chat: tableChat,
     social: socialFrame && !reducedMotion ? fillSeatSocial(seat, socialFrame, time) : undefined,
+    // (Arms round) Idle life: an opponent may take a sip of water on their own when no real drink is
+    // playing; nobody starts a random idle with a cigarette in hand.
+    canSip: !seat.isHero && !seat.passedOut && time - seat.drinkStartedAt > DRINK_DURATION + 1 && !onSmokeBreak,
+    idleBlocked: onSmokeBreak,
     ...seat.funPose,
   })
+  if (seat.animator.sipRequest) {
+    // The idle sip: the same glass and drink motion as a real water, played locally and silently
+    // (no game state, no sound, no toast).
+    seat.animator.sipRequest = false
+    if (!seat.isHero && !seat.passedOut && time - seat.drinkStartedAt > DRINK_DURATION + 1) {
+      seat.drinkStartedAt = time
+      // Whatever glass this player already has (a beer they bought stays a beer); water otherwise.
+      if (!seat.drinkProp) {
+        seat.drinkProp = createDrinkProp('water')
+        seat.root.parent?.add(seat.drinkProp.group)
+      }
+    }
+  }
   // Smoke break: lays the cigarette and lighter arms over the animator's pose (avatarSmoke.ts).
   const smoking = smokeTable && !seat.isHero ? stepSeatSmokeBreak(seat, smokeTable, pose, time, delta, reducedMotion, forcedWinner, playback.isActive, prank, flipOff !== null, dealing !== null) : false
   seat.lastPose = pose
@@ -4169,8 +4191,11 @@ const NAMEPLATE_ANCHOR = new THREE.Vector3(0, 2.32, 0.08)
 const HEAD_GUARD_ANCHOR = new THREE.Vector3(0, 1.7, 0.08)
 const HEAD_GUARD_HALF = 0.26
 const WAGER_LABEL_LIFT = 0.14
-/** How far in front of the board (toward the camera) the pot readout sits. */
-const POT_LABEL_BOARD_OFFSET = 0.5
+/** Top-center edge of the propped board cards; the pot pill anchors just above it. */
+const BOARD_TOP_Y = FELT_TOP_Y + 0.008 + BOARD_CARD_DEPTH * Math.sin(BOARD_CARD_TILT)
+const BOARD_TOP_Z = BOARD_Z - (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT)
+/** Screen gap (px) between the pot pill's bottom edge and the top edge of the board cards. */
+const POT_LABEL_BOARD_GAP_PX = 20
 const BOARD_LABEL_HALF_SPAN = BOARD_XS[4]! + BOARD_CARD_WIDTH / 2 + 0.2
 /** The hero's bet label (px: its height with the pointer under it) and the clear gap kept between it and the board cards' near edge. */
 const HERO_BET_LABEL_HEIGHT = 34
@@ -4209,15 +4234,17 @@ function projectSeatOverlays(runtime: SceneRuntime, host: HTMLDivElement, width:
   // is written on the two readouts themselves, never on .table-scene: a custom
   // property changed on the scene root is inherited by (and re-styles) the whole
   // table DOM every frame.
-  // Centred on the felt just in front of the board: the one place players
-  // look for the pot, and it no longer rides out to the left with the mound.
-  scratch.set(0, FELT_TOP_Y + 0.02, getRunItTwicePotLabelZ(runtime.rit) ?? BOARD_Z + POT_LABEL_BOARD_OFFSET)
+  // Centred directly above the board cards' top edge (above the flop, clear of
+  // the hero's cards and bet chips in front of the board).
+  scratch.set(0, BOARD_TOP_Y, BOARD_TOP_Z)
   scratch.project(runtime.camera)
   const potX = (scratch.x * 0.5 + 0.5) * width
-  const potY = (-scratch.y * 0.5 + 0.5) * height
+  const potY = (-scratch.y * 0.5 + 0.5) * height - POT_LABEL_BOARD_GAP_PX
   let heroBet: { x: number; y: number; chipsY: number } | null = null
   const betFontPx = getBetLabelFontPx(width)
   badgeBoxScratch.length = 0
+  // Keep opponent bet pills behind the board from covering the pot pill.
+  badgeBoxScratch.push({ x: potX, y: potY, w: 120, h: 32 })
   for (const seat of runtime.seats.values()) {
     if (!seat.root.visible) {
       // The hero's own bet label rides on their chips in front of the camera.
@@ -4371,12 +4398,8 @@ function projectSeatOverlays(runtime: SceneRuntime, host: HTMLDivElement, width:
   const tableScene = host.closest<HTMLElement>('.table-scene')
   // Whole pixels: the camera's slow breathing would otherwise nudge these by a
   // fraction of a pixel (and cost a style pass) on every single frame.
-  // The hero's own bet label rides on their chips just in front of the board:
-  // when the two would meet, the pot readout steps down below it (measured from the chips, not from
-  // the label once that has stepped down off the board: the readout must not slide onto the rail).
-  const potClearY = heroBet && Math.abs(heroBet.x - potX) < 150 ? Math.max(potY, heroBet.chipsY + 26) : potY
   const potXValue = `${Math.round(potX)}px`
-  const potYValue = `${Math.round(potClearY)}px`
+  const potYValue = `${Math.round(potY)}px`
   for (const readout of [cachedQuery(tableScene, '.table-surface .pot-display'), cachedQuery(host, '.payout-pot-readout')]) {
     if (!readout) continue
     setStyleVar(readout, '--pot-x', potXValue)
@@ -4908,6 +4931,9 @@ function createSceneRuntime(
     child.traverse(object => { if ((object as THREE.Mesh).isMesh) object.castShadow = false })
   })
   markLoad('room')
+  // Back-wall TV (roomTv.ts): fake news and a no-signal screensaver.
+  const roomTv = createRoomTv()
+  scene.add(roomTv.group)
   const table = createStylizedTable()
   scene.add(table.group)
   markLoad('table')
@@ -4930,9 +4956,6 @@ function createSceneRuntime(
   // Basement air (bulb haze, dust, smoke): visible only in the basement, top two tiers.
   const basementAir = createBasementAir(scene)
   // The camera joins the scene so the first-person drink can ride on it.
-  // Back-wall TV (roomTv.ts): fake news and a no-signal screensaver.
-  const roomTv = createRoomTv()
-  scene.add(roomTv.group)
   scene.add(camera)
   const firstPersonDrink = createFirstPersonDrink(camera)
   const firstPersonHands = createFirstPersonHands(camera)
@@ -5087,6 +5110,10 @@ function createSceneRuntime(
 
   // Blackout bonks, hangovers and the pill trip (see funFx.ts).
   scene.add(runtime.smoke.group)
+  // The basement dog on its bed by the right wall (roomDog.ts).
+  const roomDog = createRoomDog()
+  scene.add(roomDog.group)
+  exposeRoomDogDev(roomDog, () => (performance.now() - runtime.startTime) / 1000)
   if (SMOKE_ENABLED) runtime.firstPersonSmoke = createFirstPersonSmoke(runtime.smoke, firstPersonHands)
   const funFx = new FunFx({
     scene,
@@ -5407,6 +5434,10 @@ function createSceneRuntime(
       material.emissiveIntensity = Number(material.userData.baseEmissive ?? 1) * flicker
     })
     animateSconceFlames(scene, time, reducedMotion)
+    roomDog.group.visible = basementRoom
+    if (basementRoom) updateRoomDog(roomDog, time, reducedMotion)
+    roomTv.group.visible = basementRoom
+    if (basementRoom) roomTv.update(time)
 
     // A living camera: a slow breathing drift, a subtle lean toward whoever is
     // acting, a punch-in on all-ins, and a push toward the showdown winner.
@@ -5433,8 +5464,6 @@ function createSceneRuntime(
       actingFocus.set(actingPosition[0] * 0.85, 1.05, actingPosition[2] * 0.85)
       // A small glance only: big look-arounds caused motion sickness.
       targetLook.lerp(actingFocus, CAMERA_DIRECTION.glance)
-    roomTv.group.visible = basementRoom
-    if (basementRoom) roomTv.update(time)
       targetCamera.x += actingPosition[0] * 0.008
     }
     // Cinematic beats (cameraFraming CameraDirector): a slow push-in toward an
@@ -5794,6 +5823,7 @@ function createSceneRuntime(
   document.addEventListener('visibilitychange', handleVisibilityChange)
 
   runtime.dispose = () => {
+    roomTv.dispose()
     if (runtime.disposed) return
     runtime.disposed = true
     window.cancelAnimationFrame(runtime.animationFrame)
@@ -5816,13 +5846,13 @@ function createSceneRuntime(
     funFx.dispose()
     disposeFirstPersonSmoke(runtime.firstPersonSmoke)
     disposeSmokeTable(runtime.smoke)
+    disposeRoomDog(roomDog)
     if (runtime.companion) disposeCompanion(runtime.companion)
     disposeFirstPersonDrink(runtime.firstPersonDrink)
     setHeroDealTipProvider(null, heroDealTip)
     disposeFirstPersonHands(runtime.firstPersonHands)
     disposePrankRuntime(runtime.pranks)
     disposeLightCone(runtime.effects.cone)
-    roomTv.dispose()
     disposeBasementAir(basementAir)
     disposeConfetti(runtime.effects.confetti)
     disposeShockwave(runtime.effects.shockwave)

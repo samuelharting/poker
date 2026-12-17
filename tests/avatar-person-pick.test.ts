@@ -12,6 +12,8 @@ describe('person pick: profile validation', () => {
   it('keeps a valid pick and drops removed or invalid IDs', () => {
     expect(normalizePlayerAvatarCustomization({ person: 'male-adult-04' }).person).toBe('male-adult-04')
     expect(normalizePlayerAvatarCustomization({ person: 'male-adult-12' }).person).toBe('male-adult-12')
+    expect(normalizePlayerAvatarCustomization({ person: 'male-adult-18' }).person).toBe('male-adult-18')
+    expect(normalizePlayerAvatarCustomization({ person: 'business-male-05' }).person).toBe('business-male-05')
     expect(normalizePlayerAvatarCustomization({ person: 'male-adult-03' }).person).toBeUndefined()
     expect('person' in normalizePlayerAvatarCustomization({ person: 'male-adult-03' })).toBe(false)
     expect('person' in normalizePlayerAvatarCustomization({ person: 'female-adult-01' })).toBe(false)
@@ -25,8 +27,8 @@ describe('person pick: profile validation', () => {
     expect(normalizePlayerAvatarCustomization(old)).toEqual(old)
   })
 
-  it('only offers the two seated people (the party models stay with the companion)', () => {
-    expect(AVATAR_PERSON_OPTIONS).toEqual(['male-adult-04', 'male-adult-12'])
+  it('only offers the four seated people (the party models stay with the companion)', () => {
+    expect(AVATAR_PERSON_OPTIONS).toEqual(['male-adult-04', 'male-adult-12', 'male-adult-18', 'business-male-05'])
     for (const id of AVATAR_PERSON_OPTIONS) expect(ROCKETBOX_AVATAR_MODELS[id]).toBeDefined()
   })
 
@@ -43,14 +45,20 @@ describe('person pick: profile validation', () => {
 describe('person pick: who sits as whom', () => {
   const seat = (id: string, seatIndex: number, extra: Partial<RealisticSeatClaim> = {}): RealisticSeatClaim => ({ id, seatIndex, ...extra })
 
-  it('alternates cleanly across an 8-seat table without crashing', () => {
+  it('takes the four people in turn across an 8-seat table without crashing', () => {
     const players = Array.from({ length: 8 }, (_, index) => seat(`p${index}`, index))
     const people = assignRealisticPeople(players)
+    const order = ['male-adult-04', 'male-adult-12', 'male-adult-18', 'business-male-05']
     expect(people.size).toBe(8)
-    expect(new Set(people.values())).toEqual(new Set(['male-adult-04', 'male-adult-12']))
+    expect(new Set(people.values())).toEqual(new Set(order))
     for (let index = 0; index < 8; index += 1) {
-      expect(people.get(`p${index}`)).toBe(index % 2 === 0 ? 'male-adult-04' : 'male-adult-12')
+      expect(people.get(`p${index}`)).toBe(order[index % 4])
     }
+  })
+
+  it('four seated: everyone is a different person', () => {
+    const people = assignRealisticPeople([seat('a', 1), seat('b', 3), seat('c', 5), seat('d', 7)])
+    expect(new Set(people.values()).size).toBe(4)
   })
 
   it('is the same whatever order the players arrive in the snapshot', () => {
@@ -65,14 +73,14 @@ describe('person pick: who sits as whom', () => {
     expect([...one.entries()].sort()).toEqual([...two.entries()].sort())
   })
 
-  it('twins: the earlier seated keeps the pick, the later one gets the other available avatar', () => {
+  it('twins: the earlier seated keeps the pick, the later one gets the next free person', () => {
     const people = assignRealisticPeople([
       seat('late', 1, { person: 'male-adult-12', seatedAt: 200 }),
       seat('early', 6, { person: 'male-adult-12', seatedAt: 100 }),
     ])
     expect(people.get('early')).toBe('male-adult-12')
     const other = people.get('late')!
-    expect(other).toBe('male-adult-04')
+    expect(other).toBe('male-adult-18')
     expect(ROCKETBOX_AVATAR_MODELS[other].gender).toBe('male')
   })
 

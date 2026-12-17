@@ -374,8 +374,8 @@ export function createStylizedTable(): TableArt {
         float feltEdge = length((vMapUv - 0.5) * 2.0);
         float feltTuck = smoothstep(0.9, 1.0, feltEdge);
         diffuseColor.rgb *= 1.0 - 0.5 * feltTuck * feltTuck;
-        // A soft pool under the lamp: the cloth falls off gently toward the rail.
-        diffuseColor.rgb *= 1.0 - 0.16 * smoothstep(0.45, 0.97, feltEdge);
+        // A pool under the lamp: the cloth falls off toward the rail (an even green reads as a flat decal).
+        diffuseColor.rgb *= 1.0 - 0.3 * smoothstep(0.35, 0.97, feltEdge);
       }
       #endif`
       )
@@ -398,7 +398,7 @@ export function createStylizedTable(): TableArt {
         float feltLuma = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
         const float feltKnee = 0.27;
         float over = max(feltLuma - feltKnee, 0.0);
-        float compressed = min(feltLuma, feltKnee) + over / (1.0 + over * 6.0);
+        float compressed = min(feltLuma, feltKnee) + over / (1.0 + over * 3.2);
         vec3 squeezed = outgoingLight * (compressed / max(feltLuma, 1e-4));
         // Ease the hue toward the albedo only as the light climbs past the knee
         // (a hard switch here draws visible contour lines across the cloth).
@@ -408,7 +408,7 @@ export function createStylizedTable(): TableArt {
       #include <opaque_fragment>`
       )
   }
-  feltMaterial.customProgramCacheKey = () => 'poker-felt-wool-v3'
+  feltMaterial.customProgramCacheKey = () => 'poker-felt-wool-v4'
   const felt = new THREE.Mesh(feltGeometry, feltMaterial)
   felt.name = 'printed-felt'
   felt.receiveShadow = true

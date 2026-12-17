@@ -3249,7 +3249,8 @@ export function PokerTable({
                 socialEmoteTargeted={heroSocial.emoteTargeted}
                 socialEmoteFrom={heroSocial.emoteSenderId ? nameForPlayerId(heroSocial.emoteSenderId) : undefined}
                 showCardsControl={
-                  canAdjustShownCards && me && !isSpectator && !settingsOpen ? (
+                  // Desktop 3D: the picker docks above the action area instead (see below).
+                  !threeTableView && canAdjustShownCards && me && !isSpectator && !settingsOpen ? (
                     <ShowCardsControl
                       mode={me.showCards}
                       isConnected={isConnected}
@@ -3391,6 +3392,18 @@ export function PokerTable({
           className={`turn-edge-glow ${turnTimer.secondsLeft <= 5 ? 'is-low' : ''}`}
           aria-hidden="true"
         />
+      )}
+
+      {/* Desktop 3D: the show-cards picker sits above the action area on the right
+          (or in its place when that is not shown), never over your cards and hands. */}
+      {threeTableView && shouldShowOwnHand && visibleOwnPlayer && canAdjustShownCards && me && !isSpectator && !settingsOpen && (
+        <div className="own-hand-show-cards show-cards-dock">
+          <ShowCardsControl
+            mode={me.showCards}
+            isConnected={isConnected}
+            onChangeMode={onSetShowCards}
+          />
+        </div>
       )}
 
       {showActionArea && me && (

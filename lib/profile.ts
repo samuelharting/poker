@@ -16,6 +16,8 @@ export const AVATAR_MODEL_KEYS = [
 export const AVATAR_PERSON_OPTIONS = [
   'male-adult-04',
   'male-adult-12',
+  'male-adult-18',
+  'business-male-05',
 ] as const
 
 export const AVATAR_HAT_OPTIONS = [
