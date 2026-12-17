@@ -637,7 +637,8 @@ export function createContactShadowMaterial(map: THREE.Texture) {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       /* glsl */ `#include <color_fragment>
-      #ifdef USE_INSTANCING_COLOR
+      // Instance colour reaches the fragment shader as USE_COLOR / vColor.
+      #ifdef USE_COLOR
         diffuseColor.a *= vColor.r;
       #endif`
     )

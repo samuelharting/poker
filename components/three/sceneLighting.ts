@@ -367,7 +367,7 @@ const VignetteShader = {
     /** 0 = off (lower tiers): edge-only chromatic aberration and lens distortion. */
     lensAmount: { value: 0 },
     lensDistortion: { value: 0.0008 },
-    lensAberration: { value: 0.0012 },
+    lensAberration: { value: 0.0008 },
     /** Horizontal streak buffer (StreakPass) and its strength; 0 skips the tap. */
     tStreak: { value: null as THREE.Texture | null },
     streakStrength: { value: 0 },
@@ -427,7 +427,7 @@ const VignetteShader = {
       color.rgb += vec3(-0.002, 0.002, 0.004) * (1.0 - smoothstep(0.0, 0.25, luma));
       // Fine film grain (also dithers the dark gradients): strongest in the mids.
       float grain = hash(gl_FragCoord.xy + fract(time * 7.13) * 91.7) - 0.5;
-      color.rgb *= 1.0 + grain * 0.045 * (0.5 + smoothstep(0.02, 0.4, luma));
+      color.rgb *= 1.0 + grain * 0.03 * (0.5 + smoothstep(0.02, 0.4, luma));
       gl_FragColor = color;
     }
   `,
@@ -487,6 +487,47 @@ export function injectGrade(fragmentShader: string): string {
   return fragmentShader
     .replace('varying vec2 vUv;', `varying vec2 vUv;\n${GRADE_UNIFORMS_GLSL}`)
     .replace(/\}\s*$/, `${GRADE_GLSL}\n\t\t}`)
+}
+
+/**
+ * Contrast-adaptive sharpening (after AMD's CAS) on the output pass's own read
+ * of the frame, so card indices, chip edges, stitching and the neon read crisp
+ * at 1x pixel ratio without a new pass or draw. It works on a max-channel
+ * Reinhard-compressed copy of the HDR colour (so bright bulbs never ring) and
+ * clamps to the 5-tap neighbourhood: no halos. 0 skips the four extra taps.
+ */
+export const SHARPEN_TOP = 0.45
+/** Below the top tier FXAA runs after it and the pixel ratio drops: a touch less. */
+export const SHARPEN_REDUCED = 0.3
+
+const SHARPEN_UNIFORMS_GLSL = /* glsl */ `
+	uniform float sharpenAmount;
+	uniform vec2 sharpenTexel;
+	vec3 sharpenCompress( vec3 c ) { return c / ( 1.0 + max( c.r, max( c.g, c.b ) ) ); }
+	vec3 sharpenExpand( vec3 c ) { return c / max( 1.0 - max( c.r, max( c.g, c.b ) ), 1e-4 ); }
+`
+
+const SHARPEN_GLSL = /* glsl */ `gl_FragColor = texture2D( tDiffuse, vUv );
+			if ( sharpenAmount > 0.0 ) {
+				vec3 sc = sharpenCompress( max( gl_FragColor.rgb, 0.0 ) );
+				vec3 sn = sharpenCompress( max( texture2D( tDiffuse, vUv + vec2( 0.0, sharpenTexel.y ) ).rgb, 0.0 ) );
+				vec3 ss = sharpenCompress( max( texture2D( tDiffuse, vUv - vec2( 0.0, sharpenTexel.y ) ).rgb, 0.0 ) );
+				vec3 se = sharpenCompress( max( texture2D( tDiffuse, vUv + vec2( sharpenTexel.x, 0.0 ) ).rgb, 0.0 ) );
+				vec3 sw = sharpenCompress( max( texture2D( tDiffuse, vUv - vec2( sharpenTexel.x, 0.0 ) ).rgb, 0.0 ) );
+				vec3 sMin = min( sc, min( min( sn, ss ), min( se, sw ) ) );
+				vec3 sMax = max( sc, max( max( sn, ss ), max( se, sw ) ) );
+				vec3 sAmp = sqrt( clamp( min( sMin, 1.0 - sMax ) / max( sMax, 1e-4 ), 0.0, 1.0 ) );
+				vec3 sWeight = sAmp * ( -1.0 / mix( 8.0, 5.0, sharpenAmount ) );
+				vec3 sharp = ( sc + ( sn + ss + se + sw ) * sWeight ) / ( 1.0 + 4.0 * sWeight );
+				gl_FragColor.rgb = sharpenExpand( clamp( sharp, sMin, sMax ) );
+			}`
+
+/** Patches the sharpen into three's OutputShader source (idempotent per source string). */
+export function injectSharpen(fragmentShader: string): string {
+  if (fragmentShader.includes('sharpenAmount')) return fragmentShader
+  return fragmentShader
+    .replace('varying vec2 vUv;', `varying vec2 vUv;\n${SHARPEN_UNIFORMS_GLSL}`)
+    .replace('gl_FragColor = texture2D( tDiffuse, vUv );', SHARPEN_GLSL)
 }
 
 // ---------------------------------------------------------------------------
@@ -1220,8 +1261,14 @@ export function createPostFx(
     gradeUniforms.gradeShadowTint.value.set(rgb.r, rgb.g, rgb.b)
   }
   writeShadowTint(DEFAULT_GRADE.shadowTint)
-  Object.assign(outputPass.uniforms, gradeUniforms)
-  outputPass.material.fragmentShader = injectGrade(outputPass.material.fragmentShader)
+  // Off until setSize has given it a real texel size (a 1x1 texel would tap a whole screen away).
+  let sharpenSized = false
+  const sharpenUniforms = {
+    sharpenAmount: { value: 0 },
+    sharpenTexel: { value: new THREE.Vector2(1, 1) },
+  }
+  Object.assign(outputPass.uniforms, gradeUniforms, sharpenUniforms)
+  outputPass.material.fragmentShader = injectSharpen(injectGrade(outputPass.material.fragmentShader))
   outputPass.material.needsUpdate = true
   composer.addPass(outputPass)
   const fxaa = new ShaderPass(FXAAShader)
@@ -1264,10 +1311,15 @@ export function createPostFx(
       setDepthResolve(false)
     }
   }
+  // Same program on every tier: only the uniform moves (0 = the bottom tier skips the taps).
+  const applySharpen = () => {
+    sharpenUniforms.sharpenAmount.value = !sharpenSized || !effectsEnabled ? 0 : multisampled ? SHARPEN_TOP : SHARPEN_REDUCED
+  }
   const applyPasses = () => {
     bloom.enabled = effectsEnabled
     vignettePass.enabled = effectsEnabled
     fxaa.enabled = effectsEnabled && !multisampled
+    applySharpen()
     applyLens()
   }
   setDepthResolve(false)
@@ -1429,6 +1481,13 @@ export function createPostFx(
       applyBloomSize()
       const resolution = fxaa.material.uniforms.resolution?.value as THREE.Vector2 | undefined
       resolution?.set(1 / (width * pixelRatio), 1 / (height * pixelRatio))
+      // The output pass reads the composer buffer, which is the canvas size (rounded like the composer).
+      sharpenUniforms.sharpenTexel.value.set(
+        1 / Math.max(1, Math.floor(width * pixelRatio)),
+        1 / Math.max(1, Math.floor(height * pixelRatio))
+      )
+      sharpenSized = true
+      applySharpen()
     },
     setReducedBloom(reduced) {
       if (reduced === reducedBloom) return

@@ -2107,7 +2107,8 @@ function softClipChipLighting(material: THREE.MeshStandardMaterial) {
       '#include <opaque_fragment>',
       /* glsl */ `{
         float chipKnee = 0.62;
-        #if defined( USE_INSTANCING_COLOR )
+        // Fragment shaders see instance colour as USE_COLOR / vColor (USE_INSTANCING_COLOR is vertex-only).
+        #if defined( USE_COLOR )
           chipKnee += max(vColor.r - 1.0, 0.0) * 1.6;
         #endif
         float chipLuma = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
