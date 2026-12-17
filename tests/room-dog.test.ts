@@ -1,33 +1,30 @@
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   DOG_BED,
   DOG_CIRCLE_TURNS,
+  DOG_GROUND_Y,
   DOG_REST_MAX_SECONDS,
   DOG_REST_MIN_SECONDS,
   DOG_ROUTINE_SECONDS,
-  DOG_SCALE,
   DOG_START,
   DOG_WALK_DISTANCE,
   DOG_WALL_X,
   DogBrain,
-  applyDogSkeleton,
-  buildDogMeshData,
-  createDogRig,
-  setDogMeshData,
   createDogPose,
-  createDogSkeleton,
+  createRoomDog,
+  disposeRoomDog,
   getDogPathLength,
   getDogRoutinePose,
-  solveDogSkeleton,
+  updateRoomDog,
 } from '@/components/three/roomDog'
+import { createRoomDogModel, poseRoomDogModel, type RoomDogModel } from '@/components/three/roomDogModel'
+import { parseGltf } from '@/components/three/gltfLoader'
 
 const FPS = 60
-/** Nose and paw reach from the body centre, world units (the model is 1.75 long ahead of centre). */
-const NOSE_REACH = 1.75 * DOG_SCALE
-const PAW_REACH = 1.0 * DOG_SCALE
-/** Tail tip behind the body centre when it is held out level. */
-const TAIL_REACH = 1.85 * DOG_SCALE
+const GLB = path.resolve(__dirname, '../public/models/dog/dog.glb')
 
 function runBrain(seconds: number, reducedMotion = false, seed = 7) {
   const brain = new DogBrain(seed)
@@ -79,45 +76,6 @@ describe('basement dog', () => {
     expect(turned).toBeCloseTo(DOG_CIRCLE_TURNS * Math.PI * 2, 2)
   })
 
-  it('no popping: body, legs, neck and tail change a little each frame', () => {
-    const pose = createDogPose()
-    const now = createDogSkeleton()
-    let before: number[] | null = null
-    let worst = 0
-    for (let frame = 0; frame <= DOG_ROUTINE_SECONDS * FPS; frame += 1) {
-      getDogRoutinePose(frame / FPS, 1, pose)
-      solveDogSkeleton(pose, now)
-      const values = [pose.u, pose.v, pose.yaw, now.bodyY, now.pitch, now.neck, now.headPitch, now.tail, ...now.legs.flatMap(leg => [leg.upper, leg.lower])]
-      for (const value of values) expect(Number.isFinite(value)).toBe(true)
-      if (before) values.forEach((value, index) => { worst = Math.max(worst, Math.abs(value - before![index]!)) })
-      before = values
-    }
-    // Under 0.09 (radians or units) per 1/60 s: about 5 degrees a frame at the very fastest.
-    expect(worst).toBeLessThan(0.09)
-  })
-
-  it('paws stay on the bed: planted while it rises and sinks, never under the surface', () => {
-    const pose = createDogPose()
-    const skeleton = createDogSkeleton()
-    const rest: number[] = []
-    for (let frame = 0; frame <= DOG_ROUTINE_SECONDS * FPS; frame += 1) {
-      getDogRoutinePose(frame / FPS, 1, pose)
-      solveDogSkeleton(pose, skeleton)
-      skeleton.legs.forEach((leg, index) => {
-        expect(leg.pawY).toBeGreaterThan(0.05)
-        expect(leg.pawY).toBeLessThan(0.3)
-        if (pose.gait === 0) {
-          // Standing up and lying down: each paw slides under a quarter of a unit in all.
-          if (rest[index] === undefined) rest[index] = leg.pawZ
-          expect(Math.abs(leg.pawZ - rest[index]!)).toBeLessThan(0.3)
-        }
-      })
-      // The belly never sinks into the bed and the back never tips over.
-      expect(skeleton.bodyY).toBeGreaterThan(0.38)
-      expect(Math.abs(skeleton.pitch)).toBeLessThan(0.6)
-    }
-  })
-
   it('gets up every 40 to 90 seconds and lies down again where it started, facing the room', () => {
     const frames = runBrain(420)
     const starts: number[] = []
@@ -157,33 +115,6 @@ describe('basement dog', () => {
     }
   })
 
-  it('stays on the bed and off the wall the whole time', () => {
-    const frames = runBrain(300)
-    const bedMinX = DOG_BED.x - DOG_BED.width / 2
-    const bedMinZ = DOG_BED.z - DOG_BED.length / 2
-    const bedMaxZ = DOG_BED.z + DOG_BED.length / 2
-    let noseX = -Infinity
-    let pawMinX = Infinity
-    let pawMinZ = Infinity
-    let pawMaxZ = -Infinity
-    for (const frame of frames) {
-      const fx = Math.sin(frame.heading)
-      const fz = Math.cos(frame.heading)
-      noseX = Math.max(noseX, frame.x + fx * NOSE_REACH, frame.x - fx * TAIL_REACH)
-      for (const along of [PAW_REACH, -PAW_REACH]) {
-        pawMinX = Math.min(pawMinX, frame.x + fx * along)
-        pawMinZ = Math.min(pawMinZ, frame.z + fz * along)
-        pawMaxZ = Math.max(pawMaxZ, frame.z + fz * along)
-      }
-    }
-    // Nose and tail tip against the wall.
-    expect(noseX).toBeLessThan(DOG_WALL_X - 0.05)
-    // Paws (front and back) on the mattress.
-    expect(pawMinX).toBeGreaterThan(bedMinX + 0.1)
-    expect(pawMinZ).toBeGreaterThan(bedMinZ + 0.1)
-    expect(pawMaxZ).toBeLessThan(bedMaxZ - 0.1)
-  })
-
   it('reduced motion: it only breathes', () => {
     const frames = runBrain(200, true)
     const moved = frames.filter(frame => frame.up || frame.x !== DOG_START.x || frame.z !== DOG_START.z || frame.front !== 0 || frame.rear !== 0 || frame.head !== 0)
@@ -194,79 +125,117 @@ describe('basement dog', () => {
   })
 })
 
-describe('basement dog mesh', () => {
-  const material = new THREE.MeshBasicMaterial()
-  const rig = createDogRig(material, material, material)
-  const geometry = rig.skin.geometry
 
-  it('is one skinned mesh in three groups (coat, eyes, nose), at a modest triangle count', () => {
-    expect(geometry.groups.map(group => group.materialIndex)).toEqual([0, 1, 2])
-    expect(rig.triangles).toBeGreaterThan(8000)
-    expect(rig.triangles).toBeLessThan(24000)
-    for (const name of ['position', 'normal', 'color', 'uv', 'skinIndex', 'skinWeight']) expect(geometry.getAttribute(name)).toBeTruthy()
+describe('basement dog model (public/models/dog/dog.glb)', () => {
+  let model: RoomDogModel
+
+  beforeAll(async () => {
+    vi.stubGlobal('self', globalThis)
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }))
+    const buffer = readFileSync(GLB)
+    const gltf = await parseGltf(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength))
+    model = createRoomDogModel(gltf.scene)
+  }, 30_000)
+
+  afterAll(() => {
+    model?.dispose()
+    vi.unstubAllGlobals()
   })
 
-  it('every vertex is fully weighted to real bones', () => {
-    const index = geometry.getAttribute('skinIndex')
-    const weight = geometry.getAttribute('skinWeight')
-    for (let vertex = 0; vertex < weight.count; vertex += 1) {
-      let sum = 0
-      for (let slot = 0; slot < 4; slot += 1) {
-        sum += weight.getComponent(vertex, slot)
-        expect(index.getComponent(vertex, slot)).toBeLessThan(rig.skeleton.bones.length)
-      }
-      expect(sum).toBeCloseTo(1, 4)
-    }
+  it('is a small download: one skinned labrador, compressed', () => {
+    expect(readFileSync(GLB).length).toBeLessThan(1.5 * 1024 * 1024)
+    expect(model.mesh.isSkinnedMesh).toBe(true)
+    expect(model.mesh.castShadow).toBe(false)
+    expect(model.materials.length).toBeGreaterThan(0)
+    for (const material of model.materials) expect(material.sheen).toBeGreaterThan(0)
   })
 
-  it('posed, it stays on the bed and inside the reach the room tests assume', () => {
-    const skeleton = createDogSkeleton()
-    const v = new THREE.Vector3()
-    const position = geometry.getAttribute('position')
-    for (const pose of [{ ...createDogPose() }, { ...createDogPose(), head: 0.8 }, { ...createDogPose(), front: 1, rear: 1, head: 1 }]) {
-      solveDogSkeleton(pose, skeleton)
-      applyDogSkeleton(rig, skeleton, pose, 0, 0)
-      rig.root.updateMatrixWorld(true)
-      rig.skeleton.update()
-      let minY = Infinity
-      let maxZ = -Infinity
-      let minZ = Infinity
-      for (let vertex = 0; vertex < position.count; vertex += 1) {
-        v.fromBufferAttribute(position, vertex)
-        rig.skin.applyBoneTransform(vertex, v)
-        v.applyMatrix4(rig.skin.matrixWorld)
-        minY = Math.min(minY, v.y)
-        maxZ = Math.max(maxZ, v.z)
-        minZ = Math.min(minZ, v.z)
+  /** World-space bounds of every vertex as posed now. */
+  function posedBounds() {
+    const box = new THREE.Box3()
+    const point = new THREE.Vector3()
+    model.root.updateMatrixWorld(true)
+    model.root.traverse(object => {
+      const mesh = object as THREE.Mesh
+      if (!mesh.isMesh) return
+      const position = mesh.geometry.getAttribute('position')
+      for (let index = 0; index < position.count; index += 7) {
+        point.fromBufferAttribute(position, index)
+        if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) (mesh as THREE.SkinnedMesh).applyBoneTransform(index, point)
+        box.expandByPoint(point.applyMatrix4(mesh.matrixWorld))
       }
-      // World units from the dog's origin on the mattress.
-      expect(minY).toBeGreaterThan(-0.12)
-      // The nose reaches about 1.95 (the old model reached about 2.0): no further than before.
-      expect(maxZ).toBeLessThan(2.05)
-      expect(-minZ).toBeLessThan(TAIL_REACH + 0.1)
+    })
+    return box
+  }
+
+  /** The four paw bones, world space. */
+  function paws() {
+    return Object.values(model.legs).map(leg => new THREE.Vector3().setFromMatrixPosition(leg.paw.matrixWorld))
+  }
+
+  it('through a whole routine: on the bed, off the wall, paws planted, nothing pops', () => {
+    const brain = new DogBrain(5)
+    brain.force(0)
+    model.root.position.y = DOG_GROUND_Y
+    const bedMinX = DOG_BED.x - DOG_BED.width / 2
+    const bedMinZ = DOG_BED.z - DOG_BED.length / 2
+    const bedMaxZ = DOG_BED.z + DOG_BED.length / 2
+    let before: THREE.Vector3[] | null = null
+    let worstPaw = 0
+    for (let frame = 0; frame <= (DOG_ROUTINE_SECONDS + 1) * FPS; frame += 1) {
+      const time = frame / FPS
+      const pose = brain.update(time, false)
+      model.root.position.x = pose.x
+      model.root.position.z = pose.z
+      model.root.rotation.y = pose.heading
+      poseRoomDogModel(model, pose, time, false)
+      const now = paws()
+      for (const paw of now) {
+        expect(Number.isFinite(paw.x + paw.y + paw.z)).toBe(true)
+        expect(paw.y).toBeGreaterThan(DOG_GROUND_Y)
+        expect(paw.y).toBeLessThan(DOG_GROUND_Y + 0.4)
+        expect(paw.x).toBeGreaterThan(bedMinX + 0.05)
+        expect(paw.z).toBeGreaterThan(bedMinZ + 0.05)
+        expect(paw.z).toBeLessThan(bedMaxZ - 0.05)
+      }
+      if (before) now.forEach((paw, index) => { worstPaw = Math.max(worstPaw, paw.distanceTo(before![index]!)) })
+      before = now
+      if (frame % 12 === 0) {
+        const box = posedBounds()
+        // Nose, tail and flanks stay off the right wall; the belly never sinks through the blanket.
+        expect(box.max.x).toBeLessThan(DOG_WALL_X - 0.02)
+        expect(box.min.y).toBeGreaterThan(DOG_GROUND_Y - 0.12)
+      }
     }
+    // A paw moves under 0.12 units (4 cm) per 1/60 s, even mid-stride.
+    expect(worstPaw).toBeLessThan(0.12)
+  })
+
+  it('lying it is low and long, standing it is a lab-sized dog', () => {
+    model.root.position.set(0, 0, 0)
+    model.root.rotation.set(0, 0, 0)
+    poseRoomDogModel(model, { front: 1, rear: 1, phase: 0, gait: 0, head: 1, wag: 0, breath: 0 }, 0, true)
+    const standing = posedBounds()
+    poseRoomDogModel(model, { front: 0, rear: 0, phase: 0, gait: 0, head: 0, wag: 0, breath: 0 }, 0, true)
+    const lying = posedBounds()
+    // One room unit is about 0.37 m: head about 0.7 to 0.9 m up standing.
+    expect(standing.max.y * 0.37).toBeGreaterThan(0.6)
+    expect(standing.max.y * 0.37).toBeLessThan(0.95)
+    expect(lying.max.y).toBeLessThan(standing.max.y * 0.6)
+    expect(lying.min.y).toBeGreaterThan(-0.12)
   })
 })
 
-describe('basement dog mesh, built later (the room worker path)', () => {
-  it('starts empty with the same attributes, and the handed-over mesh is the one built in place', () => {
-    const material = new THREE.MeshBasicMaterial()
-    const ready = createDogRig(material, material, material)
-    const later = createDogRig(material, material, material, null)
-    expect(later.triangles).toBe(0)
-    const names = Object.keys(ready.skin.geometry.attributes).sort()
-    expect(Object.keys(later.skin.geometry.attributes).sort()).toEqual(names)
-    for (const name of names) expect(later.skin.geometry.getAttribute(name).itemSize).toBe(ready.skin.geometry.getAttribute(name).itemSize)
-    setDogMeshData(later, buildDogMeshData())
-    expect(later.triangles).toBe(ready.triangles)
-    expect(later.skin.geometry.groups).toEqual(ready.skin.geometry.groups)
-    for (const name of [...names, 'index']) {
-      const a = name === 'index' ? ready.skin.geometry.index!.array : ready.skin.geometry.getAttribute(name).array
-      const b = name === 'index' ? later.skin.geometry.index!.array : later.skin.geometry.getAttribute(name).array
-      expect(b.constructor).toBe(a.constructor)
-      expect(Buffer.from(b.buffer, b.byteOffset, b.byteLength).equals(Buffer.from(a.buffer, a.byteOffset, a.byteLength))).toBe(true)
-    }
-    // Same bind.
-    later.skeleton.boneInverses.forEach((inverse, index) => expect(inverse.equals(ready.skeleton.boneInverses[index]!)).toBe(true))
+describe('basement dog set', () => {
+  it('shows the bed at once and no dog until its model is in', () => {
+    const context = { createRadialGradient: () => ({ addColorStop() {} }), fillRect() {}, fillStyle: '' }
+    vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => context, addEventListener() {}, removeEventListener() {}, style: {} }) })
+    const dog = createRoomDog({ load: false })
+    expect(dog.group.getObjectByName('room-dog-bed')).toBeTruthy()
+    expect(dog.model).toBeNull()
+    expect(dog.shadow.visible).toBe(false)
+    updateRoomDog(dog, 1, false)
+    disposeRoomDog(dog)
+    vi.unstubAllGlobals()
   })
 })

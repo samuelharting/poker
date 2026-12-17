@@ -5315,7 +5315,14 @@ function createSceneRuntime(
   // Blackout bonks, hangovers and the pill trip (see funFx.ts).
   scene.add(runtime.smoke.group)
   // The basement dog on its bed by the right wall (roomDog.ts).
-  const roomDog = createRoomDog()
+  // Its GLB links in the background like a new avatar; it shows once linked.
+  const roomDog = createRoomDog({
+    link: (root, reveal) => {
+      if (!shaders.deferred) return reveal()
+      shaders.start(root)
+      shaders.whenLinked(reveal)
+    },
+  })
   scene.add(roomDog.group)
   exposeRoomDogDev(roomDog, () => (performance.now() - runtime.startTime) / 1000)
   if (SMOKE_ENABLED) runtime.firstPersonSmoke = createFirstPersonSmoke(runtime.smoke, firstPersonHands)
