@@ -131,6 +131,72 @@ function vertexColorMaterial(options: Partial<THREE.MeshStandardMaterialParamete
   return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0, ...options })
 }
 
+/**
+ * Old appliance enamel (fridge, washer and dryer, water heater, cooler, door): the
+ * clear coat no longer reads as one clean factory gloss. World-space noise breaks the
+ * coat's reflection into duller and brighter patches, the paint is a little yellowed
+ * and grubby in places, and everything is scuffed and dusty toward the floor. All in
+ * the one existing draw; no textures.
+ */
+function createAgedEnamelMaterial() {
+  const material = new THREE.MeshPhysicalMaterial({
+    vertexColors: true,
+    roughness: 0.4,
+    metalness: 0,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 0.7,
+  })
+  const floor = BASEMENT_FLOOR_Y.toFixed(3)
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = `varying vec3 vAgedWorld;\n${shader.vertexShader}`.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\n  vAgedWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+    )
+    shader.fragmentShader = /* glsl */ `varying vec3 vAgedWorld;
+      float agedHash(vec3 p) {
+        p = fract(p * 0.3183099 + 0.1);
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+      float agedNoise(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(agedHash(i), agedHash(i + vec3(1, 0, 0)), f.x), mix(agedHash(i + vec3(0, 1, 0)), agedHash(i + vec3(1, 1, 0)), f.x), f.y),
+          mix(mix(agedHash(i + vec3(0, 0, 1)), agedHash(i + vec3(1, 0, 1)), f.x), mix(agedHash(i + vec3(0, 1, 1)), agedHash(i + vec3(1, 1, 1)), f.x), f.y),
+          f.z);
+      }
+      ${shader.fragmentShader}`
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `#include <color_fragment>
+      float agedLow = 1.0 - smoothstep(${floor} + 0.04, ${floor} + 1.2, vAgedWorld.y);
+      float agedPatch = agedNoise(vAgedWorld * 2.1);
+      float agedFine = agedNoise(vAgedWorld * 8.5 + 3.7);
+      diffuseColor.rgb *= 0.93 + 0.1 * agedPatch;
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.0, 0.95, 0.85), 0.4 * agedPatch);
+      diffuseColor.rgb *= 1.0 - 0.3 * agedLow * (0.55 + 0.45 * agedFine);`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        /* glsl */ `#include <roughnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor + 0.2 * (agedPatch - 0.5) + 0.08 * (agedFine - 0.5) + 0.25 * agedLow, 0.08, 1.0);`
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        /* glsl */ `#include <lights_physical_fragment>
+      #ifdef USE_CLEARCOAT
+        material.clearcoatRoughness = clamp(material.clearcoatRoughness + 0.22 * agedPatch * agedPatch + 0.1 * agedFine + 0.3 * agedLow, 0.0, 1.0);
+        material.clearcoat *= 1.0 - 0.4 * agedLow;
+      #endif`
+      )
+  }
+  material.customProgramCacheKey = () => 'basement-aged-enamel-v1'
+  return material
+}
+
 /** Remaps a plane's UVs onto a rect of a square atlas (rect y runs down from the top). */
 function atlasUv(geometry: THREE.BufferGeometry, rect: AtlasRect, size = BASEMENT_ATLAS_SIZE) {
   const uv = geometry.getAttribute('uv')
@@ -468,6 +534,29 @@ function contactPad(x: number, z: number, w: number, d: number, spread: number, 
     { origin: v(x0, z1), along: new THREE.Vector3(w, 0, 0), across: new THREE.Vector3(0, 0, spread), alpha },
     { origin: v(x0, z0), along: new THREE.Vector3(0, 0, d), across: new THREE.Vector3(-spread, 0, 0), alpha },
     { origin: v(x1, z0), along: new THREE.Vector3(0, 0, d), across: new THREE.Vector3(spread, 0, 0), alpha },
+  ]
+}
+
+/**
+ * Soft shadow a wall-hung piece (frame, sign board, TV) throws on the back wall
+ * under the bare bulb, which hangs above and in front of the wall near x 0: mostly
+ * down, a little away from the bulb's side, barely up. Edges given are the piece's
+ * outer edges; `depth` is how far it stands off the wall.
+ */
+function wallHangShadow(x: number, y: number, w: number, h: number, depth: number, wallZ: number): OcclusionStrip[] {
+  const z = wallZ + 0.007
+  const v = (px: number, py: number) => new THREE.Vector3(px, py, z)
+  const spread = Math.min(0.3, 0.06 + depth * 2.2)
+  const away = x < 0 ? -1 : 1
+  const x0 = x - w / 2
+  const x1 = x + w / 2
+  const y0 = y - h / 2
+  const y1 = y + h / 2
+  return [
+    { origin: v(x0 - spread * 0.4, y0), along: new THREE.Vector3(w + spread * 0.8, 0, 0), across: new THREE.Vector3(0, -spread * 1.8, 0), alpha: 0.55 },
+    { origin: away < 0 ? v(x0, y0) : v(x1, y0), along: new THREE.Vector3(0, h, 0), across: new THREE.Vector3(away * spread, 0, 0), alpha: 0.38 },
+    { origin: away < 0 ? v(x1, y0) : v(x0, y0), along: new THREE.Vector3(0, h, 0), across: new THREE.Vector3(-away * spread * 0.6, 0, 0), alpha: 0.16 },
+    { origin: v(x0, y1), along: new THREE.Vector3(w, 0, 0), across: new THREE.Vector3(0, spread * 0.5, 0), alpha: 0.12 },
   ]
 }
 
@@ -1046,7 +1135,7 @@ function densePolyline(points: ReadonlyArray<THREE.Vector3>, step: number) {
  * soft spill of the tube colour on the wall around it.
  */
 function buildNeonTubes(kit: BasementKit, spec: NeonSpec, center: THREE.Vector3) {
-  const { build, metal, matte, enamel, glows } = kit
+  const { build, metal, matte, enamel, glows, decorStrips } = kit
   const capHeight = 0.6
   const gap = 0.17
   const letters = [...spec.text.toUpperCase()].map(letter => NEON_GLYPHS[letter] ?? NEON_GLYPHS[' ']!)
@@ -1119,6 +1208,7 @@ function buildNeonTubes(kit: BasementKit, spec: NeonSpec, center: THREE.Vector3)
   const panelW = total * capHeight + 0.5
   const panelH = capHeight + 0.5
   enamel.push([rounded(panelW, panelH, 0.03, 0.02, center.x, center.y, center.z + 0.04, 2), '#0c0c0d'])
+  decorStrips.push(...wallHangShadow(center.x, center.y, panelW, panelH, 0.06, center.z))
   for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
     metal.push([cylinder(0.025, 0.025, 0.05, 0, 0, 0, 8).rotateX(Math.PI / 2).translate(center.x + dx * (panelW / 2 - 0.12), center.y + dy * (panelH / 2 - 0.1), center.z + 0.06), '#7c8084'])
   }
@@ -1345,6 +1435,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
       trimDecor.push([boxUv(rounded(w, h, fd, 0.012, x + dx, y + dy, wall + fd / 2, 2)), color])
     }
     glass.push(new THREE.PlaneGeometry(width + 0.01, height + 0.01).translate(x, y, wall + fd - 0.014))
+    decorStrips.push(...wallHangShadow(x, y, width + fw * 2, height + fw * 2, fd, wall))
   }
   frame(BASEMENT_ATLAS.posterA, 1.55, -4.6, 2.1, '#1d1814')
   frame(BASEMENT_ATLAS.posterB, 1.55, 3.4, 2.15, '#b69458')
@@ -1528,14 +1619,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   const glowMesh = plain(mergeColored(glows), glowMaterial, build.fx, 'theme-basement-glows')
   if (glowMesh) glowMesh.renderOrder = 2
   plain(mergeColored(matte), vertexColorMaterial({ roughness: 0.74 }), build.decor, 'theme-basement-props')
-  plain(mergeColored(enamel), new THREE.MeshPhysicalMaterial({
-    vertexColors: true,
-    roughness: 0.4,
-    metalness: 0,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 0.7,
-  }), build.decor, 'theme-basement-enamel')
+  plain(mergeColored(enamel), createAgedEnamelMaterial(), build.decor, 'theme-basement-enamel')
   // Dull galvanized/painted metal: at roughness 0.3 the ceiling duct mirrored the felt and
   // read as a teal stripe across the ceiling.
   plain(mergeColored(metal), vertexColorMaterial({ roughness: 0.5, metalness: 1, envMapIntensity: 0.5 }), build.decor, 'theme-basement-metal')

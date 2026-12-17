@@ -457,6 +457,30 @@ export function getChipEdgeTexture(index: number) {
       context.fillStyle = random() > 0.5 ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.07)'
       context.fillRect(random() * width, random() * height, 1 + random() * 2, 1 + random())
     }
+    // Rubbed rims: both arrises are where chips knock and slide, so the clay
+    // there is scuffed paler in short broken runs, with the odd small nick.
+    for (let scuff = 0; scuff < 140; scuff += 1) {
+      const top = random() > 0.5
+      const y = top ? 3 + random() * 5 : height - 8 + random() * 5
+      context.fillStyle = `rgba(255, 246, 230, ${(0.05 + random() * 0.09).toFixed(3)})`
+      context.fillRect(random() * width, y, 3 + random() * 16, 1 + random() * 1.5)
+    }
+    for (let nick = 0; nick < 10; nick += 1) {
+      const top = random() > 0.5
+      context.fillStyle = 'rgba(255, 250, 238, 0.22)'
+      context.fillRect(random() * width, top ? 2 + random() * 3 : height - 5 - random() * 3, 1.5 + random() * 2.5, 1.5 + random() * 2)
+    }
+    // Grime packed into the arrises and the crevice between stacked chips:
+    // each chip's band darkens toward both rims, so a stack reads as separate
+    // chips with a shadow line between every pair, not one striped cylinder.
+    for (const [from, to] of [[0, 9], [height, height - 9]] as const) {
+      const crevice = context.createLinearGradient(0, from, 0, to)
+      crevice.addColorStop(0, 'rgba(12, 8, 4, 0.5)')
+      crevice.addColorStop(0.3, 'rgba(12, 8, 4, 0.2)')
+      crevice.addColorStop(1, 'rgba(12, 8, 4, 0)')
+      context.fillStyle = crevice
+      context.fillRect(0, Math.min(from, to), width, 9)
+    }
   })
 }
 
@@ -577,6 +601,26 @@ export function getChipFaceTexture(index: number) {
       context.fillStyle = random() > 0.5 ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.07)'
       context.fillRect(x, y, 1 + random() * 2, 1 + random() * 2)
     }
+    // Handling wear on the rolled rim: short pale arcs rubbed into the clay
+    // where chips are riffled and slid, never a clean factory edge.
+    context.lineCap = 'round'
+    for (let scuff = 0; scuff < 46; scuff += 1) {
+      const angle = random() * Math.PI * 2
+      const ring = c * (0.9 + random() * 0.09)
+      context.strokeStyle = `rgba(255, 246, 230, ${(0.06 + random() * 0.1).toFixed(3)})`
+      context.lineWidth = 1 + random() * 2.2
+      context.beginPath()
+      context.arc(c, c, ring, angle, angle + 0.05 + random() * 0.22)
+      context.stroke()
+    }
+    // A little grime worked into the inlay's printed face, heavier toward its recess wall.
+    const inlayGrime = context.createRadialGradient(c, c, inlayRadius * 0.55, c, c, inlayRadius)
+    inlayGrime.addColorStop(0, 'rgba(70, 52, 30, 0)')
+    inlayGrime.addColorStop(1, 'rgba(70, 52, 30, 0.12)')
+    context.fillStyle = inlayGrime
+    context.beginPath()
+    context.arc(c, c, inlayRadius, 0, Math.PI * 2)
+    context.fill()
   })
 }
 
@@ -638,12 +682,25 @@ export function createContactShadowMaterial(map: THREE.Texture) {
       '#include <color_fragment>',
       /* glsl */ `#include <color_fragment>
       // Instance colour reaches the fragment shader as USE_COLOR / vColor.
+      float contactStrength = 1.0;
       #ifdef USE_COLOR
-        diffuseColor.a *= vColor.r;
-      #endif`
+        contactStrength = vColor.r;
+      #endif
+      #ifdef USE_MAP
+      {
+        // A tight crease where the bottom chip meets the cloth (the chip's rim
+        // sits at 0.645 of the blob's radius). The blob alone is soft and wide,
+        // so stacks looked set down a hair above the felt. Fades much faster
+        // than the blob as the column lifts.
+        float contactRadius = length(vMapUv - 0.5) * 2.0;
+        float contactCrease = 1.0 - smoothstep(0.64, 0.76, contactRadius);
+        diffuseColor.a = max(diffuseColor.a, 0.72 * contactCrease * contactStrength * contactStrength * contactStrength);
+      }
+      #endif
+      diffuseColor.a *= contactStrength;`
     )
   }
-  material.customProgramCacheKey = () => 'poker-contact-shadow-fade'
+  material.customProgramCacheKey = () => 'poker-contact-shadow-crease'
   return material
 }
 

@@ -35,6 +35,27 @@ function glowTexture() {
   return texture
 }
 
+/**
+ * Soft shadow of the set on the wall behind it (the bare bulb is above and in
+ * front, so it falls mostly downward). Black, with the shadow's shape in alpha.
+ */
+function wallShadowTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 96
+  const ctx = canvas.getContext('2d')!
+  // Draw the rectangle far off-canvas and keep only its blurred shadow.
+  ctx.shadowColor = 'rgba(0,0,0,0.62)'
+  ctx.shadowBlur = 16
+  ctx.shadowOffsetX = 1000
+  ctx.fillStyle = '#000'
+  // The core matches the set's outline on the plane below (1.4 x 1.5 the set's size).
+  ctx.fillRect(18.5 - 1000, 16, 91, 64)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
 export function createRoomTv(): RoomTv {
   const group = new THREE.Group()
   group.name = 'room-tv'
@@ -55,7 +76,8 @@ export function createRoomTv(): RoomTv {
   // Body: a slim black set standing a little off the wall on a bracket.
   const body = new THREE.Mesh(
     keep(new THREE.BoxGeometry(SCREEN_W + 0.12, SCREEN_H + 0.12, 0.09)),
-    keep(new THREE.MeshStandardMaterial({ color: '#0c0c0e', roughness: 0.38, metalness: 0.2 }))
+    // Gloss black plastic: tight enough to pick up the room's reflections along the bezel.
+    keep(new THREE.MeshStandardMaterial({ color: '#0b0b0d', roughness: 0.24, metalness: 0.15, envMapIntensity: 1.2 }))
   )
   body.position.z = 0.16
   group.add(body)
@@ -77,6 +99,27 @@ export function createRoomTv(): RoomTv {
   const screenMaterial = keep(
     new THREE.MeshBasicMaterial({ map: screenTexture, color: new THREE.Color(0.82, 0.82, 0.82), toneMapped: false })
   )
+  // A real panel behind glass, not a sticker: the backlight falls off a little into
+  // the corners, and the bare bulb (in front of the wall, right of the set and a bit
+  // lower, seen from the table) leaves a soft warm glare bleeding in at the lower
+  // right corner plus a faint sheen across the glass.
+  screenMaterial.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      /* glsl */ `#include <map_fragment>
+      #ifdef USE_MAP
+      {
+        vec2 tvUv = vMapUv;
+        float tvEdge = length((tvUv - 0.5) * vec2(1.0, 1.2));
+        diffuseColor.rgb *= 1.0 - 0.2 * smoothstep(0.32, 0.72, tvEdge);
+        vec2 tvGlare = (tvUv - vec2(1.1, 0.06)) * vec2(2.6, 3.4);
+        float tvSheen = exp(-pow((tvUv.x * 0.7 - tvUv.y * 0.71 - 0.08) * 5.0, 2.0));
+        diffuseColor.rgb += vec3(1.0, 0.84, 0.64) * (0.16 * exp(-dot(tvGlare, tvGlare)) + 0.025 * tvSheen);
+      }
+      #endif`
+    )
+  }
+  screenMaterial.customProgramCacheKey = () => 'room-tv-glass-v1'
   const screen = new THREE.Mesh(keep(new THREE.PlaneGeometry(SCREEN_W, SCREEN_H)), screenMaterial)
   screen.name = 'room-tv-screen'
   screen.position.z = 0.206
@@ -99,7 +142,18 @@ export function createRoomTv(): RoomTv {
   glow.renderOrder = 1
   group.add(glow)
 
-  for (const mesh of [body, bracket, led, screen, glow]) {
+  // Its own small draw so it follows the set (the landing hangs the TV elsewhere).
+  // Same program as the glow above: a mapped, unlit, blended plane.
+  const shadow = new THREE.Mesh(
+    keep(new THREE.PlaneGeometry((SCREEN_W + 0.12) * 1.4, (SCREEN_H + 0.12) * 1.5)),
+    keep(new THREE.MeshBasicMaterial({ map: keep(wallShadowTexture()), color: '#000000', transparent: true, depthWrite: false, toneMapped: false }))
+  )
+  shadow.name = 'room-tv-wall-shadow'
+  shadow.position.set(-0.06, -0.16, 0.008)
+  shadow.renderOrder = 1
+  group.add(shadow)
+
+  for (const mesh of [body, bracket, led, screen, glow, shadow]) {
     mesh.castShadow = false
     mesh.receiveShadow = false
   }

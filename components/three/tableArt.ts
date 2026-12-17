@@ -21,6 +21,12 @@ import {
 } from './sceneTextures'
 import { createTableBase, getPlaceholderOcclusionMap } from './tableStructure'
 
+/**
+ * Strength of the felt's cloth detail (ink in the wool, mottling, wear, grain under the lamp).
+ * 1 = on. A shared uniform so a dev A/B can flip it live without a recompile.
+ */
+const FELT_CRAFT = { value: 1 }
+
 /** Top of the felt surface. Chips, wagers and board cards rest on this plane. */
 export const FELT_TOP_Y = 0.4
 export const RAIL_WIDTH = 0.66
@@ -342,6 +348,10 @@ export function createStylizedTable(): TableArt {
     texture.repeat.set((TABLE_FELT_SEMI_AXIS_X * 2) / feltTile, (TABLE_FELT_SEMI_AXIS_Z * 2) / feltTile)
     texture.updateMatrix()
   }
+  // The felt shader also reads the nap map tiled and rotated (mottling), so it must wrap (mirrored: the map is not tileable, and a hard seam would show through the wear mask).
+  const feltNap = getFeltNapTexture()
+  feltNap.wrapS = THREE.MirroredRepeatWrapping
+  feltNap.wrapT = THREE.MirroredRepeatWrapping
   const feltMaterial = new THREE.MeshPhysicalMaterial({
     map: feltTexture,
     color: '#b4b4b4',
@@ -356,26 +366,62 @@ export function createStylizedTable(): TableArt {
     sheen: 1,
     sheenColor: new THREE.Color('#a9b3ad'),
     sheenRoughness: 0.55,
-    sheenColorMap: getFeltNapTexture(),
+    sheenColorMap: feltNap,
   })
   feltMaterial.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader
+    shader.uniforms.uFeltCraft = FELT_CRAFT
+    shader.fragmentShader = `uniform float uFeltCraft;\n${shader.fragmentShader}`
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `#include <roughnessmap_fragment>
+      float feltFibre = 0.5;
+      float feltWear = 0.0;
       #ifdef USE_ROUGHNESSMAP
         // Fibre shade from the data map's blue channel (mean 0.5): it runs
         // through cloth and print alike, so the print reads as ink in the wool.
-        diffuseColor.rgb *= 0.9 + 0.2 * texelRoughness.b;
+        feltFibre = texelRoughness.b;
+        diffuseColor.rgb *= 0.9 + 0.2 * feltFibre;
       #endif
       #ifdef USE_MAP
       {
+        // Ink in the wool, not a decal on it: the print is whatever stands out
+        // from a heavily blurred read of the same map (the bare cloth there).
+        // It only takes on the raised fibres, so thin lines, the crest and the
+        // lettering break up a little and the cloth shows through the valleys.
+        // (A uniform branch: off, it skips the extra reads too, for a fair A/B.)
+        if (uFeltCraft > 0.0) {
+          vec3 feltCloth = textureLod(map, vMapUv, 5.0).rgb;
+          float feltInk = smoothstep(0.03, 0.15, distance(sampledDiffuseColor.rgb, feltCloth));
+          float feltInkHold = smoothstep(0.22, 0.68, feltFibre);
+          float feltInkLoss = feltInk * (1.0 - feltInkHold) * 0.8 * uFeltCraft;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * feltCloth / max(sampledDiffuseColor.rgb, vec3(0.004)), feltInkLoss);
+          // Printed ink sits flatter and a touch duller than the dyed pile around it.
+          diffuseColor.rgb *= 1.0 - 0.08 * feltInk * uFeltCraft;
+        }
+
         // Contact shadow where the cushion roll overhangs the cloth.
         float feltEdge = length((vMapUv - 0.5) * 2.0);
         float feltTuck = smoothstep(0.9, 1.0, feltEdge);
         diffuseColor.rgb *= 1.0 - 0.5 * feltTuck * feltTuck;
         // A pool under the lamp: the cloth falls off toward the rail (an even green reads as a flat decal).
         diffuseColor.rgb *= 1.0 - 0.3 * smoothstep(0.35, 0.97, feltEdge);
+
+        #ifdef USE_SHEEN_COLORMAP
+        if (uFeltCraft > 0.0) {
+          // Mottling a few hand-widths across: the nap map again, rotated and
+          // three times smaller, so it never lines up with the sheen patches.
+          vec2 feltMottleUv = mat2(0.8, -0.6, 0.6, 0.8) * (vMapUv - 0.5) * vec2(3.1, 1.95) + 0.37;
+          // The map is sRGB: its flat grey decodes to about 0.36.
+          float feltMottle = texture2D(sheenColorMap, feltMottleUv).g - 0.36;
+          diffuseColor.rgb *= 1.0 + 0.9 * feltMottle * uFeltCraft;
+          // Wear: the band in front of every seat where forearms, chips and
+          // cards slide is flattened and a little paler, in uneven patches.
+          float feltBand = smoothstep(0.5, 0.7, feltEdge) * (1.0 - smoothstep(0.84, 0.93, feltEdge));
+          feltWear = feltBand * smoothstep(-0.01, 0.045, feltMottle) * uFeltCraft;
+          vec3 feltGrey = vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, feltGrey, 0.14 * feltWear) * (1.0 + 0.07 * feltWear);
+        }
+        #endif
       }
       #endif`
       )
@@ -386,6 +432,8 @@ export function createStylizedTable(): TableArt {
       {
         float feltPeak = max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 1e-3));
         material.sheenColor *= mix(vec3(1.0), diffuseColor.rgb / feltPeak, 0.65);
+        // Flattened pile catches less of the grazing fuzz.
+        material.sheenColor *= 1.0 - 0.35 * feltWear;
       }
       #endif`
       )
@@ -403,12 +451,16 @@ export function createStylizedTable(): TableArt {
         // Ease the hue toward the albedo only as the light climbs past the knee
         // (a hard switch here draws visible contour lines across the cloth).
         squeezed = mix(squeezed, diffuseColor.rgb * compressed * 1.9, 0.5 * smoothstep(0.0, 0.25, over));
+        // The knee flattens the fibre shade exactly where the lamp is brightest:
+        // give the pile its tooth back on the compressed result.
+        squeezed *= 1.0 + 0.1 * (feltFibre - 0.5) * smoothstep(0.0, 0.2, over) * uFeltCraft;
         outgoingLight = squeezed;
       }
       #include <opaque_fragment>`
       )
   }
-  feltMaterial.customProgramCacheKey = () => 'poker-felt-wool-v4'
+  feltMaterial.customProgramCacheKey = () => 'poker-felt-wool-v5'
+  feltMaterial.userData.feltCraft = FELT_CRAFT
   const felt = new THREE.Mesh(feltGeometry, feltMaterial)
   felt.name = 'printed-felt'
   felt.receiveShadow = true
