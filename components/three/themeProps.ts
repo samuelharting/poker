@@ -1972,7 +1972,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     for (const name of Object.keys(next.attributes)) if (name !== 'position') next.deleteAttribute(name)
     return next
   })
-  const filamentMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffcf8a').multiplyScalar(9), toneMapped: false })
+  const filamentMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffcf8a').multiplyScalar(5), toneMapped: false })
   filamentMaterial.fog = false
   const filament = plain(mergeGeometries(filamentParts, false), filamentMaterial, build.decor, 'theme-bulb-filament')
   filamentParts.forEach(geometry => geometry.dispose())
@@ -1990,7 +1990,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     transparent: true,
     opacity: 0.38,
     emissive: '#ffb766',
-    emissiveIntensity: 2.2,
+    emissiveIntensity: 1.3,
     clearcoat: 1,
     clearcoatRoughness: 0.02,
     envMapIntensity: 1.5,
@@ -1999,11 +1999,11 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   const bulbMesh = plain(envelope, glassMaterial, build.decor, 'theme-bulb')
   if (bulbMesh) bulbMesh.renderOrder = 3
 
-  const cone = createLightCone('#ffb55e', 0.075, bulb.y - 0.45, 2.7, 0.04)
+  const cone = createLightCone('#ffb55e', 0.045, bulb.y - 0.45, 2.7, 0.04)
   cone.position.copy(bulb)
   build.fx.add(cone)
   // A touch hotter: from the seat the bare bulb read as a dim ornament, not the room's only light.
-  const halo = createGlowSprite(createRadialGlowTexture(build.textures, '255, 196, 122', 0.68), 2.4, 'theme-bulb-halo')
+  const halo = createGlowSprite(createRadialGlowTexture(build.textures, '255, 196, 122', 0.4), 1.8, 'theme-bulb-halo')
   halo.position.copy(bulb)
   build.fx.add(halo)
   const random = seeded(0xd057)

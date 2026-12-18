@@ -218,8 +218,8 @@ export const AIR_FLOOR_Y = 2.55
 /** Beam half-angle (tan) of the bulb haze cone. */
 export const HAZE_CONE_TAN = 0.62
 /** Additive strength of the noisy beam and of the smooth glow around the bulb. */
-export const HAZE_BEAM_INTENSITY = 0.27
-export const HAZE_GLOW_INTENSITY = 0.042
+export const HAZE_BEAM_INTENSITY = 0.15
+export const HAZE_GLOW_INTENSITY = 0.022
 /** Ray-march steps per tier (0 = top). */
 export const HAZE_STEPS = [12, 6] as const
 export const DUST_MOTE_COUNT = 150
