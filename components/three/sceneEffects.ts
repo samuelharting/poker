@@ -218,8 +218,8 @@ export const AIR_FLOOR_Y = 2.55
 /** Beam half-angle (tan) of the bulb haze cone. */
 export const HAZE_CONE_TAN = 0.62
 /** Additive strength of the noisy beam and of the smooth glow around the bulb. */
-export const HAZE_BEAM_INTENSITY = 0.2
-export const HAZE_GLOW_INTENSITY = 0.034
+export const HAZE_BEAM_INTENSITY = 0.27
+export const HAZE_GLOW_INTENSITY = 0.042
 /** Ray-march steps per tier (0 = top). */
 export const HAZE_STEPS = [12, 6] as const
 export const DUST_MOTE_COUNT = 150
@@ -507,7 +507,8 @@ export function createBasementAir(scene: THREE.Scene): BasementAir {
   const moteMaterial = airMaterial({
     uniforms: {
       color: { value: new THREE.Color('#ffe0b0') },
-      strength: { value: 1.4 },
+      // Softer flecks: at 1.4 the motes read as glitter, not dust.
+      strength: { value: 1.05 },
       time: { value: 0 },
       apex: hazeMaterial.uniforms.apex!,
       axis: hazeMaterial.uniforms.axis!,
@@ -623,7 +624,7 @@ export function updateBasementAir(air: BasementAir, frame: BasementAirFrame) {
   const haze = air.haze.material.uniforms
   haze.time!.value = clock
   haze.steps!.value = HAZE_STEPS[frame.quality >= 1 ? 1 : 0]
-  haze.beam!.value = HAZE_BEAM_INTENSITY * (1 + frame.boost * 0.35)
+  haze.beam!.value = HAZE_BEAM_INTENSITY * (1 + frame.boost * 0.35) * (air.group.userData.airGain ?? 1)
   // The beam follows the swaying bulb: apex at the bulb, axis down the cord.
   const swayX = Number.isFinite(frame.swayX) ? frame.swayX : 0
   const swayZ = Number.isFinite(frame.swayZ) ? frame.swayZ : 0

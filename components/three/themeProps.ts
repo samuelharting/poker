@@ -278,6 +278,113 @@ function createAgedEnamelMaterial() {
   return material
 }
 
+/** 1 = printed-paper, sisal and felt detail on the wall art (0 for an A/B). */
+const WALL_ART_CRAFT = { value: 1 }
+
+function atlasRectGlsl(rect: AtlasRect) {
+  const s = BASEMENT_ATLAS_SIZE
+  return `vec4(${(rect.x / s).toFixed(5)}, ${(rect.y / s).toFixed(5)}, ${(rect.w / s).toFixed(5)}, ${(rect.h / s).toFixed(5)})`
+}
+
+/**
+ * The wall art read as flat stickers: one even print colour and one gloss. Here each
+ * piece gets the stuff it is made of, from its rect in the atlas: posters and the
+ * calendar are paper (fibre grain, a slow fade, tea-stained foxing and grime toward the
+ * edges, satin ink over matte stock); the pennant is felt (fuzzy, dead matte); the
+ * dartboard is sisal (radial bristle ends, dark pinholes, the treble-20 bed worn pale
+ * and the bull grubby). Same draw, no textures.
+ */
+function ageWallArt(material: THREE.MeshStandardMaterial) {
+  material.userData.wallArt = WALL_ART_CRAFT
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uWallArt = WALL_ART_CRAFT
+    shader.vertexShader = withAgedWorld(shader.vertexShader)
+    shader.fragmentShader = /* glsl */ `varying vec3 vAgedWorld;
+      uniform float uWallArt;
+      ${AGED_NOISE_GLSL}
+      // Local 0..1 coordinates inside an atlas rect (x, y-down, w, h); outside -> negative.
+      vec2 artLocal(vec2 uv, vec4 rect) {
+        vec2 p = vec2(uv.x, 1.0 - uv.y);
+        vec2 l = (p - rect.xy) / rect.zw;
+        return (l.x >= 0.0 && l.x <= 1.0 && l.y >= 0.0 && l.y <= 1.0) ? l : vec2(-1.0);
+      }
+      ${shader.fragmentShader}`
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `#include <map_fragment>
+      float artPaper = 0.0;
+      float artFelt = 0.0;
+      float artSisal = 0.0;
+      float artRough = 0.0;
+      #ifdef USE_MAP
+      if (uWallArt > 0.0) {
+        vec2 artUv = vMapUv;
+        // Atlas texels under one screen pixel: fine detail fades out before it can alias
+        // (a poster is ~120 px wide from the seat; at that size only the low-frequency wear stays).
+        float artTexPx = max(length(fwidth(artUv)) * ${BASEMENT_ATLAS_SIZE.toFixed(1)}, 1e-4);
+        vec2 la = artLocal(artUv, ${atlasRectGlsl(BASEMENT_ATLAS.posterA)});
+        vec2 lb = artLocal(artUv, ${atlasRectGlsl(BASEMENT_ATLAS.posterB)});
+        vec2 lc = artLocal(artUv, ${atlasRectGlsl(BASEMENT_ATLAS.calendar)});
+        vec2 lp = artLocal(artUv, ${atlasRectGlsl(BASEMENT_ATLAS.pennant)});
+        vec2 ld = artLocal(artUv, ${atlasRectGlsl(BASEMENT_ATLAS.dartboard)});
+        vec2 lpaper = la.x >= 0.0 ? la : lb.x >= 0.0 ? lb : lc;
+        float grain = mix(0.5, agedNoise(vec3(artUv * 1400.0, 1.3)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 1.37));
+        float blot = agedNoise(vec3(vAgedWorld * 3.1));
+        float blotFine = agedNoise(vec3(vAgedWorld * 11.0 + 4.2));
+        if (lpaper.x >= 0.0) {
+          artPaper = uWallArt;
+          // Distance to the sheet's edge (0 at the edge, 0.5 in the middle).
+          vec2 e = min(lpaper, 1.0 - lpaper);
+          float edge = 1.0 - smoothstep(0.0, 0.09, min(e.x, e.y * 1.35));
+          vec3 ink = diffuseColor.rgb;
+          float luma = dot(ink, vec3(0.2126, 0.7152, 0.0722));
+          // Years under a bare bulb: the ink fades and the stock goes warm.
+          ink = mix(ink, vec3(luma) * vec3(1.06, 1.0, 0.86), 0.16);
+          ink *= 0.94 + 0.1 * grain;
+          float foxing = smoothstep(0.55, 0.85, blot) * (0.45 + 0.55 * blotFine);
+          ink = mix(ink, ink * vec3(0.84, 0.72, 0.55), 0.5 * foxing + 0.55 * edge * (0.5 + 0.5 * blotFine));
+          diffuseColor.rgb = mix(diffuseColor.rgb, ink, uWallArt);
+          // Ink is a touch more satin than the stock it sits on.
+          artRough = (0.1 * (1.0 - luma) - 0.06) + 0.1 * edge + 0.06 * (grain - 0.5);
+        } else if (lp.x >= 0.0) {
+          artFelt = uWallArt;
+          float fuzz = mix(0.5, agedNoise(vec3(artUv * 900.0, 7.7)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 0.88)) * 0.6
+            + mix(0.5, agedNoise(vec3(artUv * 2600.0, 2.1)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 2.54)) * 0.4;
+          diffuseColor.rgb *= mix(1.0, 0.82 + 0.3 * fuzz, uWallArt);
+          artRough = 0.2;
+        } else if (ld.x >= 0.0) {
+          artSisal = uWallArt;
+          vec2 q = ld * 2.0 - 1.0;
+          float rr = length(q);
+          float ang = atan(q.y, q.x);
+          // Bristle ends packed radially: fine noise across the angle, long along the radius.
+          float perAtlas = 1024.0 / 180.0 / max(rr, 0.2);
+          float bristle = mix(0.5, agedNoise(vec3(ang * 160.0, rr * 9.0, 3.3)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 160.0 * perAtlas / 1024.0)) * 0.65
+            + mix(0.5, agedNoise(vec3(ang * 420.0, rr * 30.0, 8.1)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 420.0 * perAtlas / 1024.0)) * 0.35;
+          float holes = smoothstep(0.84, 0.9, agedNoise(vec3(ld * 520.0, 5.5))) * (1.0 - smoothstep(0.35, 0.9, artTexPx * 1.44));
+          // Treble 20 (straight up, the trebles ring) and the bull take the most darts.
+          float up = smoothstep(0.22, 0.0, abs(ang - 1.5708)) * smoothstep(0.5, 0.58, rr) * (1.0 - smoothstep(0.64, 0.72, rr));
+          float bull = 1.0 - smoothstep(0.03, 0.12, rr);
+          vec3 board = diffuseColor.rgb * (0.78 + 0.4 * bristle);
+          board *= 1.0 - 0.45 * holes * (0.6 + 0.4 * up);
+          board = mix(board, vec3(dot(board, vec3(0.3333))) * vec3(1.12, 1.05, 0.9), 0.35 * up);
+          board *= 1.0 - 0.25 * bull * blotFine;
+          diffuseColor.rgb = mix(diffuseColor.rgb, board, uWallArt);
+          artRough = 0.15;
+        }
+      }
+      #endif`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        /* glsl */ `#include <roughnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor + artRough * uWallArt, 0.3, 1.0);`
+      )
+  }
+  material.customProgramCacheKey = () => 'basement-wall-art-v2'
+  return material
+}
+
 /** Remaps a plane's UVs onto a rect of a square atlas (rect y runs down from the top). */
 function atlasUv(geometry: THREE.BufferGeometry, rect: AtlasRect, size = BASEMENT_ATLAS_SIZE) {
   const uv = geometry.getAttribute('uv')
@@ -1468,6 +1575,24 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   const palette = ['#b8322a', '#bfc5c9', '#2f5fa8', '#d4a72c', '#2f8f4e']
   for (let index = 0; index < 9; index += 1) can(6.9 + index * 0.16, 1.035, wall + 0.3 + (index % 2) * 0.05, palette[index % palette.length]!, false, index)
   for (let index = 0; index < 5; index += 1) can(6.95 + index * 0.17, 2.235, wall + 0.32, palette[(index + 2) % palette.length]!, false, index * 2)
+  // Bottles among the cans: tinted glass in the cans' glossy bucket (the clear coat and the
+  // tinted metal reflection read as thick coloured glass), paper labels in the matte one.
+  const bottle = (x: number, baseY: number, z: number, profile: ReadonlyArray<readonly [number, number]>, glassColor: string, label: { color: string; y0: number; y1: number } | null, cap: string | null) => {
+    cans.push([new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y + 0.0005)), 18).translate(x, baseY, z), glassColor])
+    if (label) {
+      const radius = profile.reduce((widest, [r]) => Math.max(widest, r), 0) + 0.0025
+      matte.push([new THREE.CylinderGeometry(radius, radius, label.y1 - label.y0, 18, 1, true, 0.6, Math.PI * 1.5).translate(x, baseY + (label.y0 + label.y1) / 2, z), label.color])
+    }
+    const top = profile[profile.length - 1]![1]
+    if (cap) metal.push([cylinder(0.029, 0.029, 0.018, x, baseY + top - 0.006, z, 12), cap])
+  }
+  const LONGNECK = [[0, 0.004], [0.05, 0], [0.06, 0.008], [0.061, 0.27], [0.055, 0.31], [0.03, 0.37], [0.024, 0.42], [0.027, 0.43], [0.026, 0.45], [0, 0.45]] as const
+  const WHISKEY = [[0, 0.004], [0.068, 0], [0.076, 0.012], [0.077, 0.37], [0.068, 0.405], [0.034, 0.44], [0.028, 0.5], [0.033, 0.505], [0.033, 0.55], [0, 0.55]] as const
+  bottle(7.86, 2.235, wall + 0.3, WHISKEY, '#6a3408', { color: '#e9dfc4', y0: 0.12, y1: 0.29 }, '#1c1c1c')
+  bottle(8.08, 2.235, wall + 0.36, LONGNECK, '#3b1d06', { color: '#c43a2c', y0: 0.1, y1: 0.22 }, '#c8a040')
+  bottle(8.24, 2.235, wall + 0.28, LONGNECK, '#1d4a22', { color: '#ece6d6', y0: 0.1, y1: 0.21 }, '#bfc5c9')
+  bottle(8.62, 1.035, wall + 0.32, LONGNECK, '#3b1d06', { color: '#2f5fa8', y0: 0.1, y1: 0.22 }, '#c8a040')
+  bottle(8.82, 1.035, wall + 0.28, LONGNECK, '#3b1d06', null, null)
   // Boombox.
   const boom = { x: 8.85, y: 2.235 + 0.21, z: wall + 0.27 }
   matte.push([rounded(0.95, 0.42, 0.28, 0.035, boom.x, boom.y, boom.z, 3), '#2b2b30'])
@@ -1610,14 +1735,14 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     return next
   }), false)
   art.forEach(geometry => geometry.dispose())
-  plain(artMerged, new THREE.MeshStandardMaterial({
+  plain(artMerged, ageWallArt(new THREE.MeshStandardMaterial({
     map: atlas,
     normalMap: createBasementAtlasNormal(build.textures),
     roughness: 0.82,
     metalness: 0,
     alphaTest: 0.5,
     side: THREE.DoubleSide,
-  }), build.decor, 'theme-wall-art')
+  })), build.decor, 'theme-wall-art')
   // Picture glass: only its reflections are added on top of the prints.
   const glassMerged = mergeGeometries(glass, false)
   glass.forEach(geometry => geometry.dispose())

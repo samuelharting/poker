@@ -202,7 +202,9 @@ const BASEMENT: TableThemeDef = {
   label: 'Basement',
   blurb: 'A cozy, dim home game: wood paneling, a bare bulb, a fridge and cold ones.',
   background: '#0b0705',
-  fog: { color: '#0b0705', density: 0.02 },
+  // Depth falloff: a warm, smoky veil that thickens toward the walls (about 2% at the
+  // table's far rail, 10 to 15% on the back wall), so the room reads as air, not a backdrop.
+  fog: { color: '#1a120b', density: 0.031 },
   // Scales the procedural basement probe (sceneLighting BASEMENT_ENV), which
   // is far darker than the generic room the other themes reflect. Kept low
   // enough that the bulb's pool on the felt, not the ambient, lights the room.

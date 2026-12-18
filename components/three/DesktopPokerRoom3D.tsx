@@ -2148,14 +2148,35 @@ const chipProxies = new Set<THREE.Mesh>()
 let sharedChipMaterials: THREE.MeshStandardMaterial[] | null = null
 
 /**
+ * Specular antialiasing on the chips (1 = on, 0 for an A/B): where the edge spots'
+ * and inlay's normal map turns faster than a pixel (far stacks, the moulded rim),
+ * the roughness is widened by the normal's screen-space variance (Kaplanyan/Tokuyoshi),
+ * so the sheen holds still instead of crawling as stacks slide and hands pass.
+ */
+const CHIP_SPECULAR_AA = { value: 1 }
+
+/**
  * Chips sit right under the key spot: their light is soft-clipped above a knee
  * (like the cards' clamp, but gentler so the clay keeps its sheen) so ivory
  * inlays and edge spots never blow out to white or feed the bloom. The gold
  * "just won" flash rides on the instance tint and raises the ceiling with it.
  */
 function softClipChipLighting(material: THREE.MeshStandardMaterial) {
+  material.userData.chipSpecularAa = CHIP_SPECULAR_AA
   material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace(
+    shader.uniforms.uChipSpecularAa = CHIP_SPECULAR_AA
+    shader.fragmentShader = `uniform float uChipSpecularAa;
+${shader.fragmentShader}`.replace(
+      '#include <lights_physical_fragment>',
+      /* glsl */ `{
+        vec3 chipNdx = dFdx(normal);
+        vec3 chipNdy = dFdy(normal);
+        float chipVariance = 0.25 * (dot(chipNdx, chipNdx) + dot(chipNdy, chipNdy));
+        float chipKernel = min(2.0 * chipVariance, 0.2) * uChipSpecularAa;
+        roughnessFactor = sqrt(clamp(roughnessFactor * roughnessFactor + chipKernel, 0.0, 1.0));
+      }
+      #include <lights_physical_fragment>`
+    ).replace(
       '#include <opaque_fragment>',
       /* glsl */ `{
         float chipKnee = 0.62;
