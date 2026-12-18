@@ -1562,48 +1562,10 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   can(fridge.x + 0.1, floor + 4.2, fridge.z, '#b8322a')
   can(fridge.x - 0.4, floor + 4.2, fridge.z + 0.1, '#2f5fa8')
   can(fridge.x - 0.15, floor + 4.2, fridge.z - 0.3, '#bfc5c9', false, 0.4)
+  // A gold beer can up front on the fridge top, where the seats can see it.
+  can(fridge.x + 0.5, floor + 4.2, fridge.z + 0.42, '#d4a52a', false, 1.1)
 
-  // ---- Shelf with brackets, cans and a boombox -----------------------------
-  for (const y of [1.0, 2.2]) {
-    trimDecor.push([boxUv(rounded(2.9, 0.07, 0.5, 0.018, 8, y, wall + 0.26, 2)), '#9a6e44'])
-    for (const bx of [6.9, 9.1]) {
-      metal.push([box(0.035, 0.36, 0.02, bx, y - 0.2, wall + 0.012), '#2a2a2c'])
-      metal.push([box(0.035, 0.02, 0.42, bx, y - 0.045, wall + 0.22), '#2a2a2c'])
-      metal.push([box(0.03, 0.4, 0.02, 0, 0, 0).rotateX(Math.PI / 4).translate(bx, y - 0.19, wall + 0.15), '#2a2a2c'])
-    }
-  }
-  const palette = ['#b8322a', '#bfc5c9', '#2f5fa8', '#d4a72c', '#2f8f4e']
-  for (let index = 0; index < 9; index += 1) can(6.9 + index * 0.16, 1.035, wall + 0.3 + (index % 2) * 0.05, palette[index % palette.length]!, false, index)
-  for (let index = 0; index < 5; index += 1) can(6.95 + index * 0.17, 2.235, wall + 0.32, palette[(index + 2) % palette.length]!, false, index * 2)
-  // Bottles among the cans: tinted glass in the cans' glossy bucket (the clear coat and the
-  // tinted metal reflection read as thick coloured glass), paper labels in the matte one.
-  const bottle = (x: number, baseY: number, z: number, profile: ReadonlyArray<readonly [number, number]>, glassColor: string, label: { color: string; y0: number; y1: number } | null, cap: string | null) => {
-    cans.push([new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y + 0.0005)), 18).translate(x, baseY, z), glassColor])
-    if (label) {
-      const radius = profile.reduce((widest, [r]) => Math.max(widest, r), 0) + 0.0025
-      matte.push([new THREE.CylinderGeometry(radius, radius, label.y1 - label.y0, 18, 1, true, 0.6, Math.PI * 1.5).translate(x, baseY + (label.y0 + label.y1) / 2, z), label.color])
-    }
-    const top = profile[profile.length - 1]![1]
-    if (cap) metal.push([cylinder(0.029, 0.029, 0.018, x, baseY + top - 0.006, z, 12), cap])
-  }
-  const LONGNECK = [[0, 0.004], [0.05, 0], [0.06, 0.008], [0.061, 0.27], [0.055, 0.31], [0.03, 0.37], [0.024, 0.42], [0.027, 0.43], [0.026, 0.45], [0, 0.45]] as const
-  const WHISKEY = [[0, 0.004], [0.068, 0], [0.076, 0.012], [0.077, 0.37], [0.068, 0.405], [0.034, 0.44], [0.028, 0.5], [0.033, 0.505], [0.033, 0.55], [0, 0.55]] as const
-  bottle(7.86, 2.235, wall + 0.3, WHISKEY, '#6a3408', { color: '#e9dfc4', y0: 0.12, y1: 0.29 }, '#1c1c1c')
-  bottle(8.08, 2.235, wall + 0.36, LONGNECK, '#3b1d06', { color: '#c43a2c', y0: 0.1, y1: 0.22 }, '#c8a040')
-  bottle(8.24, 2.235, wall + 0.28, LONGNECK, '#1d4a22', { color: '#ece6d6', y0: 0.1, y1: 0.21 }, '#bfc5c9')
-  bottle(8.62, 1.035, wall + 0.32, LONGNECK, '#3b1d06', { color: '#2f5fa8', y0: 0.1, y1: 0.22 }, '#c8a040')
-  bottle(8.82, 1.035, wall + 0.28, LONGNECK, '#3b1d06', null, null)
-  // Boombox.
-  const boom = { x: 8.85, y: 2.235 + 0.21, z: wall + 0.27 }
-  matte.push([rounded(0.95, 0.42, 0.28, 0.035, boom.x, boom.y, boom.z, 3), '#2b2b30'])
-  for (const side of [-1, 1]) {
-    metal.push([cylinder(0.13, 0.13, 0.02, 0, 0, 0, 24).rotateX(Math.PI / 2).translate(boom.x + side * 0.29, boom.y - 0.02, boom.z + 0.14), '#55585e'])
-    matte.push([cylinder(0.1, 0.06, 0.03, 0, 0, 0, 24).rotateX(-Math.PI / 2).translate(boom.x + side * 0.29, boom.y - 0.02, boom.z + 0.15), '#121214'])
-  }
-  matte.push([box(0.2, 0.11, 0.01, boom.x, boom.y - 0.03, boom.z + 0.142), '#0e0e10'])
-  metal.push([box(0.3, 0.03, 0.01, boom.x, boom.y + 0.14, boom.z + 0.142), '#8a8e94'])
-  metal.push([new THREE.TorusGeometry(0.3, 0.013, 6, 24, Math.PI).translate(boom.x, boom.y + 0.21, boom.z), '#9a9ea4'])
-  metal.push([cylinder(0.005, 0.005, 0.7, 0, 0, 0, 5).rotateZ(-0.6).translate(boom.x + 0.55, boom.y + 0.45, boom.z - 0.05), '#b0b4b8'])
+  // (Owner: no shelf, cans, bottles or boombox on the walls.)
 
   // Cooler under the shelf, with a pizza box on the lid.
   enamel.push([rounded(1.4, 0.74, 0.7, 0.06, 7.9, floor + 0.37, wall + 0.42, 3), '#2d6aa0'])
@@ -1673,40 +1635,8 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     glass.push(new THREE.PlaneGeometry(width + 0.01, height + 0.01).translate(x, y, wall + fd - 0.014))
     decorStrips.push(...wallHangShadow(x, y, width + fw * 2, height + fw * 2, fd, wall))
   }
-  frame(BASEMENT_ATLAS.posterA, 1.55, -4.6, 2.1, '#1d1814')
-  frame(BASEMENT_ATLAS.posterB, 1.55, 3.4, 2.15, '#b69458')
-  // Calendar on a nail, its pages curling away from the wall at the bottom.
-  {
-    const rect = BASEMENT_ATLAS.calendar
-    const width = 0.78
-    const height = (width * rect.h) / rect.w
-    const sheet = atlasUv(new THREE.PlaneGeometry(width, height, 1, 8), rect)
-    const position = sheet.getAttribute('position')
-    for (let index = 0; index < position.count; index += 1) {
-      const t = 0.5 - position.getY(index) / height
-      position.setZ(index, 0.045 * t * t)
-    }
-    sheet.computeVertexNormals()
-    art.push(sheet.translate(-7.0, 1.4, wall + 0.008))
-    metal.push([cylinder(0.008, 0.008, 0.05, 0, 0, 0, 6).rotateX(Math.PI / 2).translate(-7.0, 1.4 + height / 2 - 0.03, wall + 0.03), '#8a8e92'])
-  }
-  // Pennant, tacked at its two inner corners with a gentle wave.
-  {
-    const rect = BASEMENT_ATLAS.pennant
-    const width = 1.5
-    const height = (width * rect.h) / rect.w
-    const flag = atlasUv(new THREE.PlaneGeometry(width, height, 10, 1), rect)
-    const position = flag.getAttribute('position')
-    for (let index = 0; index < position.count; index += 1) {
-      const t = position.getX(index) / width + 0.5
-      position.setZ(index, Math.sin(t * Math.PI * 1.6) * 0.035 * t)
-    }
-    flag.computeVertexNormals()
-    art.push(flag.translate(-7.2, 3.7, wall + 0.012))
-    for (const dy of [height / 2 - 0.05, -height / 2 + 0.05]) {
-      metal.push([cylinder(0.018, 0.018, 0.012, 0, 0, 0, 10).rotateX(Math.PI / 2).translate(-7.2 - width / 2 + 0.05, 3.7 + dy, wall + 0.02), '#c8a040'])
-    }
-  }
+  // (Owner: walls keep only the TV, the neon, the dartboard, the fridge and the chalkboard.)
+  void frame
   // Dartboard: sisal board with a cabinet-less rim, face from the atlas, three darts stuck in.
   const board = new THREE.Vector3(6.2, 3.9, wall)
   matte.push([cylinder(0.56, 0.56, 0.07, 0, 0, 0, 48).rotateX(Math.PI / 2).translate(board.x, board.y, wall + 0.035), '#2e231a'])
@@ -1744,9 +1674,9 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     side: THREE.DoubleSide,
   })), build.decor, 'theme-wall-art')
   // Picture glass: only its reflections are added on top of the prints.
-  const glassMerged = mergeGeometries(glass, false)
+  const glassMerged = glass.length ? mergeGeometries(glass, false) : null
   glass.forEach(geometry => geometry.dispose())
-  const glassMesh = plain(glassMerged, new THREE.MeshPhysicalMaterial({
+  const glassMesh = glassMerged && plain(glassMerged, new THREE.MeshPhysicalMaterial({
     color: '#000000',
     // The smudge map carries the roughness (clean glass ~0.07, prints and dust up to ~0.6).
     roughness: 1,
