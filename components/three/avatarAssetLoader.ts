@@ -14,6 +14,7 @@ import {
 import { adaptRocketboxRig, REALISTIC_RIG_KEY } from './avatarRigAdapter'
 import { attachHairSway, prepareHairSwayTemplate } from './avatarBodyHair'
 import { createGltfLoader, loadGltf } from './gltfLoader'
+import { avatarLodPath, avatarLodWanted } from './avatarLod'
 import { versionedAssetUrl } from '@/lib/assetVersion'
 
 export const AVATAR_CLIP_NAMES = {
@@ -102,22 +103,28 @@ export async function createAvatarAssetInstance(
   return createAvatarAssetInstanceFromTemplate(template)
 }
 
-const rocketboxSourceCache = new Map<RocketboxAvatarModelId, Promise<GLTF>>()
+const rocketboxSourceCache = new Map<string, Promise<GLTF>>()
 
-/** The Rocketbox GLB as loaded (shared, never mutated): the seat rig and the first-person hands both read it. */
-export function loadRocketboxSource(modelId: RocketboxAvatarModelId): Promise<GLTF> {
-  const cached = rocketboxSourceCache.get(modelId)
+/**
+ * The Rocketbox GLB as loaded (shared, never mutated): the seat rig and the
+ * first-person hands both read it. `lod` loads the low-poly copy (avatarLod.ts);
+ * the hands never ask for it.
+ */
+export function loadRocketboxSource(modelId: RocketboxAvatarModelId, lod = false): Promise<GLTF> {
+  const key = lod ? `${modelId}:lod1` : modelId
+  const cached = rocketboxSourceCache.get(key)
   if (cached) return cached
-  const path = ROCKETBOX_AVATAR_MODELS[modelId].path
+  const fullPath = ROCKETBOX_AVATAR_MODELS[modelId].path
+  const path = lod ? avatarLodPath(fullPath) : fullPath
   const request = withTimeout(loadGltf(avatarLoader, versionedAssetUrl(path)), AVATAR_LOAD_TIMEOUT_MS, `Timed out loading avatar asset ${path}`)
     .then(gltf => {
       sharpenAvatarTextures(gltf.scene)
       return gltf
     })
   request.catch(() => {
-    if (rocketboxSourceCache.get(modelId) === request) rocketboxSourceCache.delete(modelId)
+    if (rocketboxSourceCache.get(key) === request) rocketboxSourceCache.delete(key)
   })
-  rocketboxSourceCache.set(modelId, request)
+  rocketboxSourceCache.set(key, request)
   return request
 }
 
@@ -148,36 +155,54 @@ export function sharpenAvatarTextures(root: THREE.Object3D) {
   })
 }
 
-const rocketboxRigCache = new Map<RocketboxAvatarModelId, Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>>()
+const rocketboxRigCache = new Map<string, Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>>()
+
+function fitRocketboxRig(modelId: RocketboxAvatarModelId, lod: boolean) {
+  const key = lod ? `${modelId}:lod1` : modelId
+  const cached = rocketboxRigCache.get(key)
+  if (cached) return cached
+  const request = Promise.all([
+    loadRocketboxSource(modelId, lod),
+    loadAvatarAssetTemplate(ROCKETBOX_TEMPLATE_KEY),
+  ]).then(([gltf, template]) => adaptRocketboxRig(gltf.scene, template.scene, template.animations))
+  // A failed load or fit must be retryable.
+  request.catch(() => {
+    if (rocketboxRigCache.get(key) === request) rocketboxRigCache.delete(key)
+  })
+  rocketboxRigCache.set(key, request)
+  return request
+}
 
 /**
  * A realistic (Rocketbox) person fitted to the template Quaternius rig (see
- * avatarRigAdapter), cached per person; the template carries the profile's
- * model key so seat bookkeeping is unchanged.
+ * avatarRigAdapter), cached per person and LOD; the template carries the
+ * profile's model key so seat bookkeeping is unchanged. `lod` (default: the
+ * device's start tier, avatarLod.ts) picks the low-poly body; if that file
+ * fails, the full one is used.
  */
 export async function loadRocketboxAvatarTemplate(
   modelKey: RealisticAvatarModelKey,
-  modelId: RocketboxAvatarModelId
+  modelId: RocketboxAvatarModelId,
+  lod: boolean = avatarLodWanted()
 ): Promise<AvatarAssetTemplate> {
-  let rig = rocketboxRigCache.get(modelId)
-  if (!rig) {
-    const request = Promise.all([
-      loadRocketboxSource(modelId),
-      loadAvatarAssetTemplate(ROCKETBOX_TEMPLATE_KEY),
-    ]).then(([gltf, template]) => adaptRocketboxRig(gltf.scene, template.scene, template.animations))
-    // A failed load or fit must be retryable.
-    request.catch(() => {
-      if (rocketboxRigCache.get(modelId) === request) rocketboxRigCache.delete(modelId)
-    })
-    rocketboxRigCache.set(modelId, request)
-    rig = request
+  let rig: { scene: THREE.Group; animations: THREE.AnimationClip[] }
+  let usedLod = lod
+  try {
+    rig = await fitRocketboxRig(modelId, lod)
+  } catch (error) {
+    if (!lod) throw error
+    console.warn(`Low-poly avatar ${modelId} unavailable; using the full one.`, error)
+    rig = await fitRocketboxRig(modelId, false)
+    usedLod = false
   }
-  const { scene, animations } = await rig
+  const { scene, animations } = rig
   scene.userData.avatarSkinTone = [...ROCKETBOX_BODY_SKIN_TONE[modelId]]
+  scene.userData.avatarLod = usedLod ? 1 : 0
   const base = getAvatarModelConfig(ROCKETBOX_TEMPLATE_KEY)
   const model = ROCKETBOX_AVATAR_MODELS[modelId]
-  const config: RealisticAvatarModelConfig = { ...base, label: model.label, path: model.path }
-  return { modelKey, path: model.path, config, scene, animations, clips: getAvatarClipSet(animations) }
+  const path = usedLod ? avatarLodPath(model.path) : model.path
+  const config: RealisticAvatarModelConfig = { ...base, label: model.label, path }
+  return { modelKey, path, config, scene, animations, clips: getAvatarClipSet(animations) }
 }
 
 /**
