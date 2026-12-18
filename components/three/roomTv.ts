@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { paintTvFrame, TV_CANVAS } from './roomTvScreen'
 
 /** Centre of the screen, on the back wall (basement wall face is z = -9.45). */
-const TV_CENTER = new THREE.Vector3(-2.4, 4.75, -9.45)
+const TV_CENTER = new THREE.Vector3(-4.8, 5.3, -9.45)
 const SCREEN_W = 3.6
 const SCREEN_H = (SCREEN_W * TV_CANVAS.height) / TV_CANVAS.width
 /** Repaints per second. The screen is low-fi on purpose; this keeps it cheap. */

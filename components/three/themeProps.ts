@@ -1638,7 +1638,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   // (Owner: walls keep only the TV, the neon, the dartboard, the fridge and the chalkboard.)
   void frame
   // Dartboard: sisal board with a cabinet-less rim, face from the atlas, three darts stuck in.
-  const board = new THREE.Vector3(6.2, 3.9, wall)
+  const board = new THREE.Vector3(6.55, 4.9, wall)
   matte.push([cylinder(0.56, 0.56, 0.07, 0, 0, 0, 48).rotateX(Math.PI / 2).translate(board.x, board.y, wall + 0.035), '#2e231a'])
   matte.push([new THREE.TorusGeometry(0.56, 0.012, 6, 48).translate(board.x, board.y, wall + 0.07), '#141414'])
   art.push(circleAtlasUv(new THREE.CircleGeometry(0.55, 48), BASEMENT_ATLAS.dartboard).translate(board.x, board.y, wall + 0.072))
