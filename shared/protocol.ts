@@ -8,7 +8,7 @@ import {
   type PlayerAvatarCustomization,
 } from '../lib/profile'
 import { isBlindScheduleId, type BlindScheduleId } from '../lib/poker/blindSchedule'
-import { DRINK_EVENT_KINDS, type DrinkEvent, type DrinkKind } from '../lib/drinks'
+import { DRINK_EVENT_KINDS, EMPTY_DRINK_STATE, type DrinkEvent, type DrinkKind, type PlayerDrinkState } from '../lib/drinks'
 import { isValidPrankEvent, type PrankEvent } from '../lib/pranks'
 import {
   isValidMushroomEvent,
@@ -66,6 +66,8 @@ export type C2SMessage =
     venmoUsername?: string
     avatar?: PlayerAvatarCustomization
     reconnectToken?: string
+    /** What this client understands (see SNAPSHOT_KEPT_CAPABILITY). Older clients send none. */
+    caps?: string[]
   }
   | { type: 'update_avatar'; avatar: PlayerAvatarCustomization }
   | { type: 'seat_me'; seatIndex?: number }
@@ -152,10 +154,89 @@ export type C2SMessage =
   | { type: 'peek_cards'; peeking: boolean }
   /** Sit out of upcoming hands (false = I'm back). */
   | { type: 'set_sitting_out'; sittingOut: boolean }
+  /** Liveness check from a quiet socket; answered with 'pong'. Not player activity. */
+  | { type: 'ping' }
+
+/**
+ * Snapshot fields that are the same for every viewer and change only a few
+ * times a hand. A socket that announced SNAPSHOT_KEPT_CAPABILITY is not sent
+ * them again while they are unchanged. Never add a per-viewer field here
+ * (players, hole cards, odds, winners, reveal requests): those must always be
+ * rebuilt for the viewer, so a stale copy can never show a card.
+ */
+export const KEPT_SNAPSHOT_KEYS = ['handHistory', 'ledger', 'leaderboard', 'lobbyPlayers'] as const
+export type KeptSnapshotKey = typeof KEPT_SNAPSHOT_KEYS[number]
+const KEPT_SNAPSHOT_KEY_SET: ReadonlySet<string> = new Set(KEPT_SNAPSHOT_KEYS)
+/** join_room cap: "send me kept snapshots, I merge them" (mergeRoomSnapshot). */
+export const SNAPSHOT_KEPT_CAPABILITY = 'snapshot-kept-v1'
+const KNOWN_CLIENT_CAPS: ReadonlySet<string> = new Set([SNAPSHOT_KEPT_CAPABILITY])
+
+/**
+ * Rebuilds the full table from a kept snapshot: each kept field reuses the
+ * previous value (same object, so memoized UI does not re-render). Only
+ * allowlisted keys are ever filled in; a snapshot without a kept list is used
+ * as is (a full snapshot, or an older server).
+ */
+export function mergeRoomSnapshot(
+  previous: TableState | null,
+  state: TableState,
+  kept: readonly string[] | undefined
+): TableState {
+  const players = expandPlayerDrinks(state.players)
+  if (!kept?.length) return players === state.players ? state : { ...state, players }
+  const merged = { ...state, players } as TableState & Record<string, unknown>
+  for (const key of kept) {
+    if (!KEPT_SNAPSHOT_KEY_SET.has(key) || key in state) continue
+    const value = previous ? (previous as unknown as Record<string, unknown>)[key] : undefined
+    if (value !== undefined) merged[key] = value
+  }
+  // Should not happen (a socket's first snapshot is always full), but the
+  // table must still render: lobbyPlayers is the one required field.
+  if (!Array.isArray(merged.lobbyPlayers)) merged.lobbyPlayers = []
+  return merged
+}
+
+/**
+ * Kept-snapshot sockets get each player's drink state without the fields that
+ * still hold their empty default (most of it, for most players, all night).
+ * expandPlayerDrinks puts them back; on a full snapshot it changes nothing.
+ */
+export function compactPlayerDrinks<T extends { drinks?: PlayerDrinkState }>(players: T[]): T[] {
+  return players.map(player => {
+    if (!player.drinks) return player
+    const drinks: Partial<PlayerDrinkState> = {}
+    for (const [key, value] of Object.entries(player.drinks) as Array<[keyof PlayerDrinkState, unknown]>) {
+      if (key in EMPTY_DRINK_STATE && EMPTY_DRINK_STATE[key] === value) continue
+      ;(drinks as Record<string, unknown>)[key] = value
+    }
+    return { ...player, drinks: drinks as PlayerDrinkState }
+  })
+}
+
+function expandPlayerDrinks<T extends { drinks?: PlayerDrinkState }>(players: T[]): T[] {
+  if (!Array.isArray(players)) return players
+  let changed = false
+  const next = players.map(player => {
+    if (!player?.drinks || typeof player.drinks !== 'object') return player
+    const missing = Object.keys(EMPTY_DRINK_STATE).some(key => !(key in player.drinks!))
+    if (!missing) return player
+    changed = true
+    return { ...player, drinks: { ...EMPTY_DRINK_STATE, ...player.drinks } }
+  })
+  return changed ? next : players
+}
 
 // Server -> Client messages
 export type S2CMessage =
-  | { type: 'room_snapshot'; state: TableState }
+  | {
+    type: 'room_snapshot'
+    state: TableState
+    /**
+     * Table-wide fields left out because this socket already has them
+     * unchanged: reuse the previous snapshot's value. Absent = a full snapshot.
+     */
+    kept?: KeptSnapshotKey[]
+  }
   | { type: 'social_snapshot'; social: SocialSnapshot }
   | {
     type: 'private_session'
@@ -166,6 +247,7 @@ export type S2CMessage =
     mushroom?: PrivateMushroomState
   }
   | { type: 'action_result'; success: true; message?: string }
+  | { type: 'pong' }
   | { type: 'action_failed'; message: string }
   | { type: 'error'; message: string }
   | { type: 'drink_event'; event: DrinkEvent }
@@ -250,6 +332,9 @@ export function parseC2S(raw: string): C2SMessage | null {
         const avatar = parsed.avatar === undefined
           ? undefined
           : normalizePlayerAvatarCustomization(parsed.avatar)
+        const caps = Array.isArray(parsed.caps)
+          ? parsed.caps.filter((cap): cap is string => KNOWN_CLIENT_CAPS.has(cap as string))
+          : []
         const profile = validatePlayerProfile({ nickname, email, venmoUsername, avatar })
         return profile.ok
           ? {
@@ -259,6 +344,7 @@ export function parseC2S(raw: string): C2SMessage | null {
             venmoUsername: profile.profile.venmoUsername,
             ...(profile.profile.avatar ? { avatar: profile.profile.avatar } : {}),
             reconnectToken,
+            ...(caps.length ? { caps } : {}),
           }
           : null
       }
@@ -497,6 +583,9 @@ export function parseC2S(raw: string): C2SMessage | null {
       case 'set_sitting_out':
         return typeof parsed.sittingOut === 'boolean' ? { type, sittingOut: parsed.sittingOut } : null
 
+      case 'ping':
+        return { type }
+
       default:
         return null
     }
@@ -515,8 +604,13 @@ export function parseS2C(raw: string): S2CMessage | null {
 
     const type = parsed.type
     switch (type) {
-      case 'room_snapshot':
-        return isObject(parsed.state) ? { type, state: parsed.state as unknown as TableState } : null
+      case 'room_snapshot': {
+        if (!isObject(parsed.state)) return null
+        const kept = Array.isArray(parsed.kept)
+          ? parsed.kept.filter((key): key is KeptSnapshotKey => KEPT_SNAPSHOT_KEY_SET.has(key as string))
+          : []
+        return { type, state: parsed.state as unknown as TableState, ...(kept.length ? { kept } : {}) }
+      }
 
       case 'social_snapshot':
         return isValidSocialSnapshot(parsed.social as unknown)
@@ -532,6 +626,9 @@ export function parseS2C(raw: string): S2CMessage | null {
           ? { type, yourId, reconnectToken, isHost, ...(mushroom ? { mushroom } : {}) }
           : null
       }
+
+      case 'pong':
+        return { type }
 
       case 'action_result': {
         if (typeof parsed.success !== 'boolean' || parsed.success !== true) {

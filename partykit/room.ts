@@ -10,7 +10,7 @@ import type {
   SocialSnapshot,
   TableChatEntry,
 } from '../shared/protocol'
-import type { BettingRound, HandExitReason, ShowCardsMode } from '../lib/poker/types'
+import type { BettingRound, HandExitReason, ShowCardsMode, TableState } from '../lib/poker/types'
 import type { CardRevealRequest, HandHistoryEntry, InternalGameState, InternalPlayer, LobbyPlayer, PlayerStats, SeatPlayer } from '../lib/poker/types'
 import { buildHandHistoryEntry, upsertHandHistory, type HandForensics } from '../lib/poker/handHistory'
 import { normalizePlayerUsername, type PlayerAvatarCustomization } from '../lib/profile'
@@ -150,7 +150,7 @@ import {
   type SessionPlayerInput,
 } from '../lib/poker/leaderboard'
 import { BOARD_ROW_COUNT, boardShowsMoney, type PublicLeaderboard } from '../lib/poker/leaderboardBoard'
-import { MAX_CHAT_LENGTH, parseC2S } from '../shared/protocol'
+import { KEPT_SNAPSHOT_KEYS, MAX_CHAT_LENGTH, SNAPSHOT_KEPT_CAPABILITY, compactPlayerDrinks, parseC2S, type KeptSnapshotKey } from '../shared/protocol'
 
 interface TableSettings {
   smallBlind: number
@@ -406,7 +406,7 @@ export const IDLE_RESET_HELD_MS = 10 * 60_000
  */
 export const IDLE_SOCKET_STALE_MS = 10 * 60_000
 /** Messages a client sends by itself (on connect / reconnect): not a sign that someone is there. */
-const AUTOMATIC_CLIENT_MESSAGES: ReadonlySet<string> = new Set(['join_room', 'set_drink_capable', 'update_avatar'])
+const AUTOMATIC_CLIENT_MESSAGES: ReadonlySet<string> = new Set(['join_room', 'set_drink_capable', 'update_avatar', 'ping'])
 /**
  * The idle timer fires this long after the boundary, and the reset only runs
  * when the idle time is strictly greater than the window: someone who comes
@@ -525,6 +525,12 @@ export default class PokerRoom implements PartyServer {
   idleSocketStaleMs = IDLE_SOCKET_STALE_MS
   /** Last time each socket did something a person does (connect, act, chat...). */
   private connActiveAt = new Map<string, number>()
+  /**
+   * Sockets that merge kept snapshots (SNAPSHOT_KEPT_CAPABILITY), and what each
+   * was last sent: the table-wide fields as JSON, its social and private
+   * messages. Unchanged ones are not sent again. Cleared on connect, join and close.
+   */
+  private wire = new Map<string, { kept: Map<string, string>; social?: string; session?: string }>()
   /** Re-checks presence when the last untouched tab is due to stop counting. */
   private stalePresenceTimer: ReturnType<typeof setTimeout> | null = null
   /** When the last hand was dealt (a seat only proves someone is there while hands are dealt). */
@@ -1221,6 +1227,8 @@ export default class PokerRoom implements PartyServer {
   }
 
   onConnect(conn: Connection) {
+    // PartySocket keeps its connection id across reconnects: forget what the old socket had.
+    this.wire.delete(conn.id)
     this.noteHumanArrived(conn)
     this.sendMessage(conn, this.buildSnapshotFor(conn.id))
     this.sendMessage(conn, this.buildSocialSnapshotMessage())
@@ -1238,9 +1246,18 @@ export default class PokerRoom implements PartyServer {
       if (this.data.humansPresent === false && this.hasLiveHuman()) this.syncPresence()
     }
 
+    if (msg.type === 'ping') {
+      // A quiet client checking its socket is still alive (phones on weak signal).
+      this.sendMessage(sender, { type: 'pong' })
+      return
+    }
+
     try {
       switch (msg.type) {
         case 'join_room':
+          // A (re)join starts from a full snapshot.
+          if (msg.caps?.includes(SNAPSHOT_KEPT_CAPABILITY)) this.wire.set(sender.id, { kept: new Map() })
+          else this.wire.delete(sender.id)
           this.handleJoinRoom(
             sender,
             msg.nickname,
@@ -1381,6 +1398,7 @@ export default class PokerRoom implements PartyServer {
         console.warn('Could not update table presence.', error)
       }
       this.connActiveAt.delete(conn.id)
+      this.wire.delete(conn.id)
       this.closingConnId = null
     }
   }
@@ -5424,10 +5442,15 @@ export default class PokerRoom implements PartyServer {
     this.syncTrips()
     this.syncMushroomPrompt()
     const socialSnapshot = this.buildSocialSnapshotMessage()
+    const socialRaw = JSON.stringify(socialSnapshot)
 
     for (const conn of Array.from(this.room.getConnections())) {
-      this.sendMessage(conn, this.buildSnapshotFor(conn.id))
-      this.sendMessage(conn, socialSnapshot)
+      const wire = this.wire.get(conn.id)
+      this.sendSnapshot(conn, this.buildSnapshotFor(conn.id))
+      if (!wire || wire.social !== socialRaw) {
+        conn.send(socialRaw)
+        if (wire) wire.social = socialRaw
+      }
 
       const playerId = this.data.connectionToPlayer[conn.id]
       if (!playerId) {
@@ -5436,10 +5459,44 @@ export default class PokerRoom implements PartyServer {
 
       const session = this.buildPrivateSession(playerId)
       if (session) {
-        this.sendMessage(conn, session)
+        const sessionRaw = JSON.stringify(session)
+        if (!wire || wire.session !== sessionRaw) {
+          conn.send(sessionRaw)
+          if (wire) wire.session = sessionRaw
+        }
       }
     }
     this.schedulePersist()
+  }
+
+  /**
+   * Sends a viewer's snapshot. For a socket that merges kept snapshots, the
+   * table-wide fields it already has unchanged are left out and named in
+   * `kept`. Everything per viewer (players, cards, odds) is always sent.
+   */
+  private sendSnapshot(conn: Connection, snapshot: Extract<S2CMessage, { type: 'room_snapshot' }>) {
+    const wire = this.wire.get(conn.id)
+    if (!wire) {
+      this.sendMessage(conn, snapshot)
+      return
+    }
+    const state = { ...snapshot.state, players: compactPlayerDrinks(snapshot.state.players) } as TableState & Record<string, unknown>
+    const kept: KeptSnapshotKey[] = []
+    for (const key of KEPT_SNAPSHOT_KEYS) {
+      const value = state[key]
+      if (value === undefined) {
+        wire.kept.delete(key)
+        continue
+      }
+      const raw = JSON.stringify(value)
+      if (wire.kept.get(key) === raw) {
+        delete state[key]
+        kept.push(key)
+      } else {
+        wire.kept.set(key, raw)
+      }
+    }
+    this.sendMessage(conn, kept.length ? { type: 'room_snapshot', state, kept } : { type: 'room_snapshot', state })
   }
 
   private syncActionTimer(resetCurrentTimer = false) {

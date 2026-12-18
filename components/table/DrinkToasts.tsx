@@ -33,6 +33,9 @@ export function DrinkToasts() {
       return false
 
     })
+    // Only the ids still in the (short, bounded) event window can come back:
+    // forget older ones so a night of drinks does not pile up here.
+    seenRef.current = new Set(events.map(event => event.id))
     if (fresh.length === 0) {
       return
     }

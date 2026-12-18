@@ -6,6 +6,8 @@ import { LADY_LUCK_MUTE_EVENT } from '@/lib/ladyLuckLines'
 import type { PlayerProfile } from '@/lib/profile'
 import {
   MAX_CHAT_LENGTH,
+  SNAPSHOT_KEPT_CAPABILITY,
+  mergeRoomSnapshot,
   parseS2C,
   sanitizeEmote,
   sanitizeText,
@@ -59,6 +61,14 @@ const MAX_DRINK_EVENTS = 12
 const MAX_ROOM_NOTICES = 4
 /** How long a reconnecting tab keeps its last table while waiting for its own snapshot. */
 const REJOIN_SNAPSHOT_GRACE_MS = 4_000
+/**
+ * A socket that has heard nothing this long gets a ping; no answer within
+ * LIVENESS_PING_TIMEOUT_MS means it is dead (a phone on weak signal can sit on
+ * a half-open socket for minutes without a close event), so reconnect.
+ */
+const LIVENESS_QUIET_MS = 20_000
+const LIVENESS_PING_TIMEOUT_MS = 6_000
+const LIVENESS_CHECK_EVERY_MS = 5_000
 /** The same rejection twice in this window shows one toast. */
 const ERROR_TOAST_DEDUPE_MS = 4_000
 
@@ -154,6 +164,8 @@ interface RoomSocket {
   readyState: number
   close: () => void
   reconnect: () => void
+  /** PartySocket: re-reads its options; with no `id` it picks a fresh connection id. */
+  updateProperties: (options: Record<string, unknown>) => void
   send: (message: string) => void
   addEventListener: (
     type: string,
@@ -231,6 +243,8 @@ export function useRoom(
   /** Rejoining: snapshots built for an anonymous socket are held back until ours arrives. */
   const rejoinUntilRef = useRef(0)
   const heldSnapshotRef = useRef<TableState | null>(null)
+  /** Last snapshot as received and merged (kept fields filled in), shown or not. */
+  const wireStateRef = useRef<TableState | null>(null)
   const lastSocialRawRef = useRef('')
   const lastSnapshotKeyRef = useRef('')
   const lastErrorRef = useRef<{ message: string; at: number } | null>(null)
@@ -357,6 +371,7 @@ export function useRoom(
     knownPlayerIdRef.current = ''
     rejoinUntilRef.current = 0
     heldSnapshotRef.current = null
+    wireStateRef.current = null
     lastSocialRawRef.current = ''
     lastSnapshotKeyRef.current = ''
     hasEverConnectedRef.current = false
@@ -383,6 +398,7 @@ export function useRoom(
     reconnectTokenRef.current = loadStoredReconnectToken(roomCode)
     let active = true
     let removeLifecycleListeners: (() => void) | null = null
+    let livenessTimer: ReturnType<typeof setInterval> | null = null
 
     ;(async () => {
       try {
@@ -405,6 +421,13 @@ export function useRoom(
         }) as unknown as RoomSocket
 
         socketRef.current = socket
+        // PartySocket keeps one connection id (`_pk`) for every reconnect, and
+        // the server tracks sockets by that id. When an old half-open socket
+        // (a phone on weak signal) finally closes after the new one joined, its
+        // close removed the NEW socket: the player stopped getting updates.
+        // So every new socket gets its own id. A close event runs before
+        // PartySocket builds the next URL (its retry waits first).
+        const renewConnectionId = () => socket.updateProperties({})
         let inactiveAt: number | null = document.visibilityState === 'hidden' ? Date.now() : null
 
         const markInactive = () => {
@@ -416,6 +439,7 @@ export function useRoom(
           }
 
           if (force || socket.readyState !== WebSocket.OPEN) {
+            renewConnectionId()
             socket.reconnect()
           }
         }
@@ -453,7 +477,35 @@ export function useRoom(
           }
         }, 2500)
 
+        let lastHeardAt = Date.now()
+        let pingSentAt = 0
+        livenessTimer = setInterval(() => {
+          // Hidden tabs are reconnected on return (see markActive); no pings in the background.
+          if (!active || sessionEndedRef.current || document.visibilityState === 'hidden') return
+          if (socket.readyState !== WebSocket.OPEN) {
+            pingSentAt = 0
+            return
+          }
+          const now = Date.now()
+          if (pingSentAt) {
+            if (lastHeardAt >= pingSentAt) pingSentAt = 0
+            else if (now - pingSentAt > LIVENESS_PING_TIMEOUT_MS) {
+              pingSentAt = 0
+              lastHeardAt = now
+              renewConnectionId()
+              socket.reconnect()
+            }
+            return
+          }
+          if (now - lastHeardAt > LIVENESS_QUIET_MS) {
+            pingSentAt = now
+            socket.send(JSON.stringify({ type: 'ping' } satisfies C2SMessage))
+          }
+        }, LIVENESS_CHECK_EVERY_MS)
+
         socket.addEventListener('open', () => {
+          lastHeardAt = Date.now()
+          pingSentAt = 0
           hasEverConnectedRef.current = true
           if (connectionIssueTimerRef.current) {
             clearTimeout(connectionIssueTimerRef.current)
@@ -465,6 +517,7 @@ export function useRoom(
           // a returning player keeps showing their own table until theirs arrives.
           rejoinUntilRef.current = knownPlayerIdRef.current ? Date.now() + REJOIN_SNAPSHOT_GRACE_MS : 0
           heldSnapshotRef.current = null
+          wireStateRef.current = null
           lastSnapshotKeyRef.current = ''
           lastSocialRawRef.current = ''
           const latestProfile = latestProfileRef.current
@@ -473,11 +526,13 @@ export function useRoom(
             nickname: latestProfile.nickname,
             avatar: latestProfile.avatar,
             reconnectToken: reconnectTokenRef.current ?? undefined,
+            caps: [SNAPSHOT_KEPT_CAPABILITY],
           }
           socket.send(JSON.stringify(joinMsg))
         })
 
         socket.addEventListener('message', event => {
+          lastHeardAt = Date.now()
           const payload = event as MessageEvent
           const msg = parseS2C(payload.data as string)
           if (!msg) {
@@ -486,8 +541,12 @@ export function useRoom(
 
           switch (msg.type) {
             case 'room_snapshot': {
-              if (msg.state.viewerId === '' && rejoinUntilRef.current > Date.now()) {
-                heldSnapshotRef.current = msg.state
+              // Merge before the hold and dedupe below: a held or skipped
+              // snapshot is still the base the next kept one builds on.
+              const state = mergeRoomSnapshot(wireStateRef.current, msg.state, msg.kept)
+              wireStateRef.current = state
+              if (state.viewerId === '' && rejoinUntilRef.current > Date.now()) {
+                heldSnapshotRef.current = state
                 break
               }
               rejoinUntilRef.current = 0
@@ -501,11 +560,11 @@ export function useRoom(
                 break
               }
               lastSnapshotKeyRef.current = snapshotKey
-              setTableState(msg.state)
+              setTableState(state)
               playerIdsRef.current = new Set(
-                (msg.state.lobbyPlayers?.length
-                  ? msg.state.lobbyPlayers.map(player => player.id)
-                  : msg.state.players.map(player => player.id))
+                (state.lobbyPlayers?.length
+                  ? state.lobbyPlayers.map(player => player.id)
+                  : state.players.map(player => player.id))
               )
               break
             }
@@ -630,11 +689,13 @@ export function useRoom(
             }
 
             case 'action_result':
+            case 'pong':
               break
           }
         })
 
         socket.addEventListener('close', () => {
+          renewConnectionId()
           setIsConnected(false)
           if (!hasEverConnectedRef.current) {
             setConnectionIssue(buildConnectionIssue())
@@ -659,6 +720,8 @@ export function useRoom(
 
     return () => {
       active = false
+      if (livenessTimer) clearInterval(livenessTimer)
+      livenessTimer = null
       removeLifecycleListeners?.()
       removeLifecycleListeners = null
       if (connectionIssueTimerRef.current) {
