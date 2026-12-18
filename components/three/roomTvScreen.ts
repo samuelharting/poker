@@ -24,11 +24,12 @@ export type TvFrameInfo = {
 }
 
 /** Which mode the TV is in at time `t` (seconds) and how far into it. */
-export function tvModeAt(t: number): { mode: TvMode; local: number } {
+export function tvModeAt(t: number): { mode: TvMode; local: number; cycle: number } {
   const cycle = TV_SCHEDULE.newsSeconds + TV_SCHEDULE.screensaverSeconds
   const at = ((t % cycle) + cycle) % cycle
-  if (at < TV_SCHEDULE.newsSeconds) return { mode: 'news', local: at }
-  return { mode: 'nosignal', local: at - TV_SCHEDULE.newsSeconds }
+  const lap = Math.floor(t / cycle)
+  if (at < TV_SCHEDULE.newsSeconds) return { mode: 'news', local: at, cycle: lap }
+  return { mode: 'nosignal', local: at - TV_SCHEDULE.newsSeconds, cycle: lap }
 }
 
 /** Paints the frame for time `t`. `force` pins a mode (the dev page buttons). */
@@ -36,7 +37,7 @@ export function paintTvFrame(ctx: CanvasRenderingContext2D, t: number, force?: T
   const auto = tvModeAt(t)
   const mode = force ?? auto.mode
   const local = force ? t : auto.local
-  const info = mode === 'news' ? paintNews(ctx, local) : paintNoSignal(ctx, local)
+  const info = mode === 'news' ? paintNews(ctx, local, force ? 0 : auto.cycle) : paintNoSignal(ctx, local)
   paintScanlines(ctx)
   return info
 }
@@ -107,11 +108,14 @@ function clockText(t: number) {
 
 export const IDENT_SECONDS = 2.2
 
-function paintNews(ctx: CanvasRenderingContext2D, local: number): TvFrameInfo {
+function paintNews(ctx: CanvasRenderingContext2D, local: number, cycle = 0): TvFrameInfo {
   if (local < IDENT_SECONDS) return paintIdent(ctx, local)
   const story = local - IDENT_SECONDS
   const index = Math.floor(story / TV_SCHEDULE.headlineSeconds)
-  const headline = TV_HEADLINES[shuffledIndex(index, TV_HEADLINES.length)]!
+  // Each news block carries on where the last one stopped, so every story comes round,
+  // not just the first block's worth.
+  const perBlock = Math.max(1, Math.ceil((TV_SCHEDULE.newsSeconds - IDENT_SECONDS) / TV_SCHEDULE.headlineSeconds))
+  const headline = TV_HEADLINES[shuffledIndex(cycle * perBlock + index, TV_HEADLINES.length)]!
   const into = story - index * TV_SCHEDULE.headlineSeconds
 
   // Slow Ken Burns pan and zoom over the drawn background.

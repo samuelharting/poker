@@ -47,20 +47,20 @@ export const COUCH = { x: 2.85, z: -8.25, length: 6.2 } as const
 export const FLOOR_LAMP = new THREE.Vector3(-1.35, RISER_TOP, -8.75)
 
 /**
- * Sconces: shade centre and wall. Placed between the game's own wall art
- * (pennant x -7.2, TEXAS HOLD'EM poster x -4.6, dartboard x 6.2, shelf x 8).
+ * Sconces: shade centre and wall. A matched pair just outside the title board,
+ * below the game's wall pieces (the TV here at the far left, the game's
+ * dartboard at x 7 and the chalkboard at x 9.2 on the right).
  */
 export const SCONCES: ReadonlyArray<{ x: number; y: number; z: number; wall: 'back' | 'right' | 'left' }> = [
-  { x: -6.05, y: 3.55, z: ROOM.backZ, wall: 'back' },
-  { x: 7.55, y: 3.75, z: ROOM.backZ, wall: 'back' },
+  { x: -6.15, y: 3.6, z: ROOM.backZ, wall: 'back' },
+  { x: 6.15, y: 3.6, z: ROOM.backZ, wall: 'back' },
 ]
 
-/** Framed posters and felt pennants added on top of the game's basement art. */
-export const ART: ReadonlyArray<{ rect: 'batter' | 'fight' | 'racer' | 'gridiron' | 'aces' | 'teamPhoto' | 'pennantA' | 'pennantB'; x: number; y: number; width: number; tilt?: number }> = [
-  { rect: 'pennantB', x: 5.5, y: 2.45, width: 1.6, tilt: -0.06 },
-  { rect: 'teamPhoto', x: 10.55, y: 2.35, width: 1.3 },
-  { rect: 'fight', x: 10.0, y: 5.4, width: 1.05 },
-]
+/**
+ * Extra framed posters and pennants. Empty: the owner keeps the walls to the
+ * TV, the neon, the dartboard, the fridge and the chalkboard.
+ */
+export const ART: ReadonlyArray<{ rect: 'batter' | 'fight' | 'racer' | 'gridiron' | 'aces' | 'teamPhoto' | 'pennantA' | 'pennantB'; x: number; y: number; width: number; tilt?: number }> = []
 
 /** Seats the chairs go at (TABLE_SEAT_POSITIONS keys; 0 is the camera seat). */
 export const DEFAULT_CHAIR_SEATS = [1, 2, 3, 4, 5, 6, 7] as const

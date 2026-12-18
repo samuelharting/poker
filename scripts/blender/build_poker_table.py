@@ -4,7 +4,8 @@
 #   blender -b -P scripts/blender/build_poker_table.py -- <out dir> [--preview file.png]
 #
 # Writes into <out dir> (normally public/models/room):
-#   poker-table.glb            Draco GLB: table-wood, table-underside, table-metal
+#   poker-table.glb            GLB: table-wood, table-underside, table-metal
+#                              (build-room-assets.mjs then packs it with meshopt)
 #   poker-table-ao.png         AO for the three meshes (second UV set)
 #   poker-table-floor.png      AO the table throws onto the floor (FLOOR_SHADOW_* rectangle)
 # scripts/blender/build-room-assets.mjs runs this and turns the PNGs into JPEGs.
@@ -507,11 +508,8 @@ bpy.ops.export_scene.gltf(
     export_cameras=False,
     export_lights=False,
     export_extras=False,
-    export_draco_mesh_compression_enable=True,
-    export_draco_mesh_compression_level=7,
-    export_draco_position_quantization=14,
-    export_draco_normal_quantization=10,
-    export_draco_texcoord_quantization=13,
+    # Plain: build-room-assets.mjs packs it with meshopt (the game ships no Draco decoder).
+    export_draco_mesh_compression_enable=False,
 )
 
 if PREVIEW:

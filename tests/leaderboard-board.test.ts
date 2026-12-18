@@ -25,11 +25,11 @@ describe('leaderboard chalkboard data', () => {
       row('Fay', 7, -500, -5000),
     ], true)
     expect(model.lines).toEqual([
-      { rank: 1, name: 'Ana', wins: '9', net: '+$45.50', sign: 'up' },
-      { rank: 2, name: 'Ben', wins: '4', net: '+$12', sign: 'up' },
-      { rank: 3, name: 'Eli', wins: '3', net: '+$5', sign: 'up' },
-      { rank: 4, name: 'Dev', wins: '1', net: '$0', sign: 'even' },
-      { rank: 5, name: 'Cara', wins: '2', net: '-$12.50', sign: 'down' },
+      { rank: 1, name: 'Ana', wins: '9', net: '+9.1', sign: 'up' },
+      { rank: 2, name: 'Ben', wins: '4', net: '+2.4', sign: 'up' },
+      { rank: 3, name: 'Eli', wins: '3', net: '+1', sign: 'up' },
+      { rank: 4, name: 'Dev', wins: '1', net: '0', sign: 'even' },
+      { rank: 5, name: 'Cara', wins: '2', net: '-2.5', sign: 'down' },
     ])
     expect(model.money).toBe(true)
   })
@@ -37,8 +37,8 @@ describe('leaderboard chalkboard data', () => {
   it('uses chips when the table does not price them, sorted and coloured by chips', () => {
     const model = buildBoardModel([row('Ana', 1, -1200, 0), row('Ben', 2, 1500, 0)], false)
     expect(model.lines.map(line => [line.name, line.net, line.sign])).toEqual([
-      ['Ben', '+1,500', 'up'],
-      ['Ana', '-1,200', 'down'],
+      ['Ben', '+1.5', 'up'],
+      ['Ana', '-1.2', 'down'],
     ])
   })
 
@@ -64,7 +64,7 @@ describe('leaderboard chalkboard data', () => {
     expect(boardFromPublicStatus({ money: true })).toBeNull()
     expect(boardFromPublicStatus({ money: false, rows: [] })?.lines).toEqual([])
     const model = boardFromPublicStatus({ money: true, rows: [row('Ana', 3, 20), null, { wins: 2 }, row('Ben', 1, -2)] })
-    expect(model?.lines.map(line => line.net)).toEqual(['+$20', '-$2'])
+    expect(model?.lines.map(line => line.net)).toEqual(['+4', '-0.4'])
   })
 
   it('prices chips only when a chip is not worth exactly a dollar', () => {

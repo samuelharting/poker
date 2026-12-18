@@ -33,6 +33,11 @@ import {
   createAvatarAnimatorState,
   getRealWinHandsFreeAt,
   FLIP_OFF_SECONDS,
+  CHIP_TRICK_HOLD_AT,
+  CHIP_TRICK_LIFT,
+  CHIP_TRICK_SECONDS,
+  getChipTrickCarry,
+  getChipTrickLift,
   getFlipOffHand,
   setAvatarCalmMode,
   updateAvatarAnimator,
@@ -59,14 +64,11 @@ import {
   DEAL_POSE_LEAD_FIRST_PERSON_SECONDS,
   DEAL_POSE_LEAD_SECONDS,
   createDealtCardSample,
-  createFoldTossSample,
-  FOLD_RELEASE_AT,
   getDealFlightSeconds,
   getDealerPose,
   getHoleCardDelay,
   getHoleDealTiming,
   sampleDealtCard,
-  sampleFoldToss,
   type DealerPose,
   type DealTiming,
 } from './dealerDeal'
@@ -130,6 +132,8 @@ import { applyTableTheme, disposeTableTheme, getThemeBloomScale, setThemeQuality
 import { readStoredTableTheme } from './tableThemes'
 import { useTableThemeId } from './useTableTheme'
 import { ensureSafeCamera, getSafePixelRatio, getSafeViewportSize } from './cameraSafety'
+import { createFoldStyleTossSample, foldStyleIndex, getFoldPushDistance, FOLD_SPIN, FOLD_STYLES, getFoldStyleTiming, sampleFoldStyleToss } from './avatarFoldStyles'
+import { AdaptiveFrameBudget, boostPixelRatio } from './adaptiveFrameBudget'
 import {
   activateThreeFallback,
   createRenderFailureTracker,
@@ -191,6 +195,7 @@ import { popIconSvg } from './popIcons'
 import type { PrankEvent } from '@/lib/pranks'
 import { PUNCH_FOLLOW_END, PUNCH_STAND_END, PUNCH_TARGET_DAZED_END, PUNCH_TARGET_IMPACT_SECONDS, SHOT_DOWN_AT, SHOT_SHUDDER_END } from './prankTimeline'
 import type { DrinkEvent } from '@/lib/drinks'
+import { isConstrainedDevice } from '@/lib/roomAssets'
 import { claimTableSoundRoom, emitDrinkSound, emitHoleDealSound, emitSeatActionSound, emitSweepSound, emitTableSound, emitWagerSound, noteSeatBody } from '@/lib/audio/tableSoundBus'
 import {
   animateBoardRuntime,
@@ -223,7 +228,6 @@ import {
   FOCUS_FAR_MARGIN,
   FOCUS_SEAT_POINTS,
   FINE_QUALITY_STEPS,
-  FrameBudget,
   QualityChangeGate,
   KEY_SWAY_FOLLOW,
   setKeyShadowQuality,
@@ -233,11 +237,12 @@ import {
 } from './sceneLighting'
 import { collectTextures, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
 import { setPbrWorkerBaker } from './themeTextures'
-import { bakePbrInWorker, prebakeBasementPbr } from './themeTextureWorkerClient'
+import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels } from './themeTextureWorkerClient'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from './texturePaintQueue'
 import {
   disposeSceneTextures,
   drawSuit,
+  setScenePixelBaker,
   CHIP_DENOMINATIONS,
   type SuitColorMode,
 } from './sceneTextures'
@@ -590,7 +595,7 @@ interface SceneRuntime {
   postFx: PostFx | null
   /** Background shader links (shaderWarmup.ts): nothing here ever waits on the GPU. */
   shaders: ShaderLinks
-  frameBudget: FrameBudget
+  frameBudget: AdaptiveFrameBudget
   neonMaterials: THREE.MeshStandardMaterial[]
   overlayElements: Map<string, HTMLElement>
   /** Lady Luck, the win-streak companion. */
@@ -1355,7 +1360,7 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
 
   const winnerHalo = addMesh(
     root,
-    new THREE.TorusGeometry(0.68, 0.025, 8, 72),
+    new THREE.TorusGeometry(0.68, 0.012, 8, 72),
     new THREE.MeshBasicMaterial({
       color: '#f6d982',
       transparent: true,
@@ -2119,11 +2124,234 @@ function updateCardProtector(seat: SeatRuntime, guard: number, foldT: number | n
   const dt = THREE.MathUtils.clamp(time - last, 0, 0.1)
   chip.userData.at = time
   const size = Number(chip.userData.size ?? 0)
-  const next = target < size ? Math.max(target, size - dt * 6) : target
+  // Eased both ways (set down over about a third of a second, taken off faster): never a pop.
+  const next = target < size ? Math.max(target, size - dt * 6) : Math.min(target, size + dt * 3)
   chip.userData.size = next
   chip.visible = next > 0.02
+  // It settles down onto the cards as it grows in, rather than swelling in place.
+  const baseY = Number(chip.userData.baseY ?? (chip.userData.baseY = chip.position.y))
+  const settle = 1 - next
+  chip.position.y = baseY + 0.03 * settle * settle
   chip.scale.setScalar(PROTECTOR_SCALE * Math.max(0.001, next))
 }
+/**
+ * (Hands round 3) Idle chip tricks (avatarAnimator.ts 4d): the stack hand takes the top few chips
+ * of the column nearest it, lifts them and lets them drop back, bottom chip first (a quick
+ * cascade or slow clicks). The chips never leave their column, so they cannot cut through the
+ * stack, the cards or the fingers. The trick chips are proxies like the stack's (the chip
+ * instancer draws them, no draws of their own), laid exactly over the real top chips, which hide
+ * while they are held. The room tells the animator where that column's top chip is
+ * (state.chipTrickGrip), so the finger pads land on it.
+ */
+const CHIP_TRICK_CHIPS = 6
+/** Chip tricks are skipped on the lowest render tier (set by the room's quality steps). */
+let chipTricksEnabled = true
+interface ChipTrickRig {
+  chips: THREE.Mesh[]
+  /** The stack chips the trick took (hidden while held), and where they were (stack-group space). */
+  sources: THREE.Mesh[]
+  from: THREE.Vector3[]
+  fromQ: THREE.Quaternion[]
+  startedAt: number
+  kind: number
+  carry: number
+  count: number
+  /** Dev: why the last trick was dropped. */
+  abort?: string
+}
+const chipTrickRigs = new WeakMap<SeatRuntime, ChipTrickRig>()
+const trickA = new THREE.Vector3()
+const trickAxis = new THREE.Vector3()
+const trickQ = new THREE.Quaternion()
+/** Dev review: window.__chipTrick(visualSeat, kind?) plays a chip trick at that seat now (0 cascade, 1 clicks). */
+const pendingChipTricks = new Map<number, number>()
+if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
+  ;(window as unknown as { __chipTrick?: (seat: number, kind?: number) => void }).__chipTrick = (seat: number, kind?: number) => {
+    pendingChipTricks.set(seat, typeof kind === 'number' ? kind : Math.floor(Math.random() * CHIP_TRICK_SECONDS.length))
+  }
+  ;(window as unknown as { __chipTrickRigs?: unknown }).__chipTrickRigs = chipTrickRigs
+}
+
+/**
+ * Dev review: window.__foldStyle(visualSeat, name, play = true) makes that seat fold in that style
+ * ('flick', 'slap', 'slide', 'spin', 'reluctant'), and with play, folds now (via __seatForce; scrub
+ * with __seatForce[seat].elapsedMs). __foldStyle(seat, null) clears both.
+ */
+const foldStyleForces = new Map<number, number>()
+if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
+  ;(window as unknown as { __foldStyle?: (seat: number, name: string | null, play?: boolean) => string[] }).__foldStyle = (seat, name, play = true) => {
+    const forces = ((globalThis as { __seatForce?: Record<number, SeatForce> }).__seatForce ??= {})
+    if (name === null) {
+      foldStyleForces.delete(seat)
+      delete forces[seat]
+      return [...FOLD_STYLES]
+    }
+    const index = foldStyleIndex(name)
+    if (index < 0) return [...FOLD_STYLES]
+    foldStyleForces.set(seat, index)
+    if (play) forces[seat] = { cue: 'fold' }
+    return [...FOLD_STYLES]
+  }
+}
+
+function createChipTrickRig(seat: SeatRuntime): ChipTrickRig {
+  const materials = getSharedChipMaterials()
+  const chips: THREE.Mesh[] = []
+  for (let index = 0; index < CHIP_TRICK_CHIPS; index += 1) {
+    const chip = new THREE.Mesh(getChipGeometry(), [materials[0]!, materials[1]!, materials[1]!])
+    chip.name = 'chip-trick'
+    chip.userData.denomination = 0
+    // Never a column's bottom chip on the felt: no contact blob.
+    chip.userData.level = 1
+    chip.layers.set(CHIP_PROXY_LAYER)
+    chip.castShadow = false
+    chip.visible = false
+    chip.matrixAutoUpdate = true
+    seat.stack.group.add(chip)
+    chipProxies.add(chip)
+    chips.push(chip)
+  }
+  return { chips, sources: [], from: [], fromQ: [], startedAt: Number.NEGATIVE_INFINITY, kind: 0, carry: 0, count: 0 }
+}
+
+function releaseChipTrickSources(rig: ChipTrickRig, show: boolean) {
+  if (show) for (const source of rig.sources) source.visible = true
+  rig.sources.length = 0
+}
+
+/** The column (of at least two chips) nearest `near` (stack-group space): up to `want` of its top chips, top first, never its bottom one. */
+function takeChipTrickSources(seat: SeatRuntime, rig: ChipTrickRig, near: THREE.Vector3, want: number) {
+  rig.sources.length = 0
+  rig.from.length = 0
+  rig.fromQ.length = 0
+  // Columns: chips standing over the same spot (a stack leans a little, so a loose match).
+  const columns: THREE.Mesh[][] = []
+  for (const chip of seat.stack.chipMeshes) {
+    if (!chip.visible) continue
+    const column = columns.find(entry => Math.hypot(entry[0]!.position.x - chip.position.x, entry[0]!.position.z - chip.position.z) < CHIP_RADIUS * 0.8)
+    if (column) column.push(chip)
+    else columns.push([chip])
+  }
+  let best: THREE.Mesh[] | null = null
+  let bestDistance = Infinity
+  for (const column of columns) {
+    if (column.length < 2) continue
+    const distance = Math.hypot(column[0]!.position.x - near.x, column[0]!.position.z - near.z)
+    if (distance < bestDistance) {
+      bestDistance = distance
+      best = column
+    }
+  }
+  if (!best) return
+  best.sort((x, y) => y.position.y - x.position.y)
+  const take = Math.min(want, best.length - 1)
+  for (let index = 0; index < take; index += 1) {
+    const chip = best[index]!
+    rig.sources.push(chip)
+    rig.from.push(chip.position.clone())
+    rig.fromQ.push(chip.quaternion.clone())
+  }
+}
+
+function boneLocal(seat: SeatRuntime, name: string, out: THREE.Vector3) {
+  const bone = seat.avatar?.bones.get(name)
+  if (!bone) return null
+  bone.getWorldPosition(out)
+  return seat.stack.group.worldToLocal(out)
+}
+
+function animateChipTricks(runtime: SceneRuntime, time: number, delta: number) {
+  for (const seat of runtime.seats.values()) {
+    const state = seat.animator
+    const active = Number.isFinite(state.chipTrickAt) && seat.root.visible && !seat.isHero && Boolean(seat.avatar)
+    let rig = chipTrickRigs.get(seat)
+    if (!active && (!rig || rig.carry <= 0.001)) continue
+    if (!rig) {
+      rig = createChipTrickRig(seat)
+      chipTrickRigs.set(seat, rig)
+    }
+    // (An interrupted trick has chipTrickAt at -inf while its chips settle: time it from the rig's own start.)
+    const elapsed = time - (active ? state.chipTrickAt : rig.startedAt)
+    if (active && rig.startedAt !== state.chipTrickAt) {
+      // A new trick: the column nearest the hand.
+      releaseChipTrickSources(rig, true)
+      rig.startedAt = state.chipTrickAt
+      rig.kind = state.chipTrickKind
+      rig.count = seat.stackFx.count
+      rig.abort = undefined
+      const side = seat.anchors.stack[0] < seat.anchors.cards[0] ? 'L' : 'R'
+      const hand = boneLocal(seat, `Wrist${side}`, trickA) ?? trickA.set(0, 0, 0)
+      takeChipTrickSources(seat, rig, hand, CHIP_TRICK_CHIPS)
+      rig.chips.forEach((chip, index) => {
+        const source = rig!.sources[index]
+        chip.userData.denomination = source ? Number(source.userData.denomination ?? 0) : 0
+      })
+      if (rig.sources.length > 0) {
+        // The animator puts the finger pads on the column's top chip (seat space).
+        trickA.copy(rig.from[0]!)
+        trickA.y += CHIP_HEIGHT / 2
+        seat.stack.group.localToWorld(trickA)
+        seat.root.worldToLocal(trickA)
+        state.chipTrickGrip = [trickA.x, trickA.y, trickA.z]
+        state.chipTrickCount = rig.sources.length
+      }
+    }
+    // The stack changed under the trick (chips won or bet): the stack owns its chips again at once.
+    if (seat.stackFx.count !== rig.count || rig.sources.length === 0) {
+      if (active) rig.abort = `count ${seat.stackFx.count}/${rig.count} sources ${rig.sources.length}`
+      releaseChipTrickSources(rig, false)
+      rig.carry = 0
+      for (const chip of rig.chips) chip.visible = false
+      if (active) {
+        // (No column to take from, or the stack moved: not again for a while, not every frame.)
+        state.chipTrickAt = Number.NEGATIVE_INFINITY
+        state.nextChipTrickAt = time + 20
+      }
+      continue
+    }
+    const duration = CHIP_TRICK_SECONDS[rig.kind] ?? 6
+    const target = active ? getChipTrickCarry(elapsed, duration) : 0
+    // Eased toward the timeline; an interrupted trick sets its chips down in a few tenths.
+    rig.carry += (target - rig.carry) * (1 - Math.exp(-delta * 16))
+    if (!active && rig.carry < 0.004) rig.carry = 0
+    const carry = rig.carry
+    // The proxies lie exactly over the real chips until they lift: the swap shows nothing.
+    const held = carry > 0.01
+    for (const source of rig.sources) source.visible = !held
+    if (!held) {
+      for (const chip of rig.chips) chip.visible = false
+      // (Not while the trick runs: its first second, the reach, has the chips still on the stack.)
+      if (!active && carry <= 0) releaseChipTrickSources(rig, true)
+      continue
+    }
+    const count = rig.sources.length
+    const height = (CHIP_TRICK_LIFT[rig.kind] ?? 0.07) * carry
+    const t = elapsed - CHIP_TRICK_HOLD_AT
+    rig.chips.forEach((chip, index) => {
+      const source = rig!.sources[index]
+      if (!source) {
+        chip.visible = false
+        return
+      }
+      const up = getChipTrickLift(rig!.kind, t, index, count)
+      chip.position.copy(rig!.from[index]!)
+      chip.position.y += height * up
+      chip.quaternion.copy(rig!.fromQ[index]!)
+      // A chip falling loose sits a hair off the column and tips a little; it lands square.
+      // (The top one stays square under the fingers.)
+      const loose = index === 0 ? 0 : up * carry
+      if (loose > 0.001) {
+        const angle = index * 2.4 + rig!.startedAt
+        chip.position.x += 0.006 * Math.cos(angle) * loose
+        chip.position.z += 0.006 * Math.sin(angle) * loose
+        trickAxis.set(Math.cos(angle + 1.3), 0, Math.sin(angle + 1.3))
+        chip.quaternion.premultiply(trickQ.setFromAxisAngle(trickAxis, 0.06 * loose))
+      }
+      chip.visible = true
+    })
+  }
+}
+
 const DEALER_PUCK_RADIUS = 0.2
 const DEALER_PUCK_HEIGHT = 0.07
 /** Yaw that puts the cap's D upright as seen from the hero's seat. */
@@ -2195,7 +2423,7 @@ ${shader.fragmentShader}`.replace(
       #include <opaque_fragment>`
     )
   }
-  material.customProgramCacheKey = () => 'poker-chip-soft-clip'
+  material.customProgramCacheKey = () => 'poker-chip-soft-clip-v2'
   return material
 }
 
@@ -3866,6 +4094,11 @@ function animateSeat(
   // (Arms round) While a cigarette is in the hand or the lips the hands belong to it: no random
   // idles, no idle sip. Parked in the ashtray, the hands are free again.
   const onSmokeBreak = smokeTable !== null && !seat.isHero && isSmoking(seat.smoke) && seat.smoke.mode !== 'parked'
+  if (process.env.NODE_ENV !== 'production') seat.animator.foldStyleForce = foldStyleForces.get(seat.visualSeat) ?? -1
+  if (pendingChipTricks.size > 0 && pendingChipTricks.has(seat.visualSeat)) {
+    seat.animator.chipTrickRequest = pendingChipTricks.get(seat.visualSeat)!
+    pendingChipTricks.delete(seat.visualSeat)
+  }
   const pose = updateAvatarAnimator(seat.animator, {
     time,
     delta,
@@ -3916,6 +4149,8 @@ function animateSeat(
     // playing; nobody starts a random idle with a cigarette in hand.
     canSip: !seat.isHero && !seat.passedOut && time - seat.drinkStartedAt > DRINK_DURATION + 1 && !onSmokeBreak,
     idleBlocked: onSmokeBreak,
+    // (Not with a cigarette going, even parked: its puffs and taps take the same hand.)
+    chipTricks: chipTricksEnabled && !seat.isHero && !reducedMotion && !(smokeTable !== null && isSmoking(seat.smoke)),
     ...seat.funPose,
   })
   if (seat.animator.sipRequest) {
@@ -4129,7 +4364,7 @@ function animateSeat(
       ? 0.62 + (reducedMotion ? 0 : Math.sin(time * 3.2) * 0.18)
       : 0
   // Kept under the bloom threshold: at 2.4 the acting ring clipped to a white band with a blue halo.
-  seat.ring.material.emissiveIntensity = seat.winner ? 1.5 : seat.acting ? 0.95 : 0.8
+  seat.ring.material.emissiveIntensity = seat.winner ? 1.05 : seat.acting ? 0.95 : 0.8
   // A fully faded ring adds nothing to the picture (same pixels, measured): skip its draw and shadow draw.
   seat.ring.visible = seat.ring.material.opacity > 0
 
@@ -4141,13 +4376,13 @@ function animateSeat(
     seat.winnerHalo.rotation.z = reducedMotion ? 0 : time * 0.42
     seat.winnerHalo.scale.setScalar(celebrationPulse)
     seat.winnerHalo.material.opacity = reducedMotion
-      ? 0.78
-      : 0.64 + Math.sin(time * 3.8 + seat.phase) * 0.16
+      ? 0.24
+      : 0.2 + Math.sin(time * 3.8 + seat.phase) * 0.05
     seat.winnerSparkles.rotation.y = reducedMotion ? 0 : time * 0.34
     seat.winnerSparkles.position.y = reducedMotion ? 0 : Math.sin(time * 1.7 + seat.phase) * 0.06 + (time % 3) * 0.05
     seat.winnerSparkles.material.opacity = reducedMotion
-      ? 0.64
-      : 0.6 + Math.sin(time * 4.6 + seat.phase) * 0.25
+      ? 0.3
+      : 0.28 + Math.sin(time * 4.6 + seat.phase) * 0.1
   } else {
     seat.winnerHalo.material.opacity = 0
     seat.winnerSparkles.material.opacity = 0
@@ -4290,7 +4525,8 @@ function getSeatCardHold(seat: SeatRuntime, pose: AvatarPose, restY: number): Ho
   request.peek = pose.cardLift
   request.corner = pose.cardCorner
   request.tap = pose.cardTap
-  const asked = Math.max(pose.cardLift, Math.abs(pose.cardCorner), pose.cardTap, pose.cardHold) > 0.002
+  // (A left-hand tap is negative: measured like any other, so the cards wait for that hand too.)
+  const asked = Math.max(pose.cardLift, Math.abs(pose.cardCorner), Math.abs(pose.cardTap), pose.cardHold) > 0.002
   cardRest[0] = 0
   cardRest[1] = restY
   cardRest[2] = seat.cardLocalZ
@@ -4306,19 +4542,11 @@ function getSeatCardHold(seat: SeatRuntime, pose: AvatarPose, restY: number): Ho
 const foldWrist = new THREE.Vector3()
 const dealReleaseWorld = new THREE.Vector3()
 const dealtCardSample = createDealtCardSample()
-const foldTossSample = createFoldTossSample()
+const foldTossSample = createFoldStyleTossSample()
 /** Where a card comes from (relative to its resting spot) when nobody deals by hand and no deck point is set. */
 const DEFAULT_DEAL_FROM: Vec3 = [0, 0.3, -1.5]
 
-/**
- * Mucked cards: how far toward the middle they touch down and where they stop
- * (fractions of the way from the player's cards to the board, short of the
- * player's own bet), how far off to the player's left (the dealer puck sits
- * front-right), and how much the two cards drift and twist apart in the skid.
- */
-const FOLD_LAND_REACH = 0.13
-const FOLD_STOP_REACH = 0.2
-const FOLD_SIDE = -0.3
+/** (Mucked cards: where they land and stop, per style, are in avatarFoldStyles.ts.) */
 const FOLD_CARD_DRIFT = 0.07
 const FOLD_CARD_TWIST = 0.4
 
@@ -4331,15 +4559,17 @@ interface FoldTossPose {
 const foldTossPose: FoldTossPose = { position: [0, 0, 0], rotation: [0, 0, 0], fade: 0, spread: 0 }
 
 /**
- * A rigged player's fold, in the cards group's (seat-local) space: the hand
- * reaches the cards, they rise with the fingers as the wrist cocks, then they
- * are released on the flick, sail low and spinning toward the muck, hit the
- * felt and skid to a stop while slipping apart, and fade out. Timed against
- * the animator's fold (reach by ~0.2, cock to ~0.36, flick ~0.34-0.44 of the
- * cue). Returns a shared pose: read it before the next call.
+ * A rigged player's fold, in the cards group's (seat-local) space, in the style the animator
+ * picked (seat.animator.foldStyle, avatarFoldStyles.ts). Pinch styles: the cards rise into the
+ * fingers, leave them on the release, fly (low, or high and spinning flat), hit the felt and skid
+ * apart. Push styles (slap, slide): the cards stay on the felt under the palm or the fingertips,
+ * ride the hand forward, and glide on alone when it lets go. Then they fade in the muck.
+ * Returns a shared pose: read it before the next call.
  */
 function getFoldTossPose(seat: SeatRuntime, t: number, restY: number): FoldTossPose {
   const pose = foldTossPose
+  const style = Math.max(0, seat.animator.foldStyle)
+  const timing = getFoldStyleTiming(style)
   const restX = 0
   const restZ = seat.cardLocalZ
   const board = seat.anchors.board
@@ -4347,8 +4577,29 @@ function getFoldTossPose(seat: SeatRuntime, t: number, restY: number): FoldTossP
   let heldX = restX
   let heldY = restY
   let heldZ = restZ
-  if (wrist) {
-    seat.root.worldToLocal(wrist.getWorldPosition(foldWrist))
+  if (wrist) seat.root.worldToLocal(wrist.getWorldPosition(foldWrist))
+  if (!timing.airborne) {
+    // Pushed: the cards ride the animator's push curve along the felt toward the middle (the hand
+    // rides the same curve until it lets go), then glide on, braking, turning a little, and fade.
+    const toX = board[0] - restX
+    const toZ = board[2] - restZ
+    const len = Math.hypot(toX, toZ) || 1
+    const pushed = getFoldPushDistance(style, t)
+    if (seat.cards.userData.foldSeedKey !== seat.actionKey) {
+      seat.cards.userData.foldSeedKey = seat.actionKey
+      seat.cards.userData.foldSeed = motionUnit(hashMotionSeed(`fold:${seat.playerId}:${seat.actionKey}`), 1)
+    }
+    const toss = sampleFoldStyleToss(style, Math.max(t, timing.release), Number(seat.cards.userData.foldSeed ?? 0), foldTossSample)
+    pose.position[0] = restX + (toX / len) * pushed
+    pose.position[1] = restY
+    pose.position[2] = restZ + (toZ / len) * pushed
+    pose.rotation[0] = 0
+    pose.rotation[1] = t < timing.release ? 0 : toss.yaw
+    pose.rotation[2] = 0
+    pose.fade = t < timing.release ? 0 : toss.fade
+    pose.spread = t < timing.release ? 0 : toss.spread
+    return pose
+  } else if (wrist) {
     // Cards pinched at their near edge: the thumb under it, index and middle on top.
     // (Round 12: the card centre used to sit just ahead of the wrist, so the whole hand lay
     // over the cards and read as a palm on top, not a pinch.)
@@ -4357,15 +4608,17 @@ function getFoldTossPose(seat: SeatRuntime, t: number, restY: number): FoldTossP
     // (Hands round 2: from the near edge, which stays just ahead of the wrist whatever the card size.)
     heldZ = foldWrist.z - 0.025 - HOLE_CARD_LENGTH / 2
   }
-  if (t < FOLD_RELEASE_AT) {
-    const grip = THREE.MathUtils.smoothstep(t, 0.17, 0.27)
+  if (t < timing.release) {
+    const grip = timing.airborne ? THREE.MathUtils.smoothstep(t, timing.grab[0], timing.grab[1]) : 1
     pose.position[0] = restX + (heldX - restX) * grip
-    pose.position[1] = restY + (heldY - restY) * grip
+    // (Hands round 4: never lower than the tilt needs, or the far edge dips into the felt when the
+    // hand lifts them only a little, as in the reluctant fold.)
+    pose.position[1] = Math.max(restY + (heldY - restY) * grip, restY + Math.sin(0.2 * grip) * HOLE_CARD_LENGTH * 0.55)
     pose.position[2] = restZ + (heldZ - restZ) * grip
-    // Near edge lifts as they come up off the felt.
-    pose.rotation[0] = -0.2 * grip
+    // Near edge lifts as they come up off the felt (pinch styles only).
+    pose.rotation[0] = timing.airborne ? -0.2 * grip : 0
     pose.rotation[1] = 0
-    pose.rotation[2] = 0.08 * grip
+    pose.rotation[2] = timing.airborne ? 0.08 * grip : 0
     pose.fade = 0
     pose.spread = 0
     return pose
@@ -4373,7 +4626,7 @@ function getFoldTossPose(seat: SeatRuntime, t: number, restY: number): FoldTossP
   // Release point: where the fingers let go (remembered for the flight).
   let from = seat.cards.userData.foldRelease as Vec3 | undefined
   if (!from) {
-    from = [heldX, heldY, heldZ]
+    from = [heldX, timing.airborne ? heldY : restY, heldZ]
     seat.cards.userData.foldRelease = from
   }
   // The same toss on every client: seeded by the fold itself.
@@ -4381,19 +4634,20 @@ function getFoldTossPose(seat: SeatRuntime, t: number, restY: number): FoldTossP
     seat.cards.userData.foldSeedKey = seat.actionKey
     seat.cards.userData.foldSeed = motionUnit(hashMotionSeed(`fold:${seat.playerId}:${seat.actionKey}`), 1)
   }
-  const toss = sampleFoldToss(t, Number(seat.cards.userData.foldSeed ?? 0), foldTossSample)
-  const landX = restX + (board[0] - restX) * FOLD_LAND_REACH + FOLD_SIDE
-  const landZ = restZ + (board[2] - restZ) * FOLD_LAND_REACH
-  const stopX = restX + (board[0] - restX) * FOLD_STOP_REACH + FOLD_SIDE * 1.1
-  const stopZ = restZ + (board[2] - restZ) * FOLD_STOP_REACH
+  const toss = sampleFoldStyleToss(style, t, Number(seat.cards.userData.foldSeed ?? 0), foldTossSample)
+  // A push glides on from where the hand let go; a throw lands out toward the muck.
+  const landX = timing.airborne ? restX + (board[0] - restX) * timing.landReach + timing.side : from[0]
+  const landZ = timing.airborne ? restZ + (board[2] - restZ) * timing.landReach : from[2]
+  const stopX = restX + (board[0] - restX) * timing.stopReach + timing.side * 1.1
+  const stopZ = Math.min(landZ, restZ + (board[2] - restZ) * timing.stopReach)
   const f = toss.flight
   if (f < 1) {
-    // Thrown flat: steady across the felt, dropping as it goes.
-    pose.position[0] = from[0] + (landX - from[0]) * f
-    pose.position[1] = from[1] + (restY - from[1]) * f * f + toss.arc
-    pose.position[2] = from[2] + (landZ - from[2]) * f
-    pose.rotation[0] = -0.35 * (1 - f)
+    // Thrown: steady across the felt, dropping as it goes.
+    pose.rotation[0] = -0.35 * (1 - f) * (style === FOLD_SPIN ? 0.3 : 1)
     pose.rotation[2] = 0.08 * (1 - f)
+    pose.position[0] = from[0] + (landX - from[0]) * f
+    pose.position[1] = Math.max(from[1] + (restY - from[1]) * f * f + toss.arc, restY + Math.sin(Math.abs(pose.rotation[0])) * HOLE_CARD_LENGTH * 0.55)
+    pose.position[2] = from[2] + (landZ - from[2]) * f
   } else {
     pose.position[0] = landX + (stopX - landX) * toss.skid
     pose.position[1] = restY
@@ -5219,6 +5473,10 @@ function createSceneRuntime(
     // start them now (if the room page has not already, see preloadRoom3D.ts)
     // so the pixels are in by the time the theme asks.
     setPbrWorkerBaker(bakePbrInWorker)
+    // The table's own maps (felt, rail, wood, chairs) go to the workers too.
+    setScenePixelBaker(bakeScenePixelsInWorker)
+    // Table maps first: they are short, and every theme needs them.
+    prebakeScenePixels()
     // (Only the basement has baked PBR surfaces.)
     if (readStoredTableTheme() === 'basement') prebakeBasementPbr()
   }
@@ -5237,8 +5495,8 @@ function createSceneRuntime(
   // Back-wall TV (roomTv.ts): fake news and a no-signal screensaver.
   const roomTv = createRoomTv()
   scene.add(roomTv.group)
-  // All-time leaderboard chalkboard, right of the dartboard (roomLeaderboardBoard.ts).
-  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(9.55, 5.0, -9.45), width: 2.6, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
+  // All-time leaderboard chalkboard, over the fridge at the left end of the back wall (roomLeaderboardBoard.ts).
+  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(-8.0, 5.05, -9.45), width: 2.4, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
   scene.add(leaderboardBoard.mesh)
   const table = createStylizedTable()
   scene.add(table.group)
@@ -5383,6 +5641,9 @@ function createSceneRuntime(
   let companionPreload = 0
   const preloadCompanionBody = () => {
     if (!companion || companionPreload) return
+    // (About 2.8 MB.) Not on a data saver, a slow link or a low-memory phone: there her first
+    // summon fetches it (she waits off screen for it, see BODY_WAIT_SECONDS in companion3D.ts).
+    if (isConstrainedDevice()) return
     const start = () => {
       if (companion && !runtime.disposed) requestCompanionBody(companion)
     }
@@ -5412,7 +5673,7 @@ function createSceneRuntime(
     rit: createRunItTwice3D(scene),
     lights,
     postFx,
-    frameBudget: new FrameBudget(0),
+    frameBudget: new AdaptiveFrameBudget(0),
     neonMaterials,
     overlayElements: new Map<string, HTMLElement>(),
     companion,
@@ -5488,13 +5749,14 @@ function createSceneRuntime(
   let lastViewport: { width: number; height: number } | null = null
   /** The lens for the current aspect (what a broken camera is reset to). */
   let baseFov: number = DESKTOP_CAMERA_FRAMING.fov
-  /** Adaptive render quality from the frame budget (see FrameBudget). */
-  let quality: RenderQuality = 0
-  /** The fine step inside the top tier that is applied right now (FINE_QUALITY_STEPS). */
-  let fineQuality = 0
+  /** Adaptive render quality from the frame budget (see AdaptiveFrameBudget; it starts on the rung that held last visit). */
+  let quality: RenderQuality = runtime.frameBudget.level
+  /** The fine step inside the top tier that is applied right now (FINE_QUALITY_STEPS; -1 is the full-DPR boost). */
+  let fineQuality = runtime.frameBudget.fine
   /** What the frame budget has asked for; applied by resize() once the table is still. */
-  let wantedQuality: RenderQuality = 0
-  let wantedFine = 0
+  let wantedQuality: RenderQuality = quality
+  let wantedFine = fineQuality
+  chipTricksEnabled = quality < 2
   const qualityGate = new QualityChangeGate()
   const resize = () => {
     // A host that collapses to 0x0 for a moment (hidden, mid-layout) keeps the
@@ -5506,8 +5768,14 @@ function createSceneRuntime(
     const { width, height } = viewport
     viewportWidth = width
     viewportHeight = height
-    const fine = FINE_QUALITY_STEPS[quality === 0 ? fineQuality : 0]!
-    const pixelRatio = Math.max(0.75, getSafePixelRatio(window.devicePixelRatio, width * height, quality >= 1) * fine.pixelRatio)
+    const fine = FINE_QUALITY_STEPS[quality === 0 ? Math.max(0, fineQuality) : 0]!
+    const cappedRatio = getSafePixelRatio(window.devicePixelRatio, width * height, quality >= 1)
+    const fullRatio = boostPixelRatio(window.devicePixelRatio, width, height, cappedRatio)
+    // The boost rung only exists where the device has more pixels than the capped ratio draws.
+    runtime.frameBudget.boostAvailable = fullRatio > cappedRatio * 1.08
+    const pixelRatio = quality === 0 && fineQuality < 0
+      ? fullRatio
+      : Math.max(0.75, cappedRatio * fine.pixelRatio)
     renderer.setPixelRatio(pixelRatio)
     renderer.setSize(width, height, false)
     // Top tier: 4x MSAA on the composer (crisp card, chip and rail edges);
@@ -5711,9 +5979,13 @@ function createSceneRuntime(
     }
     // A whole tier swaps shadows and materials, so it waits much longer for a
     // still table than a small pixel-ratio step does.
-    if (qualityGate.release(time, isTableBusy(runtime, time), wantedQuality !== quality ? 45 : undefined)) {
+    // (A fast drop, under 30 fps, waits no longer than a fine step does.)
+    if (qualityGate.release(time, isTableBusy(runtime, time), wantedQuality !== quality && !runtime.frameBudget.urgent ? 45 : undefined)) {
       quality = wantedQuality
+      chipTricksEnabled = quality < 2
       fineQuality = wantedFine
+      // Applied: the next change waits for a still table again.
+      runtime.frameBudget.urgent = false
       resize()
     }
 
@@ -5755,6 +6027,8 @@ function createSceneRuntime(
     animateWagers(runtime, time, reducedMotion)
     animatePot(runtime, time, reducedMotion, host)
     animatePersonalStacks(runtime, time, delta, reducedMotion)
+    // (After the stacks, which own their chips' places: a trick lays its chips over them.)
+    animateChipTricks(runtime, time, delta)
     animateBoardRuntime(runtime.board, time, reducedMotion)
     animateEffects(runtime, time, delta, reducedMotion)
     // Basement air replaces the lounge cone and the theme's own cone and dust
@@ -6241,6 +6515,7 @@ function createSceneRuntime(
     disposeChipTextures()
     disposeCardTextures()
     renderer.dispose()
+    // (The workers stay installed: only used while some room is deferring paints.)
     if (deferLinks) endDeferredTexturePaint()
   }
 

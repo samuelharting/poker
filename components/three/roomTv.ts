@@ -1,13 +1,22 @@
 /**
- * The TV on the basement back wall, left of the HOME GAME sign. A flat set on
+ * The TV on the basement back wall, right of the bulb (the HOME GAME sign is on
+ * its left). A flat set on
  * a wall bracket; its screen is a small canvas repainted a few times a second
  * by `roomTvScreen.ts`, plus a faint glow on the wall. No sound.
  */
 import * as THREE from 'three'
 import { paintTvFrame, TV_CANVAS } from './roomTvScreen'
 
-/** Centre of the screen, on the back wall (basement wall face is z = -9.45). */
-const TV_CENTER = new THREE.Vector3(-4.8, 5.3, -9.45)
+/** A random point in the schedule per page load, so each visit opens on different stories. */
+const startOffset = Math.random() * 100_000
+
+/**
+ * Centre of the screen, on the back wall (basement wall face is z = -9.45).
+ * Seated layout: the bottom edge (y 4.23) clears the opponents' name plates at
+ * every aspect, and at x 3 it stays clear of the top-left HUD bar even in a
+ * 1280 or 1366 wide window (at x -4.8 that bar covered the top of the set).
+ */
+const TV_CENTER = new THREE.Vector3(3.0, 5.25, -9.45)
 const SCREEN_W = 3.6
 const SCREEN_H = (SCREEN_W * TV_CANVAS.height) / TV_CANVAS.width
 /** Repaints per second. The screen is low-fi on purpose; this keeps it cheap. */
@@ -161,7 +170,7 @@ export function createRoomTv(): RoomTv {
   const glowTarget = new THREE.Color('#5a7fd0')
   let lastPaint = -1
   const paint = (time: number) => {
-    const info = paintTvFrame(ctx, time)
+    const info = paintTvFrame(ctx, time + startOffset)
     screenTexture.needsUpdate = true
     glowTarget.set(info.glow)
   }

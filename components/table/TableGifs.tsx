@@ -177,8 +177,9 @@ const AVOID_SELECTORS = [
   // Other players' nameplates / seat boxes (never hide who is who).
   '.desktop-3d-stage .cinematic-seat-panel',
   '.mobile-edge-seat-position',
-  // Top bars: the desktop HUD pill and the 2D toolbar.
+  // Top bars: the desktop corner dock and the 2D toolbar.
   '.room-hud-main',
+  '.hud-dock',
   '.pn-toolbar',
 ]
 

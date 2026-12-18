@@ -42,8 +42,8 @@ import { BULB_PART_NAMES, createLightCone, disposeLightCone } from '@/components
 import { collectTextures, ProgramGate, uploadTextures } from '@/components/three/shaderWarmup'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from '@/components/three/texturePaintQueue'
 import { setPbrWorkerBaker } from '@/components/three/themeTextures'
-import { bakePbrInWorker, prebakeBasementPbr } from '@/components/three/themeTextureWorkerClient'
-import { disposeSceneTextures } from '@/components/three/sceneTextures'
+import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels } from '@/components/three/themeTextureWorkerClient'
+import { disposeSceneTextures, setScenePixelBaker } from '@/components/three/sceneTextures'
 import { disposeChipTextures } from '@/components/three/tableChipGeometry'
 import { disposeCardTextures } from '@/components/three/cardMeshes'
 import { createChipStacks, createHeroCards } from './landingProps'
@@ -375,7 +375,9 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   const deferLinks = renderer.extensions.has('KHR_parallel_shader_compile')
   beginDeferredTexturePaint()
   setPbrWorkerBaker(bakePbrInWorker)
+  setScenePixelBaker(bakeScenePixelsInWorker)
   // Usually already running (LandingScene starts them as its chunk loads).
+  prebakeScenePixels()
   prebakeBasementPbr()
 
   const scene = new THREE.Scene()
@@ -400,11 +402,12 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   createShell(scene)
   const table = createStylizedTable()
   scene.add(table.group)
-  // Dressing over the game's basement: back bar, sconces, extra posters and
-  // pennants, faint haze, and the board for the title sign.
+  // Dressing over the game's basement: sconces, faint haze and the board for
+  // the title sign. No back bar, posters or pennants (owner: the walls keep
+  // only the TV, the neon, the dartboard, the fridge and the chalkboard).
   const dressing = createBackRoom({
     shell: false, couch: false, chairs: false, stools: false,
-    bar: true, sconces: true, art: true, haze: true, signBoard: true,
+    bar: false, sconces: true, art: false, haze: true, signBoard: true,
     anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
   })
   scene.add(dressing.group)
@@ -428,8 +431,8 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   // The game's TV, on and flipping channels, off to the far left of the title.
   const roomTv = createLandingTv(new THREE.Vector3(RESERVED.tv.x, RESERVED.tv.y, ROOM.backZ))
   scene.add(roomTv.group)
-  // The all-time leaderboard chalkboard, between the title board and the fight poster.
-  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(7.95, 5.5, ROOM.backZ), width: 2.3, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
+  // The all-time leaderboard chalkboard, right of the game's dartboard (x 7).
+  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(9.2, 5.2, ROOM.backZ), width: 2.3, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
   scene.add(leaderboardBoard.mesh)
   const chips = createChipStacks()
   scene.add(chips.group)
@@ -1038,6 +1041,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
       disposeChipTextures()
       disposeCardTextures()
       setPbrWorkerBaker(null)
+      setScenePixelBaker(null)
       endDeferredTexturePaint()
       renderer.dispose()
       renderer.forceContextLoss()

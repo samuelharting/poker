@@ -2,9 +2,9 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { FELT_TOP_Y, RAIL_WIDTH } from '@/components/three/tableArt'
+import { parseGltf } from '@/components/three/gltfLoader'
 import {
   APRON_BOTTOM_DROP,
-  DRACO_DECODER_PATH,
   FLOOR_SHADOW_HALF_SIZE,
   TABLE_AO_URL,
   TABLE_FLOOR_SHADOW_URL,
@@ -95,27 +95,40 @@ describe('3D table structure', () => {
     expect(number('FLOOR_SHADOW_HALF')).toEqual([...FLOOR_SHADOW_HALF_SIZE])
   })
 
-  it('ships the table model, its bakes and the Draco decoder, and keeps them small', () => {
+  it('ships the table model and its bakes, and keeps them small', () => {
     const size = (url: string) => {
       const file = path.join(repo, 'public', url)
       expect(existsSync(file), url).toBe(true)
       return statSync(file).size
     }
-    expect(size(TABLE_MODEL_URL)).toBeLessThan(200 * 1024)
+    // Meshopt packed: about 230 KB raw, under 100 KB as served (Brotli), and no Draco decoder to fetch.
+    expect(size(TABLE_MODEL_URL)).toBeLessThan(300 * 1024)
     expect(size(TABLE_AO_URL)).toBeLessThan(300 * 1024)
     expect(size(TABLE_FLOOR_SHADOW_URL)).toBeLessThan(100 * 1024)
-    for (const file of ['draco_wasm_wrapper.js', 'draco_decoder.wasm', 'draco_decoder.js']) {
-      expect(size(`${DRACO_DECODER_PATH}${file}`)).toBeGreaterThan(1000)
-    }
-    // The model carries the three meshes the game swaps in, Draco packed.
+    // The model carries the three meshes the game swaps in, meshopt packed.
     const glb = readFileSync(path.join(repo, 'public', TABLE_MODEL_URL))
     expect(glb.toString('latin1', 0, 4)).toBe('glTF')
     const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('utf8'))
     expect(json.nodes.map((node: { name: string }) => node.name).sort()).toEqual(['table-metal', 'table-underside', 'table-wood'])
-    expect(json.extensionsRequired).toContain('KHR_draco_mesh_compression')
+    expect(json.extensionsRequired).toContain('EXT_meshopt_compression')
+    expect(json.extensionsRequired).not.toContain('KHR_draco_mesh_compression')
     for (const mesh of json.meshes) {
-      const attributes = Object.keys(mesh.primitives[0].extensions.KHR_draco_mesh_compression.attributes)
+      const attributes = Object.keys(mesh.primitives[0].attributes)
       expect(attributes).toEqual(expect.arrayContaining(['POSITION', 'NORMAL', 'TEXCOORD_0', 'TEXCOORD_1']))
+    }
+  })
+
+  it('decodes the packed table model the way the game loads it (meshopt, float attributes back)', async () => {
+    const bytes = readFileSync(path.join(repo, 'public', TABLE_MODEL_URL))
+    const gltf = await parseGltf(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
+    for (const name of ['table-wood', 'table-underside', 'table-metal']) {
+      const mesh = gltf.scene.getObjectByName(name) as import('three').Mesh | undefined
+      expect(mesh?.isMesh, name).toBe(true)
+      const geometry = mesh!.geometry
+      for (const attribute of ['position', 'normal', 'uv', 'uv1']) {
+        expect(geometry.getAttribute(attribute)?.array, `${name} ${attribute}`).toBeInstanceOf(Float32Array)
+      }
+      expect(geometry.index!.count).toBeGreaterThan(0)
     }
   })
 })

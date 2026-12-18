@@ -496,22 +496,6 @@ export function createStylizedTable(): TableArt {
   feltMaterial.userData.feltGuides = FELT_GUIDES
   const felt = new THREE.Mesh(feltGeometry, feltMaterial)
   felt.name = 'printed-felt'
-  // The felt now prints the slot guides, so the board's flat 3D frames (cardMeshes,
-  // 'board-slot-outlines') would double them: hide them once they are in the scene.
-  // TODO(hands): drop that mesh in cardMeshes.createBoardRuntime and remove this.
-  let guideLookups = 0
-  felt.onBeforeRender = (_renderer, scene) => {
-    if (FELT_GUIDES.value <= 0) return
-    // Rooms build the board with the table; a scene without one (the landing) stops looking soon.
-    if (++guideLookups > 240) felt.onBeforeRender = () => {}
-    let found = false
-    scene.traverse(object => {
-      if (object.name !== 'board-slot-outlines') return
-      found = true
-      object.visible = false
-    })
-    if (found) felt.onBeforeRender = () => {}
-  }
   felt.receiveShadow = true
   group.add(felt)
 

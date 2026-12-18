@@ -44,7 +44,6 @@ export interface RunItTwice3D {
 export function createRunItTwice3D(scene: THREE.Scene): RunItTwice3D {
   const row2 = createBoardRuntime(scene)
   row2.group.name = 'run-it-twice-row-2'
-  row2.slotOutlines.visible = false
   placeRow2(row2)
   return {
     row2,
@@ -246,8 +245,6 @@ export function disposeRunItTwice3D(rit: RunItTwice3D) {
   rit.row2.group.removeFromParent()
   rit.row2.slots.forEach(slot => disposeCardMesh(slot.card))
   rit.row2.disposables.forEach(item => item.dispose())
-  rit.row2.slotOutlines.geometry.dispose()
-  ;(rit.row2.slotOutlines.material as THREE.Material).dispose()
 }
 
 /** While a hand is run twice the pot readout steps down to just in front of Run 2 (world z), else null. */

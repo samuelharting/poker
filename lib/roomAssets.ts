@@ -24,3 +24,22 @@ export function preloadRoomFirstFrameAssets() {
     }
   }
 }
+
+interface NetworkInformationLike {
+  saveData?: boolean
+  effectiveType?: string
+}
+
+/**
+ * True on a data saver, a slow link (3G or worse) or a phone with 2 GB of
+ * memory or less: optional downloads (Lady Luck's body before she is ever
+ * summoned) wait until they are really needed there.
+ */
+export function isConstrainedDevice(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const nav = navigator as Navigator & { connection?: NetworkInformationLike; deviceMemory?: number }
+  const connection = nav.connection
+  if (connection?.saveData === true) return true
+  if (connection?.effectiveType && /(^|-)2g$|^3g$/.test(connection.effectiveType)) return true
+  return typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 2
+}

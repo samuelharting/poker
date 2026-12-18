@@ -27,8 +27,12 @@ import { trackAsyncTexturePaint } from './texturePaintQueue'
 // Placement (world units; one unit is about 0.37 m)
 
 const FLOOR_Y = -2
-/** The bed: mattress on two pallets against the right wall. */
-export const DOG_BED = { x: 10.7, z: -5.85, width: 3.2, length: 5.1, palletLayer: 0.37, mattress: 0.5, blanket: 0.06 } as const
+/**
+ * The bed: mattress on two pallets against the right wall. A thick old
+ * mattress (about 25 cm): from the seat the table's far rail cuts across the
+ * bed, and the extra height lifts the lying dog's back and head clear of it.
+ */
+export const DOG_BED = { x: 10.7, z: -5.85, width: 3.2, length: 5.1, palletLayer: 0.37, mattress: 0.68, blanket: 0.06 } as const
 /** Height of the surface the dog stands on. */
 export const DOG_GROUND_Y = FLOOR_Y + DOG_BED.palletLayer * 2 + DOG_BED.mattress + DOG_BED.blanket
 /** Where the dog lies at first (facing +z, toward the hero's end of the room). */

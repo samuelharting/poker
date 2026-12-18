@@ -9,8 +9,7 @@
  * board then stays hidden; an empty list draws "No games yet".
  */
 import {
-  formatLeaderboardChips,
-  formatLeaderboardMoney,
+  formatLeaderboardBuyIns,
   sortLeaderboardRows,
   type LeaderboardRow,
 } from './leaderboard'
@@ -80,7 +79,7 @@ export function buildBoardModel(rows: readonly BoardSourceRow[], money: boolean,
       rank: 1 + sorted.filter(other => score(other) > shown).length,
       name: boardName(row.name),
       wins: String(row.wins),
-      net: money ? formatLeaderboardMoney(row.netCents) : formatLeaderboardChips(row.netChips),
+      net: formatLeaderboardBuyIns(row, money),
       sign: shown > 0 ? 'up' as const : shown < 0 ? 'down' as const : 'even' as const,
     }
   })

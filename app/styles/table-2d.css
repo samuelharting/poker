@@ -55,7 +55,8 @@
     pointer-events: none;
   }
 
-  .room-shell .room-hud .room-hud-main {
+  .room-shell .room-hud .room-hud-main,
+  .room-shell .room-hud .hud-dock {
     display: none;
   }
 

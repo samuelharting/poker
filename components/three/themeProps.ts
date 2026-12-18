@@ -1638,7 +1638,8 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   // (Owner: walls keep only the TV, the neon, the dartboard, the fridge and the chalkboard.)
   void frame
   // Dartboard: sisal board with a cabinet-less rim, face from the atlas, three darts stuck in.
-  const board = new THREE.Vector3(6.55, 4.9, wall)
+  // Right of the TV, over the cooler, on the TV's and the sign's centre line.
+  const board = new THREE.Vector3(7.0, 5.25, wall)
   matte.push([cylinder(0.56, 0.56, 0.07, 0, 0, 0, 48).rotateX(Math.PI / 2).translate(board.x, board.y, wall + 0.035), '#2e231a'])
   matte.push([new THREE.TorusGeometry(0.56, 0.012, 6, 48).translate(board.x, board.y, wall + 0.07), '#141414'])
   art.push(circleAtlasUv(new THREE.CircleGeometry(0.55, 48), BASEMENT_ATLAS.dartboard).translate(board.x, board.y, wall + 0.072))
@@ -1738,9 +1739,11 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     { origin: new THREE.Vector3(BASEMENT_SIDE_X, floor, BASEMENT_FRONT_Z), along: new THREE.Vector3(-1, 0, 0), normal: new THREE.Vector3(0, 0, -1), length: BASEMENT_SIDE_X - BASEMENT_BLOCK_END_X },
   ])
   buildBasementBackHalf(kit)
-  // Off to the right of the bulb: centred, the bare bulb hung right in front of the sign
-  // from the spectator and wide views and its glare ate the first letters.
-  if (neon) buildNeonTubes(kit, neon, new THREE.Vector3(2.85, 4.9, wall))
+  // Back wall, seen from the seat (left to right): chalkboard over the fridge,
+  // this sign, the bulb, the TV (roomTv.ts), the dartboard. Not centred: the
+  // bare bulb hung right in front of the sign and its glare ate the letters.
+  // Centre line y 5.25 with the TV and the dartboard, above the name plates.
+  if (neon) buildNeonTubes(kit, neon, new THREE.Vector3(-3.1, 5.25, wall))
 
   // ---- Merge the buckets ---------------------------------------------------
   const trimSet = createTrimWoodSet(build.textures, 16)

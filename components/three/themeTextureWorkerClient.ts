@@ -9,6 +9,8 @@ import type { BakedPbrPixels } from './themeTexturePbr'
 
 interface BakeReply {
   id: number
+  /** A scene map's RGBA (kind 'scene'). */
+  pixels?: ArrayBuffer
   albedo?: ArrayBuffer
   normal?: ArrayBuffer
   roughness?: ArrayBuffer | null
@@ -16,7 +18,7 @@ interface BakeReply {
 }
 
 interface Waiting {
-  resolve: (pixels: BakedPbrPixels | null) => void
+  resolve: (reply: BakeReply | null) => void
   timer: ReturnType<typeof setTimeout>
   worker: Worker
 }
@@ -36,6 +38,18 @@ const EARLY_BAKE_KEEP_MS = 90_000
  */
 export const BASEMENT_PBR_KEYS = ['basement-paneling', 'basement-floor', 'basement-rug', 'basement-ceiling', 'basement-trim'] as const
 
+/**
+ * The table's own maps (SCENE_PIXEL_SIZES in sceneTexturePixels.ts), which
+ * every theme draws, grouped by the field they share: a group goes to one
+ * worker, so its field is computed once. Spelled out for the same reason.
+ */
+export const SCENE_PIXEL_GROUPS = [
+  ['rail-hide-albedo', 'rail-hide-normal', 'rail-hide-roughness'],
+  ['felt-fibre-normal', 'felt-fibre-data'],
+  ['table-wood-albedo', 'table-wood-normal', 'table-wood-roughness'],
+  ['tufted-hide-albedo', 'tufted-hide-normal'],
+] as const
+
 let pool: Worker[] | null = null
 let unavailable = false
 let nextId = 1
@@ -44,13 +58,16 @@ let idleTimer: ReturnType<typeof setTimeout> | null = null
 const waiting = new Map<number, Waiting>()
 /** Bakes started before anyone asked (prebakeBasementPbr), by name: the first ask takes the result. */
 const early = new Map<string, Promise<BakedPbrPixels | null>>()
+const earlyScene = new Map<string, Promise<Uint8ClampedArray | null>>()
+/** Which worker a scene map group went to (its field is cached there). */
+const groupWorker = new Map<string, Worker>()
 
-function settle(id: number, pixels: BakedPbrPixels | null) {
+function settle(id: number, reply: BakeReply | null) {
   const entry = waiting.get(id)
   if (!entry) return
   waiting.delete(id)
   clearTimeout(entry.timer)
-  entry.resolve(pixels)
+  entry.resolve(reply && !reply.error ? reply : null)
   if (waiting.size === 0) scheduleShutdown()
 }
 
@@ -59,6 +76,7 @@ function shutdown() {
   if (waiting.size > 0 || !pool) return
   for (const worker of pool) worker.terminate()
   pool = null
+  groupWorker.clear()
 }
 
 function scheduleShutdown() {
@@ -73,6 +91,7 @@ function giveUp(error: unknown) {
   for (const id of [...waiting.keys()]) settle(id, null)
   for (const worker of pool ?? []) worker.terminate()
   pool = null
+  groupWorker.clear()
 }
 
 function startPool(): Worker[] | null {
@@ -86,18 +105,7 @@ function startPool(): Worker[] | null {
     for (let index = 0; index < size; index += 1) {
       // The URL must be spelled out here: the bundler finds the worker entry by this exact expression.
       const worker = new Worker(new URL('./themeTextureWorker.ts', import.meta.url), { name: 'poker-texture-bake' })
-      worker.onmessage = (event: MessageEvent<BakeReply>) => {
-        const reply = event.data
-        if (reply.error || !reply.albedo || !reply.normal) {
-          settle(reply.id, null)
-          return
-        }
-        settle(reply.id, {
-          albedo: new Uint8ClampedArray(reply.albedo),
-          normal: new Uint8ClampedArray(reply.normal),
-          roughness: reply.roughness ? new Uint8ClampedArray(reply.roughness) : null,
-        })
-      }
+      worker.onmessage = (event: MessageEvent<BakeReply>) => settle(event.data.id, event.data)
       worker.onerror = event => {
         event.preventDefault?.()
         giveUp(event.message)
@@ -124,6 +132,33 @@ export function bakePbrInWorker(key: string): Promise<BakedPbrPixels | null> {
 }
 
 function requestBake(key: string): Promise<BakedPbrPixels | null> {
+  return send(key, 'pbr').then(reply => reply?.albedo && reply.normal
+    ? {
+        albedo: new Uint8ClampedArray(reply.albedo),
+        normal: new Uint8ClampedArray(reply.normal),
+        roughness: reply.roughness ? new Uint8ClampedArray(reply.roughness) : null,
+      }
+    : null)
+}
+
+/** The worker with the fewest bakes still owed (ties: round robin). */
+function leastBusy(workers: Worker[]) {
+  let best = workers[nextWorker % workers.length]!
+  let bestLoad = Number.POSITIVE_INFINITY
+  for (let offset = 0; offset < workers.length; offset += 1) {
+    const worker = workers[(nextWorker + offset) % workers.length]!
+    let load = 0
+    for (const entry of waiting.values()) if (entry.worker === worker) load += 1
+    if (load < bestLoad) {
+      best = worker
+      bestLoad = load
+    }
+  }
+  nextWorker += 1
+  return best
+}
+
+function send(key: string, kind: 'pbr' | 'scene', group?: string): Promise<BakeReply | null> {
   const workers = startPool()
   if (!workers || workers.length === 0) return Promise.resolve(null)
   if (idleTimer !== null) {
@@ -132,17 +167,63 @@ function requestBake(key: string): Promise<BakedPbrPixels | null> {
   }
   const id = nextId
   nextId += 1
-  const worker = workers[nextWorker % workers.length]!
-  nextWorker += 1
+  let worker = group ? groupWorker.get(group) : undefined
+  if (!worker || !workers.includes(worker)) {
+    worker = leastBusy(workers)
+    if (group) groupWorker.set(group, worker)
+  }
+  const target = worker
   return new Promise(resolve => {
     const timer = setTimeout(() => settle(id, null), BAKE_TIMEOUT_MS)
-    waiting.set(id, { resolve, timer, worker })
+    waiting.set(id, { resolve, timer, worker: target })
     try {
-      worker.postMessage({ id, key })
+      target.postMessage({ id, key, kind })
     } catch (error) {
       giveUp(error)
     }
   })
+}
+
+function sceneGroupOf(key: string) {
+  for (const group of SCENE_PIXEL_GROUPS) if ((group as readonly string[]).includes(key)) return group[0]
+  return key
+}
+
+function requestScenePixels(key: string): Promise<Uint8ClampedArray | null> {
+  return send(key, 'scene', sceneGroupOf(key)).then(reply => reply?.pixels ? new Uint8ClampedArray(reply.pixels) : null)
+}
+
+/**
+ * Computes a named table map (sceneTexturePixels.ts) in a worker; what
+ * sceneTextures.ts's setScenePixelBaker takes. Resolves to null when it has
+ * to be done on the main thread.
+ */
+export function bakeScenePixelsInWorker(key: string): Promise<Uint8ClampedArray | null> {
+  const started = earlyScene.get(key)
+  if (started) {
+    earlyScene.delete(key)
+    return started
+  }
+  return requestScenePixels(key)
+}
+
+/**
+ * Starts the table maps now (felt, rail, wood, chairs: every theme draws
+ * them), like prebakeBasementPbr, so they are computed off the main thread
+ * while the page loads the room. The room's own request picks them up.
+ */
+export function prebakeScenePixels() {
+  if (unavailable || typeof Worker === 'undefined') return
+  for (const group of SCENE_PIXEL_GROUPS) {
+    for (const key of group) {
+      if (earlyScene.has(key)) continue
+      const bake = requestScenePixels(key)
+      earlyScene.set(key, bake)
+      setTimeout(() => {
+        if (earlyScene.get(key) === bake) earlyScene.delete(key)
+      }, EARLY_BAKE_KEEP_MS)
+    }
+  }
 }
 
 /**

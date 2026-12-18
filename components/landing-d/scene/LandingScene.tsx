@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { prebakeBasementPbr } from '@/components/three/themeTextureWorkerClient'
+import { prebakeBasementPbr, prebakeScenePixels } from '@/components/three/themeTextureWorkerClient'
 import type { LandingRuntime, SeatState } from './landingRuntime'
 
 export type { SeatState } from './landingRuntime'
@@ -16,6 +16,8 @@ if (typeof window !== 'undefined') {
   // visit's cache): start them now, in parallel with the runtime chunk, so the
   // pixels are ready when the scene asks.
   try {
+    // Table maps first (short), so a one-worker pool does not queue them behind the basement.
+    prebakeScenePixels()
     prebakeBasementPbr()
   } catch {
     // The scene bakes on the main thread instead.

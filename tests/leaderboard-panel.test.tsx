@@ -31,8 +31,8 @@ describe('all-time leaderboard table', () => {
     const html = renderToStaticMarkup(<LeaderboardTable rows={rows} sortBy="net" showMoney youKey="alice" />)
     expect(html.indexOf('Alice')).toBeLessThan(html.indexOf('Bob'))
     expect(html).toContain('Alice (you)')
-    expect(html).toContain('+$6')
-    expect(html).toContain('-$2.50')
+    expect(html).toContain('+1.2')
+    expect(html).toContain('-0.5')
     expect(html).toContain('data-sign="up"')
     expect(html).toContain('data-sign="down"')
     expect(html).toContain('playing')
@@ -45,9 +45,9 @@ describe('all-time leaderboard table', () => {
     vi.stubGlobal('React', React)
     const html = renderToStaticMarkup(<LeaderboardTable rows={rows} sortBy="wins" showMoney={false} youKey={null} />)
     expect(html.indexOf('Bob')).toBeLessThan(html.indexOf('Alice'))
-    expect(html).toContain('+1,200')
+    expect(html).toContain('+1.2')
     expect(html).not.toContain('$')
-    expect(formatRowNet(rows[0]!, false)).toBe('-500')
+    expect(formatRowNet(rows[0]!, false)).toBe('-0.5')
   })
 
   it('colours the sign from the number shown, not the other unit', () => {
@@ -55,10 +55,10 @@ describe('all-time leaderboard table', () => {
     // Up in chips over all nights, but down in dollars (nights at different chip values).
     const mixed = [row({ key: 'carl', name: 'Carl', netChips: 400, netCents: -400 })]
     const money = renderToStaticMarkup(<LeaderboardTable rows={mixed} sortBy="net" showMoney youKey={null} />)
-    expect(money).toContain('-$4')
+    expect(money).toContain('-0.8')
     expect(money).toContain('data-sign="down"')
     const chips = renderToStaticMarkup(<LeaderboardTable rows={mixed} sortBy="net" showMoney={false} youKey={null} />)
-    expect(chips).toContain('+400')
+    expect(chips).toContain('+0.4')
     expect(chips).toContain('data-sign="up"')
   })
 

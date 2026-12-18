@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import {
   getBoardCardFaceTexture,
   getCardFaceTexture,
@@ -365,7 +364,13 @@ function clampCardLighting<T extends THREE.MeshStandardMaterial>(material: T, sh
         #ifdef USE_CLEARCOAT
           cardGloss += dot(clearcoatSpecularDirect + clearcoatSpecularIndirect, cardLuma) * material.clearcoat;
         #endif
-        outgoingLight += vec3(1.0, 0.985, 0.95) * min(cardGloss * 0.7, ${sheen.toFixed(3)});`
+        outgoingLight += vec3(1.0, 0.985, 0.95) * min(cardGloss * 0.7, ${sheen.toFixed(3)});
+        // Paper sheen: coated stock brightens toward grazing angles (Fresnel), a soft lift
+        // across the whole card that follows its bow and tilt, scaled by how lit the card is
+        // so it never glows in shade. Capped well under the sheen ceiling: ranks stay ink-dark.
+        float cardFacing = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+        float cardFresnel = pow(1.0 - cardFacing, 4.0);
+        outgoingLight += vec3(1.0, 0.985, 0.95) * cardFresnel * ${(sheen * 0.6).toFixed(3)} * clamp(cardLight, 0.0, 1.0);`
     : ''
   material.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -514,12 +519,18 @@ function getCardShadowTexture() {
   canvas.height = 80
   const context = canvas.getContext('2d')
   if (context) {
-    context.filter = 'blur(6px)'
-    context.fillStyle = 'rgba(0, 0, 0, 0.85)'
-    context.beginPath()
-    context.roundRect?.(12, 12, 40, 56, 6)
-    if (!context.roundRect) context.rect(12, 12, 40, 56)
-    context.fill()
+    // Two layers: a wide, faint penumbra and a tight, darker contact core just inside the
+    // card's footprint, so a card on the felt reads as touching it, not floating over a blur.
+    const layer = (blur: number, alpha: number, inset: number) => {
+      context.filter = `blur(${blur}px)`
+      context.fillStyle = `rgba(0, 0, 0, ${alpha})`
+      context.beginPath()
+      context.roundRect?.(12 + inset, 12 + inset, 40 - inset * 2, 56 - inset * 2, 6)
+      if (!context.roundRect) context.rect(12 + inset, 12 + inset, 40 - inset * 2, 56 - inset * 2)
+      context.fill()
+    }
+    layer(7, 0.5, -1)
+    layer(2.5, 0.6, 2)
   }
   cardShadowTexture = new THREE.CanvasTexture(canvas)
   cardShadowTexture.matrixAutoUpdate = false
@@ -671,7 +682,11 @@ function placeCardShadow(card: CardMesh, elements: ArrayLike<number>) {
   shadowQuaternion.setFromAxisAngle(shadowYawAxis, yaw)
   const spread = unitScale * (1 + Math.max(0, lift) * 2)
   // A propped card only covers the felt under its footprint (plus a soft spill).
-  shadowScale.set(spread, 1, card.propped ? spread * (0.42 + 0.58 * flat) : spread)
+  // A tilted card (a peek, a pick-up, a flip) only covers its footprint seen from above: each
+  // axis shrinks with how far it tips out of the felt's plane (never under a third: the blur).
+  const footX = card.propped ? 1 : Math.max(0.34, Math.hypot(elements[0]!, elements[2]!) / Math.max(1e-6, unitScale))
+  const footZ = card.propped ? 0.42 + 0.58 * flat : Math.max(0.34, Math.hypot(elements[8]!, elements[10]!) / Math.max(1e-6, unitScale))
+  shadowScale.set(spread * footX, 1, spread * footZ)
   // (A propped card's shadow lies a little toward its resting edge: the raised end hides the rest from the seat.)
   shadowPosition.set(cardWorld.x, FELT_TOP_Y + 0.003, cardWorld.z + (card.propped ? 0.1 * unitScale : 0))
   shadowWorld.compose(shadowPosition, shadowQuaternion, shadowScale)
@@ -726,8 +741,6 @@ export interface BoardRuntime {
   slots: BoardSlot[]
   visibleCount: number
   clearedAt: number
-  /** Faint printed outlines marking the five board spots. */
-  slotOutlines: THREE.Mesh
   /** Shared stand geometry/material, disposed with the scene. */
   disposables: Array<{ dispose(): void }>
   /**
@@ -778,24 +791,7 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
   // it tilts and lifts with the card) instead of any brightening of the face.
   const rimGeometry = roundedFrameGeometry(1.0, 88 / 63, CARD_CORNER_RADIUS, 0.07)
 
-  // All five slot outlines merge into one faint draw on the felt.
-  const outlineParts = BOARD_XS.map(x => {
-    const part = roundedFrameGeometry(BOARD_CARD_WIDTH * 1.04, BOARD_CARD_DEPTH * 1.04, 0.05, 0.012)
-    part.translate(x, 0, BOARD_Z)
-    return part
-  })
-  const outlineGeometry = mergeGeometries(outlineParts, false) ?? outlineParts[0]!
-  outlineParts.forEach(part => { if (part !== outlineGeometry) part.dispose() })
-  const slotOutlines = new THREE.Mesh(outlineGeometry, new THREE.MeshBasicMaterial({
-    color: '#e9f5dc',
-    transparent: true,
-    opacity: 0.2,
-    depthWrite: false,
-  }))
-  slotOutlines.name = 'board-slot-outlines'
-  slotOutlines.position.y = FELT_TOP_Y + 0.003
-  slotOutlines.renderOrder = 1
-  group.add(slotOutlines)
+  // (The five slot guides are printed into the felt now: tableArt FELT_GUIDES.)
 
   // Each card leans back in a small dark-walnut stand with a brass lip, so it
   // reads as physically propped rather than floating.
@@ -858,7 +854,7 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
     }
   })
 
-  return { group, slots, visibleCount: 0, clearedAt: Number.NEGATIVE_INFINITY, slotOutlines, disposables }
+  return { group, slots, visibleCount: 0, clearedAt: Number.NEGATIVE_INFINITY, disposables }
 }
 
 /** Face brightness of rabbit cards: clearly not part of the hand, still easy to read. */

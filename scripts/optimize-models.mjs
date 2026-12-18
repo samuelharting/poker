@@ -25,8 +25,9 @@
 // The loaders need the meshopt decoder and turn the integer attributes back
 // into floats: components/three/gltfLoader.ts.
 //
-// The stylised Quaternius models and the Draco table are left alone: the host
-// serves .glb with Brotli, and for those files meshopt came out no smaller.
+// The stylised Quaternius models are left alone: the host serves .glb with
+// Brotli, and for those files meshopt came out no smaller. The table GLB is
+// meshopt packed by scripts/blender/build-room-assets.mjs.
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'

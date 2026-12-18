@@ -1,4 +1,5 @@
 import type { PlayerAvatarCelebration, PlayerAvatarIdleTell } from '@/lib/profile'
+import { FOLD_RELUCTANT, FOLD_SLAP, FOLD_SLIDE, FOLD_SPIN, getFoldPushHand, getFoldStyleTiming, pickFoldStyle } from './avatarFoldStyles'
 import {
   getOpponentTableActionPose,
   getPokerActionMotionProfile,
@@ -266,6 +267,8 @@ export interface AvatarAnimatorInput {
   canSip?: boolean
   /** Hands are busy with something the animator does not own (a smoke break): no random idles start. */
   idleBlocked?: boolean
+  /** The room can show chips in this seat's hand for an idle chip trick (see state.chipTrickAt). */
+  chipTricks?: boolean
 }
 
 interface Spring {
@@ -350,6 +353,20 @@ export interface AvatarAnimatorState {
   /** Small things done with the hole cards (see 4c): when the next starts, the one under way, which. */
   nextCardFidgetAt: number
   cardFidgetStartedAt: number
+  /** (Hands round 3) An idle chip trick: when it started (-inf: none), which (CHIP_TRICK_*), and when the next may start. */
+  chipTrickAt: number
+  chipTrickKind: number
+  nextChipTrickAt: number
+  /** Dev / room request to start a chip trick now (its kind), or -1. */
+  chipTrickRequest: number
+  /** Set by the room once it has picked the trick's column: its top chip (seat space), and how many chips are held. */
+  chipTrickGrip: Vec3 | null
+  chipTrickCount: number
+  /** (Hands round 4) The fold style (avatarFoldStyles.ts) of the fold under way or last played, the one before it, the fold it was picked for, and a dev override (-1: none). */
+  foldStyle: number
+  lastFoldStyle: number
+  foldKey: string
+  foldStyleForce: number
   cardFidgetKind: number
   /** Which hand this player lifts a corner with (+1 right, -1 left). */
   cardHand: 1 | -1
@@ -461,6 +478,42 @@ const HOLD_FRAME_PITCH = -0.85
 const HOLD_FRAME_ROLL = 0.45
 /** A server-driven peek reads on screen for at least this long, however short the tap. */
 export const LIVE_PEEK_MIN_HOLD_SECONDS = 1.8
+/**
+ * (Hands round 3) Idle chip tricks, done right on one column of the stack (the chips are far
+ * bigger than real ones, so nothing that needs them inside the hand reads true): the hand takes
+ * the top few chips, lifts them a few centimetres and lets them drop back, bottom chip first,
+ * the top one set down with the fingers. A quick cascade, or slow one-at-a-time clicks.
+ * Their lengths, and how far the chips are in the hand at `elapsed`: taken from 1.0 s, let go
+ * from duration - 1.6 s (getChipTrickCarry, 0 on the stack, 1 in hand).
+ */
+export const CHIP_TRICK_CASCADE = 0
+export const CHIP_TRICK_CLICKS = 1
+export const CHIP_TRICK_SECONDS = [6.4, 7.2] as const
+/** When the lifting starts, seconds into the trick (the chips are in hand by then). */
+export const CHIP_TRICK_HOLD_AT = 1.55
+/** How high the hand lifts the held chips (seat units, about 3 to 4 cm). */
+export const CHIP_TRICK_LIFT = [0.065, 0.085] as const
+// Per kind: cycle length, rise time, first release, gap between releases, fall time (s).
+const CHIP_TRICK_RHYTHM = [[1.35, 0.32, 0.58, 0.06, 0.09], [2.1, 0.4, 0.72, 0.19, 0.09]] as const
+/**
+ * How far one held chip is lifted (0 on its column, 1 at the full lift) `t` seconds after
+ * CHIP_TRICK_HOLD_AT. `index` 0 is the top chip, the one under the fingers: it rides with the
+ * hand and is set down after the others. The rest fall one by one from the bottom up, under
+ * gravity (a quick fall, no float). Continuous through each cycle and back to 0 at its end.
+ */
+export function getChipTrickLift(kind: number, t: number, index: number, count: number) {
+  if (t <= 0) return 0
+  const [cycle, rise, release, gap, fall] = CHIP_TRICK_RHYTHM[kind] ?? CHIP_TRICK_RHYTHM[0]
+  const p = t % cycle
+  const up = smoothStep(p / rise)
+  const last = release + Math.max(0, count - 2) * gap + fall
+  if (index === 0 || count < 2) return up * (1 - smoothStep((p - last) / Math.max(0.2, cycle - last - 0.08)))
+  const drop = clamp01((p - release - (count - 1 - index) * gap) / fall)
+  return up * (1 - drop * drop)
+}
+export function getChipTrickCarry(elapsed: number, duration: number) {
+  return smoothStep((elapsed - 1.0) / 0.55) * (1 - smoothStep((elapsed - (duration - 1.6)) / 0.55))
+}
 /** Big idles (see 7c): how many kinds, and how long each lasts. */
 const BIG_IDLE_KINDS = 8
 const BIG_IDLE_SECONDS = [2.8, 4.2, 2.8, 2.8, 3.2, 4.5, 3.4, 2.6, 4.6, 2.6, 2.9, 4.6, 4.2, 3.8, 3.2, 6.4, 3.6, 4.4] as const
@@ -594,6 +647,17 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
     // (From the hash, not random(): the shared random sequence stays as it was.)
     nextCardFidgetAt: 3 + 7 * (((hash >>> 8) & 0xff) / 255),
     cardFidgetStartedAt: Number.NEGATIVE_INFINITY,
+    chipTrickAt: Number.NEGATIVE_INFINITY,
+    chipTrickKind: 0,
+    chipTrickRequest: -1,
+    chipTrickGrip: null,
+    chipTrickCount: 0,
+    foldStyle: -1,
+    lastFoldStyle: -1,
+    foldKey: '',
+    foldStyleForce: -1,
+    // Each player on their own clock: the first one 14 to 40 s in.
+    nextChipTrickAt: 14 + 26 * (((hash >>> 4) & 0xff) / 255),
     cardFidgetKind: -1,
     cardHand: ((hash >>> 16) & 0xff) / 255 < 0.72 ? 1 : -1,
     cardsSquared: 0,
@@ -875,15 +939,17 @@ function restWristZ(railZ: number, shoulder: Vec3, shift: number) {
  * a few millimetres.
  */
 const CARD_REST_GOAL: Vec3 = [0, 0, 0]
+// (Hands round 3, probed: the fingertip bones sat 0 to 2 mm over the card backs, so the finger
+// pads sank about a centimetre into the cards. Both rests sit a centimetre higher.)
 function getCardRestTarget(anchors: AvatarAnchors, rest: number, side: 1 | -1, time: number, seed: number, motion: number): Vec3 {
   const drift = 0.004 * Math.sin(time * 0.7 + seed * 11) * motion
   if (rest === CARD_REST_CUP) {
     CARD_REST_GOAL[0] = anchors.cards[0] + side * (HOLE_PAIR_HALF_WIDTH * 0.45)
-    CARD_REST_GOAL[1] = anchors.cards[1] + 0.085 + drift
+    CARD_REST_GOAL[1] = anchors.cards[1] + 0.095 + drift
     CARD_REST_GOAL[2] = anchors.cards[2] + HOLE_CARD_LENGTH / 2 + 0.11
   } else {
     CARD_REST_GOAL[0] = anchors.cards[0] + side * (HOLE_PAIR_HALF_WIDTH * 0.95)
-    CARD_REST_GOAL[1] = anchors.cards[1] + 0.13 + drift
+    CARD_REST_GOAL[1] = anchors.cards[1] + 0.142 + drift
     CARD_REST_GOAL[2] = anchors.cards[2] + HOLE_CARD_LENGTH / 2 + 0.08
   }
   return CARD_REST_GOAL
@@ -1404,7 +1470,8 @@ export function computeAvatarTargetPose(
   const fidgetForce = process.env.NODE_ENV !== 'production' ? (globalThis as { __cardFidget?: number }).__cardFidget : undefined
   const peekBusy = Boolean(input.peeking) || Number.isFinite(state.livePeekSince) || time - state.livePeekEndedAt < 0.8
   const cardsFree = input.hasCards && !input.folded && !peekBusy && time - state.dealtAt > 1.7 &&
-    !Number.isFinite(state.bigIdleStartedAt) && !Number.isFinite(state.peekStartedAt) && !Number.isFinite(state.microStartedAt)
+    !Number.isFinite(state.bigIdleStartedAt) && !Number.isFinite(state.peekStartedAt) && !Number.isFinite(state.microStartedAt) &&
+    !Number.isFinite(state.chipTrickAt)
   if (!Number.isFinite(state.cardFidgetStartedAt) && cardsFree && motion > 0 &&
       ((canIdle && time >= state.nextCardFidgetAt) || (typeof fidgetForce === 'number' && !input.acting && !input.cueActive))) {
     state.cardFidgetStartedAt = time
@@ -1533,10 +1600,67 @@ export function computeAvatarTargetPose(
     }
   }
 
+  // 4d. (Hands round 3) An idle chip trick now and then: the stack hand takes the top few chips
+  // of one column and, right there, lifts them and lets them drop back (see CHIP_TRICK_*).
+  // Only while the cards rest (no peek, no card fidget, no big idle), never while acting, each
+  // player on their own clock. The room moves the chips (DesktopPokerRoom3D.tsx animateChipTricks)
+  // and tells the animator where the column's top chip is (state.chipTrickGrip, seat space).
+  {
+    const request = state.chipTrickRequest
+    state.chipTrickRequest = -1
+    const trickFree = input.hasCards && !input.folded && !peekBusy && time - state.dealtAt > 2.5 && motion > 0 &&
+      Boolean(input.realistic) && Boolean(input.chipTricks) && (input.stackHeight ?? 0) > 0.02 &&
+      !Number.isFinite(state.bigIdleStartedAt) && !Number.isFinite(state.peekStartedAt) &&
+      !Number.isFinite(state.microStartedAt) && !Number.isFinite(state.cardFidgetStartedAt)
+    const forced = request >= 0 && !input.acting && !input.cueActive
+    if (!Number.isFinite(state.chipTrickAt) && trickFree && (forced || (canIdle && time >= state.nextChipTrickAt))) {
+      state.chipTrickAt = time
+      state.chipTrickKind = forced ? request % CHIP_TRICK_SECONDS.length : state.random() < 0.55 ? CHIP_TRICK_CASCADE : CHIP_TRICK_CLICKS
+      state.chipTrickGrip = null
+      state.chipTrickCount = 0
+    }
+    if (Number.isFinite(state.chipTrickAt)) {
+      const e = time - state.chipTrickAt
+      const duration = CHIP_TRICK_SECONDS[state.chipTrickKind] ?? 6
+      const on = trickFree && !input.acting && !input.cueActive && !chatOn && !input.idleBlocked && !input.winner && !input.loser
+      if (e > duration || !on) {
+        state.chipTrickAt = Number.NEGATIVE_INFINITY
+        state.nextChipTrickAt = time + (28 + state.random() * 40) * (calmMode ? 1.6 : 1)
+      } else {
+        const w = envelope(e, duration, 0.6, 0.7) * motion
+        const held = getChipTrickCarry(e, duration)
+        const s = anchors.stack[0] < anchors.cards[0] ? -1 : 1
+        const S: Side = s > 0 ? 'R' : 'L'
+        const hand = s > 0 ? pose.handR : pose.handL
+        // The wrist sits up and back from the fingertips (probed: a pinch's tip bones are about
+        // 0.2 below, 0.17 ahead of and 0.08 inward of the wrist). Probed in the room: tip bones
+        // right on the top face put the finger pads a segment into the chip, so they stop 3.5 cm
+        // over it, on its near half (the side the hand comes from).
+        // Until the room has picked the column: the old guess at the stack's middle.
+        const top = state.chipTrickGrip
+        const lift = (CHIP_TRICK_LIFT[state.chipTrickKind] ?? 0.07) * held *
+          getChipTrickLift(state.chipTrickKind, e - CHIP_TRICK_HOLD_AT, 0, Math.max(2, state.chipTrickCount))
+        const goal = top
+          ? offset(top, s * 0.08, 0.24 + lift, 0.21)
+          : offset(anchors.stack, -s * 0.03, 0.07 + stackLift(input), -0.03)
+        blendTo(hand, goal, w)
+        pose.stackGrip = Math.max(pose.stackGrip, w)
+        handShape(pose, S, 'pinch', w)
+        handFrame(pose, S, w, 0.15, -0.38, 0.15)
+        if (S === 'R') pose.fingerCurlR = pose.fingerCurlR * (1 - w) + 0.45 * w
+        else pose.fingerCurlL = pose.fingerCurlL * (1 - w) + 0.45 * w
+        // A look down at the chips to take them, then the eyes go back up: it is done by feel.
+        const look = 1 - smoothStep((e - 1.7) / 0.8) * 0.75
+        add(bones.Head, 0.16 * look, s * 0.1 * look, 0, w)
+        add(bones.Chest, 0.04, s * 0.02, 0, w)
+      }
+    }
+  }
+
   // 5b. Small fidgets every few seconds so nobody sits frozen: fingers
   // drumming, a hand shifting on the rail, leaning onto one forearm, a
   // shoulder roll. Which one and when is by seed and time (no state, cheap).
-  if (canIdle && !Number.isFinite(state.peekStartedAt) && !Number.isFinite(state.bigIdleStartedAt) && !Number.isFinite(state.cardFidgetStartedAt)) {
+  if (canIdle && !Number.isFinite(state.peekStartedAt) && !Number.isFinite(state.bigIdleStartedAt) && !Number.isFinite(state.cardFidgetStartedAt) && !Number.isFinite(state.chipTrickAt)) {
     const period = (4.2 + seed * 3.4) * (input.realistic ? 1.8 : 1)
     const clock = time + seed * 31
     const phase = positiveModulo(clock, period)
@@ -1814,7 +1938,10 @@ export function computeAvatarTargetPose(
         // (Round 11, probed on every seat: the fingers tap the near half of the card backs. The old
         // spot was the cards' front edge with the wrist over the rail cushion, so by a few cm of
         // seat layout it either hovered 10 cm up or sank into the cards' edge.)
-        blendTo(pose.handR, offset(cards048, 0.06, 0.215 + 0.05 * cock - 0.105 * tap + 0.06 * lift, 0.24 + 0.02 * lift), reach)
+        // (Hands round 3: the knock lands on bare felt just outside the pair's right side, so it
+        // reads as a check on the table, not a tap on the cards, and a hand resting on the
+        // cards visibly lifts off them first. Same heights: felt and card backs are level.)
+        blendTo(pose.handR, offset(cards048, HOLE_PAIR_HALF_WIDTH + 0.13, 0.215 + 0.05 * cock - 0.105 * tap + 0.06 * lift, 0.24 + 0.02 * lift), reach)
         add(bones.WristR, 0.5 * tap - 0.35 * cock - 0.2 * lift, 0, 0, reach)
         pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + reach
         // Knuckle rap (a fist) or a two-finger tap, by the player's style; the
@@ -2002,6 +2129,104 @@ export function computeAvatarTargetPose(
         break
       }
       case 'fold': {
+        // (Hands round 4) Five fold styles (avatarFoldStyles.ts), picked per fold: the room moves
+        // the cards on the same timeline (getFoldTossPose). Every style ends in the lean back into
+        // the folded-arms rest (section 8), handed over by foldHandoff, so none ends in a pop.
+        if (state.foldKey !== input.actionKey) {
+          state.foldKey = input.actionKey
+          state.lastFoldStyle = state.foldStyle
+          state.foldStyle = pickFoldStyle(input.playerId, input.actionKey, input.tableHeat, state.lastFoldStyle)
+        }
+        if (state.foldStyleForce >= 0) state.foldStyle = state.foldStyleForce
+        const style = state.foldStyle
+        const timing = getFoldStyleTiming(style)
+        const boardX = anchors.board[0] - cards048[0]
+        const boardZ = anchors.board[2] - cards048[2]
+        const boardLen = Math.hypot(boardX, boardZ) || 1
+        // Toward the middle (seat space), per unit of push.
+        const ux = boardX / boardLen
+        const uz = boardZ / boardLen
+        if (style === FOLD_SLAP) {
+          // Up and cocked, a hard slap flat down on the backs, a shove along the felt, let go.
+          const up = smoothStep(t / 0.13) * (1 - smoothStep((t - 0.15) / 0.06))
+          const on = smoothStep((t - 0.12) / 0.09)
+          const lift = smoothStep((t - 0.46) / 0.1)
+          const back = smoothStep((t - 0.6) / 0.32)
+          const reach = smoothStep(t / 0.12)
+          // (The room pushes the cards on the same curve: getFoldPushDistance.)
+          const shove = getFoldPushHand(style, t)
+          // (Wrist a palm's length behind the pair's centre and low: the palm lands flat on both backs.)
+          blendTo(pose.handR, offset(cards048, 0.02 + ux * shove, 0.075 + 0.19 * up + 0.06 * lift, 0.13 + uz * shove), reach * (1 - back))
+          // The wrist cocks back on the wind-up and lands flat; the impact is a jolt, not a bounce.
+          const impact = pulse(t, 0.21, 0.02, 0.08) * motion
+          add(bones.WristR, -0.45 * up + 0.12 * impact, 0, 0, 1 - back)
+          handShape(pose, 'R', 'flat', reach * (1 - back))
+          handFrame(pose, 'R', on * (1 - back), 0.12, -0.5, 0.08)
+          pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + 0.1 * reach
+          add(bones.Chest, 0.12 * on * (1 - back) + 0.05 * impact, 0, 0)
+          add(bones.Head, 0.08 * impact - 0.04 * lift, 0, 0)
+          foldHandoff = back
+          if (!input.folded) handShape(pose, 'R', 'loose', back * 0.5)
+          break
+        }
+        if (style === FOLD_SLIDE) {
+          // Two fingertips on the backs, the cards pushed slowly off; the head turns away from them.
+          const reach = smoothStep(t / 0.24)
+          const lift = smoothStep((t - 0.64) / 0.1)
+          const back = smoothStep((t - 0.7) / 0.28)
+          const shove = getFoldPushHand(style, t)
+          blendTo(pose.handR, offset(cards048, 0.03 + ux * shove, 0.142 + 0.05 * lift, HOLE_CARD_LENGTH / 2 + 0.05 + uz * shove), reach * (1 - back))
+          handShape(pose, 'R', 'chipRest', reach * (1 - lift) * (1 - back))
+          handShape(pose, 'R', 'loose', lift * (1 - back))
+          handFrame(pose, 'R', reach * (1 - back), 0.2, -0.75, 0.06)
+          const away = smoothStep((t - 0.2) / 0.3) * (1 - back) * motion
+          add(bones.Head, -0.06 * away, -0.32 * away, 0.05 * away)
+          add(bones.Chest, -0.04 * away, -0.06 * away, 0)
+          foldHandoff = back
+          if (!input.folded) handShape(pose, 'R', 'loose', back * 0.5)
+          break
+        }
+        if (style === FOLD_SPIN || style === FOLD_RELUCTANT) {
+          const spin = style === FOLD_SPIN
+          const [g0, g1] = timing.grab
+          // Reluctant: a slow reach that hovers over the cards (the fingers not quite closing).
+          const reach = spin ? smoothStep(t / 0.15) : smoothStep(t / 0.34)
+          const hover = spin ? 0 : (1 - smoothStep((t - g0) / (g1 - g0))) * reach
+          const grip = smoothStep((t - g0) / (g1 - g0))
+          const cock = spin ? envelope(t - g0, timing.release - g0 + 0.02, 0.1, 0.04) * motion : envelope(t - g1, timing.release - g1 + 0.02, 0.05, 0.04) * motion
+          const flick = smoothStep((t - (timing.release - 0.04)) / 0.08)
+          const follow = pulse(t, timing.release, 0.06, 0.25) * motion
+          const back = smoothStep((t - (timing.release + 0.12)) / (0.9 - timing.release - 0.1))
+          // Spin: lifted to chest height, the wrist turned in, flung across the body toward the middle.
+          const liftY = spin ? 0.2 * grip : 0.03 * grip
+          const bob = spin ? 0 : 0.012 * Math.sin(t * 26) * hover * motion
+          const hold = offset(cards048, 0.06 - (spin ? 0.06 * cock : 0), 0.09 + liftY + 0.05 * hover + bob + 0.06 * cock, 0.3 + (spin ? 0.04 : 0.02) * cock)
+          blendTo(pose.handR, hold, reach * (1 - back))
+          const reachOut = spin ? 0.26 : 0.12
+          const toward: Vec3 = [cards048[0] + ux * reachOut - (spin ? 0.08 : 0), cards048[1] + 0.09 + (spin ? 0.12 : 0.02) + 0.04 * follow, cards048[2] + 0.22 + uz * reachOut]
+          blendTo(pose.handR, toward, flick * (1 - back))
+          // Spin: the forearm rolls the hand flat and the snap is sideways (about the vertical).
+          add(bones.WristR, (spin ? 0.15 : 0.3) * cock - (spin ? 0.15 : 0.35) * flick, (spin ? -0.7 * cock + 0.9 * flick : 0), (spin ? 0.25 : 0.2) * flick, 1 - back)
+          pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + (0.75 - 0.65 * flick) * reach * (spin ? 1 : 0.5 + 0.5 * grip)
+          handShape(pose, 'R', 'loose', hover * (1 - back) * 0.8)
+          handShape(pose, 'R', 'foldPinch', grip * (1 - flick) * (1 - back))
+          handShape(pose, 'R', 'open', flick * (1 - back) * 0.6)
+          handShape(pose, 'R', 'chipRest', flick * (1 - back) * 0.3)
+          handFrame(pose, 'R', reach * (1 - back), 0.1, 0.06 + 0.25 * cock - 0.6 * flick, 0.15 + (spin ? 0.35 * cock : 0))
+          if (spin) {
+            add(bones.Chest, 0.06 * grip * (1 - back), 0.1 * cock - 0.12 * follow, 0)
+          } else {
+            // A slow head shake while hovering, then a sigh as the cards go.
+            const shake = Math.sin(t * 22) * hover * motion
+            add(bones.Head, 0.1 * reach * (1 - back), 0.16 * shake, 0)
+            add(bones.Chest, 0.05 * reach * (1 - back) - 0.06 * follow, 0, 0)
+            pose.bodyPosition[1] -= 0.015 * follow
+          }
+          foldHandoff = back
+          if (!input.folded) handShape(pose, 'R', 'loose', back * 0.5)
+          break
+        }
+        // FOLD_FLICK.
         // Pick up both cards, draw back, a wrist-snap toss toward the middle
         // with follow-through, then lean back and fold the arms. Facing a big
         // bet, a small disgusted head shake.
@@ -2013,8 +2238,6 @@ export function computeAvatarTargetPose(
         // (Arms round, measured: the toss reached a fifth of the way to the board, half a metre
         // past the cards and out of arm's reach, so the whole trunk dived after it and the head
         // dropped 35 cm. The hand now lets go a hand's length past the cards; the cards fly on.)
-        const boardX = anchors.board[0] - cards048[0]
-        const boardZ = anchors.board[2] - cards048[2]
         const tossReach = Math.min(0.2, Math.hypot(boardX, boardZ) * 0.2) / (Math.hypot(boardX, boardZ) || 1)
         const toward: Vec3 = [
           cards048[0] + boardX * tossReach,
@@ -2080,7 +2303,8 @@ export function computeAvatarTargetPose(
     if (idleForce === IDLE_SIP && input.canSip && !input.reducedMotion) state.sipRequest = true
   }
   if (canIdle && time >= state.nextBigIdleAt && !Number.isFinite(state.bigIdleStartedAt) &&
-      !Number.isFinite(state.peekStartedAt) && !Number.isFinite(state.microStartedAt) && !Number.isFinite(state.cardFidgetStartedAt)) {
+      !Number.isFinite(state.peekStartedAt) && !Number.isFinite(state.microStartedAt) && !Number.isFinite(state.cardFidgetStartedAt) &&
+      !Number.isFinite(state.chipTrickAt)) {
     state.bigIdleStartedAt = time
     let kind = Math.floor(state.random() * BIG_IDLE_KINDS)
     if (kind === state.bigIdleKind || (kind === 5 && (!input.hasCards || input.folded))) kind = Math.floor(state.random() * BIG_IDLE_KINDS)

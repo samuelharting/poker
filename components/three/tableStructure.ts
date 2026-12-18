@@ -1,6 +1,5 @@
 import * as THREE from 'three'
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { createGltfLoader, loadGltf } from './gltfLoader'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { TABLE_FELT_SEMI_AXIS_X, TABLE_FELT_SEMI_AXIS_Z } from './tableWagerLayout'
 
@@ -36,8 +35,6 @@ export const FLOOR_SHADOW_HALF_SIZE = [7.4, 5.8] as const
 export const TABLE_MODEL_URL = '/models/room/poker-table.glb'
 export const TABLE_AO_URL = '/models/room/poker-table-ao.jpg'
 export const TABLE_FLOOR_SHADOW_URL = '/models/room/poker-table-floor.jpg'
-/** Draco decoder (copied from three's examples/jsm/libs/draco/gltf). */
-export const DRACO_DECODER_PATH = '/draco/'
 
 export type Profile = ReadonlyArray<readonly [number, number]>
 
@@ -265,13 +262,10 @@ function loadTexture(url: string) {
 export function loadTableModel(): Promise<TableModel | null> {
   if (typeof window === 'undefined' || typeof document === 'undefined') return Promise.resolve(null)
   tableModel ??= (async () => {
-    const draco = new DRACOLoader()
-    draco.setDecoderPath(DRACO_DECODER_PATH)
     try {
-      const loader = new GLTFLoader()
-      loader.setDRACOLoader(draco)
+      // Meshopt packed (scripts/blender/build-room-assets.mjs): the decoder the people already use.
       const [gltf, occlusion, floorShadow] = await Promise.all([
-        loader.loadAsync(TABLE_MODEL_URL),
+        loadGltf(createGltfLoader(), TABLE_MODEL_URL),
         loadTexture(TABLE_AO_URL),
         loadTexture(TABLE_FLOOR_SHADOW_URL),
       ])
@@ -289,8 +283,6 @@ export function loadTableModel(): Promise<TableModel | null> {
     } catch (error) {
       console.warn('The table model could not be loaded; keeping the stand-in base.', error)
       return null
-    } finally {
-      draco.dispose()
     }
   })()
   return tableModel

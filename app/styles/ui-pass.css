@@ -26,8 +26,7 @@
   .table-scene[data-desktop-three='true'] .blind-tip-dismiss:focus-visible,
   .room-shell .social-dock-toggle:focus-visible,
   .room-shell .drink-button:focus-visible,
-  .room-shell .room-hud .hud-sound-trigger:focus-visible,
-  .room-shell .room-hud .hud-settings-trigger:focus-visible,
+  .room-shell .room-hud .hud-dock-btn:focus-visible,
   .desktop-3d-stage .cinematic-seat-target:focus-visible .cinematic-seat-panel {
     outline: none;
     box-shadow: var(--ui-focus);
@@ -283,27 +282,6 @@
   .table-scene[data-desktop-three='true'] .pot-display-label {
     font-size: 10px;
     letter-spacing: 0.16em;
-  }
-
-  /* Room capsule ----------------------------------------------------------- */
-
-  .room-shell .room-hud .room-hud-main {
-    border-color: var(--ui-border);
-    background: var(--ui-glass);
-    box-shadow: var(--ui-shadow);
-  }
-
-  .room-shell .room-hud .hud-sound-trigger,
-  .room-shell .room-hud .hud-settings-trigger {
-    transition:
-      background var(--dur-fast) var(--ease-out),
-      color var(--dur-fast) var(--ease-out),
-      transform var(--dur-fast) var(--ease-out);
-  }
-
-  .room-shell .room-hud .hud-sound-trigger:active,
-  .room-shell .room-hud .hud-settings-trigger:active {
-    transform: scale(0.96);
   }
 
   /* Bottom-left dock: Table talk + drinks share one height and surface ------ */
@@ -902,22 +880,6 @@
     letter-spacing: 0.06em;
   }
 
-  /* Top bar: Sound and Settings are one family of buttons. */
-  .room-shell .room-hud .hud-sound-trigger,
-  .room-shell .room-hud .hud-settings-trigger {
-    min-height: 38px;
-    padding: 0 14px;
-    border-radius: var(--r-pill);
-    color: var(--c-text-1);
-    font: 700 13px / 1 var(--font-ui);
-    letter-spacing: 0.01em;
-  }
-
-  .room-shell .room-hud .hud-sound-trigger:hover,
-  .room-shell .room-hud .hud-settings-trigger:hover {
-    background: rgba(255, 255, 255, 0.07);
-  }
-
   /* Chat open: your own speech bubble moves above your cards instead of
      hiding under the chat panel. */
   .table-scene[data-desktop-three='true']:has(.social-dock.is-open) .own-hand-area .own-hand-social {
@@ -1013,19 +975,6 @@
 }
 
 @media (min-width: 1024px) {
-  .room-shell .room-hud .hud-sound-trigger > span,
-  .room-shell .room-hud .hud-settings-trigger .hud-settings-trigger-label {
-    font: 700 13px / 1 var(--font-ui);
-    letter-spacing: 0.01em;
-    text-transform: none;
-  }
-
-  .room-shell .room-hud .hud-sound-trigger-glyph,
-  .room-shell .room-hud .hud-settings-trigger-glyph {
-    width: 15px;
-    height: 15px;
-  }
-
   .table-scene[data-desktop-three='true'] .btn-quick-unit {
     margin-left: 2px;
   }

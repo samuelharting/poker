@@ -3,8 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { TableState } from '@/lib/poker/types'
 import {
-  formatLeaderboardChips,
-  formatLeaderboardMoney,
+  formatLeaderboardBuyIns,
   sortLeaderboardRows,
   type LeaderboardRow,
   type LeaderboardSort,
@@ -34,7 +33,7 @@ export function TrophyGlyph({ className }: { className?: string }) {
 
 /** P&L text for a row: dollars when the table prices chips, else chips. */
 export function formatRowNet(row: Pick<LeaderboardRow, 'netCents' | 'netChips'>, showMoney: boolean): string {
-  return showMoney ? formatLeaderboardMoney(row.netCents) : formatLeaderboardChips(row.netChips)
+  return formatLeaderboardBuyIns(row, showMoney)
 }
 
 export function LeaderboardTable({
@@ -61,7 +60,7 @@ export function LeaderboardTable({
             <th scope="col" className="ledger-rank-col"><span className="landing-sr-only">Rank</span></th>
             <th scope="col">Player</th>
             <th scope="col">Wins</th>
-            <th scope="col">P&amp;L</th>
+            <th scope="col">Buy-ins</th>
             <th scope="col" className="leaderboard-minor">Hands</th>
             <th scope="col" className="leaderboard-minor">Best pot</th>
           </tr>
@@ -159,13 +158,13 @@ export function LeaderboardLayer({ tableState, yourId }: { tableState: TableStat
         </div>
         <div className="ledger-settle-body">
           <div className="leaderboard-sort" role="group" aria-label="Sort by">
-            <button type="button" aria-pressed={sortBy === 'net'} onClick={() => setSortBy('net')}>P&amp;L</button>
+            <button type="button" aria-pressed={sortBy === 'net'} onClick={() => setSortBy('net')}>Buy-ins</button>
             <button type="button" aria-pressed={sortBy === 'wins'} onClick={() => setSortBy('wins')}>Wins</button>
           </div>
           <LeaderboardTable rows={rows} sortBy={sortBy} showMoney={showMoney} youKey={youKey} />
           <p className="ledger-note leaderboard-note">
             Every night at this table. Players still seated include tonight so far.
-            {showMoney ? '' : ' P&L in chips.'}
+            {' Buy-ins up or down: what you Venmo.'}
           </p>
         </div>
       </div>

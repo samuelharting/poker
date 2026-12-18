@@ -1,8 +1,16 @@
 'use client'
 
+import type { ReactNode } from 'react'
 import type { GamePhase } from '@/lib/poker/types'
-import { TrophyGlyph, openLeaderboard } from '@/components/ui/LeaderboardLayer'
+import { openLeaderboard } from '@/components/ui/LeaderboardLayer'
 
+/**
+ * The 3D room's controls: a small cluster of round icon buttons in the top
+ * right corner (sound, leaders, settings), each with a tooltip on hover and
+ * keyboard focus. The neon sign in the room is the title, so there is none here.
+ * The mobile bar below only shows if the 3D room ever renders on a narrow
+ * screen (phones normally get TwoDToolbar instead).
+ */
 interface RoomHudProps {
   isConnected: boolean
   isHost: boolean
@@ -18,53 +26,80 @@ interface RoomHudProps {
 
 function SettingsGlyph({ className }: { className?: string }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="3.2" stroke="currentColor" strokeWidth="1.7" />
-      <path d="M12 2.8v3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      <path d="M12 18.2v3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      <path d="M2.8 12h3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      <path d="M18.2 12h3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      <path d="M5.5 5.5l2.1 2.1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      <path d="M16.4 16.4l2.1 2.1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      <path d="M18.5 5.5l-2.1 2.1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      <path d="M7.6 16.4l-2.1 2.1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true" focusable="false">
+      <path
+        d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.7" />
     </svg>
   )
 }
 
 function SoundGlyph({ muted, className }: { muted: boolean; className?: string }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M5 9.2h3.2L12.5 6v12l-4.3-3.2H5z" fill="currentColor" />
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true" focusable="false">
+      <path
+        d="M11 5 6 9H3.5a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H6l5 4z"
+        fill="currentColor"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
       {muted ? (
-        <>
-          <path d="m16.2 9.2 4.2 4.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-          <path d="m20.4 9.2-4.2 4.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        </>
+        <path d="m15.8 9.3 5.4 5.4m0-5.4-5.4 5.4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
       ) : (
         <>
-          <path d="M16 9.2c1.2 1.5 1.2 4.1 0 5.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-          <path d="M18.8 6.8c2.7 2.8 2.7 7.6 0 10.4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M15.5 8.9a4.6 4.6 0 0 1 0 6.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M18.6 6a8.8 8.8 0 0 1 0 12" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
         </>
       )}
     </svg>
   )
 }
 
+function TrophyGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true" focusable="false">
+      <path d="M7 4h10v5a5 5 0 0 1-10 0z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+      <path d="M7 6H4.5v1.5A3.5 3.5 0 0 0 7.6 11M17 6h2.5v1.5a3.5 3.5 0 0 1-3.1 3.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M12 14v4M8 20.5h8M9.5 18h5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 function formatHudAmount(amount: number): string {
   return `$${amount.toLocaleString()}`
+}
+
+interface DockButtonProps {
+  label: string
+  tip: string
+  className?: string
+  pressed?: boolean
+  expanded?: boolean
+  onClick: () => void
+  children: ReactNode
+}
+
+/** One round icon button. The tooltip is CSS (hover and keyboard focus); the aria-label names it. */
+function DockButton({ label, tip, className = '', pressed, expanded, onClick, children }: DockButtonProps) {
+  return (
+    <button
+      type="button"
+      className={`hud-dock-btn ${className}`.trim()}
+      aria-label={label}
+      aria-pressed={pressed}
+      aria-expanded={expanded}
+      data-tip={tip}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  )
 }
 
 export function RoomHud({
@@ -117,46 +152,33 @@ export function RoomHud({
         </div>
       </div>
 
-      <div className="room-hud-main room-hud-share-panel">
-        <div className="room-hud-code-row">
-          <span className="room-brand-wordmark">Poker Night</span>
-        </div>
-        <div className="room-hud-label">Table controls</div>
-        <div className="room-hud-control-row">
-          <button
-            type="button"
-            className={`hud-sound-trigger ${soundMuted ? 'is-muted' : 'is-on'}`}
-            aria-label={soundMuted ? 'Unmute table sounds' : 'Mute table sounds'}
-            aria-pressed={soundMuted}
-            onClick={onToggleSound}
-          >
-            <SoundGlyph muted={soundMuted} className="hud-sound-trigger-glyph" />
-            <span>{soundMuted ? 'Muted' : 'Sound'}</span>
-          </button>
-          <button
-            type="button"
-            className="hud-sound-trigger hud-leaders-trigger"
-            aria-label="Open all-time leaders"
-            onClick={openLeaderboard}
-          >
-            <TrophyGlyph />
-            <span>Leaders</span>
-          </button>
-          <button
-            type="button"
-            className={`hud-settings-trigger ${settingsOpen ? 'is-open' : ''}`}
-            aria-label={settingsOpen ? 'Close settings' : 'Open settings'}
-            onClick={onToggleSettings}
-          >
-            <span className="hud-settings-trigger-icon" aria-hidden="true">
-              <SettingsGlyph className="hud-settings-trigger-glyph" />
-            </span>
-            <span className="hud-settings-trigger-label">
-              {settingsOpen ? 'Close' : 'Settings'}
-            </span>
-          </button>
-        </div>
-      </div>
+      <nav
+        className="hud-dock"
+        aria-label="Game menu"
+        data-connected={isConnected ? 'true' : 'false'}
+      >
+        <DockButton
+          label={soundMuted ? 'Unmute table sounds' : 'Mute table sounds'}
+          tip={soundMuted ? 'Unmute sound' : 'Mute sound'}
+          className={`is-sound ${soundMuted ? 'is-muted' : 'is-on'}`}
+          pressed={soundMuted}
+          onClick={onToggleSound}
+        >
+          <SoundGlyph muted={soundMuted} className="hud-dock-glyph" />
+        </DockButton>
+        <DockButton label="Open all-time leaders" tip="Leaders" className="is-leaders" onClick={openLeaderboard}>
+          <TrophyGlyph className="hud-dock-glyph" />
+        </DockButton>
+        <DockButton
+          label={settingsOpen ? 'Close settings' : 'Open settings'}
+          tip={settingsOpen ? 'Close settings' : isConnected ? 'Settings' : 'Settings, reconnecting'}
+          className={`is-settings ${settingsOpen ? 'is-open' : ''}`}
+          expanded={settingsOpen}
+          onClick={onToggleSettings}
+        >
+          <SettingsGlyph className="hud-dock-glyph" />
+        </DockButton>
+      </nav>
     </div>
   )
 }

@@ -246,6 +246,17 @@ export function formatLeaderboardMoney(cents: number): string {
   return rounded > 0 ? `+${body}` : rounded < 0 ? `-${body}` : body
 }
 
+/**
+ * Signed buy-ins (how the group settles on Venmo): +2.8, -0.4, 0. From dollars when the
+ * table prices chips ($5 a buy-in by default), else from chips (1,000 a buy-in).
+ */
+export function formatLeaderboardBuyIns(row: { netCents: number; netChips: number }, money: boolean): string {
+  const buyIns = money ? finite(row.netCents) / (5 * 100) : finite(row.netChips) / 1000
+  const rounded = Math.round(buyIns * 10) / 10
+  const body = Math.abs(rounded).toLocaleString('en-US', { maximumFractionDigits: 1 })
+  return rounded > 0 ? `+${body}` : rounded < 0 ? `-${body}` : '0'
+}
+
 /** Signed chip text: +1,200, -450, 0. */
 export function formatLeaderboardChips(chips: number): string {
   const rounded = Math.trunc(finite(chips))

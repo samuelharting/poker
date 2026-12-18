@@ -325,7 +325,7 @@ export function paintLeaderboardBoard(ctx: CanvasRenderingContext2D, model: Boar
     ink.textAlign = 'center'
     ink.fillText('Wins', winsX, FRAME_PX + 222)
     ink.textAlign = 'right'
-    ink.fillText(model.money ? 'P&L' : 'P&L (chips)', right, FRAME_PX + 222)
+    ink.fillText('Buy-ins', right, FRAME_PX + 222)
 
     const top = FRAME_PX + 318
     const step = 118

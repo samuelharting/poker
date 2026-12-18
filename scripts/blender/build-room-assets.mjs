@@ -4,13 +4,35 @@
 //
 // Needs Blender 4.2 or newer (set BLENDER to its executable if it is not in the
 // default Windows install folder). Each build script models its asset from the
-// numbers the game uses, bakes ambient occlusion and exports a Draco GLB; this
-// wrapper then squeezes the baked PNGs into small greyscale JPEGs.
+// numbers the game uses, bakes ambient occlusion and exports a plain GLB; this
+// wrapper then packs the GLB with meshopt (the decoder the game already ships
+// for the people, so no Draco decoder is fetched) and squeezes the baked PNGs
+// into small greyscale JPEGs.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
+import { NodeIO } from '@gltf-transform/core'
+import { ALL_EXTENSIONS, EXTMeshoptCompression, KHRMeshQuantization } from '@gltf-transform/extensions'
+import { quantize } from '@gltf-transform/functions'
+import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer'
+
+/**
+ * Packs a GLB in place: normals and the second UV set as 16-bit integers
+ * (12 and 16 bits used), positions and the tiling first UV set left as exact
+ * floats, then EXT_meshopt_compression. Decoded by components/three/gltfLoader.ts.
+ */
+async function packGlb(file) {
+  await MeshoptEncoder.ready
+  await MeshoptDecoder.ready
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder })
+  const doc = await io.read(file)
+  await doc.transform(quantize({ quantizeNormal: 12, quantizeTexcoord: 16, pattern: /^(NORMAL|TEXCOORD_\d)$/ }))
+  doc.createExtension(KHRMeshQuantization).setRequired(true)
+  doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE })
+  await io.write(file, doc)
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '..', '..')
@@ -35,7 +57,7 @@ function findBlender() {
 
 const BUILDS = {
   // `negate`: stored white-is-shadow, because the game uses that bake as an alpha map.
-  table: { script: 'build_poker_table.py', bakes: [{ name: 'poker-table-ao' }, { name: 'poker-table-floor', negate: true }] },
+  table: { script: 'build_poker_table.py', glb: 'poker-table', bakes: [{ name: 'poker-table-ao' }, { name: 'poker-table-floor', negate: true }] },
 }
 
 const only = arg('only')
@@ -52,6 +74,7 @@ for (const [name, build] of Object.entries(BUILDS)) {
     throw new Error(`${build.script} did not finish`)
   }
   for (const line of log.split(/\r?\n/)) if (line.startsWith('PART')) console.log(`  ${line}`)
+  await packGlb(path.join(outDir, `${build.glb}.glb`))
   for (const bake of build.bakes) {
     const png = path.join(outDir, `${bake.name}.png`)
     const jpg = path.join(outDir, `${bake.name}.jpg`)

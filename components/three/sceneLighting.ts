@@ -43,16 +43,16 @@ export const BASEMENT_ENV = {
   sideCool: [0.09, 0.115, 0.14],
   sideWarm: [0.24, 0.15, 0.085],
   /**
-   * The wall TV (roomTv.ts, world (-4.8, 5.3, -9.45)) and the HOME GAME neon
-   * (world (2.85, 4.9, back wall)), as the probe sees them on its back wall: a
+   * The wall TV (roomTv.ts, world (3.0, 5.25, -9.45)) and the HOME GAME neon
+   * (world (-3.1, 5.25, back wall)), as the probe sees them on its back wall: a
    * cool screen rectangle and a hot orange strip, so the varnish, the waxed
    * rail, chips and glasses reflect the lights that are really in the room.
    */
   tv: [0.3, 0.36, 0.52],
-  tvPosition: [-4.8, 3.9, -7.9],
+  tvPosition: [3.0, 3.85, -7.9],
   tvSize: [3.6, 2.0],
   neon: [3.2, 1.15, 0.32],
-  neonPosition: [2.85, 3.5, -7.9],
+  neonPosition: [-3.1, 3.85, -7.9],
   neonSize: [3.0, 0.32],
 } as const
 

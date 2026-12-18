@@ -1,128 +1,165 @@
 /*
- * Desktop gameplay HUD (>= 1024px, over the 3D room): room capsule, action
+ * Desktop gameplay HUD (>= 1024px, over the 3D room): room controls, action
  * tray, hero hand, social toggle. Selectors are scoped to the desktop 3D
  * table so the 2D layout (app/styles/table-2d.css) is unaffected.
  */
 
 @media (min-width: 1024px) {
-  /* Room capsule --------------------------------------------------------- */
+  /* Room controls: a small cluster of round icon buttons, top right ------- */
 
   .room-shell .room-hud {
-    top: 16px;
-    left: 18px;
-    right: auto;
+    top: calc(14px + env(safe-area-inset-top));
+    right: calc(16px + env(safe-area-inset-right));
+    left: auto;
     height: auto;
     padding: 0;
     pointer-events: none;
   }
 
-  .room-shell .room-hud .room-hud-main {
+  .room-shell .room-hud .hud-dock {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 6px;
-    width: auto;
-    padding: 5px 6px 5px 16px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-pill);
-    background: var(--surface-glass-strong);
-    box-shadow: var(--shadow-2);
-    backdrop-filter: blur(12px) saturate(1.2);
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid rgba(244, 239, 228, 0.09);
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(22, 26, 28, 0.62), rgba(8, 11, 12, 0.58));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 6px 18px rgba(0, 0, 0, 0.32);
+    backdrop-filter: blur(14px) saturate(1.3);
+    -webkit-backdrop-filter: blur(14px) saturate(1.3);
     pointer-events: auto;
   }
 
-  .room-shell .room-hud .room-hud-code-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 0;
+  .room-shell .room-hud .hud-dock-btn {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
     padding: 0;
     border: 0;
-    background: none;
-    box-shadow: none;
-  }
-
-  .room-shell .room-hud .room-brand-wordmark {
-    color: var(--c-brass-400);
-    font-family: var(--font-display);
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  .room-shell .room-hud .room-hud-room-pill {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 6px;
-    min-height: 0;
-    padding: 6px 12px;
-    border: 1px solid var(--line-soft);
-    border-radius: var(--r-pill);
-    background: rgba(255, 255, 255, 0.05);
-  }
-
-  .room-shell .room-hud .room-hud-room-label {
-    color: var(--c-text-3);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: var(--tracking-caps);
-    text-transform: uppercase;
-  }
-
-  .room-shell .room-hud .room-code {
-    color: var(--c-text-1);
-    font-family: var(--font-display);
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.14em;
-  }
-
-  .room-shell .room-hud .room-hud-control-row {
-    display: flex;
-    gap: 4px;
-    padding: 0;
-    border: 0;
-    background: none;
-    box-shadow: none;
-  }
-
-  .room-shell .room-hud .hud-sound-trigger,
-  .room-shell .room-hud .hud-settings-trigger {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    width: auto;
-    min-width: 40px;
-    min-height: 40px;
-    height: 40px;
-    padding: 0 14px;
-    border: 1px solid transparent;
-    border-radius: var(--r-pill);
+    border-radius: 50%;
     background: transparent;
-    box-shadow: none;
-    color: var(--c-text-2);
-    font-size: 13px;
-    font-weight: 600;
-    transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+    color: rgba(244, 239, 228, 0.78);
+    cursor: pointer;
+    transition:
+      background var(--dur-fast, 140ms) var(--ease-out, ease-out),
+      color var(--dur-fast, 140ms) var(--ease-out, ease-out),
+      transform var(--dur-fast, 140ms) var(--ease-out, ease-out);
   }
 
-  .room-shell .room-hud .hud-sound-trigger:hover,
-  .room-shell .room-hud .hud-settings-trigger:hover,
-  .room-shell .room-hud .hud-settings-trigger.is-open {
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--c-text-1);
+  .room-shell .room-hud .hud-dock-glyph {
+    width: 17px;
+    height: 17px;
+    transition: transform 320ms var(--ease-out, ease-out);
   }
 
-  .room-shell .room-hud .hud-settings-trigger-icon {
-    width: auto;
-    height: auto;
-    border: 0;
-    background: none;
-    box-shadow: none;
+  .room-shell .room-hud .hud-dock-btn:hover {
+    background: rgba(255, 255, 255, 0.09);
+    color: #fff;
   }
 
-  .room-shell .room-hud .hud-sound-trigger.is-muted {
-    color: var(--c-ruby-500);
+  .room-shell .room-hud .hud-dock-btn:active {
+    transform: scale(0.92);
+  }
+
+  .room-shell .room-hud .hud-dock-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--c-ink-900, #0b1112), 0 0 0 4px var(--c-brass-400, #f2c766);
+  }
+
+  /* Muted: a red slashed speaker on a faint red wash, readable at a glance. */
+  .room-shell .room-hud .hud-dock-btn.is-muted {
+    background: rgba(226, 80, 92, 0.16);
+    color: #ff8a94;
+  }
+
+  .room-shell .room-hud .hud-dock-btn.is-muted:hover {
+    background: rgba(226, 80, 92, 0.26);
+    color: #ffb3b9;
+  }
+
+  .room-shell .room-hud .hud-dock-btn.is-leaders:hover {
+    color: var(--c-brass-400, #f2c766);
+  }
+
+  .room-shell .room-hud .hud-dock-btn.is-settings:hover .hud-dock-glyph {
+    transform: rotate(45deg);
+  }
+
+  .room-shell .room-hud .hud-dock-btn.is-open {
+    background: rgba(242, 199, 102, 0.18);
+    color: var(--c-brass-400, #f2c766);
+  }
+
+  /* Reconnecting: a small amber dot on the settings button. */
+  .room-shell .room-hud .hud-dock[data-connected='false'] .hud-dock-btn.is-settings::before {
+    content: '';
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #f5a524;
+    box-shadow: 0 0 0 2px rgba(8, 11, 12, 0.9);
+  }
+
+  /* Tooltip centred under each button; the last one is right-aligned so it
+     stays on screen. */
+  .room-shell .room-hud .hud-dock-btn::after {
+    --tip-x: -50%;
+    content: attr(data-tip);
+    position: absolute;
+    top: calc(100% + 9px);
+    left: 50%;
+    padding: 5px 9px;
+    border: 1px solid rgba(244, 239, 228, 0.1);
+    border-radius: 8px;
+    background: rgba(10, 13, 14, 0.94);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+    color: rgba(244, 239, 228, 0.92);
+    font: 600 11.5px / 1.2 var(--font-ui, system-ui, sans-serif);
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    opacity: 0;
+    transform: translate(var(--tip-x), -3px);
+    transition:
+      opacity 120ms var(--ease-out, ease-out),
+      transform 120ms var(--ease-out, ease-out);
+    pointer-events: none;
+  }
+
+  .room-shell .room-hud .hud-dock-btn:hover::after,
+  .room-shell .room-hud .hud-dock-btn:focus-visible::after {
+    opacity: 1;
+    transform: translate(var(--tip-x), 0);
+    transition-delay: 250ms;
+  }
+
+  .room-shell .room-hud .hud-dock-btn:last-child::after {
+    --tip-x: 0;
+    right: 0;
+    left: auto;
+  }
+
+  .room-shell .room-hud .hud-dock-btn:focus-visible::after {
+    transition-delay: 0ms;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .room-shell .room-hud .hud-dock-btn,
+    .room-shell .room-hud .hud-dock-glyph,
+    .room-shell .room-hud .hud-dock-btn::after {
+      transition: none;
+    }
+
+    .room-shell .room-hud .hud-dock-btn.is-settings:hover .hud-dock-glyph {
+      transform: none;
+    }
   }
 
   /* Action tray ---------------------------------------------------------- */
