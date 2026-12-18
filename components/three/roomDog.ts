@@ -2,7 +2,6 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { DOG_MODEL_SCALE, DOG_STEP_CYCLE, loadRoomDogModel, poseRoomDogModel, type RoomDogModel } from './roomDogModel'
-import { trackAsyncTexturePaint } from './texturePaintQueue'
 
 /**
  * The basement dog. All it does is lie on its bed and breathe; every 40 to 90
@@ -374,7 +373,21 @@ export interface RoomDog {
   disposables: Array<{ dispose: () => void }>
   /** Set once the model failed to load: the bed stays, with no dog on it. */
   failed: boolean
+  /** Fade-in after the reveal: room time it started (null = not started), done once past DOG_FADE_SECONDS. */
+  fade: { start: number | null; done: boolean; base: DogMaterialBase[] } | null
 }
+
+/** A dog material's lit values, so the fade-in can scale them up from dark (uniforms only: no new shader). */
+interface DogMaterialBase {
+  material: THREE.MeshPhysicalMaterial
+  color: THREE.Color
+  sheenColor: THREE.Color
+  specularIntensity: number
+  envMapIntensity: number
+}
+
+/** The dog comes up out of the dark corner over this long once it is in. */
+const DOG_FADE_SECONDS = 0.8
 
 export interface RoomDogOptions {
   /**
@@ -390,10 +403,11 @@ export interface RoomDogOptions {
 }
 
 /**
- * The bed and its shadows now, the dog once its GLB has loaded (about 1 MB).
+ * The bed and its shadows now, the dog once its GLB has loaded (about 0.6 MB).
  * Nothing stands in for the dog while it loads; if it fails, the bed stays
- * empty. The room's first frame waits for the load like a texture bake, so
- * the dog is normally there from the first frame.
+ * empty. The room's first frame does not wait for it (on a slow link that
+ * megabyte would hold the whole room): it fades in from the dark once loaded
+ * and linked.
  */
 export function createRoomDog(options: RoomDogOptions = {}): RoomDog {
   const group = new THREE.Group()
@@ -429,7 +443,7 @@ export function createRoomDog(options: RoomDogOptions = {}): RoomDog {
   shadow.visible = false
   group.add(shadow)
 
-  const dog: RoomDog = { group, brain: new DogBrain(), model: null, shadow, shadowMaterial, disposables, failed: false }
+  const dog: RoomDog = { group, brain: new DogBrain(), model: null, shadow, shadowMaterial, disposables, failed: false, fade: null }
   updateRoomDog(dog, 0, true)
   if (options.load !== false) loadDog(dog, options)
   return dog
@@ -437,8 +451,7 @@ export function createRoomDog(options: RoomDogOptions = {}): RoomDog {
 
 function loadDog(dog: RoomDog, options: RoomDogOptions) {
   let disposed = false
-  const finish = trackAsyncTexturePaint()
-  dog.disposables.push({ dispose: () => { disposed = true; finish() } })
+  dog.disposables.push({ dispose: () => { disposed = true } })
   loadRoomDogModel(options.url)
     .then(model => {
       if (disposed) {
@@ -453,6 +466,18 @@ function loadDog(dog: RoomDog, options: RoomDogOptions) {
       placeModel(model, dog.brain.pose, 0, true)
       const reveal = () => {
         if (disposed) return
+        dog.fade = {
+          start: null,
+          done: false,
+          base: model.materials.map(material => ({
+            material,
+            color: material.color.clone(),
+            sheenColor: material.sheenColor.clone(),
+            specularIntensity: material.specularIntensity,
+            envMapIntensity: material.envMapIntensity,
+          })),
+        }
+        applyDogFade(dog, 0)
         model.root.visible = true
         dog.shadow.visible = true
       }
@@ -462,14 +487,22 @@ function loadDog(dog: RoomDog, options: RoomDogOptions) {
       } else {
         reveal()
       }
-      finish()
     })
     .catch(error => {
       if (disposed) return
       dog.failed = true
       console.warn('Room dog: model failed to load; the bed stays empty.', error)
-      finish()
     })
+}
+
+/** 0 = dark, 1 = as tuned. At 1 the exact tuned values are restored. */
+function applyDogFade(dog: RoomDog, amount: number) {
+  for (const base of dog.fade?.base ?? []) {
+    base.material.color.copy(base.color).multiplyScalar(amount)
+    base.material.sheenColor.copy(base.sheenColor).multiplyScalar(amount)
+    base.material.specularIntensity = base.specularIntensity * amount
+    base.material.envMapIntensity = base.envMapIntensity * amount
+  }
 }
 
 /** Call once per frame with the room clock. Under reduced motion the dog only breathes. */
@@ -480,7 +513,15 @@ export function updateRoomDog(dog: RoomDog, time: number, reducedMotion: boolean
   dog.shadow.position.z = pose.z
   dog.shadow.rotation.y = pose.heading
   dog.shadow.scale.set(lerp(1.7, 1.25, stand) * DOG_SHADOW_SCALE, 1, lerp(3.0, 2.5, stand) * DOG_SHADOW_SCALE)
-  dog.shadowMaterial.opacity = lerp(0.5, 0.3, stand)
+  let fade = 1
+  if (dog.fade && !dog.fade.done) {
+    dog.fade.start ??= time
+    fade = Math.min(1, Math.max(0, (time - dog.fade.start) / DOG_FADE_SECONDS))
+    fade = fade * fade * (3 - 2 * fade)
+    applyDogFade(dog, fade)
+    if (fade >= 1) dog.fade.done = true
+  }
+  dog.shadowMaterial.opacity = lerp(0.5, 0.3, stand) * fade
   if (dog.model) placeModel(dog.model, pose, time, reducedMotion)
 }
 

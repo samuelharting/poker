@@ -132,6 +132,7 @@ import { applyTableTheme, disposeTableTheme, getThemeBloomScale, setThemeQuality
 import { readStoredTableTheme } from './tableThemes'
 import { useTableThemeId } from './useTableTheme'
 import { ensureSafeCamera, getSafePixelRatio, getSafeViewportSize } from './cameraSafety'
+import { getDeviceTier, lowEndWorkOff } from './deviceTier'
 import { createFoldStyleTossSample, foldStyleIndex, getFoldPushDistance, FOLD_SPIN, FOLD_STYLES, getFoldStyleTiming, sampleFoldStyleToss } from './avatarFoldStyles'
 import { AdaptiveFrameBudget, boostPixelRatio } from './adaptiveFrameBudget'
 import {
@@ -363,6 +364,8 @@ interface DesktopPokerRoom3DProps {
 
 interface SeatRuntime {
   playerId: string
+  /** Potato tier: animation time owed to a seat that rested last frame (see isSeatIdle). */
+  lazyDelta?: number
   root: THREE.Group
   /** A seat added mid-session stays hidden until the shaders it needs are linked (see ShaderLinks). */
   linkHold?: boolean
@@ -526,6 +529,12 @@ interface WagerRuntime {
 
 /** Seconds after the last thing that set the table moving (an action, a street, a payout) that it counts as still. */
 const TABLE_STILL_SECONDS = 2.4
+/** Potato tier (3): render scale on the CSS pixels. */
+const POTATO_RENDER_SCALE = 0.7
+/** Key shadow refresh period per quality tier (seconds). */
+const SHADOW_REFRESH_SECONDS = [1 / 30, 1 / 20, 1 / 15, 1 / 8] as const
+/** 30 fps cap: draw when this long has passed since the last drawn frame (ms; under 33.3 so a 60Hz vsync is never missed). */
+const FPS_CAP_INTERVAL_MS = 1000 / 30 - 4
 
 /**
  * Something is visibly animating: the room does not change render quality under it.
@@ -4019,6 +4028,44 @@ function stepSeatSmokeBreak(
   return true
 }
 
+/**
+ * Potato tier (see the seat loop in renderFrame): a seat that may pose at half
+ * rate. Anything that moves with purpose (its turn, a cue, a deal, a drink, a
+ * prank, a peek, a win or loss, the hero) keeps the full rate.
+ */
+function isSeatIdle(seat: SeatRuntime, prank: SeatPrankInput | null, dealer: DealerRuntime | null, time: number) {
+  if (seat.isHero || seat.acting || seat.winner || seat.loser || seat.peeking || prank) return false
+  if (dealer && dealer.seatId === seat.playerId) return false
+  if (time - seat.drinkStartedAt < DRINK_DURATION + 0.3) return false
+  return !getActionPlaybackSnapshot(seat.playback, time * 1000).isActive
+}
+
+/** Skeletons held still for this frame (no bone matrices, no bone texture upload); woken after the draw. */
+const restingSkeletons: THREE.Skeleton[] = []
+const REST_SKELETON = () => {}
+const seatSkeletons = new WeakMap<SeatRuntime, { avatar: SeatRuntime['avatar']; children: number; list: THREE.Skeleton[] }>()
+function restSeatSkeletons(seat: SeatRuntime) {
+  let cached = seatSkeletons.get(seat)
+  if (!cached || cached.avatar !== seat.avatar || cached.children !== seat.root.children.length) {
+    const list: THREE.Skeleton[] = []
+    seat.root.traverse(object => {
+      const skeleton = (object as THREE.SkinnedMesh).isSkinnedMesh ? (object as THREE.SkinnedMesh).skeleton : null
+      if (skeleton && !list.includes(skeleton)) list.push(skeleton)
+    })
+    cached = { avatar: seat.avatar, children: seat.root.children.length, list }
+    seatSkeletons.set(seat, cached)
+  }
+  for (const skeleton of cached.list) {
+    if (Object.prototype.hasOwnProperty.call(skeleton, 'update')) continue
+    skeleton.update = REST_SKELETON
+    restingSkeletons.push(skeleton)
+  }
+}
+function wakeRestingSkeletons() {
+  for (const skeleton of restingSkeletons) delete (skeleton as { update?: unknown }).update
+  restingSkeletons.length = 0
+}
+
 interface SeatForce {
   peeking?: boolean
   cue?: ThreeActionCue
@@ -5436,6 +5483,9 @@ function createSceneRuntime(
     powerPreference: 'high-performance',
   })
   renderer.setPixelRatio(getSafePixelRatio(window.devicePixelRatio, 0, false))
+  const deviceTier = getDeviceTier(renderer.getContext())
+  const lowEndOff = lowEndWorkOff()
+  host.dataset.deviceTier = String(deviceTier)
   // Checking every new shader's compile log is a synchronous GPU round trip
   // (40ms+ per program on ANGLE/D3D11): development keeps it, players skip it.
   renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production'
@@ -5637,13 +5687,23 @@ function createSceneRuntime(
       shaders.whenLinked(attach)
     })
   }
-  /** Idle-time preload of Lady Luck's body, once the room's own warm-up is done. */
+  /**
+   * Idle-time preload of Lady Luck's body, once the room's own warm-up is done
+   * and hands are being dealt. 0 = not yet, -1 = never (her summon fetches it).
+   */
   let companionPreload = 0
   const preloadCompanionBody = () => {
     if (!companion || companionPreload) return
+    // She only shows up on a 2-hand win streak (lib/poker/ladyLuck.ts), so a room still waiting
+    // for players does not fetch her yet; the animate loop retries once a hand is dealt.
+    if (viewRef.current.phase === 'waiting') return
     // (About 2.8 MB.) Not on a data saver, a slow link or a low-memory phone: there her first
     // summon fetches it (she waits off screen for it, see BODY_WAIT_SECONDS in companion3D.ts).
-    if (isConstrainedDevice()) return
+    // Potato devices (deviceTier.ts) keep her 2.8 MB body and its upload for her first summon too.
+    if (isConstrainedDevice() || deviceTier >= 3) {
+      companionPreload = -1
+      return
+    }
     const start = () => {
       if (companion && !runtime.disposed) requestCompanionBody(companion)
     }
@@ -5673,7 +5733,8 @@ function createSceneRuntime(
     rit: createRunItTwice3D(scene),
     lights,
     postFx,
-    frameBudget: new AdaptiveFrameBudget(0),
+    // Weak devices (few cores, little memory, an old GPU, ChromeOS) start on a low tier (deviceTier.ts).
+    frameBudget: new AdaptiveFrameBudget(0, { startLevel: deviceTier }),
     neonMaterials,
     overlayElements: new Map<string, HTMLElement>(),
     companion,
@@ -5775,7 +5836,10 @@ function createSceneRuntime(
     runtime.frameBudget.boostAvailable = fullRatio > cappedRatio * 1.08
     const pixelRatio = quality === 0 && fineQuality < 0
       ? fullRatio
-      : Math.max(0.75, cappedRatio * fine.pixelRatio)
+      : quality >= 3
+        // Potato: about 0.7 of the CSS pixels (the HUD and plates are DOM, still sharp).
+        ? Math.max(0.5, Math.min(cappedRatio, 1) * POTATO_RENDER_SCALE)
+        : Math.max(0.75, cappedRatio * fine.pixelRatio)
     renderer.setPixelRatio(pixelRatio)
     renderer.setSize(width, height, false)
     // Top tier: 4x MSAA on the composer (crisp card, chip and rail edges);
@@ -5822,6 +5886,12 @@ function createSceneRuntime(
 
   let lastTime = (performance.now() - runtime.startTime) / 1000
   let lastShadowAt = Number.NEGATIVE_INFINITY
+  /** 30 fps cap bookkeeping (see animate): when the last frame was drawn, and what it cost. */
+  let lastDrawnAt = -1
+  let drawnCostTaken = true
+  let cappedCost: number | null = null
+  /** Potato tier: which half of the idle seats poses this frame (see the seat loop). */
+  let lazySeatTick = 0
   let renderedFrames = 0
   const targetCamera = new THREE.Vector3()
   const targetLook = new THREE.Vector3()
@@ -5849,8 +5919,23 @@ function createSceneRuntime(
   const animate = () => {
     if (runtime.disposed || runtime.suspended) return
     runtime.animationFrame = window.requestAnimationFrame(animate)
-    runtime.lastFrameAt = performance.now()
+    const tickAt = performance.now()
+    runtime.lastFrameAt = tickAt
     if (!linksReady(runtime.lastFrameAt)) return
+    // 30 fps cap (bottom tier, or tier 2 while it is slow): an even 33 ms beat
+    // instead of a ragged 35-50 fps. The vsync right after a drawn frame tells
+    // what that frame cost; the budget judges that (see AdaptiveFrameBudget).
+    if (runtime.frameBudget.capFps && !lowEndOff) {
+      if (lastDrawnAt >= 0 && !drawnCostTaken) {
+        drawnCostTaken = true
+        if (tickAt - lastDrawnAt < FPS_CAP_INTERVAL_MS) cappedCost = (tickAt - lastDrawnAt) / 1000
+      }
+      if (tickAt - lastDrawnAt < FPS_CAP_INTERVAL_MS) return
+    } else {
+      cappedCost = null
+    }
+    lastDrawnAt = tickAt
+    drawnCostTaken = false
     try {
       renderFrame()
     } catch (error) {
@@ -5964,15 +6049,19 @@ function createSceneRuntime(
 
     // Shadow casters move slowly (idle avatars, chips): a fixed 30Hz refresh
     // (20Hz once quality steps down) keeps them smooth for far fewer passes.
-    if (time - lastShadowAt >= (quality === 0 ? 1 / 30 : 1 / 20) - 0.002) {
+    // Tier 2 refreshes at 15Hz, the potato tier at 8Hz (a 512 map: its own soft blur hides the steps).
+    if (time - lastShadowAt >= (lowEndOff ? (quality === 0 ? 1 / 30 : 1 / 20) : SHADOW_REFRESH_SECONDS[quality]) - 0.002) {
       renderer.shadowMap.needsUpdate = true
       lastShadowAt = time
     }
     // Automatic quality. The budget decides; the change itself waits until nothing on the table is
     // moving (a deal, a flip, chips in flight, the hero's own hands), so it is never seen mid-animation.
     // While a change is waiting the budget is not fed: it would be judging the old picture.
+    // Under the 30 fps cap it is fed what the last drawn frame cost (see animate), not the capped interval.
+    const budgetSeconds = cappedCost ?? frameSeconds
+    cappedCost = null
     if (!qualityGate.pending) {
-      const nextQuality = runtime.frameBudget.push(frameSeconds, time)
+      const nextQuality = runtime.frameBudget.push(budgetSeconds, time)
       if (nextQuality !== null) wantedQuality = nextQuality
       wantedFine = runtime.frameBudget.fine
       if (wantedQuality !== quality || (wantedQuality === 0 && wantedFine !== fineQuality)) qualityGate.request(time)
@@ -6013,11 +6102,28 @@ function createSceneRuntime(
     let winnerSeat: SeatRuntime | null = null
     setAvatarCalmMode(runtime.chill)
     setAvatarLookCalm(runtime.chill)
+    // Potato tier: idle opponents (nobody acting, dealing, drinking, pranked or
+    // in a cue) pose every other drawn frame, half of them on each, and their
+    // skeletons skip the bone upload on the frame they rest (lazySeatTick).
+    const lazySeats = quality >= 3 && !lowEndOff && !reducedMotion
+    // (A frame that threw after resting some skeletons never woke them.)
+    wakeRestingSkeletons()
+    lazySeatTick ^= 1
+    let seatIndex = 0
     for (const seat of runtime.seats.values()) {
+      seatIndex += 1
+      const prank = reducedMotion ? null : getSeatPrankInput(runtime.pranks, seat, time, runtime.seats)
+      if (lazySeats && ((seatIndex + lazySeatTick) & 1) === 1 && isSeatIdle(seat, prank, runtime.dealer, time)) {
+        seat.lazyDelta = (seat.lazyDelta ?? 0) + delta
+        restSeatSkeletons(seat)
+        continue
+      }
+      const seatDelta = seat.lazyDelta ? Math.min(0.1, delta + seat.lazyDelta) : delta
+      seat.lazyDelta = 0
       animateSeat(
-        seat, time, delta, actingSeat, reducedMotion, seat.playerId === sourceId ? 0 : heat, runtime.seats,
+        seat, time, seatDelta, actingSeat, reducedMotion, seat.playerId === sourceId ? 0 : heat, runtime.seats,
         time - runtime.boardRevealAt, runtime.anyWinner,
-        reducedMotion ? null : getSeatPrankInput(runtime.pranks, seat, time, runtime.seats),
+        prank,
         runtime.dealer, tableSocialFrame, SMOKE_ENABLED ? runtime.smoke : null
       )
       if (seat.winner && seat.root.visible && !winnerSeat) winnerSeat = seat
@@ -6076,7 +6182,8 @@ function createSceneRuntime(
     })
     animateSconceFlames(scene, time, reducedMotion)
     roomDog.group.visible = basementRoom
-    if (basementRoom) updateRoomDog(roomDog, time, reducedMotion)
+    // (Potato tier: the dog's pose runs on its own clock, so every other frame is enough.)
+    if (basementRoom && (!lazySeats || lazySeatTick === 0)) updateRoomDog(roomDog, time, reducedMotion)
     roomTv.group.visible = basementRoom
     if (basementRoom) roomTv.update(time)
     leaderboardBoard.setActive(basementRoom)
@@ -6236,6 +6343,7 @@ function createSceneRuntime(
       }
     }
 
+    if (sceneWarm && companionPreload === 0) preloadCompanionBody()
     updateLadyLuck(runtime, viewRef.current, host, time, delta, reducedMotion, viewportWidth, viewportHeight)
     const heroSmoke = runtime.firstPersonSmoke
     const heroSmokeInput = { time, delta, reducedMotion, force: false }
@@ -6335,6 +6443,7 @@ function createSceneRuntime(
     } else {
       renderer.render(scene, camera)
     }
+    wakeRestingSkeletons()
     renderedFrames += 1
     if (renderedFrames === 1) markLoad('first-frame')
     if (renderedFrames === 4) host.dataset.sceneReady = 'true'

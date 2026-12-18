@@ -1,4 +1,4 @@
-import { FINE_QUALITY_MAX, FrameBudget, type RenderQuality } from './sceneLighting'
+import { FINE_QUALITY_MAX, FrameBudget, LOWEST_RENDER_QUALITY, type RenderQuality } from './sceneLighting'
 
 /**
  * The room's frame budget: FrameBudget's ladder plus three things it lacks.
@@ -23,6 +23,15 @@ import { FINE_QUALITY_MAX, FrameBudget, type RenderQuality } from './sceneLighti
  *   switch); a device that never gets under that would never step down. The
  *   short windows count them as they are (a median shrugs off one hiccup), and
  *   skip only real pauses (over 1 s).
+ * - Weak devices start low. The room passes the tier deviceTier.ts guessed
+ *   (cores, memory, GPU, ChromeOS / phone); with nothing stored, the budget
+ *   starts there, and "cutting bought nothing" goes back there, not to tier 0.
+ *   It still climbs when the frames say there is headroom.
+ * - 30 fps cap. On the bottom tier (and on tier 2 while it cannot hold about
+ *   48 fps) the room draws every other vsync for an even cadence (`capFps`).
+ *   It then feeds `push` the time from a drawn frame to the next vsync, which
+ *   is what that frame cost (the uncapped frame time), so the budget can still
+ *   see headroom and step back up.
  */
 
 /** Wall-time window of the fast checks (seconds). */
@@ -56,6 +65,9 @@ const BOOST_MAX_DPR = 2
 export const STORED_VERDICT_MS = 3 * 24 * 3600 * 1000
 /** Short-window frames over this (ms) are pauses (a tab switch, a debugger), not slow frames. */
 const PAUSE_MS = 1000
+/** Tier 2: a short-window median over this (ms, about 48 fps) turns the 30 fps cap on; under CAP_OFF_MS (a frame that fits one 60Hz vsync: while capped, what a frame costs never reads under the vsync) turns it off. */
+const CAP_ON_MS = 21
+const CAP_OFF_MS = 17.5
 
 interface StoredStep {
   level: RenderQuality
@@ -83,7 +95,7 @@ function readStored(): StoredStep | null {
     const value = JSON.parse(raw) as Partial<StoredStep>
     const level = value.level
     const fine = value.fine
-    if (level !== 0 && level !== 1 && level !== 2) return null
+    if (level !== 0 && level !== 1 && level !== 2 && level !== 3) return null
     if (typeof fine !== 'number' || !Number.isInteger(fine) || fine < -1 || fine > FINE_QUALITY_MAX) return null
     const now = wallClock()
     const boostFailed = verdictHolds(value.boostFailed, value.boostFailedAt, now)
@@ -124,6 +136,8 @@ export class AdaptiveFrameBudget extends FrameBudget {
   boostAvailable = false
   /** True when the last change was a fast drop: the room applies it without the long wait for a still table. */
   urgent = false
+  /** Tier 2 only: the last short windows could not hold about 48 fps (see capFps). */
+  private capLatched = false
   private ownSettleUntil: number
   private short: number[] = []
   private shortStart = Number.NaN
@@ -149,10 +163,16 @@ export class AdaptiveFrameBudget extends FrameBudget {
   private savedKey = ''
   private readonly remember: boolean
 
-  constructor(startTime = 0, options: { remember?: boolean } = {}) {
+  constructor(startTime = 0, options: { remember?: boolean; startLevel?: RenderQuality } = {}) {
     super(startTime)
     this.ownSettleUntil = startTime + 5
     this.remember = options.remember !== false
+    const startLevel = options.startLevel ?? 0
+    this.restLevel = startLevel
+    if (startLevel > 0) {
+      this.level = startLevel
+      this.fine = FINE_QUALITY_MAX
+    }
     const stored = this.remember ? readStored() : null
     if (stored) {
       this.level = stored.level
@@ -183,6 +203,11 @@ export class AdaptiveFrameBudget extends FrameBudget {
     }
   }
 
+  /** Draw at most 30 frames a second (bottom tier, or tier 2 while it is slow); see the module comment. */
+  get capFps() {
+    return this.level >= LOWEST_RENDER_QUALITY || (this.level === 2 && this.capLatched)
+  }
+
   private key() {
     return `${this.level}.${this.fine}`
   }
@@ -206,7 +231,7 @@ export class AdaptiveFrameBudget extends FrameBudget {
       result = null
     }
     // FrameBudget gave up (the bottom of the ladder bought nothing): full quality, no hold.
-    if (before === 2 && result === 0) this.holdUntil = Number.NEGATIVE_INFINITY
+    if (before === LOWEST_RENDER_QUALITY && result !== null && result === this.restLevel && result < before) this.holdUntil = Number.NEGATIVE_INFINITY
     // A tier reached by a fast drop is held: FrameBudget may not climb out of it yet.
     if (result !== null && result < this.heldLevel && time < this.holdUntil) {
       this.level = this.heldLevel
@@ -239,6 +264,8 @@ export class AdaptiveFrameBudget extends FrameBudget {
     this.shortStart = time
     const median = sorted[sorted.length >> 1]!
     const p80 = sorted[Math.floor(sorted.length * 0.8)]!
+    if (median > CAP_ON_MS) this.capLatched = true
+    else if (median < CAP_OFF_MS) this.capLatched = false
 
     // Boosted and slipping: back to the capped ratio, and never again on this device.
     if (this.level === 0 && this.fine < 0) {
@@ -260,7 +287,7 @@ export class AdaptiveFrameBudget extends FrameBudget {
     this.verySlowWindows = median > VERY_SLOW_MS ? this.verySlowWindows + 1 : 0
     // At the bottom after fast drops and no faster: the pixels were never the
     // cost (a CPU-bound or capped device). Give the picture back and stop.
-    if (this.verySlowWindows >= VERY_SLOW_WINDOWS && this.level === 2 && this.fastDropFrom > 0) {
+    if (this.verySlowWindows >= VERY_SLOW_WINDOWS && this.level === LOWEST_RENDER_QUALITY && this.fastDropFrom > 0) {
       this.verySlowWindows = 0
       if (median > this.fastDropFrom * 0.9) {
         this.fastDropFrom = 0
@@ -270,16 +297,16 @@ export class AdaptiveFrameBudget extends FrameBudget {
         this.walkBlockedUntil = time + 1800
         this.holdUntil = Number.NEGATIVE_INFINITY
         this.heldLevel = 0
-        this.level = 0
-        this.fine = 0
+        this.level = this.restLevel
+        this.fine = this.restLevel === 0 ? 0 : FINE_QUALITY_MAX
         this.urgent = true
         this.settle(time, 1.5)
         return this.level
       }
     }
-    if (this.verySlowWindows >= VERY_SLOW_WINDOWS && this.level < 2 && time >= this.fastDropBlockedUntil) {
+    if (this.verySlowWindows >= VERY_SLOW_WINDOWS && this.level < LOWEST_RENDER_QUALITY && time >= this.fastDropBlockedUntil) {
       this.verySlowWindows = 0
-      if (this.level === 0 && this.fastDropFrom === 0) this.fastDropFrom = median
+      if (this.level === this.restLevel && this.fastDropFrom === 0) this.fastDropFrom = median
       this.level = (this.level + 1) as RenderQuality
       this.fine = FINE_QUALITY_MAX
       this.fastDrops += 1

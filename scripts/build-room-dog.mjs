@@ -11,11 +11,14 @@
 //  - the idle clip is dropped: roomDogModel.ts poses every bone itself;
 //  - the six identical UV sets become one, tangents are dropped (three builds
 //    them in the shader from the normal map);
-//  - colour and normal maps are resized to 1024 px, the metal/rough map to
-//    512 px, all as WebP;
-//  - geometry is meshopt-compressed (the app's loader has the decoder:
+//  - colour, normal and metal/rough maps are resized to 512 px, all as WebP
+//    (the dog lies about 15 m from the hero's seat, under 6k pixels on a
+//    1080p screen: same-camera A/B against the 1024 maps, mean 1.3/255, max
+//    7/255 there; 2026-12-17);
+//  - geometry is meshopt-compressed at level 'high' (8-bit octahedral normals,
+//    filtered morph deltas; the app's loader has the decoder:
 //    components/three/gltfLoader.ts, which turns the quantised attributes back
-//    into floats).
+//    into floats). 'medium' plus 1024 maps was 906 KB Brotli, this is 428 KB.
 import path from 'node:path'
 import { mkdirSync, statSync } from 'node:fs'
 import sharp from 'sharp'
@@ -34,8 +37,8 @@ if (!sourceArg || (!outArg && !inspectOnly)) {
 
 /** Texture size and WebP quality, by the material slot it fills. */
 const TEXTURES = {
-  baseColorTexture: { size: 1024, quality: 90 },
-  normalTexture: { size: 1024, quality: 90 },
+  baseColorTexture: { size: 512, quality: 90 },
+  normalTexture: { size: 512, quality: 90 },
   metallicRoughnessTexture: { size: 512, quality: 90 },
 }
 
@@ -103,7 +106,7 @@ for (const texture of root.listTextures()) {
 await document.transform(
   prune({ keepLeaves: true, keepAttributes: false }),
   dedup(),
-  meshopt({ encoder: MeshoptEncoder, level: 'medium' }),
+  meshopt({ encoder: MeshoptEncoder, level: 'high' }),
 )
 document.createExtension(EXTMeshoptCompression).setRequired(true)
 

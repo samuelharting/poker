@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AdaptiveFrameBudget, boostPixelRatio, STORED_VERDICT_MS } from '@/components/three/adaptiveFrameBudget'
-import { FINE_QUALITY_MAX } from '@/components/three/sceneLighting'
+import { FINE_QUALITY_MAX, LOWEST_RENDER_QUALITY } from '@/components/three/sceneLighting'
+import { guessDeviceTier } from '@/components/three/deviceTier'
 
 type FrameMs = number | ((budget: AdaptiveFrameBudget, frame: number) => number)
 
@@ -113,7 +114,7 @@ describe('AdaptiveFrameBudget', () => {
     const clock = { time: 0 }
     // Pixel-bound and far under 4 fps: 400 ms at full quality, 300 ms one tier down, 270 ms at the bottom.
     run(budget, clock, b => (b.level === 0 ? 400 : b.level === 1 ? 300 : 270), 60)
-    expect(budget.level).toBe(2)
+    expect(budget.level).toBe(LOWEST_RENDER_QUALITY)
     expect(JSON.parse(store.get('poker-night:render-step') ?? '{}').noFastDrop ?? false).toBe(false)
   })
 
@@ -181,5 +182,64 @@ describe('boostPixelRatio', () => {
     // 2560x1440 CSS at 2x would be 5K: held to about 4K.
     expect(boostPixelRatio(2, 2560, 1440, 1.15)).toBeCloseTo(1.5, 2)
     expect(boostPixelRatio(1, 1920, 1080, 1)).toBe(1)
+  })
+})
+
+describe('low-end devices', () => {
+  it('starts a weak device on its guessed tier, and climbs when the frames have headroom', () => {
+    const budget = new AdaptiveFrameBudget(0, { startLevel: 3 })
+    expect(budget.level).toBe(3)
+    expect(budget.capFps).toBe(true)
+    const clock = { time: 0 }
+    // Plenty of headroom (the capped room feeds what each drawn frame cost: 9 ms).
+    const changes = run(budget, clock, 9, 120)
+    expect(changes[0]).toBe(`2.${FINE_QUALITY_MAX}`)
+    expect(budget.level).toBe(0)
+  })
+
+  it('stays low on a weak device that is slow, and caps it', () => {
+    const budget = new AdaptiveFrameBudget(0, { startLevel: 2 })
+    const clock = { time: 0 }
+    run(budget, clock, b => (b.level <= 2 ? 30 : 24), 60)
+    expect(budget.level).toBe(3)
+    expect(budget.capFps).toBe(true)
+  })
+
+  it('caps tier 2 only while it cannot hold about 48 fps', () => {
+    const budget = new AdaptiveFrameBudget(0, { startLevel: 2 })
+    const clock = { time: 0 }
+    run(budget, clock, 21.5, 8)
+    expect(budget.capFps).toBe(true)
+    run(budget, clock, 16.7, 4)
+    expect(budget.capFps).toBe(false)
+  })
+
+  it('gives a CPU-bound weak device back its own start tier, not tier 0', () => {
+    const budget = new AdaptiveFrameBudget(0, { startLevel: 1 })
+    const clock = { time: 0 }
+    // 60 ms on every tier: the pixels never were the cost.
+    run(budget, clock, 60, 60)
+    expect(budget.level).toBe(1)
+  })
+
+  it('prefers the rung that held last visit over the guess', () => {
+    store.set('poker-night:render-step', JSON.stringify({ level: 3, fine: FINE_QUALITY_MAX, boostFailed: false }))
+    expect(new AdaptiveFrameBudget(0, { startLevel: 1 }).level).toBe(3)
+    store.set('poker-night:render-step', JSON.stringify({ level: 0, fine: 0, boostFailed: false }))
+    expect(new AdaptiveFrameBudget(0, { startLevel: 2 }).level).toBe(0)
+  })
+
+  it('guesses the start tier from cores, memory, GPU and platform', () => {
+    const desktop = { cores: 16, memory: 8, renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11)', userAgent: 'Windows NT 10.0' }
+    expect(guessDeviceTier(desktop)).toBe(0)
+    // The headless test GPU is a mid laptop: never demoted.
+    expect(guessDeviceTier({ ...desktop, renderer: 'ANGLE (Intel, Intel(R) Arc(TM) Graphics (0x00007D55) Direct3D11 vs_5_0 ps_5_0, D3D11)' })).toBe(0)
+    expect(guessDeviceTier({ ...desktop, renderer: 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11)' })).toBe(0)
+    expect(guessDeviceTier({ ...desktop, renderer: 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)' })).toBe(1)
+    expect(guessDeviceTier({ cores: 4, memory: 8, renderer: 'ANGLE (Intel, Intel(R) HD Graphics 520 Direct3D11)', userAgent: 'Windows NT 10.0' })).toBe(2)
+    expect(guessDeviceTier({ cores: 4, memory: 4, renderer: 'Mali-G52', userAgent: 'X11; CrOS aarch64' })).toBe(3)
+    expect(guessDeviceTier({ ...desktop, renderer: 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)' })).toBe(3)
+    expect(guessDeviceTier({ ...desktop, cores: 2 })).toBe(3)
+    expect(guessDeviceTier({})).toBe(0)
   })
 })

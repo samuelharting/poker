@@ -14,6 +14,7 @@ import {
 import { adaptRocketboxRig, REALISTIC_RIG_KEY } from './avatarRigAdapter'
 import { attachHairSway, prepareHairSwayTemplate } from './avatarBodyHair'
 import { createGltfLoader, loadGltf } from './gltfLoader'
+import { versionedAssetUrl } from '@/lib/assetVersion'
 
 export const AVATAR_CLIP_NAMES = {
   idleNeutral: 'CharacterArmature|Idle_Neutral',
@@ -76,7 +77,7 @@ export function loadAvatarAssetTemplate(
   let request: Promise<AvatarAssetTemplate>
 
   request = withTimeout(
-    loadGltf(avatarLoader, config.path),
+    loadGltf(avatarLoader, versionedAssetUrl(config.path)),
     AVATAR_LOAD_TIMEOUT_MS,
     `Timed out loading avatar asset ${config.path}`
   )
@@ -108,7 +109,7 @@ export function loadRocketboxSource(modelId: RocketboxAvatarModelId): Promise<GL
   const cached = rocketboxSourceCache.get(modelId)
   if (cached) return cached
   const path = ROCKETBOX_AVATAR_MODELS[modelId].path
-  const request = withTimeout(loadGltf(avatarLoader, path), AVATAR_LOAD_TIMEOUT_MS, `Timed out loading avatar asset ${path}`)
+  const request = withTimeout(loadGltf(avatarLoader, versionedAssetUrl(path)), AVATAR_LOAD_TIMEOUT_MS, `Timed out loading avatar asset ${path}`)
     .then(gltf => {
       sharpenAvatarTextures(gltf.scene)
       return gltf

@@ -29,6 +29,7 @@ import {
   createPostFx,
   createStageLights,
   FrameBudget,
+  FINE_QUALITY_MAX,
   FINE_QUALITY_STEPS,
   setKeyShadowQuality,
   type EnvironmentLibrary,
@@ -51,6 +52,7 @@ import { createBackRoom, RESERVED, ROOM, SIGN_BOARD_FRONT } from '../environment
 import { createNeonSign } from '../props'
 import { createLandingTv } from './landingTv'
 import { createRoomLeaderboardBoard } from '@/components/three/roomLeaderboardBoard'
+import { getDeviceTier } from '@/components/three/deviceTier'
 
 export interface LandingRuntimeOptions {
   reducedMotion: boolean
@@ -188,7 +190,10 @@ function guessStartTier(renderer: THREE.WebGLRenderer): RenderQuality {
   } catch {
     // Unknown GPU: start at the top and let the frame budget decide.
   }
-  if (/swiftshader|llvmpipe|software|basic render/i.test(name)) return 2
+  if (/swiftshader|llvmpipe|software|basic render/i.test(name)) return 3
+  // Weak laptops and Chromebooks (deviceTier.ts: cores, memory, GPU, platform) start low too.
+  const device = getDeviceTier(gl)
+  if (device >= 2) return device
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8
   if (coarse || memory <= 4 || renderer.capabilities.maxTextureSize < 8192) return 1
@@ -579,7 +584,11 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
 
   let quality: RenderQuality = startTier
   const frameBudget = new FrameBudget(0, 3)
-  let fine = 0
+  // The ladder starts where the picture does (and a futile walk comes back there, not to tier 0).
+  frameBudget.level = startTier
+  frameBudget.restLevel = startTier
+  if (startTier > 0) frameBudget.fine = FINE_QUALITY_MAX
+  let fine = frameBudget.fine
   let width = 1
   let height = 1
   const resize = () => {

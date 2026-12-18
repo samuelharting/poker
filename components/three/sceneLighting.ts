@@ -260,7 +260,7 @@ export function applyRenderProfile(
 // Key light shadow
 
 /** Key shadow map size per quality tier (0 = top). */
-export const KEY_SHADOW_MAP_SIZE = [2048, 1024, 1024] as const
+export const KEY_SHADOW_MAP_SIZE = [2048, 1024, 1024, 512] as const
 /** PCF blur radius in texels at 2048; scaled with the map so the world-space softness stays put (~0.02 units). */
 export const KEY_SHADOW_RADIUS_2048 = 3
 export const KEY_SHADOW_BIAS = -0.00015
@@ -1556,9 +1556,15 @@ export function createPostFx(
  * 1 = no AO, no lens or focus pull, no smoke, half-res bloom, FXAA, lower pixel
  * ratio, 1024 shadow;
  * 2 = no post effects: the scene still goes through the composer (scene pass +
- * output pass only), so no tier needs its own shader variants.
+ * output pass only), so no tier needs its own shader variants;
+ * 3 = potato (weak laptops, Chromebooks): tier 2 plus a much lower render
+ * scale, a 512 key shadow refreshed a few times a second, a 30 fps cap and
+ * half-rate idle avatars (see DesktopPokerRoom3D). Still the same programs:
+ * changing tier never links a shader.
  */
-export type RenderQuality = 0 | 1 | 2
+export type RenderQuality = 0 | 1 | 2 | 3
+/** The bottom of the ladder. */
+export const LOWEST_RENDER_QUALITY: RenderQuality = 3
 
 /**
  * Small steps inside the top tier (RenderQuality 0), taken one at a time before the room gives up a
@@ -1608,6 +1614,13 @@ export const FRAME_BUDGET_FUTILE_SECONDS = 1800
  */
 export class FrameBudget {
   level: RenderQuality = 0
+  /**
+   * Where the picture goes back to when the whole ladder bought nothing (the
+   * frame time is the CPU's or the display's): tier 0, or the tier a device
+   * detected as weak started on (see deviceTier.ts), so a slow CPU never
+   * lands on the most expensive picture.
+   */
+  restLevel: RenderQuality = 0
   /** Rung inside the top tier (index into FINE_QUALITY_STEPS); stays at the last rung in tiers 1 and 2. */
   fine = 0
   /** Median of the last full window (ms), for the debug readout; 0 before the first. */
@@ -1656,21 +1669,21 @@ export class FrameBudget {
     if (this.slowWindows >= 2 && time >= this.downBlockedUntil) {
       this.slowWindows = 0
       this.fastWindows = 0
-      if (this.level >= 2) {
+      if (this.level >= LOWEST_RENDER_QUALITY) {
         // The whole ladder is spent. If it bought nothing, the pixels were never the cost:
         // give the picture back and leave it alone.
         if (this.descentFrom > 0 && median > this.descentFrom * 0.9) {
           this.descentFrom = 0
           this.downBlockedUntil = time + FRAME_BUDGET_FUTILE_SECONDS
           this.cooldownUntil = time + 1.5
-          this.level = 0
-          this.fine = 0
+          this.level = this.restLevel
+          this.fine = this.restLevel === 0 ? 0 : FINE_QUALITY_MAX
           return this.level
         }
         this.descentFrom = 0
         return null
       }
-      if (this.level === 0 && this.fine === 0) this.descentFrom = median
+      if (this.descentFrom === 0 && this.level === this.restLevel && (this.level > 0 || this.fine === 0)) this.descentFrom = median
       // Every quality change reallocates the render targets (a hitch of its own),
       // so settle on a rung: after any step down, stay there for a while, and
       // much longer if the last step up did not hold.

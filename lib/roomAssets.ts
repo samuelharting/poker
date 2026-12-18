@@ -1,4 +1,5 @@
 import { preload } from 'react-dom'
+import { versionedAssetUrl } from './assetVersion'
 
 /**
  * The files the 3D table's first frame cannot draw without (the table model
@@ -6,7 +7,8 @@ import { preload } from 'react-dom'
  * components/three/tableStructure.ts, which this mirrors so the landing page
  * does not pull three.js in just for three URLs). Preloading them lets the
  * browser fetch them while the 3D chunk is still downloading, instead of after.
- * The modes match what three's loaders send, so the preloaded copy is reused.
+ * The modes match what three's loaders send, and the URLs carry the same
+ * ?v=<hash> (versionedAssetUrl), so the preloaded copy is reused.
  */
 const FIRST_FRAME_ASSETS: ReadonlyArray<{ href: string; as: 'fetch' | 'image' }> = [
   { href: '/models/room/poker-table.glb', as: 'fetch' },
@@ -18,7 +20,7 @@ const FIRST_FRAME_ASSETS: ReadonlyArray<{ href: string; as: 'fetch' | 'image' }>
 export function preloadRoomFirstFrameAssets() {
   for (const { href, as } of FIRST_FRAME_ASSETS) {
     try {
-      preload(href, { as, crossOrigin: 'anonymous' })
+      preload(versionedAssetUrl(href), { as, crossOrigin: 'anonymous' })
     } catch {
       // Only a hint: the loaders fetch them anyway.
     }

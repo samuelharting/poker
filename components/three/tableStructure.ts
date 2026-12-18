@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { createGltfLoader, loadGltf } from './gltfLoader'
+import { versionedAssetUrl } from '@/lib/assetVersion'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { TABLE_FELT_SEMI_AXIS_X, TABLE_FELT_SEMI_AXIS_Z } from './tableWagerLayout'
 
@@ -265,9 +266,9 @@ export function loadTableModel(): Promise<TableModel | null> {
     try {
       // Meshopt packed (scripts/blender/build-room-assets.mjs): the decoder the people already use.
       const [gltf, occlusion, floorShadow] = await Promise.all([
-        loadGltf(createGltfLoader(), TABLE_MODEL_URL),
-        loadTexture(TABLE_AO_URL),
-        loadTexture(TABLE_FLOOR_SHADOW_URL),
+        loadGltf(createGltfLoader(), versionedAssetUrl(TABLE_MODEL_URL)),
+        loadTexture(versionedAssetUrl(TABLE_AO_URL)),
+        loadTexture(versionedAssetUrl(TABLE_FLOOR_SHADOW_URL)),
       ])
       const find = (name: string) => {
         const mesh = gltf.scene.getObjectByName(name) as THREE.Mesh | undefined

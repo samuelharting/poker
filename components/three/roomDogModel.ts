@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { createGltfLoader, loadGltf } from './gltfLoader'
+import { versionedAssetUrl } from '@/lib/assetVersion'
 
 /**
  * The basement dog's body: "Labrador Dog" by kenchoo (CC-BY 4.0,
@@ -233,7 +234,7 @@ export async function loadRoomDogModel(url = DOG_MODEL_URL): Promise<RoomDogMode
     timer = setTimeout(() => reject(new Error(`Timed out loading ${url}`)), LOAD_TIMEOUT_MS)
   })
   try {
-    const gltf = await Promise.race([loadGltf(sharedLoader, url), timeout])
+    const gltf = await Promise.race([loadGltf(sharedLoader, versionedAssetUrl(url)), timeout])
     return createRoomDogModel(gltf.scene)
   } finally {
     clearTimeout(timer)
