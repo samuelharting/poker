@@ -9,6 +9,7 @@ import {
   type LeaderboardRow,
   type LeaderboardSort,
 } from '@/lib/poker/leaderboard'
+import { boardShowsMoney, buildBoardModel, publishRoomLeaderboard } from '@/lib/poker/leaderboardBoard'
 import { normalizePlayerUsername } from '@/lib/profile'
 import '@/components/table/ledger.css'
 import '@/components/table/leaderboard.css'
@@ -110,6 +111,14 @@ export function LeaderboardLayer({ tableState, yourId }: { tableState: TableStat
     window.addEventListener(OPEN_LEADERBOARD_EVENT, show)
     return () => window.removeEventListener(OPEN_LEADERBOARD_EVENT, show)
   }, [])
+
+  // The chalkboard on the 3D room's back wall shows the same board (top five).
+  const boardRows = tableState?.leaderboard?.rows
+  const boardChipValue = tableState ? tableState.ledger?.settings.chipValue ?? 1 : null
+  useEffect(() => {
+    publishRoomLeaderboard(boardChipValue === null ? null : buildBoardModel(boardRows ?? [], boardShowsMoney(boardChipValue)))
+  }, [boardRows, boardChipValue])
+  useEffect(() => () => publishRoomLeaderboard(null), [])
 
   useEffect(() => {
     if (!open) return

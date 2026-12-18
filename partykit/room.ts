@@ -147,6 +147,7 @@ import {
   type LifetimeStore,
   type SessionPlayerInput,
 } from '../lib/poker/leaderboard'
+import { BOARD_ROW_COUNT, boardShowsMoney, type PublicLeaderboard } from '../lib/poker/leaderboardBoard'
 import { MAX_CHAT_LENGTH, parseC2S } from '../shared/protocol'
 
 interface TableSettings {
@@ -1171,6 +1172,7 @@ export default class PokerRoom implements PartyServer {
     handNumber: number
     seats: Array<'open' | 'taken' | 'bot'>
     seatNames: Array<string | null>
+    leaderboard?: PublicLeaderboard
   } {
     try {
       if (!this.hasLiveHuman() && this.isIdleExpired() && this.hasTableState()) this.resetTable()
@@ -1197,6 +1199,22 @@ export default class PokerRoom implements PartyServer {
         const name = (player.nickname || this.data.playerNicknames[player.id] || '').trim().slice(0, 20)
         return name || null
       }),
+      // The all-time top five for the board on the landing page's back wall (no keys).
+      leaderboard: this.buildPublicLeaderboard(),
+    }
+  }
+
+  private buildPublicLeaderboard(): PublicLeaderboard | undefined {
+    try {
+      const ledger = this.buildLedgerSnapshot()
+      const rows = this.buildLeaderboardSnapshot(ledger).rows.slice(0, BOARD_ROW_COUNT)
+      return {
+        money: boardShowsMoney(ledger.settings.chipValue),
+        rows: rows.map(row => ({ name: row.name.slice(0, 40), wins: row.wins, netChips: row.netChips, netCents: row.netCents })),
+      }
+    } catch (error) {
+      console.warn('Could not build the public leaderboard.', error)
+      return undefined
     }
   }
 

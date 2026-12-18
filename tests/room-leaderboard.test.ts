@@ -96,6 +96,17 @@ describe('all-time leaderboard on the table server', () => {
     expect(Math.sign(winner.netCents)).toBe(1)
   })
 
+  it('puts the top five on the public table status, names and numbers only', async () => {
+    vi.useFakeTimers()
+    const { server, alice, byId } = await headsUp()
+    foldOneHand(server, byId)
+    const board = server.getPublicStatus().leaderboard
+    const rows = boardOf(alice.connection)
+    expect(board?.rows).toEqual(rows.slice(0, 5).map(row => ({ name: row.name, wins: row.wins, netChips: row.netChips, netCents: row.netCents })))
+    expect(typeof board?.money).toBe('boolean')
+    expect(JSON.stringify(board)).not.toContain('"key"')
+  })
+
   it('leaves bots off the board', async () => {
     vi.useFakeTimers()
     const { room, server } = await startServer(new Map())

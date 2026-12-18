@@ -1,4 +1,5 @@
 import { TABLE_ROOM_CODE } from './roomCode'
+import type { PublicLeaderboard } from './poker/leaderboardBoard'
 
 /** What the game server says about the table before you join (GET /parties/<party>/<room>). */
 export interface TableStatus {
@@ -15,6 +16,12 @@ export interface TableStatus {
   seats?: SeatState[]
   /** The name over each taken chair, by game seat index (null: open). Older servers leave it out. */
   seatNames?: Array<string | null>
+  /**
+   * The all-time top five for the back-wall board. Older servers leave it out
+   * (then the board stays hidden). Not checked here: a bad one must never cost
+   * the page its status, so boardFromPublicStatus reads it defensively.
+   */
+  leaderboard?: PublicLeaderboard
 }
 
 export type SeatState = 'open' | 'taken' | 'bot'

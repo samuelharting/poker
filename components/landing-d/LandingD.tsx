@@ -8,6 +8,7 @@ import { preloadRoomFirstFrameAssets } from '@/lib/roomAssets'
 import { TABLE_ROOM_CODE } from '@/lib/roomCode'
 import { loadStoredPlayerProfile, saveStoredPlayerProfile, validatePlayerProfile } from '@/lib/profile'
 import { fetchTableStatus, requestSeat, seatStates, type TableStatus } from '@/lib/tableStatus'
+import { boardFromPublicStatus, publishRoomLeaderboard } from '@/lib/poker/leaderboardBoard'
 import './landing-d.css'
 
 /** The live room. Its chunk is only fetched once the page has painted (see the arming effect). */
@@ -125,6 +126,10 @@ export default function LandingD({ initialStatus }: { initialStatus?: TableStatu
   preloadRoomFirstFrameAssets()
   const router = useRouter()
   const tableRead = useTableRead(initialStatus)
+  // The back-wall chalkboard's top five (hidden while the server sends none).
+  const leaderboardRead = tableRead?.leaderboard
+  useEffect(() => { publishRoomLeaderboard(boardFromPublicStatus(leaderboardRead)) }, [leaderboardRead])
+  useEffect(() => () => publishRoomLeaderboard(null), [])
   const seats = seatStates(tableRead ?? null, MAX_SEATS)
   // Names over taken chairs. Spread in, so this compiles before and after the scene takes the prop.
   const sceneNames = { seatNames: tableRead?.seatNames }

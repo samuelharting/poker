@@ -50,6 +50,7 @@ import { createChipStacks, createHeroCards } from './landingProps'
 import { createBackRoom, RESERVED, ROOM, SIGN_BOARD_FRONT } from '../environment'
 import { createNeonSign } from '../props'
 import { createLandingTv } from './landingTv'
+import { createRoomLeaderboardBoard } from '@/components/three/roomLeaderboardBoard'
 
 export interface LandingRuntimeOptions {
   reducedMotion: boolean
@@ -427,6 +428,9 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   // The game's TV, on and flipping channels, off to the far left of the title.
   const roomTv = createLandingTv(new THREE.Vector3(RESERVED.tv.x, RESERVED.tv.y, ROOM.backZ))
   scene.add(roomTv.group)
+  // The all-time leaderboard chalkboard, between the title board and the fight poster.
+  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(7.95, 5.5, ROOM.backZ), width: 2.3, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
+  scene.add(leaderboardBoard.mesh)
   const chips = createChipStacks()
   scene.add(chips.group)
   const heroCards = createHeroCards()
@@ -870,6 +874,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     updateSignLevel(time)
     updateNameTags()
     if (roomTv.update(time, reducedMotion) && reducedMotion) dirty = true
+    if (leaderboardBoard.takeChanged() && reducedMotion) dirty = true
     updateHover()
     updateSeatHover(time)
     if (updateSeatGlow(delta) && reducedMotion) dirty = true
@@ -1018,6 +1023,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
       dressing.dispose()
       sign.dispose()
       roomTv.dispose()
+      leaderboardBoard.dispose()
       oldSign.forEach(mesh => disposeObject(mesh))
       chips.dispose()
       heroCards.dispose()

@@ -125,6 +125,7 @@ import {
 import { getHeroPushStyle, getHeroRakePull, HERO_RAKE } from './firstPersonHandPose'
 import { CHILL_BLOOM_SCALE, applySceneMode, type SceneMode } from './sceneMode'
 import { createRoomTv } from './roomTv'
+import { createRoomLeaderboardBoard } from './roomLeaderboardBoard'
 import { applyTableTheme, disposeTableTheme, getThemeBloomScale, setThemeQuality, type ThemeState } from './themeApply'
 import { readStoredTableTheme } from './tableThemes'
 import { useTableThemeId } from './useTableTheme'
@@ -5236,6 +5237,9 @@ function createSceneRuntime(
   // Back-wall TV (roomTv.ts): fake news and a no-signal screensaver.
   const roomTv = createRoomTv()
   scene.add(roomTv.group)
+  // All-time leaderboard chalkboard, right of the dartboard (roomLeaderboardBoard.ts).
+  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(9.55, 5.0, -9.45), width: 2.6, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
+  scene.add(leaderboardBoard.mesh)
   const table = createStylizedTable()
   scene.add(table.group)
   markLoad('table')
@@ -5801,6 +5805,7 @@ function createSceneRuntime(
     if (basementRoom) updateRoomDog(roomDog, time, reducedMotion)
     roomTv.group.visible = basementRoom
     if (basementRoom) roomTv.update(time)
+    leaderboardBoard.setActive(basementRoom)
 
     // A living camera: a slow breathing drift, a subtle lean toward whoever is
     // acting, a punch-in on all-ins, and a push toward the showdown winner.
@@ -6194,6 +6199,7 @@ function createSceneRuntime(
 
   runtime.dispose = () => {
     roomTv.dispose()
+    leaderboardBoard.dispose()
     if (runtime.disposed) return
     runtime.disposed = true
     window.cancelAnimationFrame(runtime.animationFrame)
