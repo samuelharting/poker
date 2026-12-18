@@ -7,6 +7,7 @@ import type {
   Pot,
   SeatPlayer,
   ShowCardsMode,
+  SplitPotView,
   TableState,
 } from './types'
 import { freshShuffledDeck, dealCards } from './deck'
@@ -531,6 +532,7 @@ export function startHand(state: InternalGameState): InternalGameState {
   s.bounty = undefined
   s.showdownAt = undefined
   s.runItTwice = undefined
+  s.splitPot = undefined
   s.allInRunout = undefined
   s.handNumber += 1
 
@@ -1418,6 +1420,254 @@ export function voteRunItTwice(
   return bothAccepted ? resolveRunItTwiceDecision(s, true) : s
 }
 
+// ---------------------------------------------------------------------------
+// Split pot (heads-up deal)
+// ---------------------------------------------------------------------------
+//
+// When exactly two players are still live (everyone else folded, or only two
+// were dealt in), either may offer to split the pot and the other may accept.
+// On agreement the hand ends at once with no cards shown:
+//  - chips above the bigger live commitment are unclaimable and go back to
+//    whoever put them in (same rule as refundUnclaimableChips);
+//  - chips up to the smaller live commitment (both players' and the dead
+//    money folded players left at that level) are the pot both could win:
+//    split evenly, odd chip to the first of the two left of the button (the
+//    same TDA rule as a chopped showdown pot);
+//  - chips between the two commitments can only be won by the bigger one:
+//    that player's own part is an uncalled bet returned to them, and any
+//    folded players' dead money at that level is a side pot paid to them.
+// An offer stands only while the hand looks the same: same hand, street and
+// chips in the pot (getSplitPotKey). A bet, a new street or the end of the
+// hand voids it without anyone having to clear it.
+
+/** Two live players (not folded, holding cards) while the hand is still being played, else null. */
+export function getSplitPotPlayers(state: InternalGameState): InternalPlayer[] | null {
+  if (state.phase !== 'in_hand' || state.round === null || state.round === 'showdown') return null
+  if (state.runItTwice?.status === 'accepted') return null
+  const live = state.players.filter(player => player.status !== 'folded' && player.holeCards.length === 2)
+  if (live.length !== 2) return null
+  const order = orderFromButton(state, live.map(player => player.id))
+  return order.map(id => live.find(player => player.id === id)!)
+}
+
+/** Fingerprint an offer is tied to: hand, street, board size, chips in, and the two players. */
+export function getSplitPotKey(state: InternalGameState): string | null {
+  const players = getSplitPotPlayers(state)
+  if (!players) return null
+  const chipsIn = state.players.reduce((sum, player) => sum + player.totalInPot, 0)
+  return [
+    state.handNumber,
+    state.round,
+    state.communityCards.length,
+    chipsIn,
+    players.map(player => player.id).join('|'),
+  ].join(':')
+}
+
+export interface SplitPotPlan {
+  /** The two live players, first left of the button first. */
+  playerIds: string[]
+  /** Chips both could win (split evenly). */
+  contested: number
+  /** What each of the two wins from the split (the bigger one also takes dead money only they could win). */
+  winnings: Record<string, number>
+  /** Uncalled chips going straight back to whoever put them in (live or folded). */
+  returned: Record<string, number>
+  /** Folded players' chips above the smaller live commitment: only the bigger one can win them. */
+  deadSide: number
+  /** The live player who put in more (the first of the two when equal). */
+  biggerId: string
+}
+
+/** Pure: how the pot would be split right now, or null when a split is not available. */
+export function planSplitPot(state: InternalGameState): SplitPotPlan | null {
+  const players = getSplitPotPlayers(state)
+  if (!players) return null
+  const [first, second] = players as [InternalPlayer, InternalPlayer]
+  const low = Math.min(first.totalInPot, second.totalInPot)
+  const high = Math.max(first.totalInPot, second.totalInPot)
+  const bigger = first.totalInPot >= second.totalInPot ? first : second
+
+  let contested = 0
+  let deadAboveLow = 0
+  const returned: Record<string, number> = {}
+  for (const player of state.players) {
+    const chips = player.totalInPot
+    contested += Math.min(chips, low)
+    if (player.id !== bigger.id) {
+      deadAboveLow += Math.min(chips, high) - Math.min(chips, low)
+    }
+    if (chips > high) returned[player.id] = chips - high
+  }
+  if (high > low) returned[bigger.id] = (returned[bigger.id] ?? 0) + (high - low)
+
+  const winnings: Record<string, number> = {}
+  for (const [id, amount] of splitPotShares(state, contested, players.map(player => player.id))) {
+    winnings[id] = amount
+  }
+  if (deadAboveLow > 0) winnings[bigger.id] = (winnings[bigger.id] ?? 0) + deadAboveLow
+
+  return {
+    playerIds: players.map(player => player.id),
+    contested,
+    winnings,
+    returned,
+    deadSide: deadAboveLow,
+    biggerId: bigger.id,
+  }
+}
+
+/** The live offer, if it still matches the hand; a stale one counts as none. */
+function getStandingSplitOffer(state: InternalGameState): InternalGameState['splitPot'] | null {
+  const deal = state.splitPot
+  if (!deal || deal.status !== 'offered') return null
+  const key = getSplitPotKey(state)
+  return key !== null && deal.key === key ? deal : null
+}
+
+/** Drops an offer the hand has moved past (bet, street, hand over). Mutates. */
+export function pruneStaleSplitOffer(state: InternalGameState): void {
+  if (state.splitPot?.status === 'offered' && !getStandingSplitOffer(state)) {
+    state.splitPot = undefined
+  }
+}
+
+/** Public view of the split button for every client (no viewer-specific data). */
+export function getSplitPotView(state: InternalGameState): SplitPotView | undefined {
+  const deal = state.splitPot
+  if (deal?.status === 'agreed') {
+    if (state.phase !== 'between_hands') return undefined
+    return {
+      status: 'agreed',
+      playerIds: deal.playerIds,
+      key: deal.key,
+      share: Math.round((deal.contested ?? 0) / 2),
+      proposerId: deal.proposerId,
+      ...(deal.payouts ? { payouts: deal.payouts } : {}),
+    }
+  }
+  const plan = planSplitPot(state)
+  const key = getSplitPotKey(state)
+  if (!plan || key === null) return undefined
+  const offer = getStandingSplitOffer(state)
+  return {
+    status: offer ? 'offered' : 'open',
+    playerIds: plan.playerIds,
+    key,
+    share: Math.round(plan.contested / 2),
+    ...(offer ? { proposerId: offer.proposerId } : {}),
+  }
+}
+
+function resolveSplitPot(state: InternalGameState, proposerId: string): InternalGameState {
+  const s = cloneState(state)
+  const plan = planSplitPot(s)
+  const key = getSplitPotKey(s)
+  if (!plan || key === null) throw new Error('Split pot is only for two players heads-up')
+
+  for (const [playerId, amount] of Object.entries(plan.returned)) {
+    const player = s.players.find(candidate => candidate.id === playerId)
+    if (!player || amount <= 0) continue
+    player.stack += amount
+    player.totalInPot -= amount
+    player.bet = Math.max(0, player.bet - amount)
+    addAction(s, `$${amount} uncalled returned to ${player.nickname}`)
+  }
+
+  const payouts: Record<string, number> = {}
+  for (const playerId of plan.playerIds) {
+    const player = s.players.find(candidate => candidate.id === playerId)!
+    const amount = plan.winnings[playerId] ?? 0
+    player.stack += amount
+    player.lastAction = 'Split pot'
+    payouts[playerId] = amount + (plan.returned[playerId] ?? 0)
+  }
+
+  const deadSide = plan.deadSide
+  s.pots = [
+    { amount: plan.contested, eligiblePlayerIds: [...plan.playerIds] },
+    { amount: deadSide, eligiblePlayerIds: [plan.biggerId] },
+  ].filter(pot => pot.amount > 0)
+  s.totalPot = plan.contested + deadSide
+  s.winners = plan.playerIds.map(playerId => ({ playerId, amount: plan.winnings[playerId] ?? 0 }))
+  // No 7-2 bounty: no hand is shown, nobody won outright.
+  s.bounty = undefined
+  s.splitPot = {
+    status: 'agreed',
+    proposerId,
+    playerIds: plan.playerIds,
+    key,
+    payouts,
+    contested: plan.contested,
+  }
+
+  const names = plan.playerIds.map(id => s.players.find(player => player.id === id)?.nickname ?? 'Player')
+  addAction(s, `${names.join(' and ')} split the pot ($${plan.contested})`)
+
+  s.allInRunout = undefined
+  // A pending run-it-twice vote dies with the hand: it must never pay out again.
+  if (s.runItTwice?.status === 'voting') s.runItTwice = undefined
+  s.phase = 'between_hands'
+  s.round = null
+  s.actingPlayerId = null
+  s.actingPlayerIndex = -1
+  return s
+}
+
+/**
+ * One of the two live players taps the split button. `agree` true offers (or,
+ * when the other player already offered, accepts and ends the hand); false
+ * withdraws your offer or turns down theirs. `key` is the fingerprint the
+ * player saw: if the hand has moved on since, the tap is stale and rejected.
+ */
+export function respondSplitPot(
+  state: InternalGameState,
+  playerId: string,
+  agree: boolean,
+  key: string
+): InternalGameState {
+  const players = getSplitPotPlayers(state)
+  const currentKey = getSplitPotKey(state)
+  if (!players || currentKey === null) {
+    throw new Error('Split pot is only for the last two players in a hand')
+  }
+  if (!players.some(player => player.id === playerId)) {
+    throw new Error('Only the two players still in the hand can split the pot')
+  }
+  if (key !== currentKey) {
+    throw new Error('The pot changed. Check the new split amount.')
+  }
+
+  const offer = getStandingSplitOffer(state)
+  const me = players.find(player => player.id === playerId)!
+
+  if (!agree) {
+    if (!offer) throw new Error('There is no split offer to cancel')
+    const s = cloneState(state)
+    s.splitPot = undefined
+    if (offer.proposerId !== playerId) addAction(s, `${me.nickname} turned down the split`)
+    return s
+  }
+
+  if (!offer) {
+    const s = cloneState(state)
+    s.splitPot = {
+      status: 'offered',
+      proposerId: playerId,
+      playerIds: players.map(player => player.id),
+      key: currentKey,
+    }
+    addAction(s, `${me.nickname} offered to split the pot`)
+    return s
+  }
+
+  if (offer.proposerId === playerId) {
+    return state
+  }
+
+  return resolveSplitPot(state, offer.proposerId)
+}
+
 /**
  * Resolve the showdown: evaluate hands, award pots, handle split pots.
  */
@@ -1535,6 +1785,7 @@ export function prepareNextHand(state: InternalGameState): InternalGameState {
   s.winners = undefined
   s.showdownAt = undefined
   s.runItTwice = undefined
+  s.splitPot = undefined
   s.allInRunout = undefined
   s.actingPlayerId = null
   s.actingPlayerIndex = -1
@@ -1675,6 +1926,8 @@ export function toTableState(
         }
   })
 
+  const splitPotView = getSplitPotView(state)
+
   return {
     roomCode: state.roomCode,
     phase: state.phase,
@@ -1724,6 +1977,7 @@ export function toTableState(
     actionSequence: state.actionSequence ?? 0,
     showdownAt: state.showdownAt,
     runItTwice: state.runItTwice,
+    ...(splitPotView ? { splitPot: splitPotView } : {}),
     ...(state.phase === 'in_hand' && state.allInRunout ? { allInRunout: state.allInRunout } : {}),
     recentActions: state.recentActions,
     lobbyPlayers: [],

@@ -18,6 +18,7 @@ import {
   getRunItTwicePayingWinnerIds,
   getRunItTwicePendingWinnings,
 } from './RunItTwice'
+import { SplitPotButton } from './SplitPotButton'
 import { OwnHand, isOwnHandTucked } from './OwnHand'
 import { getHeroHoleCardLandings } from './ownHandDeal'
 import { PotDisplay } from './PotDisplay'
@@ -79,6 +80,7 @@ import {
 import { PeekStylePicker } from './PeekStylePicker'
 import { SettingRow, SettingSegmented, SettingSwitch, TableRulesSummary, TableViewSetting } from './SettingsParts'
 import { LedgerPanel, formatRebuyCash, formatStackChips, getRebuyStatus, requestRebuy, type LedgerC2SMessage } from './LedgerPanel'
+import { formatTemptation, getRebuyTemptation, pickRebuyHeadline } from './rebuyCashier'
 import {
   AVATAR_CELEBRATION_OPTIONS,
   AVATAR_IDLE_TELL_OPTIONS,
@@ -131,6 +133,8 @@ interface PokerTableProps {
   onStartGame: () => void
   onAddBots: (count: number) => void
   onRunItTwiceVote?: (vote: 'yes' | 'no') => void
+  /** Heads-up split pot: offer/accept (true) or cancel/decline (false) the pot `key` on screen. */
+  onSplitPot?: (agree: boolean, key: string) => void
   autoStartEnabled: boolean
   onSetAutoStart: (enabled: boolean) => void
   onUpdateSettings: (settings: {
@@ -1388,6 +1392,7 @@ function PokerTableView({
   onStartGame,
   onAddBots,
   onRunItTwiceVote = () => {},
+  onSplitPot = () => {},
   autoStartEnabled,
   onSetAutoStart,
   onUpdateSettings,
@@ -1497,6 +1502,9 @@ function PokerTableView({
     })
   }, [isSpectatorViewer, isTabledRunout, liveCardRevealTargetIds, state.phase, state.players, yourId])
   const showWinnerHighlights = !showdownPresentation.isShowdown || showdownPresentation.winningHandHighlighted
+  // An agreed split pays both players but nobody won: no winner badge, glow or win/lose tone.
+  const isAgreedSplit = state.phase === 'between_hands' && state.splitPot?.status === 'agreed'
+  const showWinnerBadges = showWinnerHighlights && !isAgreedSplit
   const showWinnerPayout = !showdownPresentation.isShowdown || showdownPresentation.payoutStarted
   const showWinnerResults = !showdownPresentation.isShowdown || showdownPresentation.resultsVisible
   // Lady Luck and the 7-2 bounty announce who won, so they wait for the
@@ -1538,7 +1546,7 @@ function PokerTableView({
       return threeTableView
     }
 
-    const suppressWinnerEffects = !showWinnerHighlights
+    const suppressWinnerEffects = !showWinnerBadges
     const clearCollectedPot = showdownPresentation.isShowdown && showdownPresentation.payoutStarted
     // Until the payout stage nothing may spoil the result: no "Won $X" plate
     // label and every stack still shows its pre-payout amount.
@@ -1573,7 +1581,7 @@ function PokerTableView({
       hero: threeTableView.hero ? presentPlayer(threeTableView.hero) : threeTableView.hero,
     }
   }, [
-    showWinnerHighlights,
+    showWinnerBadges,
     showdownPresentation.isShowdown,
     showdownPresentation.payoutStarted,
     state.winners,
@@ -2290,11 +2298,13 @@ function PokerTableView({
   const getDisplayStack = (player: Pick<SeatPlayer, 'id' | 'stack'>) => (
     isPayoutPending ? Math.max(0, player.stack - (pendingWinnings.get(player.id) ?? 0)) : player.stack
   )
-  const everyoneFolded = hasHandResult && !isTrueShowdown(state) && !acceptedRunItTwice
+  // Both players agreed to split: not a fold win, no hands shown.
+  const agreedSplit = hasHandResult && state.splitPot?.status === 'agreed'
+  const everyoneFolded = hasHandResult && !isTrueShowdown(state) && !acceptedRunItTwice && !agreedSplit
   // 2D: a big pot (50 big blinds and up) or an all-in showdown gets a gold
   // glow and a slower fade on the winner (CSS, data-big-win on the scene).
   const wonTotal = [...winnerTotals.values()].reduce((sum, amount) => sum + amount, 0)
-  const isBigWin = hasHandResult && (
+  const isBigWin = hasHandResult && !agreedSplit && (
     (state.bigBlind > 0 && wonTotal >= state.bigBlind * 50) ||
     (!everyoneFolded && (tabledHandIds.size > 0 || state.players.some(player => player.status === 'all_in')))
   )
@@ -2342,7 +2352,7 @@ function PokerTableView({
       ? 'Showdown'
       : betweenHands
       ? showWinnerResults && myWinnerAmount > 0
-        ? `Won ${formatAmount(myWinnerAmount)}`
+        ? agreedSplit ? `Split ${formatAmount(myWinnerAmount)}` : `Won ${formatAmount(myWinnerAmount)}`
         : runItTwiceWon > 0
           ? `Won ${formatAmount(runItTwiceWon)}`
           : isBustedViewer
@@ -2822,6 +2832,17 @@ function PokerTableView({
           onRespond={allow => onRespondCardReveal(pendingIncomingCardRequest.requesterId, allow)}
         />
       ) : null}
+      {/* Desktop: above the action box, in the show-cards picker's slot (the picker only shows after a hand). */}
+      {!isMobileViewport && isInHand && !settingsOpen && !isSpectator ? (
+        <SplitPotButton
+          splitPot={state.splitPot}
+          players={state.players}
+          yourId={yourId}
+          isConnected={isConnected}
+          variant="desktop"
+          onRespond={onSplitPot}
+        />
+      ) : null}
       {runItTwiceVote && !settingsOpen ? (
         <RunItTwicePrompt
           runItTwice={runItTwiceVote}
@@ -2933,8 +2954,8 @@ function PokerTableView({
                       displayStack={getDisplayStack(player)}
                       isActing={isActingSeat}
                       turnClock={isActingSeat ? turnClock : undefined}
-                      isWinner={betweenHands && showWinnerHighlights && winnerAmounts.has(player.id)}
-                      isLoser={hasHandResult && showWinnerHighlights && !winnerAmounts.has(player.id)}
+                      isWinner={betweenHands && showWinnerBadges && winnerAmounts.has(player.id)}
+                      isLoser={hasHandResult && showWinnerBadges && !winnerAmounts.has(player.id)}
                       winnerAmount={winnerTotals.get(player.id)}
                       winnerHandDescription={winnerDescriptions.get(player.id)}
                       winningCards={winnerCardsByPlayer.get(player.id)}
@@ -2988,7 +3009,7 @@ function PokerTableView({
                 {showMobileWinnerSummary ? (
                   <div className="mobile-edge-winners" role="status" aria-live="assertive" aria-atomic="true">
                     {winnerDisplays.map((winner, index) => {
-                      const rawDetail = winner.handDescription ?? (everyoneFolded ? 'Everyone folded' : null)
+                      const rawDetail = winner.handDescription ?? (agreedSplit ? 'Split pot' : everyoneFolded ? 'Everyone folded' : null)
                       // A split pot won with the same hand names it once, on the first line.
                       const previous = index > 0 ? winnerDisplays[index - 1] : null
                       const detail = previous && (previous.handDescription ?? null) === (winner.handDescription ?? null) && winner.handDescription
@@ -3000,7 +3021,7 @@ function PokerTableView({
                           <span>
                             <b>
                               {formatWinnerPaymentLabel(winner.playerId === yourId ? 'You' : winner.displayName, winner.venmoUsername)}
-                              <i className="pn-win-verb">{winner.playerId === yourId ? ' win' : ' wins'}</i>
+                              <i className="pn-win-verb">{agreedSplit ? (winner.playerId === yourId ? ' get' : ' gets') : winner.playerId === yourId ? ' win' : ' wins'}</i>
                             </b>
                             {detail && <small>{winner.handDescription && detail === winner.handDescription ? `with ${detail}` : detail}</small>}
                           </span>
@@ -3017,6 +3038,17 @@ function PokerTableView({
                       currentBet={hasHandResult ? 0 : state.currentBet}
                       toCall={isMyTurn ? Math.max(0, toCall) : 0}
                     />
+                    {/* Phones and the 2D table: the split button rides just above the pot. */}
+                    {isInHand && !isSpectator ? (
+                      <SplitPotButton
+                        splitPot={state.splitPot}
+                        players={state.players}
+                        yourId={yourId}
+                        isConnected={isConnected}
+                        variant="mobile"
+                        onRespond={onSplitPot}
+                      />
+                    ) : null}
                   </div>
                 )}
               </div>
@@ -3043,13 +3075,13 @@ function PokerTableView({
                 data-gif-anchor={visibleOwnPlayer.id}
                 data-show-cards={showMobileShowCardsToggle ? 'true' : 'false'}
                 data-strength-slot="true"
-                data-result={hasHandResult && showWinnerHighlights ? (myWinnerAmount > 0 || runItTwiceWon > 0 ? 'won' : 'lost') : undefined}
+                data-result={hasHandResult && showWinnerBadges ? (myWinnerAmount > 0 || runItTwiceWon > 0 ? 'won' : 'lost') : undefined}
               >
                 <MobileHeroSeat
                   player={visibleOwnPlayer}
                   displayStack={getDisplayStack(visibleOwnPlayer)}
                   isActing={isMyTurn}
-                  isWinner={betweenHands && showWinnerHighlights && myWinnerAmount > 0}
+                  isWinner={betweenHands && showWinnerBadges && myWinnerAmount > 0}
                   status={heroSeatShowsHand && ownHandDescription ? ownHandDescription : mobileHeroStatus}
                   statusIsHand={heroSeatShowsHand}
                   statusQuiet={mobileHeroStatusQuiet}
@@ -3063,7 +3095,7 @@ function PokerTableView({
                   isActing={isMyTurn}
                   isFolded={isOwnHandFolded}
                   tucked={isOwnHandTuckedAway}
-                  isWinner={betweenHands && showWinnerHighlights && myWinnerAmount > 0}
+                  isWinner={betweenHands && showWinnerBadges && myWinnerAmount > 0}
                   winningCards={winnerCardsByPlayer.get(yourId)}
                   handDescription={hasVisibleRabbitRunout ? null : ownHandDescription}
                   showCardsMode={ownShowCardsMode}
@@ -3135,7 +3167,7 @@ function PokerTableView({
                   <PlayerSeat
                     player={player}
                     isActing={state.actingPlayerId === player.id}
-                    isWinner={betweenHands && showWinnerHighlights && winnerAmounts.has(player.id)}
+                    isWinner={betweenHands && showWinnerBadges && winnerAmounts.has(player.id)}
                     winnerAmount={winnerAmounts.get(player.id)}
                     winnerVenmoUsername={winnerVenmoUsernames.get(player.id) ?? player.venmoUsername}
                     winnerHandDescription={winnerDescriptions.get(player.id)}
@@ -3216,7 +3248,7 @@ function PokerTableView({
                 {showWinnerResults && !hasVisibleRabbitRunout && (
                   <div className="table-hand-result-summary">
                     <span className="table-hand-result-kicker">
-                      {getWinnerKicker(winnerDisplays)}
+                      {agreedSplit ? 'Split pot' : getWinnerKicker(winnerDisplays)}
                     </span>
                     <div className="table-hand-result-list">
                       {winnerDisplays.map(winner => (
@@ -3259,7 +3291,7 @@ function PokerTableView({
 
           {showHeroBottomSummary && visibleOwnPlayer && (
             <div
-              className={`hero-bottom-summary ${isMyTurn ? 'is-acting' : ''} ${betweenHands && showWinnerHighlights && myWinnerAmount > 0 ? 'is-winner' : ''}`}
+              className={`hero-bottom-summary ${isMyTurn ? 'is-acting' : ''} ${betweenHands && showWinnerBadges && myWinnerAmount > 0 ? 'is-winner' : ''}`}
               role="status"
               aria-label={`${visibleOwnPlayer.nickname}, chips ${formatAmount(getDisplayStack(visibleOwnPlayer))}`}
             >
@@ -3275,7 +3307,7 @@ function PokerTableView({
                 isActing={isMyTurn}
                 isFolded={isOwnHandFolded}
                 tucked={isOwnHandTuckedAway}
-                isWinner={betweenHands && showWinnerHighlights && myWinnerAmount > 0}
+                isWinner={betweenHands && showWinnerBadges && myWinnerAmount > 0}
                 winningCards={winnerCardsByPlayer.get(yourId)}
                 handDescription={ownHandDescription}
                 showCardsMode={ownShowCardsMode}
@@ -5442,7 +5474,7 @@ export function HandHistoryList({
         <li key={entry.handNumber} className="hand-history-entry">
           <div className="hand-history-head">
             <span>Hand #{entry.handNumber}</span>
-            <span>{entry.endedBy === 'fold' ? 'Everyone folded' : 'Showdown'} · Pot {formatAmount(entry.pot)}</span>
+            <span>{entry.endedBy === 'fold' ? 'Everyone folded' : entry.endedBy === 'split' ? 'Split pot' : 'Showdown'} · Pot {formatAmount(entry.pot)}</span>
           </div>
           {entry.winners.map(winner => (
             <div key={winner.playerId} className="hand-history-winner">
@@ -5654,8 +5686,12 @@ function MobileBetweenHandsDock({
   // Busted hosts still run the table; Fill seats steps aside for the rebuy.
   const showFillSeats = canAddBots && openSeats > 1 && !canRebuy
   const actionCount = (canAddBots ? (showFillSeats ? 2 : 1) : 0) + (showDeal ? 1 : 0) + (canRebuy ? 1 : 0)
+  // Out of chips with the cashier open: a rotating headline, the price in plain words, the big stack to chase.
+  const rebuyTemptation = canRebuy ? getRebuyTemptation(state, me?.id ?? lobbyMe?.id ?? '') : null
   const title = isBusted
-    ? 'You’re out of chips'
+    ? canRebuy
+      ? `Out of chips. ${pickRebuyHeadline(state.handNumber)}`
+      : 'You’re out of chips'
     : spectatorRail
       ? spectatorRail.message
       : !isConnected
@@ -5668,9 +5704,12 @@ function MobileBetweenHandsDock({
   const detail = isBusted
     ? rebuyBlockedReason
       ? `${rebuyBlockedReason} Ask the host for chips to keep playing.`
-      : cashPrice
-        ? `Rebuy a fresh stack of ${rebuyChips} for ${cashPrice} cash (paid on the settle-up).`
-        : `Rebuy a fresh stack of ${rebuyChips} to keep playing.`
+      : [
+          cashPrice
+            ? `A fresh stack of ${rebuyChips} costs ${cashPrice} cash on the settle-up.`
+            : `Rebuy a fresh stack of ${rebuyChips} to keep playing.`,
+          rebuyTemptation ? formatTemptation(rebuyTemptation) : null,
+        ].filter(Boolean).join(' ')
     : [
         `${seatedCount} seated`,
         lobbyMe?.isSpectator ? 'Watching' : me ? `Stack ${formatAmount(me.stack)}` : null,
@@ -5697,7 +5736,7 @@ function MobileBetweenHandsDock({
             {canRebuy && (
               <button
                 type="button"
-                className="mobile-between-hands-btn mobile-between-hands-btn-primary"
+                className="mobile-between-hands-btn mobile-between-hands-btn-primary mobile-rebuy-cta"
                 onClick={onRebuy}
               >
                 {cashPrice ? `Rebuy · ${cashPrice} cash` : `Rebuy ${rebuyChips}`}

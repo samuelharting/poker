@@ -30,6 +30,7 @@ import './styles/pokernow-round2.css'
 import './styles/pokernow-round8.css'
 import './styles/cards-real.css'
 import './styles/run-it-twice.css'
+import './styles/split-pot.css'
 // Phone calm: quiets the 2D table on phones and tablets. Keep it last.
 import './styles/phone-calm.css'
 

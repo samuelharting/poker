@@ -27,6 +27,8 @@ import {
   startHand,
   toTableState,
   voteRunItTwice,
+  respondSplitPot,
+  pruneStaleSplitOffer,
 } from '../lib/poker/engine'
 import { withVisibleHandOdds } from '../lib/poker/odds'
 import { GIF_COOLDOWN_MS, normalizeGifDimension, normalizeGifUrl, type GifEvent } from '../lib/tableGifs'
@@ -1269,6 +1271,9 @@ export default class PokerRoom implements PartyServer {
         case 'run_it_twice_vote':
           this.handleRunItTwiceVote(sender, msg.vote)
           break
+        case 'split_pot':
+          this.handleSplitPot(sender, msg.agree, msg.key)
+          break
         case 'player_action':
           this.handlePlayerAction(sender, msg.action, msg.amount)
           break
@@ -2079,6 +2084,48 @@ export default class PokerRoom implements PartyServer {
       this.broadcastState()
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Run it twice vote failed'
+      this.sendActionFailed(conn, message)
+    }
+  }
+
+  /**
+   * Heads-up split pot (engine respondSplitPot). Server-side checks: the
+   * sender is one of the two live players, the hand is still heads-up and in
+   * play, and the key matches the hand as it is now (a stale tap is refused).
+   * Bots never offer or accept.
+   */
+  private handleSplitPot(conn: Connection, agree: boolean, key: string) {
+    const playerId = this.data.connectionToPlayer[conn.id]
+    if (!playerId) {
+      this.sendActionFailed(conn, 'Join the room before splitting')
+      return
+    }
+
+    try {
+      const before = this.data.gameState
+      const next = respondSplitPot(before, playerId, agree, key)
+      if (next === before) {
+        this.sendActionResult(conn, 'Split offered. Waiting for the other player.')
+        return
+      }
+      this.data.gameState = next
+      this.markPlayerPresent(playerId)
+      const agreed = next.phase === 'between_hands' && next.splitPot?.status === 'agreed'
+      if (agreed) this.clearAutoFold()
+      this.recordCompletedHandStats()
+      this.finalizeState()
+      this.syncActionTimer()
+      this.sendActionResult(
+        conn,
+        agreed
+          ? 'Pot split.'
+          : next.splitPot?.status === 'offered'
+            ? 'Split offered. Waiting for the other player.'
+            : 'Split offer cleared.'
+      )
+      this.broadcastState()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Split failed'
       this.sendActionFailed(conn, message)
     }
   }
@@ -4451,6 +4498,8 @@ export default class PokerRoom implements PartyServer {
   }
 
   private finalizeState() {
+    // A split offer only stands while the pot and street are unchanged.
+    pruneStaleSplitOffer(this.data.gameState)
     if (this.data.gameState.phase !== 'in_hand') {
       // Before busted players are swept to the rail, so a queued rebuy keeps its seat.
       this.applyShotCharges()
@@ -5216,10 +5265,14 @@ export default class PokerRoom implements PartyServer {
     }
 
     this.data.countedWinHands[handNumber] = true
-    this.recordLadyLuckOutcome()
+    // An agreed split is not a win for anyone: no wins, totalWon or biggest
+    // pot, no Lady Luck streak and no bot shot. The chips still moved, so the
+    // ledger (stack minus buy-ins) and the leaderboard net stay exact.
+    const isSplit = this.data.gameState.splitPot?.status === 'agreed'
+    if (!isSplit) this.recordLadyLuckOutcome()
     this.recordDrinkWearOff(handNumber)
     const winnerAmounts = new Map<string, number>()
-    for (const winner of this.data.gameState.winners) {
+    for (const winner of isSplit ? [] : this.data.gameState.winners) {
       winnerAmounts.set(winner.playerId, (winnerAmounts.get(winner.playerId) ?? 0) + winner.amount)
     }
 

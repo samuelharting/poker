@@ -43,6 +43,7 @@ export interface HandForensics {
 export function buildHandOutcomes(state: TableState, forensics: HandForensics = {}): HandOutcome[] {
   const showdown = isTrueShowdown(state)
   const ranTwice = state.runItTwice?.status === 'accepted'
+  const split = state.splitPot?.status === 'agreed' ? state.splitPot : undefined
   const won = new Map<string, number>()
   for (const winner of state.winners ?? []) won.set(winner.playerId, (won.get(winner.playerId) ?? 0) + winner.amount)
 
@@ -69,6 +70,15 @@ export function buildHandOutcomes(state: TableState, forensics: HandForensics = 
         }
       }
       const amount = won.get(player.id) ?? 0
+      if (split?.playerIds.includes(player.id)) {
+        // Agreed split: nobody won or lost, and no hand was shown.
+        return {
+          ...base,
+          result: 'split',
+          ...(amount > 0 ? { amount } : {}),
+          ...(!player.isConnected ? { disconnected: true } : {}),
+        }
+      }
       const shownHand = !ranTwice && showdown && player.holeCards?.length === 2 && state.communityCards.length >= 3
         ? evaluateHand([...player.holeCards, ...state.communityCards]).description
         : undefined
@@ -109,6 +119,9 @@ export function describeHandOutcome(outcome: HandOutcome): string {
       moved_to_rail: 'moved to the rail',
     }[outcome.reason ?? 'fold']
     return `${verb}${street}${suffix}`
+  }
+  if (outcome.result === 'split') {
+    return `split the pot${outcome.street ? ` ${STREET_LABEL[outcome.street]}` : ''}${suffix}`
   }
   const hand = outcome.handDescription ? ` with ${outcome.handDescription}` : ''
   if (outcome.result === 'won') {
@@ -154,7 +167,9 @@ export function buildHandHistoryEntry(state: TableState, endedAt: number, forens
   return {
     handNumber: state.handNumber,
     endedAt,
-    endedBy: isTrueShowdown(state) || runItTwiceBoards ? 'showdown' : 'fold',
+    endedBy: state.splitPot?.status === 'agreed'
+      ? 'split'
+      : isTrueShowdown(state) || runItTwiceBoards ? 'showdown' : 'fold',
     pot: [...winnerTotals.values()].reduce((sum, winner) => sum + winner.amount, 0),
     board: state.communityCards.slice(0, playedBoardLength),
     ...(runItTwiceBoards ? { boards: runItTwiceBoards } : {}),

@@ -322,6 +322,7 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
   const handleStartGame = useCallback(() => sendMessage({ type: 'start_game' }), [sendMessage])
   const handleAddBots = useCallback((count: number) => sendMessage({ type: 'add_bots', count }), [sendMessage])
   const handleRunItTwiceVote = useCallback((vote: 'yes' | 'no') => sendMessage({ type: 'run_it_twice_vote', vote }), [sendMessage])
+  const handleSplitPot = useCallback((agree: boolean, key: string) => sendMessage({ type: 'split_pot', agree, key }), [sendMessage])
   const handleSetAutoStart = useCallback((enabled: boolean) => sendMessage({ type: 'set_auto_start', enabled }), [sendMessage])
   const handleRemovePlayer = useCallback((targetId: string) => sendMessage({ type: 'remove_player', targetId }), [sendMessage])
   const handleAdjustPlayerStack = useCallback((targetId: string, amount: number) => {
@@ -418,6 +419,7 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
           onStartGame={handleStartGame}
           onAddBots={handleAddBots}
           onRunItTwiceVote={handleRunItTwiceVote}
+          onSplitPot={handleSplitPot}
           autoStartEnabled={tableState.autoStartEnabled ?? true}
           onSetAutoStart={handleSetAutoStart}
           onUpdateSettings={handleUpdateSettings}

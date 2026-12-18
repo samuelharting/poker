@@ -140,6 +140,36 @@ export interface RunItTwiceState {
   boards?: RunItTwiceBoard[]
 }
 
+/**
+ * Heads-up "split the pot" deal (internal). Both live players must agree.
+ * An offer only stands while `key` still matches the hand (same street, same
+ * chips in the pot); anything else means there is no offer.
+ */
+export interface SplitPotDeal {
+  status: 'offered' | 'agreed'
+  proposerId: string
+  /** The two live players, in seat order from the button. */
+  playerIds: string[]
+  key: string
+  /** agreed: what each player was paid back (their share plus any uncalled or side-pot chips only they could win). */
+  payouts?: Record<string, number>
+  /** agreed: the chips both could win, split evenly. */
+  contested?: number
+}
+
+/** Public view of the split-pot button (see lib/poker/engine getSplitPotView). */
+export interface SplitPotView {
+  /** open: heads-up, no offer yet. offered: proposerId wants to split. agreed: the hand ended in a split. */
+  status: 'open' | 'offered' | 'agreed'
+  playerIds: string[]
+  /** Street + pot fingerprint; an accept must carry it. */
+  key: string
+  /** Each player's share of the pot both can win (whole chips, rounded). */
+  share: number
+  proposerId?: string
+  payouts?: Record<string, number>
+}
+
 export interface LobbyPlayer {
   id: string
   nickname: string
@@ -160,7 +190,8 @@ export interface LobbyPlayer {
 export interface HandHistoryEntry {
   handNumber: number
   endedAt: number
-  endedBy: 'showdown' | 'fold'
+  /** split: both players agreed to split the pot (no cards shown). */
+  endedBy: 'showdown' | 'fold' | 'split'
   pot: number
   /** The board that was actually played (never rabbit-hunt cards). */
   board: Card[]
@@ -191,7 +222,8 @@ export type HandExitReason =
 export interface HandOutcome {
   playerId: string
   nickname: string
-  result: 'won' | 'lost' | 'folded'
+  /** split: agreed to split the pot heads-up (not a win). */
+  result: 'won' | 'lost' | 'folded' | 'split'
   /** won / lost: decided at a showdown, or uncontested after everyone else folded. */
   via?: 'showdown' | 'uncontested'
   /** folded: why, and on which street. */
@@ -268,6 +300,8 @@ export interface TableState {
   actionSequence?: number
   showdownAt?: number
   runItTwice?: RunItTwiceState
+  /** Heads-up split-pot button state; absent when it is not available. */
+  splitPot?: SplitPotView
   /** Betting is closed and the board is being dealt street by street (all-in runout). */
   allInRunout?: AllInRunoutState
   /**
@@ -364,6 +398,8 @@ export interface InternalGameState {
   actionSequence?: number
   showdownAt?: number
   runItTwice?: RunItTwiceState
+  /** Heads-up split-pot offer or agreed split (cleared at the next hand). */
+  splitPot?: SplitPotDeal
   /**
    * The room deals an all-in runout one street at a time (TV style) instead of
    * all at once. Off by default so engine callers keep the instant runout.

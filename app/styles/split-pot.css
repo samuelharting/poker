@@ -1,0 +1,182 @@
+/*
+ * Heads-up split-pot button (components/table/SplitPotButton.tsx).
+ * Small and always there for the two live players. Desktop: a pill just
+ * left of the action box's top edge, so it never covers the betting
+ * controls or the show-cards picker above them. Phones: a pill above the
+ * action dock on the left.
+ */
+.split-pot-dock {
+  position: fixed;
+  z-index: calc(var(--room-layer-action-tray, 220) + 2);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+  font-family: inherit;
+}
+
+.split-pot-btn,
+.split-pot-no {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(9, 13, 15, 0.86);
+  color: #f3ead2;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  padding: 6px 12px;
+  min-height: 30px;
+  cursor: pointer;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.4);
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.split-pot-btn:hover:not(:disabled),
+.split-pot-no:hover:not(:disabled) {
+  border-color: rgba(232, 196, 104, 0.7);
+  background: rgba(24, 28, 26, 0.92);
+}
+
+.split-pot-btn:focus-visible,
+.split-pot-no:focus-visible {
+  outline: 2px solid #e8c468;
+  outline-offset: 2px;
+}
+
+.split-pot-btn:disabled,
+.split-pot-no:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* Your own offer: quiet, says how to take it back. */
+.split-pot-btn.is-waiting {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  border-style: dashed;
+  border-color: rgba(232, 196, 104, 0.6);
+}
+
+.split-pot-btn.is-waiting small {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+/* Their offer: highlighted gold so it is hard to miss. */
+.split-pot-dock[data-state='incoming'] {
+  padding: 4px 4px 4px 12px;
+  border: 1px solid rgba(232, 196, 104, 0.85);
+  border-radius: 999px;
+  background: rgba(30, 24, 10, 0.94);
+  box-shadow: 0 0 0 3px rgba(232, 196, 104, 0.18), 0 8px 18px rgba(0, 0, 0, 0.5);
+  animation: split-pot-call 1.6s ease-in-out infinite;
+}
+
+.split-pot-note {
+  color: #f6e3a6;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.split-pot-btn.is-accept {
+  border-color: #e8c468;
+  background: linear-gradient(180deg, #f1d27c, #d7aa45);
+  color: #1d1505;
+  box-shadow: none;
+}
+
+.split-pot-btn.is-accept:hover:not(:disabled) {
+  background: linear-gradient(180deg, #f6dc8f, #e0b552);
+}
+
+.split-pot-no {
+  padding: 6px 10px;
+  box-shadow: none;
+}
+
+@keyframes split-pot-call {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(232, 196, 104, 0.18), 0 8px 18px rgba(0, 0, 0, 0.5); }
+  50% { box-shadow: 0 0 0 6px rgba(232, 196, 104, 0.08), 0 8px 18px rgba(0, 0, 0, 0.5); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .split-pot-dock[data-state='incoming'] { animation: none; }
+}
+
+/* Desktop: above the action box on the right, in the show-cards picker's
+   slot (that picker only shows once a hand is over, this only during one).
+   The Sam / stack plate sits just left of the slot. */
+.split-pot-dock[data-variant='desktop'] {
+  right: var(--hud-tray-right, 20px);
+  bottom: calc(var(--hud-tray-bottom, 20px) + var(--hud-tray-h, 196px) + var(--hud-dock-gap, 10px));
+  max-width: 208px;
+  justify-content: flex-end;
+}
+
+/* The beginner blind tip floats right above the action box: sit above it. */
+.table-scene:has(.betting-tray > .action-area-tip) .split-pot-dock[data-variant='desktop'] {
+  bottom: calc(var(--hud-tray-bottom, 20px) + var(--hud-tray-h, 196px) + 74px);
+}
+
+/* Their offer on desktop: note on top, buttons under it, so it fits the slot. */
+.split-pot-dock[data-variant='desktop'][data-state='incoming'] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  border-radius: 14px;
+  padding: 6px 6px 6px 10px;
+}
+
+.split-pot-dock[data-variant='desktop'][data-state='incoming'] .split-pot-note {
+  flex-basis: 100%;
+  text-align: left;
+}
+
+/* Phones and the 2D table: centred just above the pot pill. */
+.mobile-pot-wrap:has(> .split-pot-dock) {
+  position: relative;
+}
+
+.split-pot-dock[data-variant='mobile'] {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  z-index: 6;
+}
+
+.split-pot-dock[data-variant='mobile'][data-state='incoming'] {
+  /* Two lines and narrow, so it clears the side seats on a 360px phone. */
+  flex-wrap: wrap;
+  justify-content: center;
+  width: max-content;
+  max-width: 170px;
+  border-radius: 14px;
+  padding: 5px 6px 6px;
+  row-gap: 4px;
+}
+
+.split-pot-dock[data-variant='mobile'][data-state='incoming'] .split-pot-note {
+  flex-basis: 100%;
+  text-align: center;
+}
+
+.split-pot-dock[data-variant='mobile'] .split-pot-btn,
+.split-pot-dock[data-variant='mobile'] .split-pot-no {
+  font-size: 12px;
+  min-height: 30px;
+  padding: 5px 11px;
+}
+
+.split-pot-dock[data-variant='mobile'] .split-pot-btn.is-waiting {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}

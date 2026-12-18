@@ -1,7 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { TableState } from '@/lib/poker/types'
+import { emitTableSound } from '@/lib/audio/tableSoundBus'
 import {
   REBUY_REQUEST_EVENT,
   SettleUpSummary,
@@ -11,6 +12,11 @@ import {
   requestRebuy,
   type LedgerC2SMessage,
 } from '@/components/table/LedgerPanel'
+import {
+  formatTemptationChips,
+  getRebuyTemptation,
+  pickRebuyHeadline,
+} from '@/components/table/rebuyCashier'
 import '@/components/table/ledger.css'
 
 function settleSeenKey(roomCode: string) {
@@ -32,6 +38,52 @@ function writeSeen(roomCode: string, at: number) {
     // Storage off: the card just shows again after a reload.
   }
 }
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+/** The fresh stack ticking up from 0 like a payout meter (static under reduced motion). */
+function StackCountUp({ value }: { value: number }) {
+  const [shown, setShown] = useState(() => (prefersReducedMotion() ? value : 0))
+
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      setShown(value)
+      return
+    }
+    let frame = 0
+    const startedAt = performance.now()
+    const duration = 950
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - startedAt) / duration)
+      setShown(Math.round(value * (1 - Math.pow(1 - t, 3))))
+      if (t < 1) frame = window.requestAnimationFrame(tick)
+    }
+    frame = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(frame)
+  }, [value])
+
+  return <>{shown.toLocaleString('en-US')}</>
+}
+
+/** Who's out of chips right now, the same rule for both layouts. */
+function isViewerBusted(tableState: TableState | null, yourId: string): boolean {
+  if (!tableState || !yourId) return false
+  const rebuy = getRebuyStatus(tableState, yourId)
+  const me = tableState.players.find(player => player.id === yourId)
+  const lobbyMe = tableState.lobbyPlayers.find(player => player.id === yourId)
+  const handResultShowing = Boolean(tableState.winners?.length)
+  return Boolean(
+    (lobbyMe?.isSpectator && !me && lobbyMe.stack <= 0 && rebuy.row) ||
+    (me && me.stack <= 0 && tableState.phase !== 'in_hand' && !handResultShowing)
+  )
+}
+
+/** Time the confirm button gets to play its cash-in pop before the dialog closes. */
+const CASH_IN_MS = 420
 
 /**
  * Money moments above both table layouts: the rebuy confirmation, the
@@ -57,6 +109,24 @@ export function LedgerLayer({
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [seenSettleAt, setSeenSettleAt] = useState<number | null>(null)
+  // The cashier card: one headline per bust, and "Not now" folds it to a pill until the next bust.
+  const [headlineSeed, setHeadlineSeed] = useState(0)
+  const [cashierFolded, setCashierFolded] = useState(false)
+  const [cashingIn, setCashingIn] = useState(false)
+  const cashInTimer = useRef<number | null>(null)
+  const busted = isViewerBusted(tableState, yourId)
+
+  useEffect(() => {
+    if (busted) {
+      setHeadlineSeed(Math.floor(Math.random() * 1000))
+    } else {
+      setCashierFolded(false)
+    }
+  }, [busted])
+
+  useEffect(() => () => {
+    if (cashInTimer.current !== null) window.clearTimeout(cashInTimer.current)
+  }, [])
 
   useEffect(() => {
     setSeenSettleAt(readSeen(roomCode))
@@ -92,13 +162,7 @@ export function LedgerLayer({
   }
 
   const rebuy = getRebuyStatus(tableState, yourId)
-  const me = tableState.players.find(player => player.id === yourId)
-  const lobbyMe = tableState.lobbyPlayers.find(player => player.id === yourId)
-  const handResultShowing = Boolean(tableState.winners?.length)
-  const isBusted = Boolean(
-    (lobbyMe?.isSpectator && !me && lobbyMe.stack <= 0 && rebuy.row) ||
-    (me && me.stack <= 0 && tableState.phase !== 'in_hand' && !handResultShowing)
-  )
+  const isBusted = busted
   const showBustedCard = !isTwoDLayout && isBusted && !settingsOpen && !confirmOpen && !showSettle
   const ledger = tableState.ledger
   const chipValue = ledger?.settings.chipValue ?? 1
@@ -106,10 +170,47 @@ export function LedgerLayer({
   const buyInDollars = formatRebuyCash(rebuy.amount, chipValue)
   // Chips are counted as chips here, so they never sit next to real money in the same "$".
   const stackChips = formatStackChips(rebuy.amount)
+  const temptation = rebuy.canRebuy ? getRebuyTemptation(tableState, yourId) : null
+  const headline = pickRebuyHeadline(headlineSeed)
+
+  const confirmRebuy = () => {
+    if (cashingIn) return
+    onSendLedgerMessage({ type: 'rebuy' })
+    // The chips land with a payout rattle (the sound engine drops it when muted or no 3D room is up).
+    emitTableSound('chips_payout', 0, 0, 2.6, 14, 0.7, 0.6)
+    if (prefersReducedMotion()) {
+      setConfirmOpen(false)
+      return
+    }
+    setCashingIn(true)
+    cashInTimer.current = window.setTimeout(() => {
+      cashInTimer.current = null
+      setCashingIn(false)
+      setConfirmOpen(false)
+    }, CASH_IN_MS)
+  }
 
   return (
     <>
-      {showBustedCard && (
+      {showBustedCard && rebuy.canRebuy && cashierFolded && (
+        <button
+          type="button"
+          className="ledger-busted-card is-cashier is-folded"
+          disabled={!isConnected}
+          onClick={() => setCashierFolded(false)}
+          aria-label={`Out of chips. Open the cashier to rebuy ${stackChips}${buyInDollars ? ` for ${buyInDollars} cash` : ''}.`}
+        >
+          <span className="ledger-busted-chips" aria-hidden="true">
+            <i /><i /><i /><i />
+          </span>
+          <span className="ledger-busted-pill-copy">
+            <small>Cashier open</small>
+            <b>Rebuy {buyInDollars ? `· ${buyInDollars} cash` : stackChips}</b>
+          </span>
+        </button>
+      )}
+
+      {showBustedCard && !(rebuy.canRebuy && cashierFolded) && (
         <div
           className={`ledger-busted-card ${rebuy.canRebuy ? 'is-cashier' : ''}`}
           role="status"
@@ -118,22 +219,45 @@ export function LedgerLayer({
           <span className="ledger-busted-chips" aria-hidden="true">
             <i /><i /><i /><i />
           </span>
+          {rebuy.canRebuy && (
+            <span className="ledger-busted-stack">
+              <b aria-hidden="true"><StackCountUp value={rebuy.amount} /></b>
+              <small aria-hidden="true">chips</small>
+            </span>
+          )}
           <div className="ledger-busted-copy">
-            <small>{rebuy.canRebuy ? 'Out of chips · the cashier is open' : 'Out of chips'}</small>
-            <strong>{rebuy.canRebuy ? `Rebuy a fresh stack of ${stackChips}` : "You're out of chips"}</strong>
-            <span>
+            <small>{rebuy.canRebuy ? 'Out of chips · cashier open' : 'Out of chips'}</small>
+            <strong>{rebuy.canRebuy ? headline : "You're out of chips"}</strong>
+            <span className="ledger-busted-price">
               {rebuy.canRebuy
                 ? (buyInDollars
-                    ? `Costs ${buyInDollars} cash on the settle-up. You're dealt into the next hand.`
+                    ? `Costs ${buyInDollars} cash on the settle-up.`
                     : "You're dealt straight into the next hand.")
                 : rebuy.reason ?? 'Ask the host for chips to keep playing.'}
             </span>
+            {/* Flavour only, and it moves with every bet: kept out of the live region. */}
+            {temptation && (
+              <em className="ledger-busted-tempt" aria-hidden="true">
+                <span>{temptation.name}</span> {formatTemptationChips(temptation)}
+              </em>
+            )}
           </div>
           {rebuy.canRebuy && (
-            <button type="button" className="btn-gold ledger-busted-cta" disabled={!isConnected} onClick={requestRebuy}>
-              <span>Rebuy</span>
-              <b>{buyInDollars ? `${buyInDollars} cash` : stackChips}</b>
-            </button>
+            <div className="ledger-busted-actions">
+              <button
+                type="button"
+                className="btn-gold ledger-busted-cta"
+                disabled={!isConnected}
+                onClick={requestRebuy}
+                aria-label={`Rebuy ${stackChips}${buyInDollars ? ` for ${buyInDollars} cash` : ''}`}
+              >
+                <span>Rebuy</span>
+                <b>{buyInDollars ? `${buyInDollars} cash` : stackChips}</b>
+              </button>
+              <button type="button" className="ledger-busted-later" onClick={() => setCashierFolded(true)}>
+                Not now
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -141,7 +265,7 @@ export function LedgerLayer({
       {confirmOpen && (
         <div className="ledger-overlay" onClick={() => setConfirmOpen(false)}>
           <div
-            className="ledger-dialog ledger-confirm"
+            className={`ledger-dialog ledger-confirm${cashingIn ? ' is-cashing-in' : ''}`}
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="ledger-confirm-title"
@@ -166,13 +290,10 @@ export function LedgerLayer({
               </button>
               <button
                 type="button"
-                className="btn-gold"
+                className="btn-gold ledger-confirm-cta"
                 autoFocus
-                disabled={!isConnected || !rebuy.canRebuy}
-                onClick={() => {
-                  onSendLedgerMessage({ type: 'rebuy' })
-                  setConfirmOpen(false)
-                }}
+                disabled={!isConnected || !rebuy.canRebuy || cashingIn}
+                onClick={confirmRebuy}
               >
                 {rebuy.queues ? 'Rebuy after this hand' : `Rebuy ${stackChips}`}
               </button>

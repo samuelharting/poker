@@ -74,6 +74,12 @@ export type C2SMessage =
   | { type: 'set_auto_start'; enabled: boolean }
   | { type: 'rabbit_hunt' }
   | { type: 'run_it_twice_vote'; vote: 'yes' | 'no' }
+  /**
+   * Heads-up split pot: agree true offers (or accepts the other player's
+   * offer), false withdraws or turns it down. `key` is the state.splitPot.key
+   * the player saw; the server ignores the tap if the hand has moved on.
+   */
+  | { type: 'split_pot'; agree: boolean; key: string }
   | { type: 'player_action'; action: 'fold' | 'check' | 'call' | 'raise' | 'all_in'; amount?: number }
   | {
     type: 'update_table_settings'
@@ -288,6 +294,13 @@ export function parseC2S(raw: string): C2SMessage | null {
       case 'run_it_twice_vote': {
         const vote = parsed.vote
         return vote === 'yes' || vote === 'no' ? { type, vote } : null
+      }
+
+      case 'split_pot': {
+        const { agree, key } = parsed
+        return typeof agree === 'boolean' && typeof key === 'string' && key.length > 0 && key.length <= 400
+          ? { type, agree, key }
+          : null
       }
 
       case 'player_action': {

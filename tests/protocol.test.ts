@@ -135,6 +135,16 @@ describe('targeted table chat protocol', () => {
     }))).toBeNull()
   })
 
+  it('accepts a split-pot tap only with a boolean and the pot key', () => {
+    expect(parseC2S(JSON.stringify({ type: 'split_pot', agree: true, key: '3:flop:3:80:a|b' })))
+      .toEqual({ type: 'split_pot', agree: true, key: '3:flop:3:80:a|b' })
+    expect(parseC2S(JSON.stringify({ type: 'split_pot', agree: false, key: 'k' })))
+      .toEqual({ type: 'split_pot', agree: false, key: 'k' })
+    expect(parseC2S(JSON.stringify({ type: 'split_pot', agree: 'yes', key: 'k' }))).toBeNull()
+    expect(parseC2S(JSON.stringify({ type: 'split_pot', agree: true }))).toBeNull()
+    expect(parseC2S(JSON.stringify({ type: 'split_pot', agree: true, key: '' }))).toBeNull()
+  })
+
   it('accepts card reveal requests and explicit consent responses', () => {
     expect(parseC2S(JSON.stringify({
       type: 'request_card_reveal',
