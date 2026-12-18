@@ -1,0 +1,357 @@
+{
+ "version": 1,
+ "glb": "baked-room.glb",
+ "lightmap": "baked-room-lightmap.webp",
+ "intensity": 9.42478,
+ "groups": [
+  {
+   "name": "bake-0",
+   "rep": "lounge-carpet",
+   "owner": null,
+   "gain": 1,
+   "members": [
+    {
+     "key": "lounge-carpet",
+     "verts": 98,
+     "index": 288
+    }
+   ]
+  },
+  {
+   "name": "bake-1",
+   "rep": "visible-back-wall",
+   "owner": null,
+   "gain": 2.6,
+   "members": [
+    {
+     "key": "visible-back-wall",
+     "verts": 24,
+     "index": 36
+    }
+   ]
+  },
+  {
+   "name": "bake-2",
+   "rep": "room-side-wall",
+   "owner": null,
+   "gain": 2.6,
+   "members": [
+    {
+     "key": "room-side-wall",
+     "verts": 24,
+     "index": 36
+    },
+    {
+     "key": "room-side-wall#1",
+     "verts": 24,
+     "index": 36
+    }
+   ]
+  },
+  {
+   "name": "bake-3",
+   "rep": "stylized-poker-table/printed-felt.0",
+   "owner": null,
+   "gain": 1,
+   "lift": 1.5,
+   "members": [
+    {
+     "key": "stylized-poker-table/printed-felt.0",
+     "verts": 193,
+     "index": 573
+    }
+   ]
+  },
+  {
+   "name": "bake-4",
+   "rep": "stylized-poker-table/padded-leather-rail.1",
+   "owner": null,
+   "gain": 2.1,
+   "members": [
+    {
+     "key": "stylized-poker-table/padded-leather-rail.1",
+     "verts": 9264,
+     "index": 54144
+    }
+   ]
+  },
+  {
+   "name": "bake-5",
+   "rep": "stylized-poker-table/brass-felt-inlay.2",
+   "owner": null,
+   "gain": 2.1,
+   "members": [
+    {
+     "key": "stylized-poker-table/brass-felt-inlay.2",
+     "verts": 5582,
+     "index": 29760
+    }
+   ]
+  },
+  {
+   "name": "bake-6",
+   "rep": "stylized-poker-table/cup-holder-wells.3",
+   "owner": null,
+   "gain": 2.1,
+   "members": [
+    {
+     "key": "stylized-poker-table/cup-holder-wells.3",
+     "verts": 592,
+     "index": 1728
+    }
+   ]
+  },
+  {
+   "name": "bake-7",
+   "rep": "stylized-poker-table/rail-shadow-gaps.5",
+   "owner": null,
+   "gain": 2.1,
+   "members": [
+    {
+     "key": "stylized-poker-table/rail-shadow-gaps.5",
+     "verts": 1351,
+     "index": 5760
+    }
+   ]
+  },
+  {
+   "name": "bake-8",
+   "rep": "stylized-poker-table/wood-apron.6",
+   "owner": null,
+   "gain": 2.1,
+   "members": [
+    {
+     "key": "stylized-poker-table/wood-apron.6",
+     "verts": 8550,
+     "index": 34668
+    }
+   ]
+  },
+  {
+   "name": "bake-9",
+   "rep": "stylized-poker-table/table-underside.7",
+   "owner": null,
+   "gain": 1.4,
+   "members": [
+    {
+     "key": "stylized-poker-table/table-underside.7",
+     "verts": 289,
+     "index": 1440
+    }
+   ]
+  },
+  {
+   "name": "bake-10",
+   "rep": "stylized-poker-table/table-metal.8",
+   "owner": null,
+   "gain": 1.4,
+   "members": [
+    {
+     "key": "stylized-poker-table/table-metal.8",
+     "verts": 2384,
+     "index": 6576
+    }
+   ]
+  },
+  {
+   "name": "bake-11",
+   "rep": "theme-props/theme-decor.0/theme-wall-art.0",
+   "owner": "theme-decor",
+   "gain": 2.6,
+   "members": [
+    {
+     "key": "theme-props/theme-decor.0/theme-wall-art.0",
+     "verts": 144,
+     "index": 0
+    }
+   ]
+  },
+  {
+   "name": "bake-12",
+   "rep": "theme-props/theme-decor.0/theme-basement-woodwork.3",
+   "owner": "theme-decor",
+   "gain": 1.4,
+   "members": [
+    {
+     "key": "theme-props/theme-decor.0/theme-basement-woodwork.3",
+     "verts": 2364,
+     "index": 0
+    }
+   ]
+  },
+  {
+   "name": "bake-13",
+   "rep": "theme-props/theme-decor.0/theme-basement-fabric.4",
+   "owner": "theme-decor",
+   "gain": 1.4,
+   "members": [
+    {
+     "key": "theme-props/theme-decor.0/theme-basement-fabric.4",
+     "verts": 42324,
+     "index": 0
+    }
+   ]
+  },
+  {
+   "name": "bake-14",
+   "rep": "theme-props/theme-decor.0/theme-basement-props.6",
+   "owner": "theme-decor",
+   "gain": 1.4,
+   "members": [
+    {
+     "key": "theme-props/theme-decor.0/theme-basement-props.6",
+     "verts": 14292,
+     "index": 0
+    }
+   ]
+  },
+  {
+   "name": "bake-15",
+   "rep": "theme-props/theme-decor.0/theme-basement-enamel.7",
+   "owner": "theme-decor",
+   "gain": 1.4,
+   "members": [
+    {
+     "key": "theme-props/theme-decor.0/theme-basement-enamel.7",
+     "verts": 28920,
+     "index": 0
+    }
+   ]
+  },
+  {
+   "name": "bake-16",
+   "rep": "theme-props/theme-decor.0/theme-basement-metal.8",
+   "owner": "theme-decor",
+   "gain": 1.4,
+   "members": [
+    {
+     "key": "theme-props/theme-decor.0/theme-basement-metal.8",
+     "verts": 27054,
+     "index": 0
+    }
+   ]
+  },
+  {
+   "name": "bake-17",
+   "rep": "theme-props/theme-decor.0/theme-basement-cans.9",
+   "owner": "theme-decor",
+   "gain": 1.4,
+   "members": [
+    {
+     "key": "theme-props/theme-decor.0/theme-basement-cans.9",
+     "verts": 12804,
+     "index": 0
+    }
+   ]
+  },
+  {
+   "name": "bake-18",
+   "rep": "theme-props/theme-decor.0/theme-bulb-cord.11",
+   "owner": "theme-decor",
+   "gain": 1.4,
+   "members": [
+    {
+     "key": "theme-props/theme-decor.0/theme-bulb-cord.11",
+     "verts": 2424,
+     "index": 0
+    }
+   ]
+  },
+  {
+   "name": "bake-19",
+   "rep": "theme-props/theme-decor.0/theme-bulb-base.12",
+   "owner": "theme-decor",
+   "gain": 1.4,
+   "members": [
+    {
+     "key": "theme-props/theme-decor.0/theme-bulb-base.12",
+     "verts": 4656,
+     "index": 0
+    }
+   ]
+  },
+  {
+   "name": "bake-20",
+   "rep": "theme-props/theme-ceiling.2",
+   "owner": null,
+   "gain": 1.4,
+   "members": [
+    {
+     "key": "theme-props/theme-ceiling.2",
+     "verts": 4,
+     "index": 6
+    }
+   ]
+  },
+  {
+   "name": "bake-21",
+   "rep": "theme-props/theme-rug.3",
+   "owner": null,
+   "gain": 1,
+   "members": [
+    {
+     "key": "theme-props/theme-rug.3",
+     "verts": 388,
+     "index": 1152
+    }
+   ]
+  },
+  {
+   "name": "bake-22",
+   "rep": "theme-props/theme-paneling-sheets.4",
+   "owner": null,
+   "gain": 2.6,
+   "members": [
+    {
+     "key": "theme-props/theme-paneling-sheets.4",
+     "verts": 978,
+     "index": 0
+    }
+   ]
+  },
+  {
+   "name": "bake-23",
+   "rep": "theme-props/theme-basement-trim.5",
+   "owner": null,
+   "gain": 2.6,
+   "members": [
+    {
+     "key": "theme-props/theme-basement-trim.5",
+     "verts": 4176,
+     "index": 0
+    }
+   ]
+  },
+  {
+   "name": "bake-24",
+   "rep": "theme-props/theme-block-wall.6",
+   "owner": null,
+   "gain": 2.6,
+   "members": [
+    {
+     "key": "theme-props/theme-block-wall.6",
+     "verts": 6552,
+     "index": 0
+    }
+   ]
+  }
+ ],
+ "hide": [
+  {
+   "key": "room-dressing/carpet-ambient-occlusion.6",
+   "verts": 84
+  },
+  {
+   "key": "stylized-poker-table/table-floor-shadow.9",
+   "verts": 4
+  },
+  {
+   "key": "theme-props/theme-decor.0/theme-prop-occlusion.10",
+   "verts": 474
+  },
+  {
+   "key": "theme-props/theme-basement-occlusion.7",
+   "verts": 288
+  }
+ ]
+}

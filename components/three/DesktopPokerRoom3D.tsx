@@ -129,10 +129,12 @@ import { CHILL_BLOOM_SCALE, applySceneMode, type SceneMode } from './sceneMode'
 import { createRoomTv } from './roomTv'
 import { createRoomLeaderboardBoard } from './roomLeaderboardBoard'
 import { applyTableTheme, disposeTableTheme, getThemeBloomScale, setThemeQuality, type ThemeState } from './themeApply'
+import { applyFarDetail } from './drawBudget'
 import { readStoredTableTheme } from './tableThemes'
 import { useTableThemeId } from './useTableTheme'
 import { ensureSafeCamera, getSafePixelRatio, getSafeViewportSize } from './cameraSafety'
 import { getDeviceTier, lowEndWorkOff } from './deviceTier'
+import { createBakedRoom, loadBakedRoom, wantsBakedRoom, type BakedRoom } from './bakedRoom'
 import { createFoldStyleTossSample, foldStyleIndex, getFoldPushDistance, FOLD_SPIN, FOLD_STYLES, getFoldStyleTiming, sampleFoldStyleToss } from './avatarFoldStyles'
 import { AdaptiveFrameBudget, boostPixelRatio } from './adaptiveFrameBudget'
 import {
@@ -327,6 +329,7 @@ import { StickyNoteChip } from '@/components/table/StickyNoteChip'
 import { OddsPill } from '@/components/table/HandOdds'
 import { estimateBetLabelBox, getBetLabelFontPx, getBetMarker, getBetTagForCue, resolveBetLabelOverlaps, type BetLabelBox } from './tableBetMarkers'
 import { getSeatedLegStyle, hasSeatedLegRig, solveSeatedLegs, type SeatedLegContext } from './avatarLegs'
+import { StaticBackdrop, staticBackdropWanted } from './staticBackdrop'
 import { createRunItTwice3D, disposeRunItTwice3D, getRunItTwiceMainBoardCards, syncRunItTwice3D, updateRunItTwice3D, type RunItTwice3D } from './runItTwice3D'
 
 type Vec3 = [number, number, number]
@@ -602,9 +605,13 @@ interface SceneRuntime {
   rit: RunItTwice3D
   lights: StageLights
   postFx: PostFx | null
+  /** Cached static room (staticBackdrop.ts): drawn once, laid under the live scene. */
+  staticBackdrop: StaticBackdrop
   /** Background shader links (shaderWarmup.ts): nothing here ever waits on the GPU. */
   shaders: ShaderLinks
   frameBudget: AdaptiveFrameBudget
+  /** The baked static room on weak tiers (bakedRoom.ts), null on the realtime room. */
+  bakedRoom: BakedRoom | null
   neonMaterials: THREE.MeshStandardMaterial[]
   overlayElements: Map<string, HTMLElement>
   /** Lady Luck, the win-streak companion. */
@@ -5492,7 +5499,13 @@ function createSceneRuntime(
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.0
-  renderer.shadowMap.enabled = true
+  // Weak tiers start on the baked room (bakedRoom.ts): decided once, from the rung the
+  // budget really starts on (it restores the last one that held), before any program links.
+  const frameBudget = new AdaptiveFrameBudget(0, { startLevel: deviceTier })
+  const bakedRoomOn = !lowEndOff && wantsBakedRoom(frameBudget.level)
+  if (bakedRoomOn) void loadBakedRoom()
+  host.dataset.bakedRoom = bakedRoomOn ? 'loading' : 'off'
+  renderer.shadowMap.enabled = !bakedRoomOn
   // r184 folds PCFSoft into PCF (hardware-filtered, soft via shadow.radius).
   renderer.shadowMap.type = THREE.PCFShadowMap
   // Shadows refresh on a fixed clock (see animate), not every frame.
@@ -5533,7 +5546,7 @@ function createSceneRuntime(
   // Bake only the environment map the saved theme opens with (see applyRenderProfile).
   const environment = applyEnvironmentLighting(renderer, scene, getRenderProfile(readStoredTableTheme()).environment)
   markLoad('environment')
-  const lights = createStageLights(scene)
+  const lights = createStageLights(scene, { baked: bakedRoomOn })
   const beforeRoom = new Set(scene.children)
   const { neonMaterials } = createRoom(scene)
   const roomObjects = scene.children.filter(child => !beforeRoom.has(child))
@@ -5556,6 +5569,8 @@ function createSceneRuntime(
   // itself never moves either, so it must not force-update every child.
   scene.matrixAutoUpdate = false
   for (const object of [...roomObjects, table.group]) freezeStaticObject(object)
+  // Static backdrop candidates (staticBackdrop.ts filters out casters, live receivers and anything that moves).
+  for (const object of [...roomObjects, table.group, leaderboardBoard.mesh]) object.userData.staticBackdrop = true
   const feltMaterial = table.feltMaterial
   const pot = createPotRuntime(scene)
   const board = createBoardRuntime(scene)
@@ -5733,8 +5748,10 @@ function createSceneRuntime(
     rit: createRunItTwice3D(scene),
     lights,
     postFx,
+    staticBackdrop: new StaticBackdrop(renderer, scene, camera, () => neonMaterials),
     // Weak devices (few cores, little memory, an old GPU, ChromeOS) start on a low tier (deviceTier.ts).
-    frameBudget: new AdaptiveFrameBudget(0, { startLevel: deviceTier }),
+    frameBudget,
+    bakedRoom: null as BakedRoom | null,
     neonMaterials,
     overlayElements: new Map<string, HTMLElement>(),
     companion,
@@ -5770,6 +5787,8 @@ function createSceneRuntime(
     dispose: () => {},
     onBroken: undefined as (() => void) | undefined,
   } satisfies SceneRuntime
+  // Swapped in once the live room is built and its programs are linked (bakedRoom.ts).
+  if (bakedRoomOn) runtime.bakedRoom = createBakedRoom(scene, shaders)
   // Board cards launch from the dealer's hand (the deck point when nobody deals by hand).
   board.launch = (slotIndex, out) => {
     const deal = runtime.dealer
@@ -5842,6 +5861,7 @@ function createSceneRuntime(
         : Math.max(0.75, cappedRatio * fine.pixelRatio)
     renderer.setPixelRatio(pixelRatio)
     renderer.setSize(width, height, false)
+    runtime.staticBackdrop.invalidate()
     // Top tier: 4x MSAA on the composer (crisp card, chip and rail edges);
     // lower tiers keep single-sample targets and the cheap FXAA pass.
     runtime.postFx?.setMultisample(quality === 0 ? fine.msaa : 0)
@@ -5854,6 +5874,8 @@ function createSceneRuntime(
     runtime.postFx?.setAmbientOcclusion(quality === 0)
     if (setKeyShadowQuality(lights.key, quality)) renderer.shadowMap.needsUpdate = true
     setThemeQuality(runtime, quality)
+    // Tier 2 and 3 stop drawing far detail (layer only, no material change: see drawBudget).
+    applyFarDetail(camera, quality)
     host.dataset.postFx = !runtime.postFx || quality >= 2 ? 'off' : quality === 1 ? 'reduced' : 'on'
     host.dataset.qualityStep = `${quality}.${quality === 0 ? fineQuality : 0}`
     runtime.frameBudget.settle((performance.now() - runtime.startTime) / 1000, 1.5)
@@ -5921,6 +5943,10 @@ function createSceneRuntime(
     runtime.animationFrame = window.requestAnimationFrame(animate)
     const tickAt = performance.now()
     runtime.lastFrameAt = tickAt
+    if (runtime.bakedRoom) {
+      runtime.bakedRoom.update(tickAt)
+      host.dataset.bakedRoom = runtime.bakedRoom.state === 'live' ? 'on' : runtime.bakedRoom.state === 'off' ? 'failed' : 'loading'
+    }
     if (!linksReady(runtime.lastFrameAt)) return
     // 30 fps cap (bottom tier, or tier 2 while it is slow): an even 33 ms beat
     // instead of a ragged 35-50 fps. The vsync right after a drawn frame tells
@@ -6086,6 +6112,10 @@ function createSceneRuntime(
     if (themeRoot !== bulbRigRoot) {
       bulbRigRoot = themeRoot
       bulbRig = findBulbRig(themeRoot)
+      if (themeRoot) themeRoot.userData.staticBackdrop = true
+      // The swinging bulb stays live.
+      if (bulbRig) for (const part of bulbRig.parts) part.userData.staticBackdrop = false
+      runtime.staticBackdrop.invalidate()
       if (bulbRig) setBasementAirAnchor(basementAir, bulbRig.bulb, bulbRig.pivot)
     }
     bulbSway.update(time, delta, reducedMotion || !basementRoom)
@@ -6405,6 +6435,10 @@ function createSceneRuntime(
       lastTripFx = tripFx
       host.dataset.tripFx = tripFx
     }
+    // Static backdrop (staticBackdrop.ts; off by default, window.__staticBackdrop = true turns it on): the cached
+    // room goes down first, only the live meshes draw. Never at tier 0 (scene MSAA, contact-shadow pass).
+    runtime.staticBackdrop.prepare(quality >= 1 && staticBackdropWanted(quality), runtime.postFx?.composer.readBuffer ?? null)
+    try {
     if (runtime.postFx && quality >= 2) {
       // Lowest tier: no effects, but still through the composer (scene pass +
       // output pass), so it draws with the programs every other tier uses.
@@ -6442,6 +6476,9 @@ function createSceneRuntime(
       runtime.postFx.composer.render(delta)
     } else {
       renderer.render(scene, camera)
+    }
+    } finally {
+      runtime.staticBackdrop.finish()
     }
     wakeRestingSkeletons()
     renderedFrames += 1
@@ -6581,6 +6618,8 @@ function createSceneRuntime(
   document.addEventListener('visibilitychange', handleVisibilityChange)
 
   runtime.dispose = () => {
+    runtime.staticBackdrop.dispose()
+    runtime.bakedRoom?.dispose()
     roomTv.dispose()
     leaderboardBoard.dispose()
     if (runtime.disposed) return

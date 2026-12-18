@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { markFarDetail } from './drawBudget'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { DOG_MODEL_SCALE, DOG_STEP_CYCLE, loadRoomDogModel, poseRoomDogModel, type RoomDogModel } from './roomDogModel'
@@ -436,12 +437,15 @@ export function createRoomDog(options: RoomDogOptions = {}): RoomDog {
   under.matrixAutoUpdate = false
   under.renderOrder = 1
   group.add(under)
+  // Low tiers: the blob shades under the bed and the dog are far detail (see drawBudget).
+  markFarDetail(under)
   // The dog's own soft shadow on the blanket: hidden until the dog is in.
   const shadow = new THREE.Mesh(plane, shadowMaterial)
   shadow.position.y = DOG_GROUND_Y + 0.008
   shadow.renderOrder = 1
   shadow.visible = false
   group.add(shadow)
+  markFarDetail(shadow)
 
   const dog: RoomDog = { group, brain: new DogBrain(), model: null, shadow, shadowMaterial, disposables, failed: false, fade: null }
   updateRoomDog(dog, 0, true)

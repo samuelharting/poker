@@ -53,6 +53,7 @@ import { createNeonSign } from '../props'
 import { createLandingTv } from './landingTv'
 import { createRoomLeaderboardBoard } from '@/components/three/roomLeaderboardBoard'
 import { getDeviceTier } from '@/components/three/deviceTier'
+import { FAR_DETAIL_LAYER } from '@/components/three/drawBudget'
 
 export interface LandingRuntimeOptions {
   reducedMotion: boolean
@@ -390,6 +391,8 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   scene.fog = new THREE.FogExp2('#0b0705', 0.02)
 
   const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 60)
+  // The room's far detail (the TV's bracket and power light) is always drawn here (see drawBudget).
+  camera.layers.enable(FAR_DETAIL_LAYER)
   const shot: Shot = { position: new THREE.Vector3(), lookAt: new THREE.Vector3(), fov: 42, fullHeight: 900, offsetY: 0 }
   getShot(1600, 900, shot)
   camera.position.copy(shot.position)

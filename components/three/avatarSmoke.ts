@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { markFarDetail } from './drawBudget'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type { AvatarAnchors, AvatarPose } from './avatarAnimator'
@@ -23,7 +24,7 @@ import { getArmChain, solveArmIK, type ArmChain } from './avatarIK'
  *  - Contact is closed loop (`updateSeatSmoke`, after the arm solve and the finger pose): the
  *    cigarette is seated on the live finger bones, then the arm is re-reached so the filter lands
  *    on the lips (and the flame on the cigarette's tip), the way the drink's rim meets the mouth.
- *  - Smoke is one small shared pool of soft camera-facing sprites. No lights are added (a new
+ *  - Smoke is one small shared pool of soft camera-facing puffs (one instanced draw). No lights are added (a new
  *    light relinks every lit shader); the flame's glow is an additive sprite.
  *  - Reduced motion: no arm motion and no particles. A winner's cigarette simply rests, lit, in
  *    the ashtray.
@@ -841,14 +842,120 @@ interface Puff {
   phase: number
   sway: number
   rise: number
+  /** Billboard roll (radians), as SpriteMaterial.rotation was. */
+  roll: number
+}
+
+/**
+ * The smoke pool as one draw: every live puff is an instance of a camera-facing
+ * quad. The shader is three's sprite shader with the position, size, roll and
+ * opacity read per instance instead of from a sprite and its own material, so a
+ * puff looks exactly as it did as a THREE.Sprite. All puffs share one colour and
+ * texture with normal blending, so the order they are drawn in does not change
+ * the result (it was 56 sprites, up to ~25 draws, before).
+ */
+const PUFF_VERTEX = /* glsl */ `
+  attribute vec4 puffAt;
+  attribute vec2 puffLook;
+  varying vec2 vPuffUv;
+  varying float vPuffAlpha;
+  #include <common>
+  #include <fog_pars_vertex>
+  #include <logdepthbuf_pars_vertex>
+  #include <clipping_planes_pars_vertex>
+  void main() {
+    vPuffUv = uv;
+    vPuffAlpha = puffLook.y;
+    vec4 mvPosition = modelViewMatrix * vec4(puffAt.xyz, 1.0);
+    vec2 scale = vec2(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz)) * puffAt.w;
+    vec2 alignedPosition = position.xy * scale;
+    vec2 rotatedPosition;
+    rotatedPosition.x = cos(puffLook.x) * alignedPosition.x - sin(puffLook.x) * alignedPosition.y;
+    rotatedPosition.y = sin(puffLook.x) * alignedPosition.x + cos(puffLook.x) * alignedPosition.y;
+    mvPosition.xy += rotatedPosition;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <logdepthbuf_vertex>
+    #include <clipping_planes_vertex>
+    #include <fog_vertex>
+  }
+`
+
+const PUFF_FRAGMENT = /* glsl */ `
+  uniform vec3 diffuse;
+  uniform sampler2D map;
+  varying vec2 vPuffUv;
+  varying float vPuffAlpha;
+  #include <common>
+  #include <fog_pars_fragment>
+  #include <logdepthbuf_pars_fragment>
+  #include <clipping_planes_pars_fragment>
+  void main() {
+    vec4 diffuseColor = vec4(diffuse, vPuffAlpha);
+    #include <clipping_planes_fragment>
+    vec3 outgoingLight = vec3(0.0);
+    #include <logdepthbuf_fragment>
+    diffuseColor *= texture2D(map, vPuffUv);
+    outgoingLight = diffuseColor.rgb;
+    #include <opaque_fragment>
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }
+`
+
+/** The pool's draw: instance data is filled each frame by updateSmokeTable. */
+export interface PuffBatch {
+  mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
+  /** Per instance: x, y, z (group space) and size. */
+  at: THREE.InstancedBufferAttribute
+  /** Per instance: roll and opacity. */
+  look: THREE.InstancedBufferAttribute
+}
+
+function createPuffBatch(map: THREE.Texture, color: THREE.ColorRepresentation, capacity: number): PuffBatch {
+  const geometry = new THREE.InstancedBufferGeometry()
+  // three's own sprite quad (same corners, uvs and winding).
+  geometry.setIndex([0, 1, 2, 0, 2, 3])
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2))
+  const at = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(THREE.DynamicDrawUsage)
+  const look = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(THREE.DynamicDrawUsage)
+  geometry.setAttribute('puffAt', at)
+  geometry.setAttribute('puffLook', look)
+  geometry.instanceCount = 0
+  // Sorting only: moved to the live puffs' middle each frame (see updateSmokeTable).
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1)
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+      diffuse: { value: new THREE.Color(color) },
+      map: { value: map },
+    },
+    vertexShader: PUFF_VERTEX,
+    fragmentShader: PUFF_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    fog: true,
+  })
+  material.name = 'smoke-puffs'
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.name = 'smoke-puff-batch'
+  mesh.renderOrder = 6
+  mesh.frustumCulled = false
+  mesh.castShadow = false
+  mesh.receiveShadow = false
+  mesh.visible = false
+  mesh.raycast = () => {}
+  return { mesh, at, look }
 }
 
 /** Everything the table's smokers share: geometry, materials, textures and the smoke pool. */
 export interface SmokeTable {
   roster: SmokeRoster
-  /** World-space smoke sprites (add to the scene). */
+  /** World-space smoke (add to the scene). */
   group: THREE.Group
-  sprites: THREE.Sprite[]
+  /** Every live puff, one draw. */
+  puffBatch: PuffBatch
   puffs: Puff[]
   cursor: number
   random: () => number
@@ -1065,17 +1172,14 @@ export function createSmokeTable(): SmokeTable {
 
   const group = new THREE.Group()
   group.name = 'smoke-puffs'
-  const sprites: THREE.Sprite[] = []
   const puffs: Puff[] = []
   for (let index = 0; index < PUFF_COUNT; index += 1) {
-    const material = keep(new THREE.SpriteMaterial({ map: puff, color: '#a9a49b', transparent: true, opacity: 0, depthWrite: false }))
-    const sprite = new THREE.Sprite(material)
-    sprite.visible = false
-    sprite.renderOrder = 6
-    sprites.push(sprite)
-    group.add(sprite)
-    puffs.push({ age: 1, life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, from: 0, to: 0, alpha: 0, spin: 0, phase: 0, sway: 0, rise: 0 })
+    puffs.push({ age: 1, life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, from: 0, to: 0, alpha: 0, spin: 0, phase: 0, sway: 0, rise: 0, roll: 0 })
   }
+  const puffBatch = createPuffBatch(puff, '#a9a49b', PUFF_COUNT)
+  keep(puffBatch.mesh.geometry)
+  keep(puffBatch.mesh.material)
+  group.add(puffBatch.mesh)
   const geometry = {
     filter: filterGeometry,
     paper: paperGeometry,
@@ -1092,7 +1196,7 @@ export function createSmokeTable(): SmokeTable {
   return {
     roster: createSmokeRoster(),
     group,
-    sprites,
+    puffBatch,
     puffs,
     cursor: 0,
     random: mulberry(90210),
@@ -1135,8 +1239,7 @@ function emitPuff(
   puff.phase = table.random() * Math.PI * 2
   puff.sway = sway
   puff.rise = Math.max(vy, to * 0.9)
-  const sprite = table.sprites[index]!
-  sprite.material.rotation = table.random() * Math.PI * 2
+  puff.roll = table.random() * Math.PI * 2
 }
 
 /** One soft puff into the shared pool (world space; sizes and speeds in world units). */
@@ -1155,20 +1258,22 @@ export const SMOKE_LIGHTER_WICK: readonly [number, number, number] = [-LIGHTER_W
 export function updateSmokeTable(table: SmokeTable, delta: number, reducedMotion: boolean) {
   syncSmokeProps(table)
   const dt = Math.min(0.1, Math.max(0, delta))
+  const batch = table.puffBatch
+  const at = batch.at.array as Float32Array
+  const look = batch.look.array as Float32Array
+  let live = 0
+  let cx = 0
+  let cy = 0
+  let cz = 0
   for (let index = 0; index < PUFF_COUNT; index += 1) {
     const puff = table.puffs[index]!
-    const sprite = table.sprites[index]!
     if (puff.age >= puff.life || reducedMotion) {
-      if (sprite.visible) sprite.visible = false
       puff.age = puff.life
       continue
     }
     puff.age += dt
     const u = puff.age / puff.life
-    if (u >= 1) {
-      sprite.visible = false
-      continue
-    }
+    if (u >= 1) continue
     // Air drag, a slow rise and a lazy sideways curl.
     const drag = Math.exp(-2.4 * dt)
     puff.vx *= drag
@@ -1180,12 +1285,31 @@ export function updateSmokeTable(table: SmokeTable, delta: number, reducedMotion
     puff.y += puff.vy * dt
     puff.z += (puff.vz + puff.sway * Math.cos(puff.phase * 1.7 + puff.age * 2.1)) * dt
     const size = mix(puff.from, puff.to, 1 - (1 - u) * (1 - u))
-    sprite.position.set(puff.x, puff.y, puff.z)
-    sprite.scale.set(size, size, 1)
-    sprite.material.rotation += puff.spin * dt
+    puff.roll += puff.spin * dt
     const fadeIn = Math.min(1, u / 0.1)
-    sprite.material.opacity = puff.alpha * fadeIn * (1 - u) * (1 - u * 0.4)
-    sprite.visible = true
+    at[live * 4] = puff.x
+    at[live * 4 + 1] = puff.y
+    at[live * 4 + 2] = puff.z
+    at[live * 4 + 3] = size
+    look[live * 2] = puff.roll
+    look[live * 2 + 1] = puff.alpha * fadeIn * (1 - u) * (1 - u * 0.4)
+    cx += puff.x
+    cy += puff.y
+    cz += puff.z
+    live += 1
+  }
+  const geometry = batch.mesh.geometry
+  geometry.instanceCount = live
+  batch.mesh.visible = live > 0
+  if (live > 0) {
+    // Transparent sorting only: the batch sorts at the middle of its puffs.
+    geometry.boundingSphere!.center.set(cx / live, cy / live, cz / live)
+    batch.at.clearUpdateRanges()
+    batch.at.addUpdateRange(0, live * 4)
+    batch.at.needsUpdate = true
+    batch.look.clearUpdateRanges()
+    batch.look.addUpdateRange(0, live * 2)
+    batch.look.needsUpdate = true
   }
 }
 
@@ -1242,6 +1366,8 @@ export function createSeatSmokeRig(table: SmokeTable, options: { instanced?: boo
   const emberGlow = new THREE.Sprite(emberGlowMaterial)
   emberGlow.visible = false
   cig.add(emberGlow)
+  // Low tiers keep the ember and flame, not their soft halos (see drawBudget).
+  markFarDetail(emberGlow)
 
   const lighter = new THREE.Group()
   lighter.name = 'smoke-lighter'
@@ -1261,6 +1387,7 @@ export function createSeatSmokeRig(table: SmokeTable, options: { instanced?: boo
   flameGlow.visible = false
   flameGlow.renderOrder = 5
   lighter.add(flameGlow)
+  markFarDetail(flameGlow)
   flameGlow.position.set(-LIGHTER_W * 0.08, LIGHTER_H + 0.1, 0)
 
   const butts: THREE.Mesh[] = []

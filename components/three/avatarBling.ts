@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { markFarDetail } from './drawBudget'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { AvatarAccessorySet } from './avatarCustomization'
 
@@ -3572,6 +3573,8 @@ function consolidateBling(
     // normal pass they only add triangles (same-frame A/B: no visible change). Read by the AO
     // pass's skip test, if it honours `userData.skipAmbientOcclusion`.
     if (bucket === 'stones' || bucket === 'temples') merged.userData.skipAmbientOcclusion = true
+    // Low tiers: stones and temple arms are a few pixels from the seated camera (see drawBudget).
+    if (bucket === 'stones' || bucket === 'temples') markFarDetail(merged)
     // The set spans the whole upper body and moves with it: like the body's own meshes, it is
     // not culled (a bind-pose bounding sphere would be wrong the moment an arm moves).
     merged.frustumCulled = false
@@ -3612,6 +3615,8 @@ function consolidateBling(
     glints.receiveShadow = false
     glints.frustumCulled = false
     glints.raycast = noRaycast
+    // Low tiers: the sparkle points are far detail (see drawBudget).
+    markFarDetail(glints)
     host.add(glints)
   }
 

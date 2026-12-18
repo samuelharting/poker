@@ -327,7 +327,14 @@ export function applyKeySway(lights: Pick<StageLights, 'key' | 'keyBase'>, offse
  * sky fill, two cool rims behind the far seats to cut characters out of the
  * dark room, and a green bounce off the felt onto faces.
  */
-export function createStageLights(scene: THREE.Scene): StageLights {
+export function createStageLights(scene: THREE.Scene, options: { baked?: boolean } = {}): StageLights {
+  // The baked room (bakedRoom.ts, weak tiers) carries the room's light in a lightmap: only the
+  // sky fill, the key (no shadow) and the camera-side front fill are added, for the people,
+  // cards and chips. The rest are still made (theme and effect code tune them) but never added,
+  // so no lit program pays for them.
+  const add = (...objects: THREE.Object3D[]) => {
+    if (!options.baked) scene.add(...objects)
+  }
   const fill = new THREE.HemisphereLight('#b9d8ff', '#1a0f08', 0.34)
   scene.add(fill)
 
@@ -338,7 +345,7 @@ export function createStageLights(scene: THREE.Scene): StageLights {
   const key = new THREE.SpotLight('#ffe2b0', 88, 30, KEY_CONE_ANGLE, KEY_CONE_PENUMBRA, 1.6)
   key.position.set(0.6, 11, 2.4)
   key.target.position.set(0, 0.2, -0.2)
-  key.castShadow = true
+  key.castShadow = !options.baked
   key.shadow.mapSize.set(KEY_SHADOW_MAP_SIZE[0], KEY_SHADOW_MAP_SIZE[0])
   key.shadow.radius = KEY_SHADOW_RADIUS_2048
   key.shadow.bias = KEY_SHADOW_BIAS
@@ -352,20 +359,20 @@ export function createStageLights(scene: THREE.Scene): StageLights {
   const rimLeft = new THREE.SpotLight('#7fb6ff', 74, 22, 0.7, 0.8, 1.5)
   rimLeft.position.set(-8, 6.2, -8.5)
   rimLeft.target.position.set(-1.5, 1.2, 0)
-  scene.add(rimLeft, rimLeft.target)
+  add(rimLeft, rimLeft.target)
 
   const rimRight = new THREE.SpotLight('#ffb27f', 64, 22, 0.7, 0.8, 1.5)
   rimRight.position.set(8, 6.2, -8.5)
   rimRight.target.position.set(1.5, 1.2, 0)
-  scene.add(rimRight, rimRight.target)
+  add(rimRight, rimRight.target)
 
   const bounce = new THREE.PointLight('#2fbf8a', 6, 9, 1.6)
   bounce.position.set(0, 1.2, 0)
-  scene.add(bounce)
+  add(bounce)
 
   const accent = new THREE.PointLight('#ffcf73', 0, 12, 1.4)
   accent.position.set(0, 3.2, 0)
-  scene.add(accent)
+  add(accent)
 
   const front = new THREE.PointLight('#ffd9b0', 8, 11, 1.5)
   front.position.set(0, 3.4, 6.2)
@@ -376,7 +383,7 @@ export function createStageLights(scene: THREE.Scene): StageLights {
   // unshadowed card wash, the key's shadows keep their shape).
   const wash = new THREE.PointLight('#ffc48a', 0, WASH_DISTANCE, 1.5)
   wash.position.set(0, 5.2, -7)
-  scene.add(wash)
+  add(wash)
 
   return { key, fill, rimLeft, rimRight, bounce, accent, front, wash, keyBase: key.position.clone() }
 }

@@ -743,6 +743,8 @@ export function createConfetti(scene: THREE.Scene): Confetti {
     mesh.setMatrixAt(index, new THREE.Matrix4().makeScale(0, 0, 0))
   }
   mesh.instanceColor!.needsUpdate = true
+  // Nothing alive yet: no draw (every piece is scaled to nothing until a burst).
+  mesh.visible = false
   scene.add(mesh)
   return {
     mesh,
@@ -757,6 +759,7 @@ export function createConfetti(scene: THREE.Scene): Confetti {
 
 /** Fires `amount` pieces of confetti upward from `origin`. */
 export function burstConfetti(confetti: Confetti, origin: THREE.Vector3, amount = 120) {
+  confetti.mesh.visible = true
   for (let piece = 0; piece < amount; piece += 1) {
     const index = confetti.cursor
     confetti.cursor = (confetti.cursor + 1) % CONFETTI_COUNT
@@ -831,6 +834,8 @@ export function animateConfetti(confetti: Confetti, delta: number) {
     confetti.mesh.setMatrixAt(index, confettiMatrix.compose(confettiPosition, confettiQuaternion, confettiScale))
   }
   if (any) confetti.mesh.instanceMatrix.needsUpdate = true
+  // Every piece gone (they end scaled to nothing): skip the 260-instance draw until the next burst.
+  confetti.mesh.visible = any
 }
 
 export function disposeConfetti(confetti: Confetti) {

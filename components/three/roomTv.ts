@@ -5,6 +5,7 @@
  * by `roomTvScreen.ts`, plus a faint glow on the wall. No sound.
  */
 import * as THREE from 'three'
+import { markFarDetail } from './drawBudget'
 import { paintTvFrame, TV_CANVAS } from './roomTvScreen'
 
 /** A random point in the schedule per page load, so each visit opens on different stories. */
@@ -96,6 +97,8 @@ export function createRoomTv(): RoomTv {
   )
   bracket.position.z = 0.07
   group.add(bracket)
+  // Low tiers: the bracket (behind the set) and the power light are far detail (see drawBudget).
+  markFarDetail(bracket)
   // A small power light under the bezel.
   const led = new THREE.Mesh(
     keep(new THREE.PlaneGeometry(0.025, 0.012)),
@@ -103,6 +106,7 @@ export function createRoomTv(): RoomTv {
   )
   led.position.set(SCREEN_W / 2 - 0.08, -SCREEN_H / 2 - 0.035, 0.206)
   group.add(led)
+  markFarDetail(led)
 
   // Screen: unlit, a touch under full white so bloom does not blow it out.
   const screenMaterial = keep(

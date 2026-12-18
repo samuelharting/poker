@@ -534,6 +534,8 @@ function createLightCone(color: string, intensity: number, height: number, radiu
     depthWrite: false,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
+    // Additive: the order of the two faces does not matter, so one pass (same pixels).
+    forceSinglePass: true,
   })
   const mesh = new THREE.Mesh(geometry, material)
   mesh.name = 'theme-light-cone'
@@ -1844,6 +1846,9 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
+    // Black strips, so their blend order does not matter: one pass instead of
+    // three's back-then-front pair for transparent double-sided (same pixels).
+    forceSinglePass: true,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,

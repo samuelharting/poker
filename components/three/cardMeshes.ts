@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { FAR_DETAIL_LAYER, markFarDetail } from './drawBudget'
 import {
   getBoardCardFaceTexture,
   getCardFaceTexture,
@@ -559,6 +560,8 @@ function createCardShadow() {
   mesh.castShadow = false
   mesh.receiveShadow = false
   mesh.matrixAutoUpdate = false
+  // Low tiers drop it (see drawBudget): the instanced batch shadows stay.
+  markFarDetail(mesh)
   return mesh
 }
 
@@ -1149,7 +1152,8 @@ export function updateCardBatch(batch: CardBatch, cards: Iterable<CardMesh>, sce
       && shadowMesh.material.visible
     back.layers.set(backBatched ? CARD_BATCH_PROXY_LAYER : 0)
     edge.layers.set(edgeBatched ? CARD_BATCH_PROXY_LAYER : 0)
-    shadowMesh.layers.set(shadowBatched ? CARD_BATCH_PROXY_LAYER : 0)
+    // Unbatched, it keeps its own draw on the far-detail layer (dropped on the low tiers, see drawBudget).
+    shadowMesh.layers.set(shadowBatched ? CARD_BATCH_PROXY_LAYER : FAR_DETAIL_LAYER)
     if (!backBatched && !edgeBatched && !shadowBatched) continue
     card.group.updateWorldMatrix(true, false)
     if (shadowBatched) {

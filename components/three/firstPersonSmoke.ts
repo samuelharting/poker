@@ -170,6 +170,9 @@ export function createFirstPersonSmoke(table: SmokeTable, hands: FirstPersonHand
   rig.lighter.visible = false
   rig.group.visible = false
   rig.group.renderOrder = 10
+  // In the hero's own hand the halos are close up: drawn on every tier (seat rigs drop them low down).
+  rig.emberGlow.layers.set(0)
+  rig.flameGlow.layers.set(0)
   hands.root.add(rig.group)
   let seed = 0x9e3779b9
   const random = () => {

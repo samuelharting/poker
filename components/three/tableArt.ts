@@ -605,6 +605,18 @@ export function createStylizedTable(): TableArt {
   group.add(inlay)
 
   addCupHolders(group, brassMaterial, cupSpots)
+  // The bead and the cup-holder flanges share the brass: one draw (same pixels).
+  // The merged mesh keeps the bead's name, which the theme layer looks up.
+  const rims = group.getObjectByName('cup-holder-rims') as THREE.Mesh | undefined
+  if (rims) {
+    const merged = mergeGeometries([inlay.geometry, rims.geometry], false)
+    if (merged) {
+      inlay.geometry.dispose()
+      rims.geometry.dispose()
+      inlay.geometry = merged
+      rims.removeFromParent()
+    }
+  }
 
   // Shadow gaps: the dark floor of the crevice under the cushion roll at the
   // felt, and the recessed reveal between the hide and the wood cap. Matte
