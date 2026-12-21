@@ -207,6 +207,7 @@ import type { PrankEvent } from '@/lib/pranks'
 import { PUNCH_FOLLOW_END, PUNCH_STAND_END, PUNCH_TARGET_DAZED_END, PUNCH_TARGET_IMPACT_SECONDS, SHOT_DOWN_AT, SHOT_SHUDDER_END } from './prankTimeline'
 import type { DrinkEvent } from '@/lib/drinks'
 import { isConstrainedDevice } from '@/lib/roomAssets'
+import { groupDigits } from '@/lib/formatChips'
 import { claimTableSoundRoom, emitDrinkSound, emitFoldSound, emitHoleDealSound, emitSeatActionSound, emitShowdownFlipSound, emitSweepSound, emitTableSound, emitWagerSound, noteSeatBody } from '@/lib/audio/tableSoundBus'
 import {
   animateBoardRuntime,
@@ -627,6 +628,8 @@ interface PotRuntime {
 interface SceneRuntime {
   /** The phase of the last view the room was given (a hand that ends on this very sync is a fold win). */
   syncedPhase: ThreeTableViewModel['phase'] | null
+  /** The call that ended the hand, when its caller won it (see withClosingCall). */
+  closingCall: { playerId: string; key: string } | null
   renderer: THREE.WebGLRenderer
   scene: THREE.Scene
   camera: THREE.PerspectiveCamera
@@ -729,7 +732,7 @@ function createSeededRandom(seed: number) {
   }
 }
 
-const formatPlateStack = (amount: number) => `$${amount.toLocaleString()}`
+const formatPlateStack = (amount: number) => `$${groupDigits(amount)}`
 
 function getStatusLabel(player: ThreePlayerView): string {
   if (player.awayLabel) return player.awayLabel
@@ -3170,6 +3173,33 @@ const FOLD_WIN_LEAD_SECONDS = 0.4
 /** This sync is the hand ending on a fold: the winner is named on the very snapshot that ends it (a showdown names them later). */
 function isFoldWinSync(runtime: SceneRuntime, view: ThreeTableViewModel) {
   return !runtime.reducedMotion && runtime.syncedPhase === 'in_hand' && view.phase !== 'in_hand' && view.players.some(player => player.isWinner)
+}
+
+/**
+ * A river call that also wins comes back labelled as the win, not the call: name it a call again for the
+ * room (for as long as that hand stands), so the caller's hand and chips still go in.
+ */
+function withClosingCall(runtime: SceneRuntime, view: ThreeTableViewModel): ThreeTableViewModel {
+  if (view.phase === 'in_hand') {
+    runtime.closingCall = null
+    return view
+  }
+  if (runtime.syncedPhase === 'in_hand') {
+    const caller = view.players.find(player => {
+      const wager = runtime.wagers.get(player.id)
+      return player.actionCue === 'ready' && wager !== undefined &&
+        getClosingChips(wager, { actionKey: 'closing', bet: player.bet, committed: player.committed }, true) > 0
+    })
+    if (caller) runtime.closingCall = { playerId: caller.id, key: [caller.id, 'closing', view.handNumber ?? 0].join(':') }
+  }
+  const call = runtime.closingCall
+  if (!call) return view
+  return {
+    ...view,
+    players: view.players.map(player => player.id === call.playerId && player.actionCue === 'ready'
+      ? { ...player, actionCue: 'call' as const, actionKey: call.key, wagerIntensity: 0.3 }
+      : player),
+  }
 }
 
 /** Seconds a wager takes from the stack to its spot (hand and glide). `player`: ask for the action being synced. */
@@ -6021,6 +6051,7 @@ function createSceneRuntime(
     dispose: () => {},
     onBroken: undefined as (() => void) | undefined,
     syncedPhase: null as ThreeTableViewModel['phase'] | null,
+    closingCall: null as { playerId: string; key: string } | null,
   } satisfies SceneRuntime
   // Swapped in once the live room is built and its programs are linked (bakedRoom.ts).
   if (bakedRoomOn) runtime.bakedRoom = createBakedRoom(scene, shaders)
@@ -7328,8 +7359,9 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       liveRuntime.activityKey = activityKey
       liveRuntime.lastActivityAt = (performance.now() - liveRuntime.startTime) / 1000
     }
-    syncSafely('player', () => syncPlayers(liveRuntime, view))
-    syncSafely('wager', () => syncWagers(liveRuntime, view))
+    const played = withClosingCall(liveRuntime, view)
+    syncSafely('player', () => syncPlayers(liveRuntime, played))
+    syncSafely('wager', () => syncWagers(liveRuntime, played))
     syncSafely('pot', () => syncPot(liveRuntime, view))
     syncSafely('board', () => {
       syncBoardFromView(liveRuntime, view, highlightedCards)

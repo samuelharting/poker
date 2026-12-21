@@ -1359,6 +1359,9 @@ function getWaitingStatusText(
   return 'Waiting for the next hand.'
 }
 
+/** Your own win counts up at the pace its chips come home (DesktopPokerRoom3D PAYOUT_COUNT_MS). */
+const WIN_COUNT_MS = 1300
+
 /** The engine's "Won $X" action line, which must wait for the payout stage. */
 function isPayoutLabel(label: string | undefined): boolean {
   return Boolean(label && label.trim().toLowerCase().startsWith('won '))
@@ -3353,7 +3356,7 @@ function PokerTableView({
               aria-label={`${visibleOwnPlayer.nickname}, chips ${formatAmount(getDisplayStack(visibleOwnPlayer))}`}
             >
               <span className="hero-bottom-summary-name">{visibleOwnPlayer.nickname}</span>
-              <span className="hero-bottom-summary-stack"><TickingAmount value={getDisplayStack(visibleOwnPlayer)} format={formatAmount} /></span>
+              <span className="hero-bottom-summary-stack"><TickingAmount value={getDisplayStack(visibleOwnPlayer)} format={formatAmount} durationMs={winnerTotals.has(visibleOwnPlayer.id) ? momentView.payout?.countMs ?? WIN_COUNT_MS : undefined} easing={winnerTotals.has(visibleOwnPlayer.id) ? 'linear' : undefined} /></span>
             </div>
           )}
 

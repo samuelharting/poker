@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { CountUpAmount } from '@/components/table/CountUpAmount'
+import { groupDigits } from '@/lib/formatChips'
 import { MOTION_MS, prefersReducedMotion } from '@/lib/motion'
 import { getBetMarker, type BetMarkerKind } from './tableBetMarkers'
 import type { ThreePlayerView } from './tableViewModel'
@@ -13,7 +14,7 @@ interface ShownBet {
   actionKey: string
 }
 
-const formatBet = (amount: number) => `$${amount.toLocaleString()}`
+const formatBet = (amount: number) => `$${groupDigits(amount)}`
 
 /**
  * An opponent's bet label on the felt (3D table). Each new action pops it in
