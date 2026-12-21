@@ -7,6 +7,7 @@ import {
   followHandPose,
   getWagerBothHands,
   getRestX,
+  HERO_CHIP_TRICK_SECONDS,
   type HeroHandsInput,
   type HeroHandsPose,
 } from '@/components/three/firstPersonHandPose'
@@ -251,4 +252,65 @@ describe('hero wagers: a big bet takes both hands', () => {
       expect(result.finger, JSON.stringify(result)).toBeLessThan(0.16)
     })
   }
+})
+
+describe('hero idle chip trick: the right hand works one stack column', () => {
+  const run = (kind: number, lift: (t: number) => number) => {
+    const anchors = createHeroHandsAnchors()
+    const target = createHeroHandsPose()
+    const shown = createHeroHandsPose()
+    const velocity = { right: createHandVelocity(), left: createHandVelocity() }
+    const length = HERO_CHIP_TRICK_SECONDS[kind]!
+    let previous: HeroHandsPose | null = null
+    const worst = { wrist: 0, finger: 0 }
+    let farthest = 0
+    for (let frame = 0; frame * DT < length + 1.2; frame += 1) {
+      const t = frame * DT
+      const s = t - 0.4
+      const chipTrick = s >= 0 && s < length ? { seconds: s, kind, x: 0.25, y: -0.32 + lift(s) } : null
+      evaluateHeroHands({
+        cue: 'ready', elapsedMs: 99999, profile: getPokerActionMotionProfile('ready', { variant: 0 }), peeking: false,
+        winnerSeconds: -1, flickSeconds: -1, deal: null, time: 7 + t, drunkLevel: 0, reducedMotion: false, anchors, chipTrick,
+      }, target)
+      followHandPose(shown.right, target.right, DT, frame === 0, velocity.right)
+      followHandPose(shown.left, target.left, DT, frame === 0, velocity.left)
+      if (previous) {
+        worst.wrist = Math.max(worst.wrist, Math.hypot(shown.right.x - previous.right.x, shown.right.y - previous.right.y))
+        for (const channel of ['fist', 'open', 'pinch', 'flutter'] as const) worst.finger = Math.max(worst.finger, Math.abs(shown.right[channel] - previous.right[channel]))
+      }
+      farthest = Math.max(farthest, Math.hypot(shown.right.x - getRestX(1, anchors), shown.right.y + 0.58))
+      previous = structuredClone(shown)
+    }
+    return { ...worst, farthest, end: { x: shown.right.x - getRestX(1, anchors), pinch: shown.right.pinch } }
+  }
+
+  for (const kind of [0, 1]) {
+    it(`kind ${kind}: goes to the column and home with no pops`, () => {
+      const result = run(kind, s => 0.03 * Math.max(0, Math.sin(s * 2)))
+      expect(result.finger, JSON.stringify(result)).toBeLessThan(0.16)
+      expect(result.wrist, JSON.stringify(result)).toBeLessThan(0.03)
+      // It really goes over to the stack (the real room's top chip is about (0.25, -0.32))...
+      expect(result.farthest).toBeGreaterThan(0.06)
+      // ...and is back at rest, fingers loose, when it is over.
+      expect(Math.abs(result.end.x)).toBeLessThan(0.02)
+      expect(result.end.pinch).toBeLessThan(0.02)
+    })
+  }
+
+  it('never while looking at the cards or on the hero\'s turn', () => {
+    const anchors = createHeroHandsAnchors()
+    const base = {
+      cue: 'ready' as const, elapsedMs: 99999, profile: getPokerActionMotionProfile('ready', { variant: 0 }), peeking: false,
+      winnerSeconds: -1, flickSeconds: -1, deal: null, time: 9, drunkLevel: 0, reducedMotion: false, anchors,
+      chipTrick: { seconds: 2, kind: 0, x: 0.36, y: -0.38 },
+    }
+    const idle = evaluateHeroHands({ ...base, chipTrick: null }, createHeroHandsPose())
+    const turn = evaluateHeroHands({ ...base, turn: true, chipTrick: base.chipTrick }, createHeroHandsPose())
+    const look = evaluateHeroHands({ ...base, peeking: true }, createHeroHandsPose())
+    const busy = evaluateHeroHands({ ...base }, createHeroHandsPose())
+    expect(busy.right.pinch).toBeGreaterThan(0.3)
+    expect(turn.right.pinch).toBe(0)
+    expect(look.right.pinch).toBe(0)
+    expect(idle.right.pinch).toBe(0)
+  })
 })

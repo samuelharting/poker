@@ -26,6 +26,7 @@ import {
   HERO_PUNCH,
   PUNCH_GUARD,
   HERO_PUNCH_SECONDS,
+  HERO_CHIP_TRICK_SECONDS,
   HERO_RAKE,
   RECEIVE_SECONDS,
   FLIP_POSE,
@@ -335,6 +336,13 @@ export interface FirstPersonHands {
   actionClock: HeroActionClock
   actionClockOut: HeroActionClockOut
   /**
+   * The idle chip trick (poseChipTrick): when it began (scene s; -Infinity: none), when the next may
+   * start, which kind. `enabled` is the room's (off on the low render tiers); the room moves the
+   * column's chips on this clock and reports where the top one is on screen (`gripX`, `gripY`, NDC;
+   * `gripOk` once it has a column). Any action, look, win or held prop calls it off at once.
+   */
+  chipTrick: { at: number; next: number; kind: number; count: number; enabled: boolean; gripX: number; gripY: number; gripOk: boolean }
+  /**
    * Another module's hold on a hand (the first-person smoke): each given pose field is eased toward
    * by `weight` on the drawn pose, and `shape` takes over the fingers by it. Null or weight 0: the
    * hand is this rig's alone. Set it every frame before updateHeroHands.
@@ -538,6 +546,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     winnerSince: -1,
     actionClock: createHeroActionClock(),
     actionClockOut: createHeroActionClockOut(),
+    chipTrick: { at: Number.NEGATIVE_INFINITY, next: 20, kind: 0, count: 0, enabled: false, gripX: 0, gripY: 0, gripOk: false },
     override: { right: null, left: null },
     busy: { right: true, left: true },
     wins: 0,
@@ -556,6 +565,8 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   }
   if (DEV_HOOKS) hands.dev = { punch: HERO_PUNCH, punchGuard: PUNCH_GUARD, punchKnuckles: PUNCH_KNUCKLES, flipPose: FLIP_POSE, flipShape: REAL_FLIP, peek: PEEK_CARDS, grip: GRIP, guard: GUARD, timing: PEEK_TIMING, styles: PEEK_STYLE_SPECS, pickupFlat: PICKUP_FLAT, shown: CARDS_SHOWN, rail: CARDS_ON_RAIL, shape: REAL_HOLD, rest: REAL_REST, fist: REAL_FIST, muck: MUCK, seat: SEAT, frame: { origin: peekSpot, rest: restSpot, right: railRight, forward: railForward, up: railUp } }
   if (DEV_HOOKS && hands.dev) hands.dev.sleeve = sleeveDebug
+  // Dev: start the idle chip trick now (it still waits for the hands to be free).
+  if (DEV_HOOKS && hands.dev) hands.dev.chipTrickNow = () => { hands.chipTrick.next = 0 }
   // Dev: put the drawn (fallback) hands back, to look at them with every shape.
   if (DEV_HOOKS && hands.dev) hands.dev.useProcedural = () => {
     hands.realisticGeneration += 1
@@ -2269,6 +2280,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   }
   const peekSpec = PEEK_STYLE_SPECS[hands.peek.style]
   input.gripHand = peekSpec.side
+  input.chipTrick = stepChipTrick(hands, input, frame, Boolean(forced), gestureSeconds)
   evaluateHeroHands(input, hands.target)
   // (A style with no guard: the free hand stays where it rests.)
   if (!peekSpec.guard) (peekSpec.side === 1 ? hands.target.left : hands.target.right).hold = 0
@@ -2363,6 +2375,53 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     // (Dev: a forced fold sits on a fixed clock, and so does its toss.)
     hole.muckAt = frame.time - cardsTarget.released
   }
+}
+
+/** Seconds between idle chip tricks (a fresh wait from each one's end, or from anything that calls one off). */
+export const HERO_CHIP_TRICK_GAP = { min: 16, spread: 14, calm: 5 }
+const chipTrickInput = { seconds: 0, kind: 0, x: 0, y: 0 }
+
+/**
+ * Starts, runs and calls off the hero's idle chip trick: only with the hands truly free (off turn, no
+ * action under way, no look, no win or loss, no deal, nothing held, no prank) and the room allowing it.
+ * Returns the pose input (null: none this frame).
+ */
+function stepChipTrick(hands: FirstPersonHands, input: HeroHandsInput, frame: HeroHandsFrame, forced: boolean, gestureSeconds: number) {
+  const trick = hands.chipTrick
+  const time = frame.time
+  const acting = input.cue !== 'ready' && input.elapsedMs / 1000 < gestureSeconds + 0.6
+  const free = trick.enabled && !forced && !frame.reducedMotion && !input.turn && !input.peeking && hands.peek.t <= 0 && hands.peek.guardT <= 0
+    && !acting && input.winnerSeconds < 0 && !((input.loseSeconds ?? -1) >= 0) && !input.deal && input.flickSeconds < 0
+    && !input.punch && !input.flipOff && !((input.hitSeconds ?? -1) >= 0) && !input.received
+    && !(hands.override.right && hands.override.right.weight > 0) && !hands.actionClockOut.pending
+  const length = HERO_CHIP_TRICK_SECONDS[trick.kind] ?? HERO_CHIP_TRICK_SECONDS[0]
+  if (Number.isFinite(trick.at)) {
+    if (!free || time - trick.at >= length) {
+      trick.at = Number.NEGATIVE_INFINITY
+      trick.gripOk = false
+      trick.next = time + HERO_CHIP_TRICK_GAP.min + HERO_CHIP_TRICK_GAP.spread * motionRandom(trick.count + 0.37)
+    }
+  } else if (!free) {
+    // (Something just happened: a calm moment first.)
+    trick.next = Math.max(trick.next, time + HERO_CHIP_TRICK_GAP.calm)
+  } else if (time >= trick.next) {
+    trick.at = time
+    trick.count += 1
+    trick.kind = motionRandom(trick.count) < 0.55 ? 0 : 1
+    trick.gripOk = false
+  }
+  if (!Number.isFinite(trick.at) || !trick.gripOk) return null
+  chipTrickInput.seconds = time - trick.at
+  chipTrickInput.kind = trick.kind
+  chipTrickInput.x = trick.gripX
+  chipTrickInput.y = trick.gripY
+  return chipTrickInput
+}
+
+/** 0..1, a fixed scramble of `n` (no Math.random: the trick's rhythm is the same on a replay). */
+function motionRandom(n: number) {
+  const x = Math.sin(n * 91.7 + 13.1) * 43758.5453
+  return x - Math.floor(x)
 }
 
 /**

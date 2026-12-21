@@ -390,6 +390,12 @@ export interface HeroHandsInput {
   punch?: { seconds: number; x: number; y: number } | null
   /** Which hand grips the cards in the look (the peek style decides; the right by default). */
   gripHand?: 1 | -1
+  /**
+   * The idle chip trick (see poseChipTrick): seconds into it, which kind (0 cascade, 1 clicks), and
+   * where the top chip of the column it works is on screen now (NDC, its lift included: the room
+   * moves the chips and reports it). Null or unset: none.
+   */
+  chipTrick?: { seconds: number; kind: number; x: number; y: number } | null
   anchors: HeroHandsAnchors
 }
 
@@ -526,6 +532,7 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
     poseLose(input.loseSeconds, out, input.loseStyle ?? 0)
   } else {
     poseIdle(input, out)
+    if (input.chipTrick && !looking && !input.turn) poseChipTrick(input.chipTrick, input, out.right)
     if (input.received && !looking && !input.leftAway) poseReceive(input.received, out.left, anchors)
     // Now and then, idle, the left hand squares the cards up again (they stay face down: a nudge, never a lift).
     else if (!looking && !input.leftAway && input.hasCards !== false) {
@@ -1015,6 +1022,41 @@ function poseIdle(input: HeroHandsInput, out: HeroHandsPose) {
     out.right.pitch += 0.012 * tap
     out.left.fist += 0.04
   }
+}
+
+/**
+ * The hero's idle chip trick, the opponents' one (avatarAnimator 4d) done by the first-person right
+ * hand: off turn, now and then, it goes over to the stack, takes the top few chips of one column
+ * between thumb and fingers, lifts them and lets them drop back (a quick cascade or slow clicks;
+ * the room moves the chips on the shared timeline, getChipTrickCarry and getChipTrickLift), then
+ * comes home. The chips never leave their column, so nothing passes through the stack or the hand.
+ * Lengths per kind (s), and where the wrist sits from the top chip (NDC): a touch left of it and
+ * `below` under it, so the pinched fingertips are on the chip.
+ */
+export const HERO_CHIP_TRICK_SECONDS = [4.6, 5.4] as const
+export const HERO_CHIP_TRICK_WRIST = { left: 0.035, below: 0.2, pitch: 0.12 }
+
+function poseChipTrick(trick: { seconds: number; kind: number; x: number; y: number }, input: HeroHandsInput, hand: HandPose) {
+  const length = HERO_CHIP_TRICK_SECONDS[trick.kind] ?? HERO_CHIP_TRICK_SECONDS[0]
+  const s = trick.seconds
+  // Over to the stack (in by 0.8 s, the chips are taken from 1.0 s), and home once they are set down.
+  const on = smooth(s / 0.8) * (1 - smooth((s - (length - 0.95)) / 0.85))
+  if (on <= 0) return
+  const pinch = smooth((s - 0.55) / 0.4) * (1 - smooth((s - (length - 1.45)) / 0.45))
+  const wristX = trick.x - HERO_CHIP_TRICK_WRIST.left
+  const wristY = Math.min(MAX_REACH_Y, trick.y - HERO_CHIP_TRICK_WRIST.below)
+  // A small arc up and over on the way (never a straight slide along the rail).
+  const arc = Math.sin(Math.PI * smooth(s / 0.8)) * (1 - smooth((s - 0.8) / 0.2))
+  hand.x = lerp(hand.x, wristX, on)
+  hand.y = lerp(hand.y, wristY, on) + 0.02 * arc * on
+  hand.pitch = lerp(hand.pitch, REST_PITCH + HERO_CHIP_TRICK_WRIST.pitch, on)
+  hand.yaw = lerp(hand.yaw, -getReachYaw(trick.x, wristX, input.anchors.aspect) * 0.6, on)
+  hand.roll = lerp(hand.roll, REST_ROLL_RIGHT * 0.5, on)
+  hand.fist = lerp(hand.fist, 0.22, pinch * on)
+  hand.pinch = 0.62 * pinch * on
+  // Each chip let go is a small give of the fingers (one slow lift while they drop).
+  const hold = smooth((s - 1.5) / 0.3) * (1 - smooth((s - (length - 1.6)) / 0.3))
+  hand.flutter = lerp(hand.flutter, 0.18 * Math.sin(s * (trick.kind === 1 ? 3.0 : 4.6)) ** 2, hold * on)
 }
 
 /** How long a loss reaction lasts (s): short, over well before the next deal. */
