@@ -3,6 +3,7 @@ import path from 'node:path'
 import * as THREE from 'three'
 import { parseGltf } from '@/components/three/gltfLoader'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { setSecondaryMotionTier } from '@/components/three/secondarySpring'
 import { indexAvatarBones } from '@/components/three/avatarAssetLoader'
 import { adaptRocketboxRig } from '@/components/three/avatarRigAdapter'
 import {
@@ -423,6 +424,43 @@ describe('avatar bling', { timeout: 30_000 }, () => {
     expect(skinned(grillVertex).distanceTo(grillBefore)).toBeGreaterThan(0)
     expect(skinned(chestVertex).distanceTo(chestBefore)).toBeLessThan(1e-9)
     disposeAvatarBling(bling)
+  })
+
+  it('hangs each chain from its own hinge: the chains lag the chest, the pendant rides the longest', () => {
+    const rig = rigs.get('male-adult-12')!
+    const bling = build('male-adult-12', 'bot-1')
+    expect(bling.chains.length).toBeGreaterThanOrEqual(2)
+    const joints = bling.skeleton!.bones as THREE.Object3D[]
+    // Every chain is a mount of the merged set (no extra draws), and the pendant hangs from the last.
+    for (const swing of bling.chains) expect(joints.indexOf(swing.pivot)).toBeGreaterThanOrEqual(0)
+    expect(bling.pendant!.pivot.parent).toBe(bling.chains[bling.chains.length - 1]!.pivot)
+    const start = rig.root.position.clone()
+    const swingOf = (object: THREE.Object3D) => 2 * Math.acos(Math.min(1, Math.abs(object.quaternion.w)))
+    let peak = 0
+    let t = 0
+    try {
+      // A lean in toward the table, held: the chains are thrown, swing and settle.
+      for (let frame = 0; frame < 240; frame += 1) {
+        t += 1 / 60
+        rig.root.position.z = start.z + 0.25 * Math.min(1, t / 0.3)
+        rig.root.updateMatrixWorld(true)
+        updateAvatarBling(bling, 0, t, false)
+        for (const swing of bling.chains) peak = Math.max(peak, swingOf(swing.pivot))
+      }
+      expect(peak).toBeGreaterThan(0.005)
+      expect(peak).toBeLessThan(0.2)
+      // Low render tiers: back in the modelled pose at once, and it stays there.
+      setSecondaryMotionTier(2)
+      rig.root.position.z = start.z
+      rig.root.updateMatrixWorld(true)
+      updateAvatarBling(bling, 0, t + 1 / 60, false)
+      for (const swing of [...bling.chains, bling.pendant!]) expect(swing.pivot.quaternion.w).toBe(1)
+    } finally {
+      setSecondaryMotionTier(0)
+      rig.root.position.copy(start)
+      rig.root.updateMatrixWorld(true)
+      disposeAvatarBling(bling)
+    }
   })
 
   it('leaves nothing behind when disposed', () => {

@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { markFarDetail } from './drawBudget'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { AvatarAccessorySet } from './avatarCustomization'
+import { createJewelrySwing, isJewelrySwingAtRest, restJewelrySwing, updateJewelrySwing, type JewelrySwing } from './jewelrySwing'
+import { secondaryClock, secondaryMeter, secondaryMotionEnabled, secondaryMotionGain, type SwingTuning } from './secondarySpring'
 
 /**
  * Loud 3D jewelry for the Rocketbox realistic avatars (`male-adult-04`, `male-adult-12`,
@@ -213,25 +215,64 @@ export interface AvatarBling {
   /** Every GPU resource (geometries, textures, materials) owned by this bling rig. */
   disposables: Array<{ dispose(): void }>
   sparklePhase: number
-  /** Pendant hinge (Round 12): swings a little off the chest with the body's motion. */
-  pendant: PendantSwing | null
+  /** Pendant hinge (Round 12): swings a little off the chest with the body's motion. It hangs from the last chain. */
+  pendant: JewelrySwing | null
+  /** (Secondary motion) Each chain's hinge at the back of the neck: the chains lag the torso. */
+  chains: JewelrySwing[]
 }
 
-interface PendantSwing {
-  pivot: THREE.Group
-  /** Hinge axes in the chest group's space (pendant right, pendant forward = off the chest). */
-  right: THREE.Vector3
-  forward: THREE.Vector3
-  /** Swing off the chest (about right) and sideways (about forward), radians, with velocities. */
-  out: number
-  outV: number
-  side: number
-  sideV: number
-  lastTime: number
-  lastPos: THREE.Vector3
-  lastVel: THREE.Vector3
-  primed: boolean
+/** One chain of the stack while it is modelled: its own batches and where it hangs from. */
+interface ChainBuild {
+  primary: GeomBatch
+  accent: GeomBatch
+  diamonds: GeomBatch
+  glints: GlintBatch
+  /** The back of the loop, where it hangs over the neck (chest group space). */
+  hinge: THREE.Vector3
+  /** Its lowest point at the front (chest group space): the weight it swings by. */
+  lowest: THREE.Vector3
+  /** How far it drapes down the chest. */
+  drop: number
 }
+
+/**
+ * (Secondary motion) How the chains swing. A collar chain lies snug and barely moves; the long one
+ * carrying the pendant swings slower and further. Tuned against `drop` (chest units, u ~ 28 cm).
+ * Reach: the length a change of the torso's speed is divided by (the real drop would be a free
+ * pendulum; these are a few times longer, so it reads as heavy gold lying on a chest, not a rope).
+ */
+function getChainTuning(drop: number, u: number): SwingTuning {
+  const long = THREE.MathUtils.clamp((drop / u - 0.15) / 0.32, 0, 1)
+  return {
+    omega: THREE.MathUtils.lerp(12, 8, long),
+    zeta: THREE.MathUtils.lerp(0.5, 0.34, long),
+    outMax: THREE.MathUtils.lerp(0.04, 0.12, long),
+    outMin: 0,
+    sideMax: THREE.MathUtils.lerp(0.02, 0.045, long),
+    bounce: 0.2,
+    hang: 0.7,
+    hangDeadZone: 0.12,
+  }
+}
+
+function getChainReach(drop: number, u: number): number {
+  const long = THREE.MathUtils.clamp((drop / u - 0.15) / 0.32, 0, 1)
+  return u * THREE.MathUtils.lerp(4.2, 2.4, long)
+}
+
+/** The pendant (Round 12 numbers, now on the exact spring): stiffness 55, damping 7, 14 g^-1 throw. */
+const PENDANT_SWING_TUNING: SwingTuning = {
+  omega: Math.sqrt(55),
+  zeta: 7 / (2 * Math.sqrt(55)),
+  outMax: 0.45,
+  outMin: 0,
+  sideMax: 0.22,
+  bounce: 0.25,
+  hang: 1,
+  hangDeadZone: 0,
+}
+/** About 0.7 m (14 g^-1 of throw per unit of the support's change of speed), in chest units. */
+const PENDANT_REACH_UNITS = 2.5
 
 interface BlingPalette {
   look: BlingLook
@@ -1402,27 +1443,35 @@ function buildChestChains(
 
   const templates = getBlingTemplates()
   const u = fit.unit // ~0.00280 (= ~28 cm)
-  const primaryBatch = new GeomBatch()
-  const accentBatch = new GeomBatch()
-  const diamondBatch = new GeomBatch()
-  const onyxBatch = new GeomBatch()
-  const chainGlints = new GlintBatch(rand)
-  // Stones are set in white metal, whichever of the two metals that is.
-  const whiteBatch = palette.whiteIsPrimary ? primaryBatch : accentBatch
-
   // ---- The chain stack (thick: it has to read from across the table) ----
+  // (Secondary motion) Each chain is modelled into its own batches and hung from its own hinge at
+  // the back of the neck, so it can lag the torso on its own beat (see ChainBuild below).
   const fatLink = u * 0.056 // ~17 mm wide heavy Miami Cuban (was ~11.5 mm)
   const midLink = u * 0.041 // ~12 mm
   const tennisStone = u * 0.03 // ~8 mm stones in a row
   const layout = palette.look.chains
-  const chain = (spec: Omit<CubanChainSpec, 'metalBatch' | 'diamondBatch' | 'glints' | 'clearance'>) =>
-    addCubanChain(fit, {
-      metalBatch: spec.style === 'tennis' ? whiteBatch : primaryBatch,
-      diamondBatch,
-      glints: chainGlints,
+  const chains: ChainBuild[] = []
+  const chain = (spec: Omit<CubanChainSpec, 'metalBatch' | 'diamondBatch' | 'glints' | 'clearance'>) => {
+    const primary = new GeomBatch()
+    const accent = new GeomBatch()
+    const diamonds = new GeomBatch()
+    const glints = new GlintBatch(rand)
+    // Stones are set in white metal, whichever of the two metals that is.
+    const white = palette.whiteIsPrimary ? primary : accent
+    const built = addCubanChain(fit, {
+      metalBatch: spec.style === 'tennis' ? white : primary,
+      diamondBatch: diamonds,
+      glints,
       clearance: spec.linkScale * (spec.style === 'tennis' ? 0.95 : 0.46),
       ...spec,
     }, templates)
+    // The hinge: the back of this chain's loop, where it hangs over the neck.
+    const hinge = fit.neckOrigin.clone()
+      .addScaledVector(fit.up, spec.baseH)
+      .addScaledVector(fit.forward, fit.neckCenterF - (fit.neckHalfF * spec.widthScale + u * 0.02))
+    chains.push({ primary, accent, diamonds, glints, hinge, lowest: built.lowestPoint.clone(), drop: spec.drop })
+    return built
+  }
 
   let pendantChain: { lowestPoint: THREE.Vector3; lowestH: number }
   if (layout === 'doubleCuban') {
@@ -1668,30 +1717,42 @@ function buildChestChains(
   const group = new THREE.Group()
   group.name = 'avatar-bling-chest'
 
-  const addBatchMesh = (batch: GeomBatch, mat: THREE.MeshStandardMaterial, name: string) => {
-    const geom = batch.build()
-    if (!geom) return
-    disposables.push(geom)
-    const mesh = new THREE.Mesh(geom, mat)
-    mesh.name = name
-    mesh.castShadow = false
-    mesh.receiveShadow = false
-    mesh.renderOrder = 3
-    group.add(mesh)
-  }
-
-  addBatchMesh(primaryBatch, materials.primaryMetal, 'avatar-bling-chains-primary')
-  addBatchMesh(accentBatch, materials.accentMetal, 'avatar-bling-chains-accent')
-  addBatchMesh(diamondBatch, materials.diamond, 'avatar-bling-chains-diamonds')
-  addBatchMesh(onyxBatch, materials.onyx, 'avatar-bling-chains-onyx')
-  const chainPoints = chainGlints.build(materials.glint, 'avatar-bling-chains-glints', group, disposables)
-  if (chainPoints) glintPoints.push(chainPoints)
-
+  // (Secondary motion) Each chain on its own hinge group; its pieces sit in the hinge's space.
+  const chainSwings: JewelrySwing[] = []
+  chains.forEach((built, index) => {
+    const mount = new THREE.Group()
+    mount.name = `avatar-bling-chain-${index}`
+    mount.position.copy(built.hinge)
+    group.add(mount)
+    const addChainMesh = (batch: GeomBatch, mat: THREE.MeshStandardMaterial, name: string) => {
+      const geom = batch.build()
+      if (!geom) return
+      geom.translate(-built.hinge.x, -built.hinge.y, -built.hinge.z)
+      disposables.push(geom)
+      const mesh = new THREE.Mesh(geom, mat)
+      mesh.name = name
+      mesh.castShadow = false
+      mesh.receiveShadow = false
+      mesh.renderOrder = 3
+      mount.add(mesh)
+    }
+    addChainMesh(built.primary, materials.primaryMetal, `avatar-bling-chains-${index}-primary`)
+    addChainMesh(built.accent, materials.accentMetal, `avatar-bling-chains-${index}-accent`)
+    addChainMesh(built.diamonds, materials.diamond, `avatar-bling-chains-${index}-diamonds`)
+    const points = built.glints.build(materials.glint, `avatar-bling-chains-${index}-glints`, mount, disposables, built.hinge)
+    if (points) glintPoints.push(points)
+    chainSwings.push(createJewelrySwing(
+      mount, fit.right, fit.forward, built.lowest, getChainReach(built.drop, u), getChainTuning(built.drop, u)
+    ))
+  })
+  // The pendant hangs from the last (longest) chain: its hinge rides that chain's swing.
+  const pendantMount = chainSwings[chainSwings.length - 1]?.pivot ?? group
+  const mountOrigin = pendantMount === group ? new THREE.Vector3() : pendantMount.position
   const hinge = bailCenter.clone().addScaledVector(pUp, bailHeight * 0.5)
   const pivot = new THREE.Group()
   pivot.name = 'avatar-bling-pendant'
-  pivot.position.copy(hinge)
-  group.add(pivot)
+  pivot.position.copy(hinge).sub(mountOrigin)
+  pendantMount.add(pivot)
   const addPendantMesh = (batch: GeomBatch, mat: THREE.MeshStandardMaterial, name: string) => {
     const geom = batch.build()
     if (!geom) return
@@ -1710,16 +1771,10 @@ function buildChestChains(
   addPendantMesh(pendOnyx, materials.onyx, 'avatar-bling-pendant-onyx')
   const pendantPoints = pendGlints.build(materials.glint, 'avatar-bling-pendant-glints', pivot, disposables, hinge)
   if (pendantPoints) glintPoints.push(pendantPoints)
-  group.userData.pendantSwing = {
-    pivot,
-    right: pRight.clone(),
-    forward: pForward.clone(),
-    out: 0, outV: 0, side: 0, sideV: 0,
-    lastTime: 0,
-    lastPos: new THREE.Vector3(),
-    lastVel: new THREE.Vector3(),
-    primed: false,
-  } satisfies PendantSwing
+  group.userData.pendantSwing = createJewelrySwing(
+    pivot, pRight, pForward, pendantCenter.clone().sub(mountOrigin), u * PENDANT_REACH_UNITS, PENDANT_SWING_TUNING
+  ) satisfies JewelrySwing
+  group.userData.chainSwings = chainSwings
 
   chest.add(group)
   return group
@@ -3848,7 +3903,8 @@ function buildAvatarBling(
     skeleton: consolidated.skeleton,
     disposables,
     sparklePhase: look.sparklePhase,
-    pendant: (chestGroup?.userData.pendantSwing as PendantSwing | undefined) ?? null,
+    pendant: (chestGroup?.userData.pendantSwing as JewelrySwing | undefined) ?? null,
+    chains: (chestGroup?.userData.chainSwings as JewelrySwing[] | undefined) ?? [],
   }
 }
 
@@ -3882,84 +3938,30 @@ export function updateAvatarBling(
   const uniforms = bling.glintMaterial.uniforms
   uniforms.uTime!.value = reducedMotion ? bling.sparklePhase : time + bling.sparklePhase * 10
   uniforms.uGain!.value = fold * fold * (reducedMotion ? GLINT_REDUCED_GAIN : 1)
-  if (bling.pendant) {
-    if (reducedMotion) {
-      // Reduced motion: the pendant lies still on the chest.
-      const swing = bling.pendant
-      if (swing.primed || swing.out !== 0 || swing.side !== 0) {
-        swing.pivot.quaternion.identity()
-        swing.out = 0
-        swing.outV = 0
-        swing.side = 0
-        swing.sideV = 0
-        swing.primed = false
-      }
-    } else {
-      updatePendantSwing(bling.pendant, time)
-    }
-  }
+  updateBlingSwings(bling, time, reducedMotion || !secondaryMotionEnabled())
 }
 
-const swingPos = new THREE.Vector3()
-const swingVel = new THREE.Vector3()
-const swingAcc = new THREE.Vector3()
-const swingDown = new THREE.Vector3()
-const swingQuat = new THREE.Quaternion()
-const swingInv = new THREE.Quaternion()
-const swingRoll = new THREE.Quaternion()
-const swingUp = new THREE.Vector3()
-
 /**
- * Round 12: the pendant hangs from its bail. Leaning in lets it fall a little off the chest, a
- * lurch or a punch makes it swing and settle; it never swings into the chest. Small and cheap:
- * two damped angles driven by gravity and the hinge's own acceleration.
+ * (Secondary motion) The chains lag the torso and the pendant swings from the longest one. The
+ * chains go first: the pendant's hinge rides its chain, so that chain's world matrix is brought up
+ * to date before the pendant reads it. Still (in the modelled pose) under reduced motion and on
+ * the low render tiers.
  */
-function updatePendantSwing(swing: PendantSwing, time: number) {
-  const parent = swing.pivot.parent
-  if (!parent) return
-  const dt = Math.min(0.05, time - swing.lastTime)
-  swing.lastTime = time
-  swing.pivot.getWorldPosition(swingPos)
-  if (!swing.primed || dt <= 0) {
-    swing.lastPos.copy(swingPos)
-    swing.lastVel.set(0, 0, 0)
-    swing.primed = dt > 0 || swing.primed
+function updateBlingSwings(bling: AvatarBling, time: number, still: boolean) {
+  if (still) {
+    for (const swing of bling.chains) if (!isJewelrySwingAtRest(swing) || swing.support.primed) restJewelrySwing(swing)
+    if (bling.pendant && (!isJewelrySwingAtRest(bling.pendant) || bling.pendant.support.primed)) restJewelrySwing(bling.pendant)
     return
   }
-  swingVel.copy(swingPos).sub(swing.lastPos).divideScalar(dt)
-  swingAcc.copy(swingVel).sub(swing.lastVel).divideScalar(dt)
-  swing.lastPos.copy(swingPos)
-  swing.lastVel.copy(swingVel)
-  // World down and the hinge acceleration, in the chest group's own space.
-  parent.getWorldQuaternion(swingInv).invert()
-  swingDown.set(0, -1, 0).applyQuaternion(swingInv)
-  swingAcc.applyQuaternion(swingInv)
-  // The model is in metres scaled by the avatar root: normalise the acceleration to gravity units.
-  const scale = parent.matrixWorld.getMaxScaleOnAxis() || 1
-  const hang = Math.max(0.2, -swingDown.dot(swingUp.crossVectors(swing.forward, swing.right)))
-  const outGoal = Math.max(0, Math.atan2(swingDown.dot(swing.forward), hang))
-  const sideGoal = Math.atan2(swingDown.dot(swing.right), hang)
-  const accOut = THREE.MathUtils.clamp(swingAcc.dot(swing.forward) / (9.8 * scale), -3, 3)
-  const accSide = THREE.MathUtils.clamp(swingAcc.dot(swing.right) / (9.8 * scale), -3, 3)
-  const stiffness = 55
-  const damping = 7
-  swing.outV += (stiffness * (outGoal - swing.out) - damping * swing.outV - 14 * accOut) * dt
-  swing.sideV += (stiffness * (sideGoal - swing.side) - damping * swing.sideV - 14 * accSide) * dt
-  swing.out += swing.outV * dt
-  swing.side += swing.sideV * dt
-  // The chest stops it: it can lift off, never sink in.
-  if (swing.out < 0) {
-    swing.out = 0
-    if (swing.outV < 0) swing.outV *= -0.25
+  const startedAt = secondaryClock()
+  const gain = secondaryMotionGain()
+  for (const swing of bling.chains) {
+    updateJewelrySwing(swing, time, gain)
+    swing.pivot.updateMatrix()
+    swing.pivot.updateWorldMatrix(false, false)
   }
-  if (swing.out > 0.45) {
-    swing.out = 0.45
-    swing.outV = Math.min(0, swing.outV)
-  }
-  swing.side = THREE.MathUtils.clamp(swing.side, -0.22, 0.22)
-  swingQuat.setFromAxisAngle(swing.right, -swing.out)
-  swingRoll.setFromAxisAngle(swing.forward, swing.side)
-  swing.pivot.quaternion.copy(swingQuat).multiply(swingRoll)
+  if (bling.pendant) updateJewelrySwing(bling.pendant, time, gain)
+  secondaryMeter(startedAt)
 }
 
 export function disposeAvatarBling(bling: AvatarBling | null): void {

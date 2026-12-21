@@ -350,6 +350,7 @@ import { StaticBackdrop, staticBackdropWanted } from './staticBackdrop'
 import { createRunItTwice3D, disposeRunItTwice3D, getRunItTwiceMainBoardCards, syncRunItTwice3D, updateRunItTwice3D, type RunItTwice3D } from './runItTwice3D'
 import { applyRunoutPacing, createMomentRuntime, isShimmerCard, syncBoardShimmer, type MomentRuntime } from './bigMoments3D'
 import type { BigMomentView } from '@/components/table/useBigMoments'
+import { secondaryStats, setSecondaryMotionTier } from './secondarySpring'
 
 type Vec3 = [number, number, number]
 type WebGLStatus = 'loading' | 'ready' | 'error'
@@ -6340,6 +6341,9 @@ function createSceneRuntime(
     // in a cue) pose every other drawn frame, half of them on each, and their
     // skeletons skip the bone upload on the frame they rest (lazySeatTick).
     const lazySeats = quality >= 3 && !lowEndOff && !reducedMotion
+    // Secondary motion (chains, stacks, cards) runs on tiers 0 and 1 only (secondarySpring.ts).
+    setSecondaryMotionTier(quality)
+    secondaryStats.frames += 1
     // (A frame that threw after resting some skeletons never woke them.)
     wakeRestingSkeletons()
     lazySeatTick ^= 1
