@@ -686,7 +686,7 @@ function placeCardShadow(card: CardMesh, elements: ArrayLike<number>) {
   // A propped card rests on its stand: full-strength footprint shadow.
   const lift = card.propped ? 0 : cardWorld.y - FELT_TOP_Y
   // A card parked out of sight under the table (waiting for its deal) casts nothing.
-  if (lift < -0.1) {
+  if (cardWorld.y < FELT_TOP_Y - 0.1) {
     shadow.visible = false
     return
   }
@@ -830,12 +830,16 @@ function proppedLift(angle: number, sink: number) {
 /** Seconds the board takes to flip over and slide off to the muck. */
 export const BOARD_CLEAR_SECONDS = 0.34
 /**
- * The burn pile: face down on the far felt just right of the deck, short of
- * the far seat's cards and clear of the betting line. Each burn lies a little
- * off the one under it.
+ * The burn pile: face down on the far felt by the deck, in the gap between the
+ * two far seats' lines (seats 4 and 5) and beyond the betting line, so neither
+ * seat's folded cards land on it (they come to rest about 2.2 out, either side;
+ * checked 2026-12-21). Its long side lies along that gap, each burn a little off
+ * the one under it, and burns are a touch smaller than the board so the pile
+ * stays clear of both seats' mucked cards.
  */
-export const BURN_PILE_POINT = new THREE.Vector3(DEAL_DECK_POINT.x + 0.5, FELT_TOP_Y + 0.006, DEAL_DECK_POINT.z + 0.08)
-const BURN_PILE_YAW = 0.32
+export const BURN_PILE_POINT = new THREE.Vector3(0.6, FELT_TOP_Y + 0.006, -2.06)
+const BURN_PILE_YAW = -0.28
+const BURN_CARD_SCALE = 0.78
 /** Under reduced motion cards and burns are not flown in: they fade in (and out) over this long. */
 export const REDUCED_MOTION_FADE_SECONDS = 0.28
 /** The flop pile: gap between the cards (table units) while they lie on each other. */
@@ -1299,17 +1303,18 @@ function animateBurnCards(board: BoardRuntime, time: number, reducedMotion: bool
     const group = burn.card.group
     if (!group.visible) return
     // Its place on the pile: a hair off the one under it, never quite square.
-    const jitterX = (motionUnit(hashMotionSeed(`burn-x:${index}`), 1) - 0.5) * 0.05
+    const jitterX = (motionUnit(hashMotionSeed(`burn-x:${index}`), 1) - 0.5) * 0.04
     const jitterZ = (motionUnit(hashMotionSeed(`burn-z:${index}`), 1) - 0.5) * 0.04
-    const restYaw = BURN_PILE_YAW + (burn.seed - 0.5) * 0.3
-    pileTarget.set(BURN_PILE_POINT.x + jitterX, BURN_PILE_POINT.y + index * 0.004, BURN_PILE_POINT.z + jitterZ)
+    const restYaw = BURN_PILE_YAW + (burn.seed - 0.5) * 0.16
+    const size = BOARD_CARD_WIDTH * BURN_CARD_SCALE
+    pileTarget.set(BURN_PILE_POINT.x + jitterX, BURN_PILE_POINT.y + index * 0.008, BURN_PILE_POINT.z + jitterZ)
     if (burn.leavingAt !== Number.NEGATIVE_INFINITY) {
       const leave = THREE.MathUtils.clamp((time - burn.leavingAt) / (reducedMotion ? REDUCED_MOTION_FADE_SECONDS : BOARD_CLEAR_SECONDS), 0, 1)
       if (leave >= 1) {
         group.visible = false
         burn.leavingAt = Number.NEGATIVE_INFINITY
         burn.launchAt = Number.NEGATIVE_INFINITY
-        group.scale.setScalar(BOARD_CARD_WIDTH)
+        group.scale.setScalar(size)
         setCardOpacity(burn.card, 1)
         return
       }
@@ -1322,7 +1327,7 @@ function animateBurnCards(board: BoardRuntime, time: number, reducedMotion: bool
       group.position.lerpVectors(pileTarget, MUCK_ORIGIN, slide)
       group.position.y += Math.sin(slide * Math.PI) * 0.03 + (index + 5) * 0.004 * slide
       group.rotation.set(0, restYaw * (1 - slide), Math.PI)
-      group.scale.setScalar(BOARD_CARD_WIDTH * (1 - slide * 0.18))
+      group.scale.setScalar(size * (1 - slide * 0.18))
       return
     }
     if (time < burn.launchAt && !reducedMotion) {
@@ -1337,7 +1342,7 @@ function animateBurnCards(board: BoardRuntime, time: number, reducedMotion: bool
     const origin = burn.fromHand ? burn.origin : DEAL_DECK_POINT
     const progress = reducedMotion ? 1 : THREE.MathUtils.clamp((time - burn.launchAt) / BURN_DEAL_SECONDS, 0, 1)
     const launch = reducedMotion ? 1 : THREE.MathUtils.clamp((time - burn.launchAt) / DEAL_LAUNCH_SECONDS, 0, 1)
-    group.scale.setScalar(BOARD_CARD_WIDTH * Math.max(0.001, launch))
+    group.scale.setScalar(size * Math.max(0.001, launch))
     const dealt = sampleDealtCard(progress, burn.seed, BURN_SPIN_SCALE, burnSample)
     group.position.set(
       origin.x + (pileTarget.x - origin.x) * dealt.travel,

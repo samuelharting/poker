@@ -326,6 +326,7 @@ import {
   getSplitPileOffsets,
   type ChipPose,
   type FeltRect,
+  type PotPileChip,
   TABLE_POT_POSITION,
   TABLE_SEAT_POSITIONS,
   TABLE_SEAT_SCALES,
@@ -604,6 +605,8 @@ interface PotRuntime {
   divideStartedAt: number
   /** Per payout target: its pile's offset from the mound's middle (pot space x, z). */
   dividePiles: number[]
+  /** The cut piles' own heap (one pile's chips, bottom first; each pile is this heap, moved). */
+  divideLayout: PotPileChip[]
 }
 
 interface SceneRuntime {
@@ -3526,6 +3529,7 @@ function createPotRuntime(scene: THREE.Scene): PotRuntime {
     payoutRaked: [],
     divideStartedAt: Number.NEGATIVE_INFINITY,
     dividePiles: [],
+    divideLayout: [],
   }
 }
 
@@ -3603,6 +3607,14 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
         directions.push(local.x, local.z)
       }
       getSplitPileOffsets(directions, pot.dividePiles)
+      // Each pile is a smaller heap of its own (chips find the low ground, as in the pot).
+      pot.divideLayout = getPotPileLayout(Math.ceil(pot.payoutCount / pot.payoutTargets.length), {
+        chipRadius: CHIP_RADIUS,
+        chipHeight: CHIP_HEIGHT,
+        radiusX: SPLIT_PILE_RADIUS,
+        radiusZ: SPLIT_PILE_RADIUS * 0.85,
+        seed: pot.payoutSeed,
+      })
       emitTableSound('chips_sweep', 0, pot.group.position.x, pot.group.position.z, pot.payoutCount, 0.55, SPLIT_DIVIDE_SECONDS * 0.6)
     }
     emitTableSound('chips_payout', pot.payoutStartedAt - now, pot.payoutTargets[0]?.x ?? pot.group.position.x, pot.payoutTargets[0]?.z ?? pot.group.position.z, pot.payoutCount, 0, POT_PAYOUT_SECONDS)
@@ -3652,23 +3664,22 @@ const payoutPoint = new THREE.Vector3()
 const potPose = createChipPose()
 const splitPile = { pile: 0, rank: 0 }
 const splitHome = new THREE.Vector3()
+/** Footprint radius of each cut pile (the whole pot's is POT_PILE_RADIUS_X x _Z). */
+const SPLIT_PILE_RADIUS = 0.3
 
 /**
  * Where chip `index` of a chopped pot sits once the pot is cut (pot space, into `out`):
  * its place in a mound of its own pile's size, drawn out toward its winner. False when
  * the pot is not being divided.
  */
-function getSplitHome(pot: PotRuntime, index: number, out: THREE.Vector3) {
+function getSplitHome(pot: PotRuntime, index: number, out: THREE.Vector3): PotPileChip | null {
   const piles = pot.dividePiles.length / 2
-  if (pot.divideStartedAt === Number.NEGATIVE_INFINITY || piles < 2) return false
+  if (pot.divideStartedAt === Number.NEGATIVE_INFINITY || piles < 2) return null
   getSplitPile(index, piles, splitPile)
-  const home = pot.chipBasePositions[splitPile.rank] ?? pot.chipBasePositions[index]
-  if (!home) return false
-  out.copy(home)
-  // Each pile is a smaller mound, a little tighter than the whole one was.
-  out.x = out.x * 0.75 + pot.dividePiles[splitPile.pile * 2]!
-  out.z = out.z * 0.75 + pot.dividePiles[splitPile.pile * 2 + 1]!
-  return true
+  const home = pot.divideLayout[splitPile.rank]
+  if (!home) return null
+  out.set(home.x + pot.dividePiles[splitPile.pile * 2]!, home.y, home.z + pot.dividePiles[splitPile.pile * 2 + 1]!)
+  return home
 }
 
 /** Formats a chip amount like the DOM pot label ($1,600 / $12.5K). */
@@ -3709,20 +3720,23 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
         chip.visible = false
         return
       }
-      const divided = getSplitHome(pot, index, splitHome)
+      const home = getSplitHome(pot, index, splitHome)
+      const divided = home !== null
       const base = divided ? splitHome : base0
-      // (A cut chip is laid flat and turned a little as it is slid into its pile, and stays so.)
+      // (A cut chip is turned a little as it is slid into its pile, and comes to rest as its heap has it.)
       const cutYaw = divided ? (motionUnit((pot.payoutSeed + index * 131) >>> 0, 4) - 0.5) * 0.8 : 0
-      if (divided && elapsed < 0) {
+      if (home && elapsed < 0) {
         // Cutting: from its place in the whole pot to its place in its pile, along the felt
         // (a chip from high in the mound drops as it goes; every chip lifts a hair as it's slid).
         chip.visible = true
         chip.position.lerpVectors(base0, splitHome, cut)
         chip.position.y += Math.sin(cut * Math.PI) * 0.006
+        const fromRx = Number(chip.userData.restTiltX ?? 0)
+        const fromRz = Number(chip.userData.restTiltZ ?? 0)
         chip.rotation.set(
-          Number(chip.userData.restTiltX ?? 0) * (1 - cut),
+          fromRx + (home.rx - fromRx) * cut,
           Number(chip.userData.baseYaw ?? 0) + cut * cutYaw,
-          Number(chip.userData.restTiltZ ?? 0) * (1 - cut)
+          fromRz + (home.rz - fromRz) * cut
         )
         return
       }
@@ -3739,9 +3753,9 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
         return
       }
       chip.visible = true
-      const restRx = divided ? 0 : Number(chip.userData.restTiltX ?? 0)
+      const restRx = home ? home.rx : Number(chip.userData.restTiltX ?? 0)
       const restRy = Number(chip.userData.baseYaw ?? 0) + cutYaw
-      const restRz = divided ? 0 : Number(chip.userData.restTiltZ ?? 0)
+      const restRz = home ? home.rz : Number(chip.userData.restTiltZ ?? 0)
       if (progress <= 0) {
         chip.position.copy(base)
         chip.rotation.set(restRx, restRy, restRz)
@@ -3793,6 +3807,7 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
       pot.payoutTargets = []
       pot.divideStartedAt = Number.NEGATIVE_INFINITY
       pot.dividePiles = []
+      pot.divideLayout = []
       resetChipTransforms(pot.chipMeshes, pot.chipBasePositions)
       pot.chipMeshes.forEach((chip, index) => { chip.visible = index < pot.visibleChipCount })
       pot.group.visible = pot.visibleChipCount > 0

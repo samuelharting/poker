@@ -940,8 +940,8 @@ export function getWagerLabelLift(count: number, chipHeight: number, fallback: n
 export const SPLIT_DIVIDE_SECONDS = 0.66
 /** Seconds the chips take to slide apart into their piles. */
 export const SPLIT_CUT_SECONDS = 0.38
-/** Centre to centre (table units) of neighbouring piles: two clear mounds, side by side. */
-export const SPLIT_PILE_GAP = 0.46
+/** Centre to centre (table units) of neighbouring piles: two clear heaps side by side (chips are 0.26 across). */
+export const SPLIT_PILE_GAP = 0.9
 /** How far the piles are drawn out of the middle toward the winners (all of them together). */
 export const SPLIT_PILE_REACH = 0.06
 
