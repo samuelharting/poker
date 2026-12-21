@@ -396,7 +396,10 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     shoulderWorld.setFromMatrixPosition(sideRig.chain.upper.matrixWorld)
     const reachFraction = shoulderWorld.distanceTo(ikTarget) / Math.max(1e-4, st.length)
     const reachGoal = smoothstep(0.55, 0.95, reachFraction)
-    const above = (hand[1] - anchors.shoulderR[1]) / Math.max(0.1, root.scale.x)
+    // (Arms round: against the shoulder where it is now. Read off the seated height, anyone on their
+    // feet hunched the shoulder up round the ear.)
+    const shoulderY = pose.stand > 0.01 ? tmpA.copy(shoulderWorld).applyMatrix4(rootInverse).y : anchors.shoulderR[1]
+    const above = (hand[1] - shoulderY) / Math.max(0.1, root.scale.x)
     const liftGoal = smoothstep(-0.05, 0.5, above)
     smoothScalar(st.reach, st.reachVel, reachGoal, 9, dt)
     st.reach = scalarOut.v
