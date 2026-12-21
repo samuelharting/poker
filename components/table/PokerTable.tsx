@@ -2352,11 +2352,13 @@ function PokerTableView({
     (state.bigBlind > 0 && wonTotal >= state.bigBlind * 50) ||
     (!everyoneFolded && (tabledHandIds.size > 0 || state.players.some(player => player.status === 'all_in')))
   )
-  // The same big pot streams onto the winner's stack in the 3D room (and their plate counts up with it).
+  // A big pot (50 big blinds and up) streams onto the winner's stack in the 3D
+  // room, and their plate counts up with it; a small all-in pays out as usual.
+  const isStreamPayout = isBigWin && state.bigBlind > 0 && wonTotal >= state.bigBlind * 50
   const momentView = useMemo<BigMomentView>(() => ({
     ...bigMoments.view,
-    payout: isBigWin ? getMomentPayout(wonTotal, state.bigBlind) : null,
-  }), [bigMoments.view, isBigWin, state.bigBlind, wonTotal])
+    payout: isStreamPayout ? getMomentPayout(wonTotal, state.bigBlind) : null,
+  }), [bigMoments.view, isStreamPayout, state.bigBlind, wonTotal])
   // Busted: no chips left once the hand is over (still seated, or already on the rail).
   const isBustedViewer = !isSpectator && hasHandResult && Boolean(me) && me!.stack <= 0 &&
     (!showdownPresentation.isShowdown || showdownPresentation.complete)
