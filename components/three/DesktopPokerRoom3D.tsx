@@ -51,7 +51,7 @@ import { solveAvatarArms, type ArmSolveContext } from './avatarBodyArms'
 import { blendHeldPose, followFingers, followHoldFingers, getHeldCentre, getHoleCardsPose, HOLD_FAN, HOLE_CARD_LENGTH, HOLE_CARD_NEAR_EDGE_INSET, HOLE_CARD_SPREAD, HOLE_CARD_STACK_GAP, HOLE_CARD_WIDTH, type CardHoldRequest, type HoleCardsLift, type HoleCardsPose } from './avatarCardHold'
 import { measureCardFingers } from './avatarCardFingers'
 import { updateHatSecondary } from './avatarBodySecondary'
-import { createAvatarBling, disposeAvatarBling, updateAvatarBling, type AvatarBling } from './avatarBling'
+import { clearBakedJewelryEnv, createAvatarBlingInSteps, disposeAvatarBling, getJewelryEnvMap, setBakedJewelryEnv, updateAvatarBling, type AvatarBling } from './avatarBling'
 import { applyAvatarAccessoryFabrics, applyBlink, getBlinkAmount, stylizeAvatar, updateRealisticSuitSeat, type StylizedAvatar } from './avatarStyle'
 import { disposeStickyNoteFx, syncStickyNoteFx, type StickyNoteFx } from './stickyNote'
 import { isRealisticAvatarRig } from './avatarRigAdapter'
@@ -247,9 +247,11 @@ import {
   type RenderQuality,
   type StageLights,
 } from './sceneLighting'
-import { collectTextures, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
-import { setPbrWorkerBaker } from './themeTextures'
-import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels } from './themeTextureWorkerClient'
+import { DeferredPmrem } from './deferredPmrem'
+import { installMatrixWalk, updateVisibleMatrixWorld } from './matrixWalk'
+import { collectTextures, CompileQueue, LinkGuard, primeSkinnedBounds, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
+import { setPbrWorkerBaker, setReliefWorker } from './themeTextures'
+import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels, reliefToNormalInWorker } from './themeTextureWorkerClient'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from './texturePaintQueue'
 import {
   disposeSceneTextures,
@@ -658,6 +660,8 @@ interface SceneRuntime {
   chill: boolean
   /** Table theme layer (themeApply.ts): null while the original lounge is untouched. */
   theme: ThemeState | null
+  /** The room's first theme is about to be applied (its own task): nothing is drawn before it. */
+  themePending: boolean
   /** Parks the pill-trip effect around a theme switch so its saved baselines stay current. */
   retheme?: (apply: () => void) => void
   effects: { cone: LightCone; confetti: Confetti; shockwave: Shockwave; winnerKey: string; allInKey: string }
@@ -1699,6 +1703,68 @@ function applySeatFoldVisualState(seat: SeatRuntime) {
   })
 }
 
+/** Resolves in a fresh task after the next frame (or shortly, in a hidden tab, where no frame comes). */
+function afterNextFrame() {
+  return new Promise<void>(resolve => {
+    let done = false
+    const go = () => {
+      if (done) return
+      done = true
+      setTimeout(resolve, 0)
+    }
+    window.requestAnimationFrame(go)
+    setTimeout(go, 120)
+  })
+}
+
+let avatarDressing: Promise<void> = Promise.resolve()
+
+/** Waits for the player being dressed before this one; call the result when done. */
+async function avatarDressingTurn() {
+  const before = avatarDressing
+  let release = () => {}
+  avatarDressing = new Promise<void>(resolve => { release = resolve })
+  await before
+  return release
+}
+
+/** Everything that turns a loaded body into this player, in short tasks. Null once `wanted` says no (all of it freed). */
+async function dressAvatar(
+  avatar: AvatarAssetInstance,
+  seat: SeatRuntime,
+  profile: ThreePlayerView['avatarProfile'],
+  playerId: string,
+  wanted: () => boolean
+) {
+  const pause = async () => {
+    await afterNextFrame()
+    return wanted()
+  }
+  if (!await pause()) return null
+  const style = stylizeAvatar(avatar.model, avatar.materials, { skinColor: profile.skinColor, seed: playerId, jacketColor: profile.isCustomized ? profile.jacketColor : undefined, seat: seat.visualSeat })
+  let face: SeatRuntime['face'] = null
+  let accessories: SeatRuntime['riggedAccessories'] = null
+  let bling: AvatarBling | null = null
+  let finished = false
+  try {
+    if (!await pause()) return null
+    face = createAvatarFace(avatar.model, avatar.bones.get('Head'), style.materials, style.skinColor, profile.glasses, seat.animator.seed, profile)
+    accessories = createRiggedAvatarAccessories(avatar.root, avatar.bones, { ...profile, seed: playerId })
+    applyAvatarAccessoryFabrics(accessories)
+    if (!await pause()) return null
+    bling = await createAvatarBlingInSteps(avatar.root, avatar.bones, profile.realisticPerson, playerId, pause)
+    if (!wanted()) return null
+    finished = true
+    return { style, face, accessories, bling }
+  } finally {
+    if (!finished) {
+      disposeAvatarFace(face)
+      disposeAvatarAccessorySet(accessories)
+      disposeAvatarBling(bling)
+    }
+  }
+}
+
 async function requestRiggedAvatar(
   runtime: SceneRuntime,
   playerId: string,
@@ -1714,32 +1780,48 @@ async function requestRiggedAvatar(
 
   try {
     const avatar = await createAvatarAssetInstanceForSeat(modelKey, playerId, seat.avatarProfile.realisticPerson)
-    const isCurrent = !runtime.disposed &&
+    const stillWanted = () => !runtime.disposed &&
       seat.avatarGeneration === generation &&
       seat.requestedAvatarKey === modelKey &&
       runtime.seats.get(playerId) === seat
 
-    if (!isCurrent) {
+    if (!stillWanted()) {
+      disposeAvatarAssetInstance(avatar)
+      return
+    }
+
+    // Dressed off stage, a piece per frame, one player at a time: the seat keeps what it has
+    // (its stand-in, or the previous body) until the new one is complete.
+    const profile = seat.avatarProfile
+    const release = await avatarDressingTurn()
+    let dressed: Awaited<ReturnType<typeof dressAvatar>> = null
+    try {
+      dressed = await dressAvatar(avatar, seat, profile, playerId, stillWanted)
+    } finally {
+      release()
+    }
+    if (!dressed) {
       disposeAvatarAssetInstance(avatar)
       return
     }
 
     detachRiggedAvatar(seat)
-    const style = stylizeAvatar(avatar.model, avatar.materials, { skinColor: seat.avatarProfile.skinColor, seed: playerId, jacketColor: seat.avatarProfile.isCustomized ? seat.avatarProfile.jacketColor : undefined, seat: seat.visualSeat })
+    const { style } = dressed
     seat.avatar = { ...avatar, materials: style.materials }
     seat.avatarStyle = style
-    seat.face = createAvatarFace(avatar.model, avatar.bones.get('Head'), style.materials, style.skinColor, seat.avatarProfile.glasses, seat.animator.seed, seat.avatarProfile)
+    seat.face = dressed.face
     seat.skinBaseColor = style.skinColor ? style.skinColor.clone() : null
     seat.avatarMount.add(avatar.root)
     seat.avatarMount.position.set(0, AVATAR_SEAT_LIFT, 0)
     seat.anchorsFromRig = false
-    seat.riggedAccessories = createRiggedAvatarAccessories(
-      avatar.root,
-      avatar.bones,
-      { ...seat.avatarProfile, seed: playerId }
-    )
-    applyAvatarAccessoryFabrics(seat.riggedAccessories)
-    seat.bling = createAvatarBling(avatar.root, avatar.bones, seat.avatarProfile.realisticPerson, playerId)
+    seat.riggedAccessories = dressed.accessories
+    seat.bling = dressed.bling
+    if (getAvatarAppearanceKey(profile) !== getAvatarAppearanceKey(seat.avatarProfile)) {
+      // The look changed while it was being dressed: the accessories follow (see syncSeatAppearance).
+      disposeAvatarAccessorySet(seat.riggedAccessories)
+      seat.riggedAccessories = createRiggedAvatarAccessories(avatar.root, avatar.bones, { ...seat.avatarProfile, seed: playerId })
+      applyAvatarAccessoryFabrics(seat.riggedAccessories)
+    }
     if (seat.bling) {
       avatar.model.traverse(object => {
         if (seat.blingJawMesh) return
@@ -1757,7 +1839,12 @@ async function requestRiggedAvatar(
     }
     avatar.model.traverse(object => {
       const mesh = object as THREE.Mesh
-      if (mesh.isMesh) mesh.renderOrder = 2
+      if (!mesh.isMesh) return
+      mesh.renderOrder = 2
+      // Lenses and hair fringes: both sides in one draw. In two, three looks their program up
+      // again for each side of each player on every frame.
+      const material = mesh.material as THREE.Material
+      if (material.transparent && material.side === THREE.DoubleSide) material.forceSinglePass = true
     })
     seat.avatarMixer = new THREE.AnimationMixer(avatar.model)
     seat.avatarLoadStatus = 'loaded'
@@ -1777,6 +1864,7 @@ async function requestRiggedAvatar(
       runtime.shaders.start(seat.root)
       runtime.shaders.whenLinked(() => {
         if (runtime.disposed || seat.avatar?.root !== avatarRoot) return
+        primeSkinnedBounds(avatarRoot)
         avatarRoot.visible = true
         seat.fallbackAvatar.visible = false
         // First draw uploads the model's textures: keep that out of the frame budget.
@@ -2617,14 +2705,41 @@ export function getChipVisibility(chip: THREE.Object3D, scene: THREE.Scene): 1 |
   return -1
 }
 
+/** Chips the instancer draws: the scene's matrix walk and render lists skip the lot (hundreds of objects, twice a frame). */
+const NO_MATRIX_WALK = () => {}
+const hiddenChipGroups: THREE.Object3D[] = []
+
+/** Hides the groups that hold nothing but chip proxies while the scene is drawn (the walk through them finds nothing to draw). */
+function hideChipGroups() {
+  for (const parent of chipParents.keys()) {
+    if (parent.userData.chipGroup !== true || !parent.visible) continue
+    parent.visible = false
+    hiddenChipGroups.push(parent)
+  }
+}
+
+function showChipGroups() {
+  for (const parent of hiddenChipGroups) parent.visible = true
+  hiddenChipGroups.length = 0
+}
+
 /** Copies every visible chip proxy into its denomination's instanced mesh. */
 const chipInstanceCounts: number[] = []
+/** The groups holding the chips drawn this frame, and whether each has moved since the last one. */
+const chipParents = new Map<THREE.Object3D, boolean>()
+const chipParentMatrices = new WeakMap<THREE.Object3D, THREE.Matrix4>()
+const chipMeshMoved: boolean[] = []
 
 function updateChipInstances(instancer: ChipInstancer, scene: THREE.Scene) {
   const counts = chipInstanceCounts
   counts.length = instancer.meshes.length
   counts.fill(0)
+  chipParents.clear()
   let contactCount = 0
+  // Most frames no chip moves at all: nothing is worked out again and nothing goes to the GPU.
+  chipMeshMoved.length = counts.length
+  chipMeshMoved.fill(false)
+  let contactMoved = false
   for (const chip of chipProxies) {
     const visibility = getChipVisibility(chip, scene)
     if (visibility < 0) {
@@ -2637,24 +2752,45 @@ function updateChipInstances(instancer: ChipInstancer, scene: THREE.Scene) {
     const denomination = Number(chip.userData.denomination ?? 0)
     const mesh = instancer.meshes[denomination]
     if (!mesh || counts[denomination]! >= CHIP_INSTANCE_CAPACITY) continue
-    chip.updateWorldMatrix(true, false)
+    // (Chips are out of the scene's own matrix walk, and share their few groups' matrices:
+    // each group's chain is brought up to date once.)
+    const parent = chip.parent!
+    let parentMoved = chipParents.get(parent)
+    if (parentMoved === undefined) {
+      parent.updateWorldMatrix(true, false)
+      const last = chipParentMatrices.get(parent)
+      parentMoved = !last || !last.equals(parent.matrixWorld)
+      if (parentMoved) chipParentMatrices.set(parent, (last ?? new THREE.Matrix4()).copy(parent.matrixWorld))
+      chipParents.set(parent, parentMoved)
+    }
     const slot = counts[denomination]!
+    counts[denomination] = slot + 1
+    const grounded = chip.userData.level === 0 && contactCount < CHIP_INSTANCE_CAPACITY
+    // Glow (0..1) pushes the chip toward a bright gold that the bloom picks up.
+    const glow = Number(chip.userData.glow ?? 0)
+    if (!placeChanged(chip, denomination * CHIP_INSTANCE_CAPACITY + slot, grounded ? contactCount : -1, glow, instancer) && !parentMoved) {
+      if (grounded && (chip.userData.placed as Float64Array)[14] === 1) contactCount += 1
+      continue
+    }
+    chipMeshMoved[denomination] = true
+    chip.updateMatrix()
+    chip.matrixWorld.multiplyMatrices(parent.matrixWorld, chip.matrix)
     mesh.setMatrixAt(slot, chip.matrixWorld)
     const tint = mesh.instanceColor?.array as Float32Array | undefined
     if (tint) {
-      // Glow (0..1) pushes the chip toward a bright gold that the bloom picks up.
-      const glow = Number(chip.userData.glow ?? 0)
       tint[slot * 3] = 1 + glow * 0.8
       tint[slot * 3 + 1] = 1 + glow * 0.58
       tint[slot * 3 + 2] = 1 + glow * 0.08
     }
-    counts[denomination]! += 1
     // The bottom chip of each column grounds it with a soft blob on the felt
     // (fades out as the chip lifts off during a toss).
-    if (chip.userData.level === 0 && contactCount < CHIP_INSTANCE_CAPACITY) {
+    if (grounded) {
+      contactMoved = true
       contactPosition.setFromMatrixPosition(chip.matrixWorld)
       const lift = contactPosition.y - FELT_TOP_Y - CHIP_HEIGHT / 2
-      if (lift < 0.35) {
+      const shown = lift < 0.35
+      ;(chip.userData.placed as Float64Array)[14] = shown ? 1 : 0
+      if (shown) {
         const scale = 1 + Math.max(0, lift) * 3
         contactMatrix.makeScale(scale, 1, scale)
         contactMatrix.setPosition(contactPosition.x, FELT_TOP_Y + 0.0025, contactPosition.z)
@@ -2668,14 +2804,45 @@ function updateChipInstances(instancer: ChipInstancer, scene: THREE.Scene) {
   // three still issues a draw (and a shadow and AO draw) for an instanced mesh with no
   // instances: a denomination with nothing on the table is simply not drawn.
   instancer.contact.visible = contactCount > 0
-  instancer.contact.instanceMatrix.needsUpdate = true
-  if (instancer.contact.instanceColor) instancer.contact.instanceColor.needsUpdate = true
+  if (contactMoved) {
+    instancer.contact.instanceMatrix.needsUpdate = true
+    if (instancer.contact.instanceColor) instancer.contact.instanceColor.needsUpdate = true
+  }
   instancer.meshes.forEach((mesh, index) => {
     mesh.count = counts[index]!
     mesh.visible = mesh.count > 0
+    if (!chipMeshMoved[index]) return
     mesh.instanceMatrix.needsUpdate = true
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
   })
+}
+
+/**
+ * Has this chip moved (or changed its instance slot, its contact slot, its glow, or the instancer it
+ * belongs to) since it was last written? Remembers the new place.
+ */
+function placeChanged(chip: THREE.Object3D, slot: number, contactSlot: number, glow: number, instancer: ChipInstancer) {
+  let placed = chip.userData.placed as Float64Array | undefined
+  if (!placed) placed = chip.userData.placed = new Float64Array(15).fill(Number.NaN)
+  const { position: p, quaternion: q, scale: s } = chip
+  const room = instancer.contact.id
+  if (placed[0] === p.x && placed[1] === p.y && placed[2] === p.z && placed[3] === q.x && placed[4] === q.y && placed[5] === q.z && placed[6] === q.w &&
+    placed[7] === s.x && placed[8] === s.y && placed[9] === s.z && placed[10] === slot && placed[11] === contactSlot && placed[12] === glow && placed[13] === room) return false
+  placed[0] = p.x
+  placed[1] = p.y
+  placed[2] = p.z
+  placed[3] = q.x
+  placed[4] = q.y
+  placed[5] = q.z
+  placed[6] = q.w
+  placed[7] = s.x
+  placed[8] = s.y
+  placed[9] = s.z
+  placed[10] = slot
+  placed[11] = contactSlot
+  placed[12] = glow
+  placed[13] = room
+  return true
 }
 
 /**
@@ -2873,11 +3040,13 @@ function createChipSet(maxChips: number, layout: 'mound' | 'stack' = 'mound') {
     // Proxy only: the instancer draws it, so hide it from the camera and shadows.
     chip.layers.set(CHIP_PROXY_LAYER)
     chip.castShadow = false
+    chip.updateMatrixWorld = NO_MATRIX_WALK
     chipProxies.add(chip)
     chipMeshes.push(chip)
     chipBasePositions.push(chip.position.clone())
   }
 
+  group.userData.chipGroup = true
   return { group, chipMeshes, chipBasePositions, materials }
 }
 
@@ -4411,7 +4580,6 @@ function animateSeat(
     if (hasSeatedLegRig(bones)) {
       // (Players round 2) Realistic rigs: the legs are aimed (avatarLegs.ts), feet on the stool's
       // front bar. The fixed offsets below twisted the Biped shins out sideways.
-      seat.body.updateMatrixWorld(true)
       solveSeatedLegs(getSeatedLegContext(seat), getSeatedLegStyle(seat.animator.seed), sit)
     } else {
       for (const side of ['R', 'L'] as const) {
@@ -4461,7 +4629,9 @@ function animateSeat(
       applyAvatarBoneOffset(seat, bones.get('Neck'), ...lookOffsets.neck)
       applyAvatarBoneOffset(seat, bones.get('Head'), ...lookOffsets.head)
     }
-    seat.body.updateMatrixWorld(true)
+    // (Not the hidden stand-in's parts; a body still waiting for its shaders is posed all the same.)
+    if (seat.avatar.root.visible) updateVisibleMatrixWorld(seat.body, true)
+    else seat.body.updateMatrixWorld(true)
     if (!seat.anchorsFromRig) measureRigAnchors(seat)
     solveSeatArms(seat, pose, flipOff?.target ?? null, delta)
     const blink = seat.passedOut ? 1 : reducedMotion ? 0 : getBlinkAmount(time, seat.animator.seed)
@@ -5462,6 +5632,10 @@ const SCENE_LINK_WAIT_MS = 45_000
 const WARM_UPLOAD_BUDGET_MS = 12
 /** The same while the room is drawing (a new avatar's textures): small, so frames stay smooth. */
 const LIVE_UPLOAD_BUDGET_MS = 3
+/** Longest those uploads wait for a still table. */
+const LIVE_UPLOAD_PATIENCE_MS = 5_000
+/** Shader sources handed to the driver per frame while the first picture is held. */
+const COMPILE_BUDGET_MS = 24
 /** Longest a new avatar (or the hero's own arms) stays on its stand-in while its shaders link. */
 const AVATAR_LINK_WAIT_MS = 20_000
 /** Longest a theme switch holds the last frame while the new look's shaders link. */
@@ -5521,14 +5695,15 @@ function precompileScene(
   scene: THREE.Scene,
   camera: THREE.Camera,
   postFx: PostFx | null = null,
-  wait = true
+  wait = true,
+  queue?: CompileQueue
 ) {
+  if (!wait) {
+    if (postFx) postFx.startCompile(scene, queue)
+    else startCompile(renderer, scene, camera, scene, null, queue)
+    return
+  }
   withEverythingVisible(scene, () => {
-    if (!wait) {
-      if (postFx) postFx.startCompile(scene)
-      else startCompile(renderer, scene, camera, scene, null)
-      return
-    }
     const previousTarget = renderer.getRenderTarget()
     try {
       if (postFx) renderer.setRenderTarget(postFx.composer.readBuffer)
@@ -5712,6 +5887,7 @@ function createSceneRuntime(
     // start them now (if the room page has not already, see preloadRoom3D.ts)
     // so the pixels are in by the time the theme asks.
     setPbrWorkerBaker(bakePbrInWorker)
+    setReliefWorker(reliefToNormalInWorker)
     // The table's own maps (felt, rail, wood, chairs) go to the workers too.
     setScenePixelBaker(bakeScenePixelsInWorker)
     // Table maps first: they are short, and every theme needs them.
@@ -5720,7 +5896,11 @@ function createSceneRuntime(
     if (readStoredTableTheme() === 'basement') prebakeBasementPbr()
   }
   // Bake only the environment map the saved theme opens with (see applyRenderProfile).
-  const environment = applyEnvironmentLighting(renderer, scene, getRenderProfile(readStoredTableTheme()).environment)
+  const environment = applyEnvironmentLighting(renderer, scene, getRenderProfile(readStoredTableTheme()).environment, deferLinks)
+  // The jewelry's own studio environment, filtered the same way before anybody sits down.
+  const jewelryEnv = new DeferredPmrem(renderer, { equirectangular: getJewelryEnvMap() })
+  setBakedJewelryEnv(jewelryEnv.target.texture)
+  if (!deferLinks) jewelryEnv.poll(0, true)
   markLoad('environment')
   const lights = createStageLights(scene, { baked: bakedRoomOn })
   const beforeRoom = new Set(scene.children)
@@ -5744,6 +5924,7 @@ function createSceneRuntime(
   // them (hundreds of objects) out of the per-frame matrix walk. The scene root
   // itself never moves either, so it must not force-update every child.
   scene.matrixAutoUpdate = false
+  installMatrixWalk(scene)
   for (const object of [...roomObjects, table.group]) freezeStaticObject(object)
   // Static backdrop candidates (staticBackdrop.ts filters out casters, live receivers and anything that moves).
   for (const object of [...roomObjects, table.group, leaderboardBoard.mesh]) object.userData.staticBackdrop = true
@@ -5771,7 +5952,7 @@ function createSceneRuntime(
   // fading state, so the load-time warm-up links those programs with the rest.
   const fadeWarmCard = createCardMesh(HOLE_CARD_WIDTH)
   fadeWarmCard.group.name = 'shader-warm-fading-card'
-  for (const material of [fadeWarmCard.faceMaterial, fadeWarmCard.backMaterial]) {
+  for (const material of [fadeWarmCard.faceMaterial, fadeWarmCard.backMaterial, fadeWarmCard.edgeMesh.material as THREE.Material]) {
     material.transparent = true
     material.depthWrite = false
   }
@@ -5816,6 +5997,10 @@ function createSceneRuntime(
   // until its programs are linked, a new avatar stays hidden until its own
   // are, and nothing ever blocks the page waiting for the GPU.
   const programGate = new ProgramGate(renderer)
+  // Whatever the warm-ups missed waits undrawn for its link instead of freezing the page.
+  /** The room's own compiles, started a few per frame while the first picture is held. */
+  const compileQueue = new CompileQueue()
+  const linkGuard = deferLinks ? new LinkGuard(renderer, scene, camera) : null
   /** performance.now() deadline while drawing is held for links; 0 = drawing. */
   let holdLinksUntil = 0
   /** Textures to hand to the GPU, a few per frame, while drawing is held (null: not collected for this hold yet). */
@@ -5829,9 +6014,10 @@ function createSceneRuntime(
    * are in flight, so the reveal does not upload them all in one frame.
    */
   const liveUploads: THREE.Texture[] = []
+  let liveUploadsSince = 0
   /** The load-time warm-up has finished (its last, blocking part ran). */
   let sceneWarm = false
-  const linkWaiters: Array<{ reveal: () => void; deadline: number }> = []
+  const linkWaiters: Array<{ reveal: () => void; deadline: number; through: number }> = []
   const shaders: ShaderLinks = {
     deferred: deferLinks,
     get warm() {
@@ -5841,9 +6027,11 @@ function createSceneRuntime(
       try {
         if (runtime.postFx) runtime.postFx.startCompile(root)
         else startCompile(renderer, root, camera, scene, null)
+        linkGuard?.startShadowCompile(root)
         if (sceneWarm) {
           const textures = new Set<THREE.Texture>()
           collectTextures(root, textures)
+          if (liveUploads.length === 0) liveUploadsSince = performance.now()
           liveUploads.push(...textures)
         }
       } catch (error) {
@@ -5859,7 +6047,8 @@ function createSceneRuntime(
         reveal()
         return
       }
-      linkWaiters.push({ reveal, deadline: now + maxWaitMs })
+      // (Only for what is linking now: something big started later does not hold this one up.)
+      linkWaiters.push({ reveal, deadline: now + maxWaitMs, through: programGate.newest() })
     },
     hold(maxWaitMs = THEME_LINK_WAIT_MS) {
       if (!deferLinks) return
@@ -5875,7 +6064,10 @@ function createSceneRuntime(
         return
       }
       shaders.start(root)
-      shaders.whenLinked(attach)
+      shaders.whenLinked(() => {
+        primeSkinnedBounds(root)
+        attach()
+      })
     })
   }
   /**
@@ -5885,9 +6077,12 @@ function createSceneRuntime(
   let companionPreload = 0
   const preloadCompanionBody = () => {
     if (!companion || companionPreload) return
-    // She only shows up on a 2-hand win streak (lib/poker/ladyLuck.ts), so a room still waiting
-    // for players does not fetch her yet; the animate loop retries once a hand is dealt.
-    if (viewRef.current.phase === 'waiting') return
+    // She only shows up on a 2-hand win streak (lib/poker/ladyLuck.ts), so somebody alone in a room
+    // does not fetch her. With company she loads before the first deal when there is time (her
+    // textures cost the page 50-80 ms each), after the players' own bodies are in.
+    if (viewRef.current.phase === 'waiting' && viewRef.current.players.length < 2) return
+    if (linkWaiters.length > 0) return
+    for (const seat of runtime.seats.values()) if (!seat.isHero && seat.avatarLoadStatus === 'loading') return
     // (About 2.8 MB.) Not on a data saver, a slow link or a low-memory phone: there her first
     // summon fetches it (she waits off screen for it, see BODY_WAIT_SECONDS in companion3D.ts).
     // Potato devices (deviceTier.ts) keep her 2.8 MB body and its upload for her first summon too.
@@ -5901,6 +6096,31 @@ function createSceneRuntime(
     companionPreload = typeof window.requestIdleCallback === 'function'
       ? window.requestIdleCallback(start, { timeout: 8000 })
       : window.setTimeout(start, 3000)
+  }
+  /**
+   * Things that only exist once somebody uses them (a beer, a shot glass): one of each is built
+   * in idle time and its shaders linked, so the first one of the night is not late. Never drawn;
+   * kept because three drops a program with its last material.
+   */
+  let warmProps: { dispose: () => void } | null = null
+  const linkRarePropsWhenIdle = () => {
+    if (!deferLinks) return
+    const build = () => {
+      if (runtime.disposed || warmProps) return
+      const drinks = (['beer', 'water'] as const).flatMap(kind => [createDrinkProp(kind), createDrinkProp(kind, { firstPerson: true })])
+      const plain = [THREE.FrontSide, THREE.DoubleSide].map(side => new THREE.Mesh(getChipGeometry(), new THREE.MeshStandardMaterial({ transparent: true, side })))
+      const group = new THREE.Group()
+      group.add(...drinks.map(drink => drink.group), ...plain)
+      shaders.start(group)
+      warmProps = {
+        dispose: () => {
+          drinks.forEach(disposeDrinkProp)
+          plain.forEach(mesh => (mesh.material as THREE.Material).dispose())
+        },
+      }
+    }
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(build, { timeout: 4000 })
+    else window.setTimeout(build, 1500)
   }
   firstPersonHands.linkBeforeSwap = (probe, swap) => {
     if (!deferLinks) {
@@ -5958,6 +6178,7 @@ function createSceneRuntime(
     reducedMotion: motionPreference.matches,
     chill: false as boolean,
     theme: null as ThemeState | null,
+    themePending: false as boolean,
     retheme: undefined as ((apply: () => void) => void) | undefined,
     pause: () => {},
     resume: () => {},
@@ -5987,7 +6208,10 @@ function createSceneRuntime(
     link: (root, reveal) => {
       if (!shaders.deferred) return reveal()
       shaders.start(root)
-      shaders.whenLinked(reveal)
+      shaders.whenLinked(() => {
+        primeSkinnedBounds(root)
+        reveal()
+      })
     },
   })
   scene.add(roomDog.group)
@@ -6179,11 +6403,14 @@ function createSceneRuntime(
    * whatever was waiting for its own links (a new avatar, the hero's arms).
    */
   const linksReady = (now: number) => {
+    if (runtime.themePending) return false
+    const roomEnvironmentIn = environment.poll(now)
+    const environmentsIn = jewelryEnv.poll(now) && roomEnvironmentIn
     if (holdLinksUntil > 0 && now < holdLinksUntil) {
       // Three things overlap during a hold: the driver links shaders in the
       // background, the queued texture bakes paint (one per task), and, once
       // they are in, the textures go up to the GPU a few milliseconds a frame.
-      const linking = programGate.poll(now)
+      const linking = compileQueue.length > 0 ? compileQueue.run(COMPILE_BUDGET_MS) || 1 : programGate.poll(now)
       if (pendingTexturePaints() > 0) {
         // Meanwhile the textures that are already painted go up (never a blank canvas).
         if (earlyUploads === null) {
@@ -6206,9 +6433,11 @@ function createSceneRuntime(
         uploadsMarked = true
         markLoad('uploads-done')
       }
-      if (linking > 0 || uploading > 0) return false
+      if (linking > 0 || uploading > 0 || !environmentsIn) return false
     }
     if (holdLinksUntil > 0) {
+      environment.poll(now, true)
+      jewelryEnv.poll(now, true)
       holdLinksUntil = 0
       warmUploads = null
       earlyUploads = null
@@ -6216,6 +6445,7 @@ function createSceneRuntime(
         sceneWarm = true
         markLoad('links-done')
         preloadCompanionBody()
+        linkRarePropsWhenIdle()
         try {
           finishScenePrecompile(runtime.postFx)
         } catch (error) {
@@ -6231,11 +6461,14 @@ function createSceneRuntime(
     // be on its canvas before the frame that samples it.
     if (pendingTexturePaints() > 0) flushTexturePaints()
     if (linkWaiters.length > 0) {
-      const uploading = liveUploads.length > 0 ? uploadTextures(renderer, liveUploads, LIVE_UPLOAD_BUDGET_MS) : 0
-      const pending = programGate.poll(now) + uploading
+      // A big texture takes 30-80 ms to hand over however small the budget: not while a card or a
+      // chip is moving, unless the wait gets long.
+      const calm = liveUploads.length === 0 || now - liveUploadsSince > LIVE_UPLOAD_PATIENCE_MS || !isTableBusy(runtime, (now - runtime.startTime) / 1000)
+      const uploading = calm ? uploadTextures(renderer, liveUploads, LIVE_UPLOAD_BUDGET_MS) : liveUploads.length
+      programGate.poll(now)
       for (let index = 0; index < linkWaiters.length; index += 1) {
         const waiter = linkWaiters[index]!
-        if (pending > 0 && now < waiter.deadline) continue
+        if ((uploading > 0 || !programGate.readyThrough(waiter.through)) && now < waiter.deadline) continue
         linkWaiters.splice(index, 1)
         try {
           waiter.reveal()
@@ -6632,6 +6865,7 @@ function createSceneRuntime(
     }
     // Static backdrop (staticBackdrop.ts; off by default, window.__staticBackdrop = true turns it on): the cached
     // room goes down first, only the live meshes draw. Never at tier 0 (scene MSAA, contact-shadow pass).
+    hideChipGroups()
     runtime.staticBackdrop.prepare(quality >= 1 && staticBackdropWanted(quality), runtime.postFx?.composer.readBuffer ?? null)
     try {
     if (runtime.postFx && quality >= 2) {
@@ -6673,6 +6907,7 @@ function createSceneRuntime(
       renderer.render(scene, camera)
     }
     } finally {
+      showChipGroups()
       runtime.staticBackdrop.finish()
     }
     wakeRestingSkeletons()
@@ -6852,8 +7087,12 @@ function createSceneRuntime(
     disposeShockwave(runtime.effects.shockwave)
     runtime.postFx?.dispose()
     environment.dispose()
+    clearBakedJewelryEnv(jewelryEnv.target.texture)
+    jewelryEnv.dispose()
     disposeTableTheme(runtime)
     disposeObject(scene)
+    linkGuard?.dispose()
+    warmProps?.dispose()
     disposeSceneTextures()
     disposeChipTextures()
     disposeCardTextures()
@@ -6870,7 +7109,8 @@ function createSceneRuntime(
   if (deferLinks) {
     // Start every link and hold the first frame until they are done (animate
     // polls the gate): the tab stays responsive while the driver compiles.
-    precompileScene(renderer, scene, camera, postFx, false)
+    precompileScene(renderer, scene, camera, postFx, false, compileQueue)
+    linkGuard?.startShadowCompile(scene, compileQueue)
     holdLinksUntil = performance.now() + SCENE_LINK_WAIT_MS
   } else {
     precompileScene(renderer, scene, camera, postFx)
@@ -7259,11 +7499,24 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
   useEffect(() => {
     const runtime = runtimeRef.current
     if (!runtime) return
-    try {
-      applyTableTheme(runtime, tableTheme, { chill: sceneMode === 'chill' })
-    } catch (error) {
-      console.error('Table theme could not be applied; the room keeps its current look.', error)
+    const apply = () => {
+      runtime.themePending = false
+      if (runtime.disposed) return
+      try {
+        applyTableTheme(runtime, tableTheme, { chill: sceneMode === 'chill' })
+      } catch (error) {
+        console.error('Table theme could not be applied; the room keeps its current look.', error)
+      }
     }
+    if (runtime.theme) {
+      apply()
+      return
+    }
+    // The first look of a new room is built in a task of its own (the room itself was a long one);
+    // nothing is drawn before it is in.
+    runtime.themePending = true
+    const timer = window.setTimeout(apply, 0)
+    return () => window.clearTimeout(timer)
   }, [tableTheme, sceneMode, sceneGeneration])
 
   // Pranks and house-rule drinks: each server event plays exactly once.

@@ -117,6 +117,13 @@ export function setPbrWorkerBaker(baker: PbrWorkerBaker | null) {
   pbrWorkerBaker = baker
 }
 
+/** Off-thread heightToNormal (themeTextureWorkerClient.ts reliefToNormalInWorker), injected like the baker above. */
+let reliefWorker: ((relief: Float32Array, width: number, height: number, strength: number) => Promise<Uint8ClampedArray | null>) | null = null
+
+export function setReliefWorker(worker: typeof reliefWorker) {
+  reliefWorker = worker
+}
+
 interface PbrCanvases {
   albedo: HTMLCanvasElement
   normal: HTMLCanvasElement
@@ -518,42 +525,76 @@ export function createBasementAtlasNormal(sink: TextureSink) {
   let canvas = pbrCache.get(key)?.normal ?? null
   if (!pbrCache.has(key) && typeof document !== 'undefined') {
     const size = BASEMENT_ATLAS_SIZE
-    const heightCanvas = blankCanvas(size, size)
-    const context = heightCanvas.getContext('2d', { willReadFrequently: true })
-    if (context) {
-      const random = seededRandom(0xa7a5)
-      const c = size / 2
-      context.fillStyle = 'rgb(128,128,128)'
-      context.fillRect(0, 0, size, size)
-      for (let fibre = 0; fibre < 26000; fibre += 1) {
-        const angle = random() * Math.PI * 2
-        const radius = Math.sqrt(random()) * c
-        const tone = 100 + random() * 60
-        context.fillStyle = `rgb(${tone},${tone},${tone})`
-        context.fillRect(c + Math.cos(angle) * radius, c + Math.sin(angle) * radius, 1.5, 1.5)
+    const probe = document.createElement('canvas').getContext('2d')
+    if (probe) {
+      const target = canvas = blankCanvas(size, size)
+      if (isTexturePaintDeferred()) {
+        unpaintedCanvases.set(target, [])
+        markCanvasUnpainted(target)
+        const finish = trackAsyncTexturePaint()
+        const apply = (pixels: Uint8ClampedArray | null) => {
+          if (pixels) putPixels(target, pixels)
+          for (const texture of unpaintedCanvases.get(target) ?? []) texture.needsUpdate = true
+          unpaintedCanvases.delete(target)
+          markCanvasPainted(target)
+          finish()
+        }
+        // The relief is drawn here (a fifth of a second), its normals worked out in a worker.
+        queueTexturePaint(() => {
+          const relief = paintBasementAtlasRelief()
+          const here = () => queueTexturePaint(() => apply(relief && heightToNormal(relief, size, size, 0.2)), key)
+          if (relief && reliefWorker) reliefWorker(relief, size, size, 0.2).then(pixels => (pixels ? apply(pixels) : here()), here)
+          else here()
+        }, `${key}-relief`)
+      } else {
+        const relief = paintBasementAtlasRelief()
+        if (relief) putPixels(target, heightToNormal(relief, size, size, 0.2))
       }
-      context.strokeStyle = 'rgb(240,240,240)'
-      context.lineWidth = 2.2
-      for (const ratio of Object.values(DART_RINGS)) {
-        context.beginPath()
-        context.arc(c, c, c * ratio, 0, Math.PI * 2)
-        context.stroke()
-      }
-      for (let segment = 0; segment < 20; segment += 1) {
-        const angle = (segment / 20) * Math.PI * 2 - Math.PI / 2 - Math.PI / 20
-        context.beginPath()
-        context.moveTo(c + Math.cos(angle) * c * DART_RINGS.outerBull, c + Math.sin(angle) * c * DART_RINGS.outerBull)
-        context.lineTo(c + Math.cos(angle) * c * DART_RINGS.doubleOut, c + Math.sin(angle) * c * DART_RINGS.doubleOut)
-        context.stroke()
-      }
-      const pixels = context.getImageData(0, 0, size, size).data
-      const relief = new Float32Array(size * size)
-      for (let index = 0; index < relief.length; index += 1) relief[index] = (pixels[index * 4]! / 255) * 6
-      canvas = canvasFromPixels(size, size, heightToNormal(relief, size, size, 0.2))
     }
-    pbrCache.set(key, canvas ? { albedo: heightCanvas, normal: canvas, roughness: null } : null)
+    pbrCache.set(key, canvas ? { albedo: canvas, normal: canvas, roughness: null } : null)
   }
   return wrapCanvas(sink, canvas, { linear: true })
+}
+
+/** The atlas relief as heights (null without a 2D context). */
+function paintBasementAtlasRelief(): Float32Array | null {
+  const size = BASEMENT_ATLAS_SIZE
+  const heightCanvas = document.createElement('canvas')
+  heightCanvas.width = size
+  heightCanvas.height = size
+  const context = heightCanvas.getContext('2d', { willReadFrequently: true })
+  if (context) {
+    const random = seededRandom(0xa7a5)
+    const c = size / 2
+    context.fillStyle = 'rgb(128,128,128)'
+    context.fillRect(0, 0, size, size)
+    for (let fibre = 0; fibre < 26000; fibre += 1) {
+      const angle = random() * Math.PI * 2
+      const radius = Math.sqrt(random()) * c
+      const tone = 100 + random() * 60
+      context.fillStyle = `rgb(${tone},${tone},${tone})`
+      context.fillRect(c + Math.cos(angle) * radius, c + Math.sin(angle) * radius, 1.5, 1.5)
+    }
+    context.strokeStyle = 'rgb(240,240,240)'
+    context.lineWidth = 2.2
+    for (const ratio of Object.values(DART_RINGS)) {
+      context.beginPath()
+      context.arc(c, c, c * ratio, 0, Math.PI * 2)
+      context.stroke()
+    }
+    for (let segment = 0; segment < 20; segment += 1) {
+      const angle = (segment / 20) * Math.PI * 2 - Math.PI / 2 - Math.PI / 20
+      context.beginPath()
+      context.moveTo(c + Math.cos(angle) * c * DART_RINGS.outerBull, c + Math.sin(angle) * c * DART_RINGS.outerBull)
+      context.lineTo(c + Math.cos(angle) * c * DART_RINGS.doubleOut, c + Math.sin(angle) * c * DART_RINGS.doubleOut)
+      context.stroke()
+    }
+    const pixels = context.getImageData(0, 0, size, size).data
+    const relief = new Float32Array(size * size)
+    for (let index = 0; index < relief.length; index += 1) relief[index] = (pixels[index * 4]! / 255) * 6
+    return relief
+  }
+  return null
 }
 
 // ---------------------------------------------------------------------------

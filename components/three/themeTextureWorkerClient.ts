@@ -158,7 +158,11 @@ function leastBusy(workers: Worker[]) {
   return best
 }
 
-function send(key: string, kind: 'pbr' | 'scene', group?: string): Promise<BakeReply | null> {
+type WorkerJob =
+  | { kind: 'hand-ao'; position: Float32Array; normal: Float32Array; index: ArrayLike<number> }
+  | { kind: 'relief-normal'; relief: Float32Array; width: number; height: number; strength: number }
+
+function send(key: string, kind: 'pbr' | 'scene' | WorkerJob['kind'], group?: string, job?: WorkerJob, transfer: Transferable[] = []): Promise<BakeReply | null> {
   const workers = startPool()
   if (!workers || workers.length === 0) return Promise.resolve(null)
   if (idleTimer !== null) {
@@ -177,11 +181,23 @@ function send(key: string, kind: 'pbr' | 'scene', group?: string): Promise<BakeR
     const timer = setTimeout(() => settle(id, null), BAKE_TIMEOUT_MS)
     waiting.set(id, { resolve, timer, worker: target })
     try {
-      target.postMessage({ id, key, kind })
+      target.postMessage({ id, key, kind, job }, transfer)
     } catch (error) {
       giveUp(error)
     }
   })
+}
+
+/** handOcclusion.ts's bakeHandOcclusion in a worker. Null: do it here instead. */
+export function bakeHandOcclusionInWorker(position: Float32Array, normal: Float32Array, index: ArrayLike<number>): Promise<Float32Array | null> {
+  return send('hand-ao', 'hand-ao', undefined, { kind: 'hand-ao', position, normal, index })
+    .then(reply => reply?.pixels ? new Float32Array(reply.pixels) : null)
+}
+
+/** themeTexturePbr.ts's heightToNormal in a worker. Null: do it here instead. */
+export function reliefToNormalInWorker(relief: Float32Array, width: number, height: number, strength: number): Promise<Uint8ClampedArray | null> {
+  return send('relief-normal', 'relief-normal', undefined, { kind: 'relief-normal', relief, width, height, strength })
+    .then(reply => reply?.pixels ? new Uint8ClampedArray(reply.pixels) : null)
 }
 
 function sceneGroupOf(key: string) {
