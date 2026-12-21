@@ -1347,6 +1347,19 @@ function densePolyline(points: ReadonlyArray<THREE.Vector3>, step: number) {
 }
 
 /**
+ * The neon letter that flickers now and then (roomLife.ts): its core material
+ * (flagged `userData.neonLetter`) points here to its glass sleeve and the
+ * sleeve's tuned colour, so the sleeve dims with it.
+ */
+export const NEON_LETTER_SLEEVES = new WeakMap<THREE.Material, { material: THREE.MeshBasicMaterial; base: THREE.Color }>()
+
+/** Which letter of the sign flickers: the last one ("HOME GAM_"). */
+function flickerLetterIndex(text: string) {
+  for (let index = text.length - 1; index >= 0; index -= 1) if (text[index] !== ' ') return index
+  return -1
+}
+
+/**
  * The HOME GAME sign as real neon: bent glass tubes along each letter stroke
  * with a white-hot emissive core (the material the room's buzz/flicker loop
  * drives) inside a coloured glass sleeve, blacked-out electrode ends turning
@@ -1363,8 +1376,16 @@ function buildNeonTubes(kit: BasementKit, spec: NeonSpec, center: THREE.Vector3)
   const tubeZ = center.z + 0.12
   const cores: THREE.BufferGeometry[] = []
   const sleeves: THREE.BufferGeometry[] = []
+  // The flickering letter's tubes: the same meshes, a second geometry group (so no new
+  // object in the decor: the baked room keys its meshes by child index).
+  const letterCores: THREE.BufferGeometry[] = []
+  const letterSleeves: THREE.BufferGeometry[] = []
+  const flickerIndex = flickerLetterIndex(spec.text.toUpperCase())
   let cursor = -total / 2
-  for (const glyph of letters) {
+  for (let letterIndex = 0; letterIndex < letters.length; letterIndex += 1) {
+    const glyph = letters[letterIndex]!
+    const coreList = letterIndex === flickerIndex ? letterCores : cores
+    const sleeveList = letterIndex === flickerIndex ? letterSleeves : sleeves
     for (const stroke of glyph.strokes) {
       const points = stroke.map(([u, v]) => new THREE.Vector3(
         center.x + (cursor + u) * capHeight,
@@ -1375,8 +1396,8 @@ function buildNeonTubes(kit: BasementKit, spec: NeonSpec, center: THREE.Vector3)
       const curve = new THREE.CatmullRomCurve3(densePolyline(points, 0.04), false, 'centripetal')
       const length = curve.getLength()
       const segments = Math.max(8, Math.ceil(length / 0.025))
-      cores.push(new THREE.TubeGeometry(curve, segments, 0.018, 6, false))
-      sleeves.push(new THREE.TubeGeometry(curve, segments, 0.04, 8, false))
+      coreList.push(new THREE.TubeGeometry(curve, segments, 0.018, 6, false))
+      sleeveList.push(new THREE.TubeGeometry(curve, segments, 0.04, 8, false))
       // Electrodes: blacked-out tube ends bending back into the panel.
       if (!closed) {
         for (const end of [points[0]!, points[points.length - 1]!]) {
@@ -1401,6 +1422,16 @@ function buildNeonTubes(kit: BasementKit, spec: NeonSpec, center: THREE.Vector3)
     list.forEach(geometry => geometry.dispose())
     return merged
   }
+  /** The sign's tubes, then the flickering letter's as a second group (material index 1). */
+  const grouped = (rest: THREE.BufferGeometry[], letter: THREE.BufferGeometry[]) => {
+    const a = prepared(rest)
+    const b = letter.length ? prepared(letter) : null
+    if (!a || !b) return a ?? b
+    const merged = mergeGeometries([a, b], true)
+    a.dispose()
+    b.dispose()
+    return merged
+  }
   // Core: the flicker loop scales emissiveIntensity from userData.baseEmissive.
   const coreMaterial = new THREE.MeshStandardMaterial({
     color: '#000000',
@@ -1412,7 +1443,10 @@ function buildNeonTubes(kit: BasementKit, spec: NeonSpec, center: THREE.Vector3)
   })
   coreMaterial.userData.baseEmissive = spec.intensity
   build.neonMaterials.push(coreMaterial)
-  const core = plain(prepared(cores), coreMaterial, build.decor, 'theme-neon-sign')
+  // The flickering letter: same settings (same program), its own level.
+  const letterMaterial = coreMaterial.clone()
+  letterMaterial.userData.neonLetter = true
+  const core = plain(grouped(cores, letterCores), coreMaterial, build.decor, 'theme-neon-sign')
   if (core) core.renderOrder = 3
   const sleeveMaterial = new THREE.MeshBasicMaterial({
     color: hot(spec.glow, 0.55),
@@ -1421,8 +1455,17 @@ function buildNeonTubes(kit: BasementKit, spec: NeonSpec, center: THREE.Vector3)
     depthWrite: false,
     toneMapped: false,
   })
-  const sleeve = plain(prepared(sleeves), sleeveMaterial, build.decor, 'theme-neon-glass')
+  const sleeve = plain(grouped(sleeves, letterSleeves), sleeveMaterial, build.decor, 'theme-neon-glass')
   if (sleeve) sleeve.renderOrder = 4
+  if (core && sleeve && core.geometry.groups.length === 2 && sleeve.geometry.groups.length === 2) {
+    const letterSleeve = sleeveMaterial.clone()
+    ;(core as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>).material = [coreMaterial, letterMaterial]
+    ;(sleeve as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>).material = [sleeveMaterial, letterSleeve]
+    build.neonMaterials.push(letterMaterial)
+    NEON_LETTER_SLEEVES.set(letterMaterial, { material: letterSleeve, base: letterSleeve.color.clone() })
+  } else {
+    letterMaterial.dispose()
+  }
 
   // Black backing panel on four bolts, transformer, cord to an outlet near the floor.
   const panelW = total * capHeight + 0.5

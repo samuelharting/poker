@@ -92,7 +92,7 @@ import {
 } from './dealerDealRuntime'
 import type { TableChat } from './tableTalk'
 import { getSeatTableChat } from './tableTalkSeats'
-import { animateSconceFlames, neonBuzz } from './roomLifeMotion'
+import { animateSconceFlames } from './roomLifeMotion'
 import { createDrinkProp, disposeDrinkProp, DRINK_DURATION, type DrinkProp } from './drinkProps'
 import {
   applySmokePose,
@@ -177,6 +177,7 @@ import {
 } from './sceneEffects'
 import { BulbSway } from './roomLifeMotion'
 import { createRoomDog, disposeRoomDog, exposeRoomDogDev, updateRoomDog } from './roomDog'
+import { RoomLife, exposeRoomLifeDev } from './roomLife'
 import {
   createCompanion,
   requestCompanionBody,
@@ -5949,6 +5950,9 @@ function createSceneRuntime(
   })
   scene.add(roomDog.group)
   exposeRoomDogDev(roomDog, () => (performance.now() - runtime.startTime) / 1000)
+  // Room life (roomLife.ts): the table's big beats reach the dog, the bulb, the neon, the TV and the edges.
+  const roomLife = new RoomLife({ dog: roomDog, wash: lights.wash, vignette: postFx?.vignetteStrength ?? null })
+  exposeRoomLifeDev(roomLife, () => (performance.now() - runtime.startTime) / 1000)
   if (SMOKE_ENABLED) runtime.firstPersonSmoke = createFirstPersonSmoke(runtime.smoke, firstPersonHands)
   const funFx = new FunFx({
     scene,
@@ -6261,6 +6265,7 @@ function createSceneRuntime(
     bulbSway.update(time, delta, reducedMotion || !basementRoom)
     if (bulbRig) applyBulbSway(bulbRig, bulbSway.x, bulbSway.z)
     if (renderer.shadowMap.needsUpdate) applyKeySway(lights, bulbSway.x * KEY_SWAY_FOLLOW, bulbSway.z * KEY_SWAY_FOLLOW)
+    roomLife.update(time, delta, reducedMotion, basementRoom, quality, viewRef.current, themeRoot)
 
     const actingSeat = viewRef.current.actingVisualSeat
     funFx.reducedMotion = reducedMotion
@@ -6319,7 +6324,7 @@ function createSceneRuntime(
     airFrame.swayX = bulbSway.x
     airFrame.swayZ = bulbSway.z
     airFrame.pointScale = renderer.getPixelRatio() * viewportHeight / 1080
-    airFrame.boost = runtime.anyWinner ? 1 : 0
+    airFrame.boost = roomLife.airBoost
     updateBasementAir(basementAir, airFrame)
     if (bulbRig) setThemeAirReplaced(bulbRig, airOn && quality === 0)
     if (airOn !== lightConeReplaced) {
@@ -6346,17 +6351,14 @@ function createSceneRuntime(
     accent.position.lerp(accentTarget, 1 - Math.exp(-delta * 4))
     const accentGoal = winnerSeat ? 8 : allInImpact.strength * 5
     accent.intensity += (accentGoal - accent.intensity) * (1 - Math.exp(-delta * 5))
-    // The sign buzzes and now and then stutters; the sconce shades flicker like flames (roomLifeMotion.ts).
-    const flicker = reducedMotion ? 1 : neonBuzz(time) * (1 + Math.sin(time * 23) * 0.012)
-    runtime.neonMaterials.forEach(material => {
-      material.emissiveIntensity = Number(material.userData.baseEmissive ?? 1) * flicker
-    })
+    // The sign hums, one letter flickers now and then (roomLife.ts); the sconce shades flicker like flames (roomLifeMotion.ts).
+    roomLife.applyNeon(runtime.neonMaterials, time, reducedMotion, basementRoom)
     animateSconceFlames(scene, time, reducedMotion)
     roomDog.group.visible = basementRoom
     // (Potato tier: the dog's pose runs on its own clock, so every other frame is enough.)
-    if (basementRoom && (!lazySeats || lazySeatTick === 0)) updateRoomDog(roomDog, time, reducedMotion)
+    if (basementRoom && (!lazySeats || lazySeatTick === 0)) updateRoomDog(roomDog, time, reducedMotion, roomLife.dogInput)
     roomTv.group.visible = basementRoom
-    if (basementRoom) roomTv.update(time)
+    if (basementRoom) roomTv.update(time, roomLife.tvGlow)
     leaderboardBoard.setActive(basementRoom)
 
     // A living camera: a slow breathing drift, a subtle lean toward whoever is

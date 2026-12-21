@@ -26,7 +26,7 @@ import {
   setThemeQuality,
   type ThemeHost,
 } from '@/components/three/themeApply'
-import { buildThemeProps, disposeThemeBuild, THEME_GROUP_NAMES } from '@/components/three/themeProps'
+import { buildThemeProps, disposeThemeBuild, NEON_LETTER_SLEEVES, THEME_GROUP_NAMES } from '@/components/three/themeProps'
 import { THEME_TEXTURE_KINDS } from '@/components/three/themeTextures'
 
 const HEX = /^#[0-9a-f]{6}$/i
@@ -167,8 +167,19 @@ describe('theme props', () => {
       expect(build!.group.getObjectByName(THEME_GROUP_NAMES.decor)).toBe(build!.decor)
       expect(build!.group.getObjectByName(THEME_GROUP_NAMES.fx)).toBe(build!.fx)
       expect(build!.decor.children.length).toBeGreaterThan(0)
-      expect(build!.neonMaterials.length).toBe(1)
+      // The sign, and its last letter on its own level (it flickers now and then: roomLife.ts).
+      expect(build!.neonMaterials.length).toBe(2)
       expect(build!.neonMaterials[0]!.userData.baseEmissive).toBe(theme.neon!.intensity)
+      expect(build!.neonMaterials[1]!.userData.baseEmissive).toBe(theme.neon!.intensity)
+      expect(build!.neonMaterials[1]!.userData.neonLetter).toBe(true)
+      expect(NEON_LETTER_SLEEVES.get(build!.neonMaterials[1]!)).toBeDefined()
+      // Still one sign mesh and one glass mesh (the baked room keys the decor's meshes by index).
+      const sign = build!.decor.getObjectByName('theme-neon-sign') as THREE.Mesh
+      const glass = build!.decor.getObjectByName('theme-neon-glass') as THREE.Mesh
+      expect(sign.geometry.groups).toHaveLength(2)
+      expect(glass.geometry.groups).toHaveLength(2)
+      expect((sign.material as THREE.Material[])[1]).toBe(build!.neonMaterials[1])
+      expect(build!.decor.children.filter(child => child.name === 'theme-neon-sign')).toHaveLength(1)
       // Props never cast shadows: the key light's shadow pass must stay cheap.
       build!.group.traverse(object => {
         if ((object as THREE.Mesh).isMesh || (object as THREE.Points).isPoints) expect(object.castShadow).toBe(false)
@@ -335,7 +346,7 @@ describe('applying a theme in place', () => {
     expect(floor.bumpMap).toBeNull()
     expect(visibilityOf(scene, 'pendant-lamp')).toBe(false)
     expect(scene.getObjectByName(THEME_GROUP_NAMES.root)).toBeDefined()
-    expect(host.neonMaterials).toHaveLength(1)
+    expect(host.neonMaterials).toHaveLength(2)
     expect((scene.background as THREE.Color).getHexString()).toBe('0b0705')
     expect(getThemeBloomScale(host)).toBe(TABLE_THEMES.basement.bloom.scale)
 
