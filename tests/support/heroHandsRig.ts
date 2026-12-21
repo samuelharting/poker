@@ -43,6 +43,7 @@ export interface HeroRig {
   scene: HeroHandsSceneLike
   wager: HeroWagerLike
   time: number
+  seat: { peeking: boolean }
   /** One frame: what is forced on the hands (a cue on its own clock), or null for the rest. */
   step: (dt: number, force?: Partial<NonNullable<FirstPersonHands['debugForce']>> | null) => void
   /** A finger site on the screen (NDC). */
@@ -86,12 +87,12 @@ export async function createHeroRig(person: RocketboxAvatarModelId = 'male-adult
   }
   const out = new THREE.Vector3()
   const rig: HeroRig = {
-    hands, camera, scene, wager, time: 3,
+    hands, camera, scene, wager, seat, time: 3,
     step(dt, force) {
       rig.time += dt
       frame.time = rig.time
       frame.delta = dt
-      hands.debugForce = force === null || force === undefined ? { cue: 'ready' as ThreeActionCue, elapsedMs: 1e9 } : { cue: 'ready' as ThreeActionCue, elapsedMs: 1e9, ...force }
+      hands.debugForce = force === null ? null : force === undefined ? { cue: 'ready' as ThreeActionCue, elapsedMs: 1e9 } : { cue: 'ready' as ThreeActionCue, elapsedMs: 1e9, ...force }
       updateHeroHands(scene, frame)
       camera.updateMatrixWorld(true)
     },

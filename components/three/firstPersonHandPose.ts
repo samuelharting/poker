@@ -181,7 +181,7 @@ export const REST_Y = -0.58
 export const REST_X = 0.3
 /** Resting hands turn in toward the cards, so the forearms run out to the elbows instead of straight down the screen. */
 export const REST_YAW_RIGHT = 0.3
-export const REST_YAW_LEFT = 0.62
+export const REST_YAW_LEFT = 0.78
 /**
  * The two hands do not rest as mirror images. The right is the working hand:
  * it sits up by the hole cards, flat and ready. The left is parked: a little
@@ -190,9 +190,11 @@ export const REST_YAW_LEFT = 0.62
  */
 export const REST_LEFT_OUT = 0.03
 export const REST_LEFT_DROP = 0.006
-export const REST_PITCH_LEFT = 0.55
+export const REST_PITCH_LEFT = 0.5
 export const REST_ROLL_RIGHT = 0.34
-export const REST_ROLL_LEFT = 0.4
+export const REST_ROLL_LEFT = 0.66
+/** ...and half closed (the cupped shape), as if round something that is not there. */
+export const REST_RAKE_LEFT = 0.55
 /** The left hand lies beside the hole cards, fingers loosely curled (it never lies on them: see CARDS_ON_RAIL.restLeftPx). */
 export const REST_FIST_LEFT = 0.04
 /** The working hand lies loose by the chips: rolled a little onto its outer edge, fingers softly curled, never spread flat and stiff. */
@@ -423,11 +425,12 @@ export interface HeroHandsInput {
   /** Which hand grips the cards in the look (the peek style decides; the right by default). */
   gripHand?: 1 | -1
   /**
-   * The idle chip trick (see poseChipTrick): seconds into it, which kind (0 cascade, 1 clicks), and
+   * The idle chip trick (see poseChipTrick): seconds into it, which kind (0 cascade, 1 clicks), how much
+   * of the lifted column has been let go so far (`give`, 0..1), and
    * where the top chip of the column it works is on screen now (NDC, its lift included: the room
    * moves the chips and reports it). Null or unset: none.
    */
-  chipTrick?: { seconds: number; kind: number; x: number; y: number } | null
+  chipTrick?: { seconds: number; kind: number; x: number; y: number; give?: number } | null
   anchors: HeroHandsAnchors
 }
 
@@ -492,7 +495,7 @@ function setRest(hand: HandPose, side: 1 | -1, anchors: HeroHandsAnchors) {
   hand.punch = 0
   hand.chip = 0
   hand.card = 0
-  hand.rake = 0
+  hand.rake = side === 1 ? 0 : REST_RAKE_LEFT
   hand.air = 0
   hand.touch = 0
   hand.direct = 0
@@ -1075,27 +1078,39 @@ function poseIdle(input: HeroHandsInput, out: HeroHandsPose) {
 export const HERO_CHIP_TRICK_SECONDS = [4.6, 5.4] as const
 export const HERO_CHIP_TRICK_WRIST = { left: 0.08, below: 0.22, pitch: 0.12 }
 
-function poseChipTrick(trick: { seconds: number; kind: number; x: number; y: number }, input: HeroHandsInput, hand: HandPose) {
+function poseChipTrick(trick: { seconds: number; kind: number; x: number; y: number; give?: number }, input: HeroHandsInput, hand: HandPose) {
   const length = HERO_CHIP_TRICK_SECONDS[trick.kind] ?? HERO_CHIP_TRICK_SECONDS[0]
   const s = trick.seconds
   // Over to the stack (in by 0.8 s, the chips are taken from 1.0 s), and home once they are set down.
   const on = smooth(s / 0.8) * (1 - smooth((s - (length - 0.95)) / 0.85))
   if (on <= 0) return
-  const pinch = smooth((s - 0.55) / 0.4) * (1 - smooth((s - (length - 1.45)) / 0.45))
-  const wristX = trick.x - HERO_CHIP_TRICK_WRIST.left
+  const { anchors } = input
+  // The fingers open on the way, are round the column's top before it is lifted (1.0 s), and let go
+  // once it is down again.
+  const grip = smooth((s - 0.45) / 0.4) * (1 - smooth((s - (length - 1.0)) / 0.3))
+  const wristX = Math.min(Math.max(getRestX(1, anchors), anchors.trayLeftX - HAND_SCREEN_HALF_W * 0.9), trick.x + PUSH_SIDE * 0.3)
   const wristY = Math.min(MAX_REACH_Y, trick.y - HERO_CHIP_TRICK_WRIST.below)
   // A small arc up and over on the way (never a straight slide along the rail).
   const arc = Math.sin(Math.PI * smooth(s / 0.8)) * (1 - smooth((s - 0.8) / 0.2))
   hand.x = lerp(hand.x, wristX, on)
-  hand.y = lerp(hand.y, wristY, on) + 0.02 * arc * on
-  hand.pitch = lerp(hand.pitch, REST_PITCH + HERO_CHIP_TRICK_WRIST.pitch, on)
-  hand.yaw = lerp(hand.yaw, -getReachYaw(trick.x, wristX, input.anchors.aspect) * 0.6, on)
-  hand.roll = lerp(hand.roll, REST_ROLL_RIGHT * 0.5, on)
-  hand.fist = lerp(hand.fist, 0.22, pinch * on)
-  hand.pinch = 0.62 * pinch * on
-  // Each chip let go is a small give of the fingers (one slow lift while they drop).
-  const hold = smooth((s - 1.5) / 0.3) * (1 - smooth((s - (length - 1.6)) / 0.3))
-  hand.flutter = lerp(hand.flutter, 0.18 * Math.sin(s * (trick.kind === 1 ? 3.0 : 4.6)) ** 2, hold * on)
+  hand.y = lerp(hand.y, wristY, on) + 0.024 * arc * on
+  hand.air = on
+  hand.pitch = lerp(hand.pitch, REST_PITCH + HERO_CHIP_TRICK_WRIST.pitch, on) + 0.06 * arc
+  const aim = Math.min(0.5, Math.max(-STACK_REACH_MAX_YAW, Math.atan2((wristX - trick.x) * anchors.aspect, HAND_SCREEN_REACH * 1.25)))
+  hand.yaw = lerp(hand.yaw, aim + 0.1, on)
+  hand.roll = lerp(hand.roll, 0.1, on)
+  hand.fist = lerp(hand.fist, 0, on)
+  // The rig keeps the pinch on the column's top chip as it goes up and comes down (the room moves the
+  // chips): as the chips under it are let go one after another, the fingers give and close up again.
+  hand.touch = smooth((s - 0.5) / 0.4) * (1 - smooth((s - (length - 0.95)) / 0.4))
+  hand.touchAt = HandTouch.Pinch
+  hand.touchX = trick.x
+  hand.touchY = trick.y
+  const give = clamp01(trick.give ?? 0)
+  hand.chip = grip * (1 - 0.3 * give)
+  hand.open = 0.4 * Math.sin(Math.PI * clamp01((s - 0.15) / 0.6)) + 0.3 * Math.sin(Math.PI * clamp01((s - (length - 1.05)) / 0.5))
+  hand.pitch -= 0.05 * give * on
+  hand.flutter = lerp(hand.flutter, 0.35 * give, on)
 }
 
 /** How long a loss reaction lasts (s): short, over well before the next deal. */
@@ -1359,6 +1374,7 @@ function poseFold(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   hand.card = smooth((t - 0.07) / (FOLD_GRIP_AT - 0.07)) * (1 - release)
   hand.open = 0.36 * Math.sin(Math.PI * clamp01(t / 0.19)) + 0.6 * Math.sin(Math.PI * clamp01((t - FOLD_RELEASE_AT + 0.03) / 0.4))
   hand.fist = lerp(hand.fist, 0.04, away)
+  hand.rake *= 1 - away
   hand.flutter *= 1 - away
   hand.pitch = lerp(hand.pitch, REST_PITCH - 0.06, away) + (0.24 * cock + 0.34 * snap) * (1 - back) - 0.03 * landing
   // The fingers point across at the cards to take them, and turn out with the throw.
@@ -1584,7 +1600,7 @@ function poseShoveLeft(
   left.yaw = lerp(left.yaw, 0.42, weight)
   left.roll = lerp(left.roll, 0.02, weight)
   left.fist = lerp(left.fist, 0, weight)
-  left.rake = smooth((e - 0.16) / 0.18) * (1 - smooth((e - letGoAt) / 0.16)) * amount
+  left.rake = lerp(left.rake, smooth((e - 0.16) / 0.18) * (1 - smooth((e - letGoAt) / 0.16)), weight)
   left.open = 0.45 * Math.sin(Math.PI * clamp01((e - 0.06) / 0.26)) * amount
 }
 
@@ -1668,7 +1684,7 @@ function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors, style
     left.yaw = lerp(left.yaw, 0.6, reachL)
     left.roll = lerp(left.roll, 0.05, reachL)
     left.fist = lerp(left.fist, 0, reachL)
-    left.rake = hold * reachL
+    left.rake = lerp(left.rake, hold, reachL)
     left.open = open * lag
     left.touch = smooth((w - 0.2) / (HERO_RAKE.meetAt - 0.14)) * (1 - loose)
     left.touchAt = HandTouch.Tips

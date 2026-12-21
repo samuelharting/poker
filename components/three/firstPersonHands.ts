@@ -75,7 +75,8 @@ import {
   setActiveRealisticHand,
   type RealisticHandSource,
 } from './firstPersonHandRealistic'
-import { addStillSkin, aimForearm, createDirectSkeleton, createHandRig, createHandRigShape, getRigSite, HAND_JOINTS, mixHandAngles, poseHandRig, resetSkeleton, skinVertex, type HandRig, type HandRigShape } from './firstPersonHandRig'
+import { addStillSkin, aimForearm, ANGLE, createDirectSkeleton, createHandRig, createHandRigShape, getRigSite, HAND_JOINTS, mixHandAngles, poseHandRig, resetSkeleton, skinVertex, type HandRig, type HandRigShape } from './firstPersonHandRig'
+import { CHIP_TRICK_HOLD_AT, getChipTrickLift } from './avatarAnimator'
 import { getPokerActionMotionProfile } from './pokerActionPose'
 import { getPunchImpactAt } from './prankTimeline'
 import { DEFAULT_PEEK_STYLE_3D, readPeekStyle3D, type PeekStyle3D } from '@/lib/peekStyle'
@@ -152,14 +153,14 @@ export interface PeekCardsSpec {
  * far side (rad); `lean`: the palm rolled toward the player; `dip`: fingertips pressed down;
  * `lift`: how high the hand arcs on its way over to the cards.
  */
-export const GRIP = { right: 0.178, forward: 0.02, up: 0.039, turn: 0.12, lean: 0, dip: 0, lift: 0.045 }
+export const GRIP = { right: 0.162, forward: -0.05, up: 0.039, turn: 0.66, lean: 0, dip: 0, lift: 0.045 }
 /**
  * The other hand while the hero looks: it stands on its little-finger edge on the rail beyond the
  * cards, fingers cupped round their far side, a clear gap between it and them. Wrist in the same
  * frame as GRIP; `turn`: the fingers point along the rail to the right, this much toward the far
  * side; `lean`: the top of the hand leans over toward the cards; `fist`: how far the fingers cup.
  */
-export const GUARD = { right: -0.095, forward: 0.08, up: 0.05, turn: 1.0, lean: 0.45, dip: 0, fist: 0.5, lift: 0.05 }
+export const GUARD = { right: -0.108, forward: 0.062, up: 0.022, turn: 0.72, lean: 0.45, dip: 0, fist: 0.9, lift: 0.05 }
 /**
  * The look, staged on its own clock (0 = cards on the rail, 1 = looked at; `up` and `down` are
  * the seconds each way). Each part runs over its own window of that clock: the left hand comes off
@@ -1152,7 +1153,8 @@ function applyHand(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, tanHalf: numb
     const touches = slots.chip !== undefined && influences.length > slots.rake!
     const chip = clamp(pose.chip, 0, 1)
     const cardPinch = clamp(pose.card, 0, 1) * (1 - chip)
-    const rake = clamp(pose.rake, 0, 1) * (1 - chip) * (1 - cardPinch)
+    // (A closing fist takes over from the cupped fingers the left hand rests with.)
+    const rake = clamp(pose.rake, 0, 1) * (1 - chip) * (1 - cardPinch) * (1 - smoothstep01((pose.fist - 0.15) / 0.4))
     const handled = touches ? 1 - chip - cardPinch - rake : 1
     const rest = (holds ? 1 - grip : 1) * (1 - half - up) * handled
     influences[HAND_MORPH.fist] = (holds ? pose.fist : pose.fist + 0.2 * grip) * rest
@@ -1386,11 +1388,94 @@ function shapeGuard(hands: FirstPersonHands, time: number) {
   const influences = mesh.morphTargetInfluences
   const weight = mesh.visible ? hands.peek.guard : 0
   if (!tune || !influences || weight <= 0.001) return
+  // (A real hand cups with its own shape, fingers together in one curve; the drawn one with a loose fist.)
+  const cup = getHandMorphSlots(mesh.geometry).rake
   const breath = Math.sin(time * 1.15) * weight
-  influences[HAND_MORPH.fist] = influences[HAND_MORPH.fist]! + (tune.fist + 0.015 * breath - influences[HAND_MORPH.fist]!) * weight
+  const amount = tune.fist + 0.015 * breath
+  if (cup !== undefined) influences[cup] = influences[cup]! + (amount - influences[cup]!) * weight
+  influences[HAND_MORPH.fist] = influences[HAND_MORPH.fist]! + ((cup === undefined ? amount : 0) - influences[HAND_MORPH.fist]!) * weight
   influences[HAND_MORPH.open] = influences[HAND_MORPH.open]! * (1 - weight)
   influences[HAND_MORPH.pinch] = influences[HAND_MORPH.pinch]! * (1 - weight)
   influences[HAND_MORPH.flutter] = influences[HAND_MORPH.flutter]! * (1 - weight)
+}
+
+/** 0..1, fixed per (n, salt): the idle fingers' dice. */
+const lifeDice = (n: number, salt: number) => {
+  const x = Math.sin(n * 127.1 + salt * 311.7) * 43758.5453
+  return x - Math.floor(x)
+}
+/** How often each hand may do a small thing with its fingers (s), and how long one takes. */
+const LIFE_EVERY = 6.7
+const LIFE_SECONDS = 1.5
+
+/**
+ * The small life of a hand that is doing nothing: every finger drifts on its own slow clock, and now
+ * and then the hand does one small thing (a finger lifts and lays down, a ripple of three taps, the
+ * thumb rubs along the index finger, the fingers draw in and ease out), never the same one twice
+ * running and never both hands at once. It fades out of the way of anything the hand is used for; a
+ * hand on the cards keeps a little of the drift (a grip is never dead still). Angles added to the
+ * joints: no shape is touched, and nothing moves the wrist.
+ */
+export function writeHandLife(extra: Float32Array, side: 1 | -1, time: number, idle: number, grip: number, bend: number) {
+  extra.fill(0)
+  const drift = 0.75 * idle + 0.35 * grip
+  if (drift > 0.001) {
+    const phase = side === 1 ? 0 : 2.6
+    for (let finger = 0; finger < 4; finger += 1) {
+      const wave = Math.sin(time * (0.41 + 0.09 * finger) + phase + finger * 1.9) * 0.7 + Math.sin(time * (0.97 + 0.13 * finger) + phase * 1.7 + finger) * 0.3
+      extra[finger * 3] = 0.045 * drift * wave
+      extra[finger * 3 + 1] = 0.06 * drift * Math.sin(time * (0.33 + 0.07 * finger) + phase + finger * 2.3)
+      extra[ANGLE.spread + finger] = 0.012 * drift * Math.sin(time * 0.27 + phase + finger)
+    }
+    extra[ANGLE.thumbYaw] = 0.03 * drift * Math.sin(time * 0.37 + phase)
+    extra[ANGLE.thumbCurl + 1] = 0.05 * drift * Math.sin(time * 0.53 + phase + 1)
+  }
+  if (idle > 0.001) {
+    // (The hands take turns: the left's windows sit half way between the right's.)
+    const clock = time / LIFE_EVERY + (side === 1 ? 0 : 0.5)
+    const slot = Math.floor(clock)
+    const salt = side === 1 ? 3 : 7
+    const start = lifeDice(slot, salt) * (LIFE_EVERY * 0.5 - LIFE_SECONDS)
+    const t = (clock - slot) * LIFE_EVERY - Math.max(0, start)
+    if (t > 0 && t < LIFE_SECONDS && lifeDice(slot, salt + 1) < 0.62) {
+      // (Never the last one's kind: step on from it.)
+      let kind = Math.floor(lifeDice(slot, salt + 2) * 4)
+      if (kind === Math.floor(lifeDice(slot - 1, salt + 2) * 4)) kind = (kind + 1) % 4
+      const bump = (at: number, length: number) => {
+        const p = (t - at) / length
+        return p <= 0 || p >= 1 ? 0 : Math.sin(p * Math.PI) ** 2
+      }
+      if (kind === 0) {
+        const finger = Math.floor(lifeDice(slot, salt + 3) * 3)
+        extra[finger * 3]! -= 0.3 * idle * bump(0.1, 0.55)
+        extra[finger * 3 + 1]! += 0.12 * idle * bump(0.1, 0.55)
+      } else if (kind === 1) {
+        // Little finger first, rolling in to the index: the way fingers drum.
+        for (let finger = 0; finger < 4; finger += 1) extra[finger * 3]! -= 0.24 * idle * bump(0.06 + 0.085 * (3 - finger), 0.3)
+      } else if (kind === 2) {
+        const rub = bump(0, 1.4) * Math.sin(t * 7.5)
+        extra[ANGLE.thumbYaw]! -= 0.16 * idle * bump(0, 1.4)
+        extra[ANGLE.thumbCurl + 1]! += 0.16 * idle * rub
+        extra[0]! += 0.06 * idle * bump(0, 1.4)
+      } else {
+        for (let finger = 0; finger < 4; finger += 1) {
+          extra[finger * 3]! += 0.12 * idle * bump(0.05 * finger, 1.25)
+          extra[finger * 3 + 1]! += 0.2 * idle * bump(0.05 * finger, 1.25)
+        }
+      }
+    }
+  }
+  if (grip > 0.001) {
+    // Looking: the thumb starts flat under the cards' edge and comes up with it as it bends.
+    extra[ANGLE.thumbCurl]! += 0.3 * grip * (1 - bend)
+    extra[ANGLE.thumbYaw]! += 0.12 * grip * (1 - bend)
+  }
+}
+
+/** How idle a drawn hand is (1 = lying at rest, 0 = in use). */
+function getIdleness(pose: HandPose) {
+  const used = Math.max(pose.direct, pose.touch, pose.air, pose.chip, pose.card, pose.hold, pose.flip, pose.punch, pose.pinch, pose.open * 1.5, (pose.fist - 0.25) * 3)
+  return (1 - clamp(used, 0, 1)) * clamp(pose.show, 0, 1)
 }
 
 /** Works out the joints from the shapes as mixed this frame. A fast drive (the punch) takes them straight. */
@@ -1398,6 +1483,12 @@ function mixJoints(hands: FirstPersonHands, side: 1 | -1, dt: number, snap: bool
   const mesh = side === 1 ? hands.right : hands.left
   const rig = rigOf(hands, side)
   if (!rig || !mesh.visible) return
+  const shown = side === 1 ? hands.shown.right : hands.shown.left
+  const gripping = PEEK_STYLE_SPECS[hands.peek.style].side === side
+  const held = gripping ? hands.peek.reach : hands.peek.guard
+  const override = side === 1 ? hands.override.right : hands.override.left
+  if (snap) rig.extra.fill(0)
+  else writeHandLife(rig.extra, side, hands.lastTime, getIdleness(shown) * (1 - held) * (1 - 0.7 * clamp(override?.weight ?? 0, 0, 1)), held, gripping ? hands.peek.bend : 1)
   mixHandAngles(rig, dt, snap || (side === 1 && hands.target.punch.side === 1))
   poseHandRig(rig, mesh.skeleton)
 }
@@ -2611,7 +2702,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
 
 /** Seconds between idle chip tricks (a fresh wait from each one's end, or from anything that calls one off). */
 export const HERO_CHIP_TRICK_GAP = { min: 16, spread: 14, calm: 5 }
-const chipTrickInput = { seconds: 0, kind: 0, x: 0, y: 0 }
+const chipTrickInput = { seconds: 0, kind: 0, x: 0, y: 0, give: 0 }
 
 /**
  * Starts, runs and calls off the hero's idle chip trick: only with the hands truly free (off turn, no
@@ -2647,6 +2738,9 @@ function stepChipTrick(hands: FirstPersonHands, input: HeroHandsInput, frame: He
   chipTrickInput.kind = trick.kind
   chipTrickInput.x = trick.gripX
   chipTrickInput.y = trick.gripY
+  // (How far the column's lower chips have fallen away from the top one the fingers keep.)
+  const lifted = chipTrickInput.seconds - CHIP_TRICK_HOLD_AT
+  chipTrickInput.give = getChipTrickLift(trick.kind, lifted, 0, 6) - getChipTrickLift(trick.kind, lifted, 3, 6)
   return chipTrickInput
 }
 

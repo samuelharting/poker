@@ -625,16 +625,16 @@ function shapeOf(source: RealisticHandSource, spec: HandPoseSpec, relaxed: HandP
  * from the index finger and lifted so it lies beside the hand on the rail, not hanging under it.
  */
 export const REAL_REST = {
-  fan: [-0.1, -0.03, 0.05, 0.12] as [number, number, number, number],
+  fan: [-0.03, -0.02, 0.02, 0.05] as [number, number, number, number],
   curls: [
-    [0.14, 0.22, 0.1],
-    [0.2, 0.26, 0.12],
-    [0.26, 0.3, 0.15],
-    [0.34, 0.34, 0.18],
+    [0.12, 0.35, 0.18],
+    [0.17, 0.41, 0.22],
+    [0.23, 0.47, 0.26],
+    [0.31, 0.53, 0.3],
   ] as Array<[number, number, number]>,
-  thumbOut: 0.1,
+  thumbOut: -0.02,
   thumbYaw: [0, 0, 0] as [number, number, number],
-  thumbCurl: [-0.45, 0, 0] as [number, number, number],
+  thumbCurl: [-0.36, 0.08, 0.1] as [number, number, number],
 }
 
 /** A thumb's angles for one shape (as HandPoseSpec.thumb, against the relaxed thumb). */

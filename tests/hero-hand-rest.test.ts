@@ -36,15 +36,15 @@ describe('hero hands resting on the rail', () => {
   it('a resting hand is calm: long fingers, gently curved, little of the fist', () => {
     for (const curl of REAL_REST.curls) {
       // No joint bent far (more read as a claw), the tip least of all.
-      for (const joint of curl) expect(joint).toBeLessThan(0.4)
+      for (const joint of curl) expect(joint).toBeLessThan(0.55)
       expect(curl[2]).toBeLessThan(curl[1])
-      expect(curl[0] + curl[1] + curl[2]).toBeLessThan(0.9)
+      expect(curl[0] + curl[1] + curl[2]).toBeLessThan(1.2)
     }
     // Each finger a little different, the little finger curling most.
     const knuckles = REAL_REST.curls.map(curl => curl[0])
     expect(new Set(knuckles).size).toBe(4)
     expect(Math.max(...knuckles)).toBe(knuckles[3])
-    // The owner approved the near-flat rest and rejected a clenched one: keep the curl a whisper.
+    // The owner rejected a clenched rest and then a flat, splayed one: softly curved, never a fist.
     expect(REST_FIST_LEFT).toBeLessThanOrEqual(0.08)
     expect(REST_FIST_RIGHT).toBeLessThanOrEqual(0.08)
   })
