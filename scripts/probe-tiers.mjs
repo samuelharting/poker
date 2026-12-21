@@ -65,6 +65,10 @@ await page.addInitScript(options => {
     const getExtension = proto.getExtension
     if (options.noTimer) proto.getExtension = function (name) { return /timer_query/.test(name) ? null : getExtension.call(this, name) }
   }
+  // Shader links: a rung change must never cause one.
+  window.__links = 0
+  const link = window.WebGL2RenderingContext?.prototype.linkProgram
+  if (link) window.WebGL2RenderingContext.prototype.linkProgram = function (program) { window.__links += 1; return link.call(this, program) }
   window.__frames = []
   let last = 0
   const tick = now => { if (last) window.__frames.push(now - last); last = now; requestAnimationFrame(tick) }
@@ -90,6 +94,7 @@ const read = () => page.evaluate(() => {
   return {
     step: stage?.dataset.qualityStep ?? 'none', load: stage?.dataset.qualityStats ?? '', baked: stage?.dataset.bakedRoom, tier: stage?.dataset.deviceTier,
     ready: stage?.dataset.sceneReady === 'true', models: Number(stage?.dataset.avatarModelsLoaded ?? 0), seats: Number(stage?.dataset.riggedAvatarTargets ?? 0),
+    links: window.__links,
     canvas: canvas ? `${canvas.width}x${canvas.height}` : 'none',
     rafFps: total ? Math.round(frames.length / total * 10000) / 10 : 0, p50: Math.round((frames[frames.length >> 1] ?? 0) * 10) / 10, p95: Math.round((frames[Math.floor(frames.length * 0.95)] ?? 0) * 10) / 10,
     notice: [...document.querySelectorAll('.three-fallback-notice, .three-webgl-status')].filter(node => node.getClientRects().length).map(node => node.textContent.trim()).join(' | '),
@@ -122,7 +127,7 @@ let line = ''
 for (let second = 2; second <= seconds; second += 2) {
   await sleep(2000)
   const state = await read()
-  line = `${label} t=${String(second).padStart(3)} rung=${state.step} room=${state.baked} canvas=${state.canvas} models=${state.models}/${state.seats} raf=${state.rafFps} p50/p95=${state.p50}/${state.p95} ${state.load}${state.notice ? ` NOTICE "${state.notice}"` : ''}${state.layout === '2d' ? ' [2D]' : ''}`
+  line = `${label} t=${String(second).padStart(3)} rung=${state.step} room=${state.baked} canvas=${state.canvas} models=${state.models}/${state.seats} links=${state.links} raf=${state.rafFps} p50/p95=${state.p50}/${state.p95} ${state.load}${state.notice ? ` NOTICE "${state.notice}"` : ''}${state.layout === '2d' ? ' [2D]' : ''}`
   console.log(line)
 }
 if (env.PROFILE) {
@@ -158,7 +163,7 @@ for (const rung of (env.SWEEP ?? '').split(',').filter(Boolean)) {
   await read()
   const loads = []
   for (let i = 0; i < 4; i += 1) { await sleep(1000); loads.push((await read())) }
-  console.log(`${label} sweep ${rung} -> ${loads[3].step} ${loads[3].canvas} ${loads.map(state => state.load).join(' | ')}`)
+  console.log(`${label} sweep ${rung} -> ${loads[3].step} ${loads[3].canvas} links=${loads[3].links} ${loads.map(state => state.load).join(' | ')}`)
   if (env.SWEEP_DIR) await page.screenshot({ path: `${env.SWEEP_DIR}/${label}-${rung}.png` })
 }
 if (env.LOSE) {

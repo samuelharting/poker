@@ -877,6 +877,14 @@
   color: var(--c-text-on-brass, #1a1206);
 }
 
+/* A canvas that lost its GPU is painted white by the browser: show the dark room colour instead. */
+.desktop-3d-stage[data-webgl-status='error'] {
+  background: radial-gradient(ellipse at 50% 55%, #1d2a22 0%, #100d0a 70%);
+}
+.desktop-3d-stage[data-webgl-status='error'] .desktop-3d-canvas {
+  visibility: hidden;
+}
+
 /* The way out while a lost 3D table comes back (inside the status card in the middle of the stage). */
 .three-webgl-status .three-status-flat {
   display: block;

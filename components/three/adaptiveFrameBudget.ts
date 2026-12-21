@@ -425,6 +425,8 @@ export class AdaptiveFrameBudget {
     let gpuMs = work ?? 0
     // Cutting draw calls did not help here before: only the pixels are left to work with.
     const cpuCuts = time >= this.cpuFutileUntil
+    /** Only a guess that the GPU is in the way: worth a few pixels, not a tier. */
+    let guess = false
     let gpuSlow = gpuBusy && gpuMs > this.gpuBudget
     const cpuSlow = cpuMs > this.cpuBudget
     if (gpu !== null) {
@@ -437,6 +439,7 @@ export class AdaptiveFrameBudget {
         this.otherWindows = 0
         this.gpuBudget = Math.max(7, gpuMs * 0.88)
         gpuSlow = true
+        guess = true
       }
     } else if (this.pixelsFutileAt === undefined && cpuMs < frame * 0.7) {
       // No timer: a long frame with a short main thread is the GPU's.
@@ -471,6 +474,7 @@ export class AdaptiveFrameBudget {
     let target = this.pick(from, cpuMs, gpuMs, this.gpuBudget, this.cpuBudget)
     // One tier at a time unless it is a slide show: the next window says whether more is needed.
     if (frame < 55 && QUALITY_LADDER[target]!.level > this.level + 1) target = findRung(this.level + 1, gpuSlow ? 9 : 0)
+    if (guess && QUALITY_LADDER[target]!.level > this.level) target = findRung(this.level, 9)
     if (target > from) {
       if (!gpuSlow) this.cpuCut = { index: from, frame, windows: 0 }
       this.go(target)
