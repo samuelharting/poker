@@ -554,6 +554,12 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     if (object.name === 'theme-neon-sign' || object.name === 'theme-neon-glass') oldSign.push(object as THREE.Mesh)
   })
   oldSign.forEach(mesh => mesh.removeFromParent())
+  // Its light on the boards belongs to the title sign here.
+  const spill = themeHost.theme?.build?.neonSpill
+  if (spill) {
+    spill.center.value.set(RESERVED.neon.x, RESERVED.neon.y, ROOM.backZ)
+    spill.halfLength.value = RESERVED.neon.w * 0.42
+  }
   // The bare bulb hangs right in front of the title sign from this camera, and
   // its bloom blob sat over the words: the landing drops it (and its dust and
   // beam). The key spot above still pools light on the felt, as from a lamp

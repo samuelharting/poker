@@ -26,10 +26,10 @@ setTimeout(() => process.exit(1), 280_000)
 const browser = await chromium.launch({ args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] })
 async function capture(pin) {
   const page = await (await browser.newContext({ viewport: { width: 1920, height: 1080 } })).newPage()
-  await page.addInitScript(({ id, want }) => {
+  await page.addInitScript(({ id, want, party }) => {
     const Native = window.WebSocket
     function Patched(url, protocols) {
-      const next = typeof url === 'string' ? url.replace(/(\/part(?:y|ies)\/[^/]+\/)1(\?|$)/i, `$1${id}$2`) : url
+      const next = typeof url === 'string' ? url.replace('localhost:1999', party).replace(/(\/part(?:y|ies)\/[^/]+\/)1(\?|$)/i, `$1${id}$2`) : url
       return protocols === undefined ? new Native(next) : new Native(next, protocols)
     }
     Patched.prototype = Native.prototype
@@ -37,7 +37,7 @@ async function capture(pin) {
     window.WebSocket = Patched
     window.__pokerBakedFit = false
     localStorage.setItem('poker-night:render-pin', want)
-  }, { id: `calib${Math.random().toString(36).slice(2, 8)}`, want: pin })
+  }, { id: `calib${Math.random().toString(36).slice(2, 8)}`, want: pin, party: process.env.PARTY ?? 'localhost:1999' })
   await page.goto(`${appUrl}/room/1`, { waitUntil: 'load', timeout: 200000 })
   await page.getByPlaceholder('e.g. PhilIvey').fill('Calib')
   await page.getByRole('button', { name: 'Enter Room' }).click()

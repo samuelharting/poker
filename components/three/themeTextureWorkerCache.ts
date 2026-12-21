@@ -103,13 +103,13 @@ export async function readCachedBake(key: string, version: string, pixelCount: n
     }
   })
   if (!entry || entry.version !== version || entry.length !== pixelCount) return null
-  if (entry.albedo?.byteLength !== pixelCount * 4 || entry.normal?.byteLength !== pixelCount * 4) return null
+  if (entry.albedo?.byteLength !== pixelCount * 4 || !entry.normal?.byteLength) return null
   let roughness: Uint8ClampedArray | null = null
   if (entry.roughness) {
-    if (entry.roughness.byteLength !== pixelCount) return null
+    // The maps of one bake may differ in size (PbrRecipe.half); the version covers a change of size.
     const grey = new Uint8Array(entry.roughness)
-    roughness = new Uint8ClampedArray(pixelCount * 4)
-    for (let index = 0; index < pixelCount; index += 1) {
+    roughness = new Uint8ClampedArray(grey.length * 4)
+    for (let index = 0; index < grey.length; index += 1) {
       const value = grey[index]!
       const offset = index * 4
       roughness[offset] = value
@@ -130,8 +130,8 @@ export async function writeCachedBake(key: string, version: string, pixels: Bake
   const pixelCount = pixels.albedo.length / 4
   let roughness: ArrayBuffer | null = null
   if (pixels.roughness) {
-    const grey = new Uint8Array(pixelCount)
-    for (let index = 0; index < pixelCount; index += 1) grey[index] = pixels.roughness[index * 4]!
+    const grey = new Uint8Array(pixels.roughness.length / 4)
+    for (let index = 0; index < grey.length; index += 1) grey[index] = pixels.roughness[index * 4]!
     roughness = grey.buffer
   }
   const entry: CachedBake = {

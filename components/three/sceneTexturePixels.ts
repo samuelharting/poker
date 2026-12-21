@@ -228,10 +228,13 @@ function leatherFields() {
   const height = LEATHER_H
   const heights = new Uint8Array(width * height)
   const thread = new Uint8Array(width * height)
-  // Pebble grain: small cells whose borders are the creases, crossed by a
-  // coarser network of deeper natural wrinkles, over lumpy padding.
-  const pebble = creaseNetwork(0x1ea7, 5.5, width, height)
-  const wrinkle = creaseNetwork(0x77e1, 34, width, height)
+  // Hide grain: fine cells whose borders are the creases, tight in places and
+  // nearly smooth in others, crossed by a coarser network of natural wrinkles,
+  // over lumpy padding. (One even pebble all over read as moulded plastic.)
+  const pebble = creaseNetwork(0x1ea7, 4.6, width, height)
+  const region = periodicNoise(0x4e61, 7, 4)
+  const stretch = periodicNoise(0x4e62, 17, 5)
+  const wrinkle = creaseNetwork(0x77e1, 21, width, height)
   // Bend the lookups so cell borders wander like hide, not like tile grout.
   const bendX = periodicNoise(0xbe4d, 40, 20)
   const bendY = periodicNoise(0xbe4e, 40, 20)
@@ -246,9 +249,9 @@ function leatherFields() {
       const v = y / height
       const wx = x + bendX(u, v) * 9
       const wy = y + bendY(u, v) * 9
-      let value = 104
-        + 66 * smooth(0, 4.4, pebble(wx, wy))
-        + 30 * smooth(0, 6, wrinkle(wx, wy))
+      let value = 122
+        + 48 * clamp01(0.62 + region(u, v) * 1.5) * smooth(0, 3.4, pebble(wx, wy))
+        + 26 * clamp01(0.5 + stretch(u, v) * 1.6) * smooth(0, 5, wrinkle(wx, wy))
         + lumps(u, v) * 36
         + tooth(u, v) * 16
       let isThread = 0
@@ -467,7 +470,7 @@ export function computeScenePixels(key: string): Uint8ClampedArray | null {
         const tuck = (0.3 + 0.7 * smooth(0, 0.1, v)) * (0.34 + 0.66 * (1 - smooth(0.84, 1, v)))
         if (thread[index]) return 232 * tuck
         // Creases hold dirt and dye; pebble tops are rubbed a little paler.
-        return (0.8 + (heights[index]! - 180) * 0.0011 + mottle(u, v) * 0.08) * 255 * tuck
+        return (0.8 + (heights[index]! - 180) * 0.0019 + mottle(u, v) * 0.1) * 255 * tuck
       })
     }
     case 'rail-hide-normal':

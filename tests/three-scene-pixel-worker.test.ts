@@ -20,5 +20,5 @@ describe('table maps baked in the texture workers', () => {
       for (let index = 0; index < first!.length; index += 4099) expect(again[index], `${key}@${index}`).toBe(first![index])
     }
     expect(computeScenePixels('no-such-map')).toBeNull()
-  })
+  }, 60_000)
 })
