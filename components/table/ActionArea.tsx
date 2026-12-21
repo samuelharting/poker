@@ -31,6 +31,9 @@ export const ACTION_SLOT_SHORTCUTS: Record<ActionSlotKey, string> = {
 /** Pre-action number keys (in slot order: Fold, Check/Call, Call any). */
 export const PRE_ACTION_NUMBER_KEYS = ['1', '2', '3'] as const
 
+/** How long a keyboard shortcut shows its button pressed. */
+const KEY_PRESS_MS = 180
+
 /** After a slot changes what it would do, clicks on it are ignored this long. */
 export const SLOT_SWAP_GUARD_MS = 350
 
@@ -334,13 +337,26 @@ export function ActionArea({
     return true
   }, [isGuarded, onSlot, slotDisabled])
 
+  // A slot fired from the keyboard shows the same press as a click, briefly.
+  const [keyPress, setKeyPress] = useState<ActionSlotKey | null>(null)
+  useEffect(() => {
+    if (!keyPress) return
+    const timer = window.setTimeout(() => setKeyPress(null), KEY_PRESS_MS)
+    return () => window.clearTimeout(timer)
+  }, [keyPress])
+  const activateKey = useCallback((slot: ActionSlot | undefined) => {
+    const fired = activate(slot)
+    if (fired && slot) setKeyPress(slot.slot)
+    return fired
+  }, [activate])
+
   const raiseEnabled = raise.enabled && mode === 'live' && !reconnecting
   const callAnyEnabled = Boolean(callAny?.option) && mode === 'pre' && !preDisabled && !reconnecting
 
   // Keyboard: F / C / R / A act on your turn and queue before it; 1 / 2 / 3
   // toggle the pre-actions; Enter confirms the raise; Up / Down nudge it.
-  const keyState = useRef({ slots, activate, raiseEnabled, raise, callAny, callAnyEnabled, mode })
-  keyState.current = { slots, activate, raiseEnabled, raise, callAny, callAnyEnabled, mode }
+  const keyState = useRef({ slots, activate: activateKey, raiseEnabled, raise, callAny, callAnyEnabled, mode })
+  keyState.current = { slots, activate: activateKey, raiseEnabled, raise, callAny, callAnyEnabled, mode }
   useEffect(() => {
     if (!shortcuts) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -435,6 +451,7 @@ export function ActionArea({
         data-pending={pending ? 'true' : undefined}
         aria-busy={pending ? true : undefined}
         data-action={slot.state === 'live' ? slot.action : undefined}
+        data-key-press={keyPress === slot.slot ? 'true' : undefined}
         disabled={slotDisabled(slot) || guarded}
         aria-keyshortcuts={shortcut}
         title={shortcut ? `Shortcut: ${shortcut}${slot.slot === 'raise' ? ' to size, Enter to confirm' : ''}` : undefined}

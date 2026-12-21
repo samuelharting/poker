@@ -1,0 +1,531 @@
+/* ==========================================================================
+   Motion: how the table UI moves (2026-12-21). Loaded last (app/table-styles.ts).
+
+   One token set (tokens.css, --motion-*), transforms and opacity only.
+   Rules of the house, kept from the owner's earlier calls:
+   - motion is added to moments (an action, a pot change, a turn), never as
+     an idle loop; the only repeat is the low-clock pulse in the last seconds;
+   - no new glows, no colour swaps on bet pills, nothing grows at rest;
+   - the action buttons never move when your turn arrives;
+   - phones get the same moves, shorter and smaller.
+   Keyframes use the `mo-` prefix (calm-ui.css overrides older names).
+   ========================================================================== */
+
+/* ---------- 1. Bet bubbles (3D felt labels) ---------- */
+
+/* A new bet, call or raise: pops in with a small overshoot. The label is
+   placed by `transform` (vars set by the 3D runtime), so the keyframes carry
+   the same translate and only add scale and a short rise. */
+.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet,
+.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-kind] {
+  animation: mo-bet-pop var(--motion-pop) var(--motion-ease-overshoot) backwards !important;
+}
+
+.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-leaving='true'] {
+  animation: mo-bet-out var(--motion-bubble-out) var(--motion-ease-in) forwards !important;
+}
+
+@keyframes mo-bet-pop {
+  0% {
+    opacity: 0;
+    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 1px)) scale(0.78);
+  }
+  55% {
+    opacity: 1;
+    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 7px)) scale(1.05);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 6px)) scale(1);
+  }
+}
+
+/* Chips pulled into the pot (or the hand over): the label lifts and fades. */
+@keyframes mo-bet-out {
+  from {
+    opacity: 1;
+    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 6px)) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 20px)) scale(0.9);
+  }
+}
+
+/* ---------- 2. Bet chips and action tags (2D table) ---------- */
+
+/* The red bet chip by a seat: a quick pop each time the amount changes
+   (the chip is keyed on its amount). */
+.room-shell[data-skin='pn'] .table-scene .mobile-bet-indicator {
+  animation: mo-chip-pop var(--motion-pop) var(--motion-ease-overshoot) both !important;
+}
+
+@keyframes mo-chip-pop {
+  0% { opacity: 0; scale: 0.7; }
+  60% { opacity: 1; scale: 1.06; }
+  100% { opacity: 1; scale: 1; }
+}
+
+/* "Call", "Raise", "All-in" under a seat: a small rise as it changes. */
+.room-shell[data-skin='pn'] .table-scene .mobile-seat-status .mobile-seat-action {
+  animation: mo-tag-in var(--motion-enter) var(--motion-ease-out) both;
+}
+
+@keyframes mo-tag-in {
+  from { opacity: 0; translate: 0 4px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+/* ALL IN: the tag pops a little harder, once. */
+.room-shell[data-skin='pn'] .table-scene .mobile-seat-status.is-all-in .mobile-seat-action,
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat.is-all-in .mobile-seat-status .mobile-seat-action {
+  animation: mo-badge-pop var(--motion-pop) var(--motion-ease-overshoot) both;
+}
+
+@keyframes mo-badge-pop {
+  0% { opacity: 0; scale: 0.6; }
+  60% { opacity: 1; scale: 1.1; }
+  100% { opacity: 1; scale: 1; }
+}
+
+/* ---------- 3. Amounts that tick (pot, stacks, bets) ---------- */
+
+/* The number itself is tweened in JS (CountUpAmount, tabular digits, width
+   reserved). A stack that changes gets a soft green or red wash behind it. */
+.motion-amount {
+  position: relative;
+  display: inline-block;
+}
+
+.motion-amount-flash {
+  position: absolute;
+  inset: -2px -5px;
+  z-index: -1;
+  border-radius: 6px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.motion-amount-flash[data-trend='up'] {
+  background: rgba(63, 191, 106, 0.42);
+  animation: mo-flash var(--motion-flash) var(--motion-ease-out) both;
+}
+
+.motion-amount-flash[data-trend='down'] {
+  background: rgba(229, 72, 77, 0.3);
+  animation: mo-flash-soft var(--motion-flash) var(--motion-ease-out) both;
+}
+
+@keyframes mo-flash {
+  0% { opacity: 0; }
+  18% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes mo-flash-soft {
+  0% { opacity: 0; }
+  18% { opacity: 0.75; }
+  100% { opacity: 0; }
+}
+
+/* ---------- 4. Pot ---------- */
+
+/* Chips land: the pot pill gives one small bump. Big pots (40 BB and up)
+   bump a touch more and a faint light passes over the figure, once. */
+.pot-display-card[data-tick] {
+  animation: var(--mo-pot-anim, none) var(--motion-pop) var(--motion-ease-overshoot) both;
+}
+
+.pot-display-card[data-tick='a'] { --mo-pot-anim: mo-pot-tick-a; }
+.pot-display-card[data-tick='b'] { --mo-pot-anim: mo-pot-tick-b; }
+.pot-display-card[data-big='true'][data-tick='a'] { --mo-pot-anim: mo-pot-big-a; }
+.pot-display-card[data-big='true'][data-tick='b'] { --mo-pot-anim: mo-pot-big-b; }
+
+/* Two names, same move: switching names restarts it without a remount. */
+@keyframes mo-pot-tick-a { 0% { scale: 1; } 40% { scale: 1.045; } 100% { scale: 1; } }
+@keyframes mo-pot-tick-b { 0% { scale: 1; } 40% { scale: 1.045; } 100% { scale: 1; } }
+@keyframes mo-pot-big-a { 0% { scale: 1; } 40% { scale: 1.08; } 100% { scale: 1; } }
+@keyframes mo-pot-big-b { 0% { scale: 1; } 40% { scale: 1.08; } 100% { scale: 1; } }
+
+.pot-display-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.pot-display-card > .motion-pot-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 236, 190, 0.28) 50%, transparent 70%);
+  transform: translateX(-110%);
+  animation: mo-sheen 900ms var(--motion-ease-out) 80ms both;
+}
+
+@keyframes mo-sheen {
+  to { transform: translateX(110%); }
+}
+
+/* ---------- 5. Turn indicator ---------- */
+
+/* 3D plate on its turn: the ring is drawn once (no breathing box-shadow);
+   the clock bar keeps its 1 s linear drain. In the last quarter a warm
+   layer fades in over the bar and a soft ember ring breathes slowly. */
+.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-panel {
+  animation: mo-turn-in var(--motion-enter) var(--motion-ease-out) both;
+}
+
+@keyframes mo-turn-in {
+  from { opacity: 0.7; }
+  to { opacity: 1; }
+}
+
+.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-target::before {
+  animation: none;
+}
+
+.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat.is-acting:not(.is-local-player) .cinematic-seat-panel::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border: 2px solid rgba(255, 138, 76, 0.95);
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 600ms var(--motion-ease-out);
+}
+
+.table-scene[data-acting-timer='low'] .desktop-3d-stage .cinematic-seat.is-acting:not(.is-local-player) .cinematic-seat-panel::before {
+  opacity: 1;
+  animation: mo-urgent 900ms ease-in-out infinite alternate;
+}
+
+@keyframes mo-urgent {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+/* Your own clock (action area): the bar warms as it runs down and the
+   seconds figure pulses gently in the last seconds. */
+.table-scene .action-area .action-area-timer[data-mine='true'][data-urgency='low'] .timer-bar-seconds b,
+.table-scene .action-area .mobile-tray-timer[data-mine='true'].is-low .mobile-tray-timer-label {
+  display: inline-block;
+  animation: mo-urgent-scale 900ms ease-in-out infinite alternate;
+}
+
+@keyframes mo-urgent-scale {
+  from { scale: 1; }
+  to { scale: 1.12; }
+}
+
+/* 2D seat on its turn: the clock bar under the box fades in; in the last
+   seconds (box and bar already red) the bar pulses softly and the seconds
+   figure breathes. */
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat.is-acting::after {
+  animation: mo-fade-in var(--motion-enter) var(--motion-ease-out) both;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat.is-acting.is-low-time::after {
+  animation: mo-urgent 900ms ease-in-out infinite alternate;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat-timer.is-low {
+  animation: mo-urgent-scale 900ms ease-in-out infinite alternate;
+}
+
+@keyframes mo-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---------- 6. Name plates: fold, all-in ---------- */
+
+/* Folding dims the plate and its cards smoothly. */
+.desktop-3d-stage .cinematic-seat .cinematic-seat-panel,
+.desktop-3d-stage .cinematic-seat .cinematic-hole-cards {
+  transition: opacity var(--motion-slow) var(--motion-ease-out);
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat {
+  transition: opacity var(--motion-slow) var(--motion-ease-out);
+}
+
+/* All-in: the plate's ALL-IN tag pops once. */
+.desktop-3d-stage .cinematic-seat .cinematic-seat-meta small[data-all-in='true'] {
+  display: inline-block;
+  animation: mo-badge-pop var(--motion-pop) var(--motion-ease-overshoot) both;
+}
+
+/* ---------- 7. Betting controls ---------- */
+
+/* Your turn: the buttons stay exactly where they are. The header line
+   slides in and the tray's edge lights once (an inset wash that fades),
+   while the live buttons brighten from their waiting look. */
+.table-scene .action-area[data-mode='live'] .turn-prompt-copy {
+  animation: mo-copy-in var(--motion-enter) var(--motion-ease-out) both;
+}
+
+@keyframes mo-copy-in {
+  from { opacity: 0; translate: -8px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+.table-scene .action-area[data-mode='live']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1.5px rgba(116, 232, 189, 0.55);
+  background: linear-gradient(180deg, rgba(116, 232, 189, 0.07), transparent 45%);
+  opacity: 0;
+  animation: mo-tray-wash 900ms var(--motion-ease-out) both;
+}
+
+@keyframes mo-tray-wash {
+  0% { opacity: 0; }
+  20% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* Press: a quick, small push down. Keyboard shortcuts show the same press. */
+.table-scene .action-area .action-slot,
+.table-scene .action-area .btn-quick,
+.table-scene .action-area .mobile-bet-quick,
+.table-scene .action-area .raise-step-btn,
+.table-scene .action-area .mobile-raise-step {
+  transition-property: opacity, background-color, border-color, box-shadow, color, filter, transform;
+  transition-duration: var(--action-area-fade), var(--action-area-fade), var(--action-area-fade), var(--action-area-fade), var(--action-area-fade), var(--action-area-fade), var(--motion-press);
+  transition-timing-function: ease, ease, ease, ease, ease, ease, var(--motion-ease-out);
+}
+
+.table-scene .action-area .action-slot:active:not(:disabled),
+.table-scene .action-area .action-slot[data-key-press='true']:not(:disabled),
+.table-scene .action-area .btn-quick:active:not(:disabled),
+.table-scene .action-area .mobile-bet-quick:active:not(:disabled),
+.table-scene .action-area .raise-step-btn:active:not(:disabled),
+.table-scene .action-area .mobile-raise-step:active:not(:disabled) {
+  transform: scale(0.96) !important;
+}
+
+.table-scene .action-area .action-slot[data-key-press='true']:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.table-scene .action-area .action-slot[data-key-press='true'] .btn-action-key {
+  animation: mo-key-pop 220ms var(--motion-ease-out) both;
+}
+
+@keyframes mo-key-pop {
+  0% { scale: 1; }
+  40% { scale: 1.25; }
+  100% { scale: 1; }
+}
+
+/* A preset chip that becomes the size settles in with a small pop. */
+.table-scene .action-area .btn-quick.is-active,
+.table-scene .action-area .mobile-bet-quick.is-active {
+  animation: mo-select var(--motion-pop) var(--motion-ease-overshoot) both;
+}
+
+@keyframes mo-select {
+  0% { scale: 0.94; }
+  60% { scale: 1.03; }
+  100% { scale: 1; }
+}
+
+/* The slider thumb grows a little while held. */
+.table-scene .action-area .raise-slider::-webkit-slider-thumb {
+  transition: transform var(--motion-press) var(--motion-ease-out);
+}
+
+.table-scene .action-area .raise-slider:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+
+.table-scene .action-area .raise-slider::-moz-range-thumb {
+  transition: transform var(--motion-press) var(--motion-ease-out);
+}
+
+.table-scene .action-area .raise-slider:active::-moz-range-thumb {
+  transform: scale(1.15);
+}
+
+/* ---------- 8. Showdown and the winner ---------- */
+
+/* 3D result card: rises in, then the hand name fades in a beat later and
+   the amount counts up. No glow, no gold halo. */
+.table-scene[data-desktop-three='true'] .table-hand-result-summary {
+  animation: mo-rise-in var(--motion-slow) var(--motion-ease-out) both !important;
+}
+
+.table-hand-result-row {
+  animation: mo-rise-in var(--motion-slow) var(--motion-ease-out) both;
+}
+
+.table-hand-result-row:nth-child(2) { animation-delay: 90ms; }
+.table-hand-result-row:nth-child(3) { animation-delay: 180ms; }
+
+.table-hand-result-player small,
+.mobile-edge-winner-line small,
+.desktop-3d-stage .cinematic-seat .cinematic-winner-label {
+  animation: mo-name-in 420ms var(--motion-ease-out) 260ms both;
+}
+
+@keyframes mo-rise-in {
+  from { opacity: 0; translate: 0 var(--motion-rise); }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes mo-name-in {
+  from { opacity: 0; translate: -6px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+/* Phones: the winner lines rise in one after the other. */
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-winners .mobile-edge-winner-line {
+  animation: mo-rise-in var(--motion-enter) var(--motion-ease-out) both;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-winners .mobile-edge-winner-line:nth-child(2) { animation-delay: 80ms; }
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-winners .mobile-edge-winner-line:nth-child(3) { animation-delay: 160ms; }
+
+/* ---------- 9. Toasts, chat bubbles, modals ---------- */
+
+/* Toasts: rise in from just above their spot. */
+.membership-notice {
+  animation: mo-toast-in var(--motion-enter) var(--motion-ease-out) both;
+}
+
+@keyframes mo-toast-in {
+  from { opacity: 0; transform: translate(-50%, -8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* Chat and reaction bubbles over a seat: a small pop from their tail. */
+.desktop-3d-stage .cinematic-seat .cinematic-seat-message,
+.desktop-3d-stage .cinematic-seat .cinematic-seat-reaction,
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-social {
+  animation: mo-bubble-in var(--motion-enter) var(--motion-ease-overshoot) both;
+  transform-origin: 50% 100%;
+}
+
+@keyframes mo-bubble-in {
+  0% { opacity: 0; scale: 0.86; translate: 0 4px; }
+  100% { opacity: 1; scale: 1; translate: 0 0; }
+}
+
+/* Modals (Leaders, the ledger, the table menu): the backdrop fades, the
+   card rises and settles; closing is quicker and lets clicks through at once. */
+.ledger-overlay,
+.settings-modal-overlay {
+  animation: mo-fade-in var(--motion-enter) var(--motion-ease-out) both !important;
+}
+
+.ledger-overlay > .ledger-dialog,
+.settings-modal-overlay > .settings-modal {
+  animation: mo-modal-in var(--motion-slow) var(--motion-ease-out) both !important;
+}
+
+@keyframes mo-modal-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+.ledger-overlay[data-motion='closing'],
+.settings-modal-overlay[data-motion='closing'] {
+  pointer-events: none !important;
+  animation: mo-fade-out var(--motion-exit) var(--motion-ease-in) both !important;
+}
+
+.ledger-overlay[data-motion='closing'] > .ledger-dialog,
+.settings-modal-overlay[data-motion='closing'] > .settings-modal {
+  pointer-events: none !important;
+  animation: mo-modal-out var(--motion-exit) var(--motion-ease-in) both !important;
+}
+
+@keyframes mo-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes mo-modal-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(8px) scale(0.98); }
+}
+
+/* ---------- 10. Phones: lighter ---------- */
+
+/* Smaller moves on phones; the sheen and the chat pop stay off. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .action-area[data-mode='live']::after {
+  display: none;
+}
+
+/* ---------- 11. Reduced motion: no movement at all ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet,
+  .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-kind],
+  .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-leaving='true'],
+  .room-shell[data-skin='pn'] .table-scene .mobile-bet-indicator,
+  .room-shell[data-skin='pn'] .table-scene .mobile-edge-seat.is-acting::after,
+  .room-shell[data-skin='pn'] .table-scene .mobile-edge-seat.is-acting.is-low-time::after,
+  .room-shell[data-skin='pn'] .table-scene .mobile-edge-seat-timer.is-low,
+  .table-scene[data-desktop-three='true'] .table-hand-result-summary,
+  .ledger-overlay,
+  .settings-modal-overlay,
+  .ledger-overlay > .ledger-dialog,
+  .settings-modal-overlay > .settings-modal {
+    animation: none !important;
+  }
+
+  .room-shell[data-skin='pn'] .table-scene .mobile-seat-status .mobile-seat-action,
+  .desktop-3d-stage .cinematic-seat .cinematic-seat-meta small[data-all-in='true'],
+  .motion-amount-flash,
+  .pot-display-card[data-tick],
+  .pot-display-card > .motion-pot-sheen,
+  .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-panel,
+  .table-scene[data-acting-timer='low'] .desktop-3d-stage .cinematic-seat.is-acting:not(.is-local-player) .cinematic-seat-panel::before,
+  .table-scene .action-area .action-area-timer[data-mine='true'][data-urgency='low'] .timer-bar-seconds b,
+  .table-scene .action-area .mobile-tray-timer[data-mine='true'].is-low .mobile-tray-timer-label,
+  .table-scene .action-area[data-mode='live'] .turn-prompt-copy,
+  .table-scene .action-area[data-mode='live']::after,
+  .table-scene .action-area .action-slot[data-key-press='true'] .btn-action-key,
+  .table-scene .action-area .btn-quick.is-active,
+  .table-scene .action-area .mobile-bet-quick.is-active,
+  .table-hand-result-row,
+  .table-hand-result-player small,
+  .mobile-edge-winner-line small,
+  .desktop-3d-stage .cinematic-seat .cinematic-winner-label,
+  .room-shell[data-skin='pn'] .table-scene .mobile-edge-winners .mobile-edge-winner-line,
+  .membership-notice,
+  .desktop-3d-stage .cinematic-seat .cinematic-seat-message,
+  .desktop-3d-stage .cinematic-seat .cinematic-seat-reaction,
+  .room-shell[data-skin='pn'] .table-scene .mobile-edge-social {
+    animation: none;
+  }
+
+  .table-scene .action-area .action-slot,
+  .table-scene .action-area .btn-quick,
+  .table-scene .action-area .mobile-bet-quick,
+  .table-scene .action-area .raise-step-btn,
+  .table-scene .action-area .mobile-raise-step,
+  .desktop-3d-stage .cinematic-seat .cinematic-seat-panel,
+  .desktop-3d-stage .cinematic-seat .cinematic-hole-cards,
+  .room-shell[data-skin='pn'] .table-scene .mobile-edge-seat {
+    transition: none;
+  }
+
+  .table-scene .action-area .action-slot:active:not(:disabled),
+  .table-scene .action-area .action-slot[data-key-press='true']:not(:disabled),
+  .table-scene .action-area .btn-quick:active:not(:disabled),
+  .table-scene .action-area .mobile-bet-quick:active:not(:disabled),
+  .table-scene .action-area .raise-step-btn:active:not(:disabled),
+  .table-scene .action-area .mobile-raise-step:active:not(:disabled) {
+    transform: none !important;
+  }
+
+  /* The low-clock ring stays on, still. */
+  .table-scene[data-acting-timer='low'] .desktop-3d-stage .cinematic-seat.is-acting:not(.is-local-player) .cinematic-seat-panel::before {
+    opacity: 1;
+  }
+}

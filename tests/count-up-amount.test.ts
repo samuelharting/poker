@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countUpValue } from '@/components/table/CountUpAmount'
+import { countUpValue, tweenValue } from '@/components/table/CountUpAmount'
 
 describe('countUpValue', () => {
   it('never goes below zero when the first frame is stamped before the start', () => {
@@ -21,5 +21,25 @@ describe('countUpValue', () => {
 
   it('shows the amount at once with no duration', () => {
     expect(countUpValue(1250, 0, 0)).toBe(1250)
+  })
+})
+
+describe('tweenValue', () => {
+  it('ticks down as well as up and stays between the two ends', () => {
+    let last = Infinity
+    for (let ms = 0; ms <= 480; ms += 16) {
+      const shown = tweenValue(1000, 960, ms, 480)
+      expect(shown).toBeLessThanOrEqual(last)
+      expect(shown).toBeGreaterThanOrEqual(960)
+      expect(shown).toBeLessThanOrEqual(1000)
+      last = shown
+    }
+    expect(tweenValue(1000, 960, 480, 480)).toBe(960)
+  })
+
+  it('starts from the earlier amount (a raise from 40 to 120)', () => {
+    expect(tweenValue(40, 120, -10, 480)).toBe(40)
+    expect(tweenValue(40, 120, 0, 480)).toBe(40)
+    expect(tweenValue(40, 120, 9999, 480)).toBe(120)
   })
 })

@@ -218,12 +218,9 @@
 }
 
 /* ==========================================================================
-   5. Last action tag: plain and readable, no pop
+   5. Last action tag: plain and readable, no pop. Its one short rise as it
+      changes (and the all-in pop) lives in motion.css (2026-12-21).
    ========================================================================== */
-
-.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat .mobile-seat-status:not(.is-win) > .mobile-seat-action {
-  animation: none !important;
-}
 
 html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
   padding: 1px 6px 0;

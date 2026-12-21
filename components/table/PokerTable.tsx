@@ -35,7 +35,9 @@ import { CHIP_FLICK_COOLDOWN_MS, PUNCH_COOLDOWN_MS, type PrankEvent } from '@/li
 import { CompanionBadge } from './CompanionBadge'
 import { BountyToast } from './BountyToast'
 import { TwoDChipFlights } from './TwoDChipFlights'
-import { CountUpAmount } from './CountUpAmount'
+import { CountUpAmount, TickingAmount } from './CountUpAmount'
+import { usePresence, type PresenceState } from '@/hooks/usePresence'
+import { MOTION_MS } from '@/lib/motion'
 import { ChipStack } from '@/components/ui/ChipStack'
 import { PlayingCard } from '@/components/ui/PlayingCard'
 import { SearchableEmojiPicker } from '@/components/ui/SearchableEmojiPicker'
@@ -850,7 +852,7 @@ function MobileEdgeSeat({
           className="mobile-edge-seat-stack"
           aria-label={`${mobileSeatName} stack ${formatAmount(displayStack)}`}
         >
-          {formatSeatStack(displayStack)}
+          <TickingAmount value={displayStack} format={formatSeatStack} />
         </div>
       </div>
 
@@ -971,7 +973,7 @@ function MobileHeroSeat({
         </div>
         <StickyNoteChip note={player.stickyNote} />
         <div className="mobile-hero-seat-stack">
-          {formatAmount(displayStack)}
+          <TickingAmount value={displayStack} format={formatAmount} />
         </div>
         <div
           className={`mobile-hero-seat-status ${statusIsHand ? 'is-hand' : ''} ${isAllInLive ? 'is-all-in' : ''}`}
@@ -1590,6 +1592,8 @@ function PokerTableView({
   const latestAllInAnnouncement = allViewportTableView.allInAnnouncement
   const latestAllInActionKey = latestAllInAnnouncement?.actionKey ?? ''
   const [activeAllInAnnouncement, setActiveAllInAnnouncement] = useState<AllInAnnouncementView | null>(null)
+  // The table menu plays a short exit when it closes (clicks pass through at once).
+  const settingsPresence = usePresence(settingsOpen, MOTION_MS.exit)
   const consumedAllInActionKeyRef = useRef<string | null>(latestAllInActionKey || null)
   const me = state.players.find(player => player.id === yourId)
   const lobbyMe = state.lobbyPlayers.find(player => player.id === yourId)
@@ -3031,12 +3035,13 @@ function PokerTableView({
                     })}
                   </div>
                 ) : acceptedRunItTwice && betweenHands && (!isPayoutPending || presentedPot <= 0) ? null : (
-                  <div className="mobile-pot-wrap" key={`pot-${presentedPot}`}>
+                  <div className="mobile-pot-wrap">
                     <PotDisplay
                       totalPot={presentedPot}
                       pots={presentedPot > 0 && !hasHandResult ? state.pots : []}
                       currentBet={hasHandResult ? 0 : state.currentBet}
                       toCall={isMyTurn ? Math.max(0, toCall) : 0}
+                      bigBlind={state.bigBlind}
                     />
                     {/* Phones and the 2D table: the split button rides just above the pot. */}
                     {isInHand && !isSpectator ? (
@@ -3214,6 +3219,7 @@ function PokerTableView({
               pots={presentedPot > 0 && !hasHandResult ? state.pots : []}
               currentBet={hasHandResult ? 0 : state.currentBet}
               toCall={isMyTurn ? Math.max(0, toCall) : 0}
+              bigBlind={state.bigBlind}
             />
 
             <HeroTableBet amount={heroTableBetAmount} />
@@ -3257,7 +3263,7 @@ function PokerTableView({
                             <strong>{formatWinnerPaymentLabel(winner.displayName, winner.venmoUsername)}</strong>
                             {winner.handDescription && <small>{winner.handDescription}</small>}
                           </span>
-                          <b className="table-hand-result-amount">+{formatAmount(winner.amount)}</b>
+                          <b className="table-hand-result-amount"><CountUpAmount value={winner.amount} prefix="+" format={formatAmount} durationMs={700} /></b>
                         </div>
                       ))}
                     </div>
@@ -3296,7 +3302,7 @@ function PokerTableView({
               aria-label={`${visibleOwnPlayer.nickname}, chips ${formatAmount(getDisplayStack(visibleOwnPlayer))}`}
             >
               <span className="hero-bottom-summary-name">{visibleOwnPlayer.nickname}</span>
-              <span className="hero-bottom-summary-stack">{formatAmount(getDisplayStack(visibleOwnPlayer))}</span>
+              <span className="hero-bottom-summary-stack"><TickingAmount value={getDisplayStack(visibleOwnPlayer)} format={formatAmount} /></span>
             </div>
           )}
 
@@ -3368,8 +3374,9 @@ function PokerTableView({
         />
       ) : null}
 
-      {settingsOpen && (
+      {settingsPresence.mounted && (
         <SettingsModal
+          motionState={settingsPresence.state}
           state={state}
           yourId={yourId}
           isHost={isHost}
@@ -4521,7 +4528,10 @@ export function SettingsModal({
   onSendLedgerMessage,
   turnClock,
   turnToCall = 0,
+  motionState = 'open',
 }: {
+  /** 'closing' while the menu plays its exit (usePresence). */
+  motionState?: PresenceState
   state: TableState
   yourId: string
   isHost: boolean
@@ -4890,7 +4900,7 @@ export function SettingsModal({
   )
 
   return (
-    <div className="settings-modal-overlay" onClick={onClose}>
+    <div className="settings-modal-overlay" data-motion={motionState} onClick={onClose}>
       <div
         ref={dialogRef}
         className="settings-modal sm-dialog"

@@ -302,7 +302,8 @@ describe('PokerTable desktop 3D gate', () => {
     expect(markup).toContain('Hand winner')
     expect(markup).toContain('Bot River')
     expect(markup).toContain('+$220')
-    expect(markup.match(/\+\$220/g)).toHaveLength(1)
+    // Shown once (the counting amount also carries it as its accessible label).
+    expect(markup.match(/>\+\$220</g)).toHaveLength(1)
     expect(markup).toContain('Full House, Queens over Tens')
     expect(markup).not.toContain('table-center-winner-announcement')
     expect(markup).not.toContain('--winner-announcement-x')
@@ -359,7 +360,7 @@ describe('PokerTable desktop 3D gate', () => {
     expect(markup).toContain('Split pot')
     expect(markup).toContain('Ada')
     expect(markup).toContain('Grace')
-    expect(markup.match(/\+\$90/g)).toHaveLength(2)
+    expect(markup.match(/>\+\$90</g)).toHaveLength(2)
     expect(markup).toContain('Straight, Nine-high')
     expect(markup).not.toContain('undefined')
   })

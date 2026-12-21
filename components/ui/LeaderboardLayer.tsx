@@ -10,6 +10,8 @@ import {
 } from '@/lib/poker/leaderboard'
 import { boardShowsMoney, buildBoardModel, publishRoomLeaderboard } from '@/lib/poker/leaderboardBoard'
 import { normalizePlayerUsername } from '@/lib/profile'
+import { MOTION_MS } from '@/lib/motion'
+import { usePresence } from '@/hooks/usePresence'
 import '@/components/table/ledger.css'
 import '@/components/table/leaderboard.css'
 
@@ -128,7 +130,9 @@ export function LeaderboardLayer({ tableState, yourId }: { tableState: TableStat
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  if (!open) return null
+  // Closing plays a short exit (clicks pass through at once), then unmounts.
+  const presence = usePresence(open, MOTION_MS.exit)
+  if (!presence.mounted) return null
 
   const rows = tableState?.leaderboard?.rows ?? []
   // Same rule as the night's ledger: chips priced at 1 are already dollars.
@@ -139,7 +143,7 @@ export function LeaderboardLayer({ tableState, yourId }: { tableState: TableStat
   const youKey = myName ? normalizePlayerUsername(myName) : null
 
   return (
-    <div className="ledger-overlay" onClick={() => setOpen(false)}>
+    <div className="ledger-overlay" data-motion={presence.state} onClick={() => setOpen(false)}>
       <div
         className="ledger-dialog ledger-settle-card leaderboard-card"
         role="dialog"

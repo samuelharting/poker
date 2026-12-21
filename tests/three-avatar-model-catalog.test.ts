@@ -50,7 +50,8 @@ describe('animated WebGL desktop player presentation', () => {
     expect(renderer).toContain('className="cinematic-avatar"')
     expect(renderer).toContain('className="cinematic-seat-panel"')
     expect(renderer).toContain('{player.nickname}')
-    expect(renderer).toContain('player.stack.toLocaleString()')
+    // The stack ticks to new values (TickingAmount) instead of jumping.
+    expect(renderer).toContain('<TickingAmount value={player.stack}')
     expect(renderer).not.toContain('@react-three/fiber')
     expect(renderer).not.toContain('useGLTF')
   })
@@ -61,7 +62,9 @@ describe('animated WebGL desktop player presentation', () => {
     expect(renderer).toContain("player.isOutOfHand ? 'is-folded' : ''")
     expect(renderer).toContain("player.blindRole === 'big' ? 'BB' : 'SB'")
     expect(renderer).toContain("player.blindRole === 'big' ? 'Big Blind' : 'Small Blind'")
-    expect(renderer).toContain('className="cinematic-seat-bet"')
+    // The felt bet label is its own component (it lingers to fade out), placed by the room.
+    expect(renderer).toContain('<SeatBetLabel player={player}')
+    expect(readFileSync(join(process.cwd(), 'components', 'three', 'SeatBetLabel.tsx'), 'utf8')).toContain('className="cinematic-seat-bet"')
     expect(renderer).toContain("syncSafely('wager', () => syncWagers(liveRuntime, view))")
     expect(renderer).toContain('data-table-wager-count')
   })

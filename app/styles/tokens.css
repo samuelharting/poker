@@ -109,6 +109,19 @@
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in: cubic-bezier(0.5, 0, 0.75, 0);
   --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* UI motion (app/styles/motion.css; JS mirror in lib/motion.ts): moments
+     only, transforms and opacity, exits quicker than entrances. */
+  --motion-press: 90ms;
+  --motion-pop: 280ms;
+  --motion-enter: 220ms;
+  --motion-slow: 380ms;
+  --motion-exit: 160ms;
+  --motion-bubble-out: 340ms;
+  --motion-flash: 700ms;
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --motion-ease-overshoot: cubic-bezier(0.3, 1.4, 0.6, 1);
+  --motion-rise: 6px;
 
   /* Legacy aliases, mapped onto the new palette */
   --felt-dark: var(--c-felt-900);
@@ -136,4 +149,18 @@
   --pn-muted: var(--c-text-2);
   --pn-danger: var(--c-ruby-500);
   --pn-radius: var(--r-lg);
+}
+
+/* Reduced motion: every UI move resolves at once. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-press: 0ms;
+    --motion-pop: 0ms;
+    --motion-enter: 0ms;
+    --motion-slow: 0ms;
+    --motion-exit: 0ms;
+    --motion-bubble-out: 0ms;
+    --motion-flash: 0ms;
+    --motion-rise: 0px;
+  }
 }

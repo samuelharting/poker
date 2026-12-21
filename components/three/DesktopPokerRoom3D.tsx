@@ -327,7 +327,9 @@ import { FunFx, type FunPoseInput } from './funFx'
 import { EmojiGlyph } from '@/components/ui/EmojiGlyph'
 import { StickyNoteChip } from '@/components/table/StickyNoteChip'
 import { OddsPill } from '@/components/table/HandOdds'
-import { estimateBetLabelBox, getBetLabelFontPx, getBetMarker, getBetTagForCue, resolveBetLabelOverlaps, type BetLabelBox } from './tableBetMarkers'
+import { estimateBetLabelBox, getBetLabelFontPx, getBetTagForCue, resolveBetLabelOverlaps, type BetLabelBox } from './tableBetMarkers'
+import { SeatBetLabel } from './SeatBetLabel'
+import { TickingAmount } from '@/components/table/CountUpAmount'
 import { getSeatedLegStyle, hasSeatedLegRig, solveSeatedLegs, type SeatedLegContext } from './avatarLegs'
 import { StaticBackdrop, staticBackdropWanted } from './staticBackdrop'
 import { createRunItTwice3D, disposeRunItTwice3D, getRunItTwiceMainBoardCards, syncRunItTwice3D, updateRunItTwice3D, type RunItTwice3D } from './runItTwice3D'
@@ -692,6 +694,8 @@ function createSeededRandom(seed: number) {
     return state / 0x100000000
   }
 }
+
+const formatPlateStack = (amount: number) => `$${amount.toLocaleString()}`
 
 function getStatusLabel(player: ThreePlayerView): string {
   if (player.awayLabel) return player.awayLabel
@@ -7213,7 +7217,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
                   )}
                 </span>
                 <span className="cinematic-seat-meta">
-                  <b>${player.stack.toLocaleString()}</b>
+                  <b><TickingAmount value={player.stack} format={formatPlateStack} /></b>
                   {showBetChip && (
                     <em className="cinematic-seat-in-bet" aria-label={`$${player.bet.toLocaleString()} in this street`}>
                       <i aria-hidden="true" />${player.bet.toLocaleString()}
@@ -7232,7 +7236,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
                       {player.winnerHandDescription ?? 'Winner'}
                     </small>
                   ) : statusLabel ? (
-                    <small>{showBetChip ? statusLabel.replace(/\s+(?:to\s+)?\$[\d,]+.*$/i, '') : statusLabel}</small>
+                    <small data-all-in={player.status === 'all_in' ? 'true' : undefined}>{showBetChip ? statusLabel.replace(/\s+(?:to\s+)?\$[\d,]+.*$/i, '') : statusLabel}</small>
                   ) : null}
                 </span>
                 </span>
@@ -7242,14 +7246,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
               {/* A fold-win ends the hand with bets still set; the chips are gone, so is the label.
                   Outside the (scaled) plate button, so it sits exactly on the chips at full size;
                   keyed on the action so a new bet or raise replays its landing flash. */}
-              {player.bet > 0 && view.phase === 'in_hand' && (() => {
-                const marker = getBetMarker(player)
-                return (
-                  <span key={player.actionKey || 'bet'} className="cinematic-seat-bet" data-kind={marker.kind} aria-label={`${player.nickname}: ${marker.tag} ${player.bet.toLocaleString()}`}>
-                    <small aria-hidden="true">{marker.tag}</small><b aria-hidden="true">${player.bet.toLocaleString()}</b>
-                  </span>
-                )
-              })()}
+              <SeatBetLabel player={player} show={player.bet > 0 && view.phase === 'in_hand'} />
 
               {cardRevealAction && (
                 <button
