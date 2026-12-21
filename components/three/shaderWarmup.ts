@@ -24,6 +24,35 @@ interface LinkedProgram {
   getUniforms?: () => unknown
 }
 
+/**
+ * `root` for renderer.compile, visiting one mesh per material and kind of mesh:
+ * three works out ~200 parameters for every mesh it visits, and the chips,
+ * links and boards of one material all come to the same program.
+ */
+function distinctDraws(root: THREE.Object3D, targetScene: THREE.Object3D): THREE.Object3D {
+  return {
+    traverse(visit: (object: THREE.Object3D) => void) {
+      const seen = new Map<THREE.Material | THREE.Material[], Set<string>>()
+      root.traverse(object => {
+        const mesh = object as THREE.InstancedMesh & THREE.SkinnedMesh
+        const { geometry, material } = mesh
+        if (!material || !geometry) return
+        const { attributes, morphAttributes } = geometry
+        const kind = `${object.type}${mesh.isInstancedMesh ? (mesh.instanceColor ? 'c' : 'i') : ''}${mesh.isSkinnedMesh ? 's' : ''}|${morphAttributes.position?.length ?? 0},${morphAttributes.normal?.length ?? 0},${morphAttributes.color?.length ?? 0}|${attributes.tangent ? 1 : 0}${attributes.normal ? 1 : 0}${attributes.uv ? 1 : 0}${attributes.color?.itemSize ?? 0}`
+        let kinds = seen.get(material)
+        if (!kinds) seen.set(material, kinds = new Set())
+        if (kinds.has(kind)) return
+        kinds.add(kind)
+        visit(object)
+      })
+    },
+    traverseVisible(visit: (object: THREE.Object3D) => void) {
+      // (compile() takes the target scene's lights itself: only a separate object adds its own.)
+      if (root !== targetScene) root.traverseVisible(visit)
+    },
+  } as unknown as THREE.Object3D
+}
+
 /** Creates the programs `object` needs for `target` and starts their links. Never waits for them. */
 export function startCompile(
   renderer: THREE.WebGLRenderer,
@@ -35,8 +64,7 @@ export function startCompile(
   const previous = renderer.getRenderTarget()
   try {
     renderer.setRenderTarget(target)
-    if (object === scene) renderer.compile(scene, camera)
-    else renderer.compile(object, camera, scene)
+    renderer.compile(distinctDraws(object, scene), camera, scene)
   } finally {
     renderer.setRenderTarget(previous)
   }
@@ -131,6 +159,233 @@ export class ProgramGate {
       }
     }
     return unfinished
+  }
+}
+
+/** three's own table (WebGLShadowMap): which side of a material casts. */
+const SHADOW_SIDE: Record<number, THREE.Side> = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide }
+
+/** The parts of a material that pick its program and can change without a version bump. */
+function programFlags(material: THREE.Material) {
+  const lit = material as THREE.MeshStandardMaterial
+  return material.side | (lit.map ? 4 : 0) | (material.alphaTest > 0 ? 8 : 0) | (material.transparent ? 16 : 0) | (lit.alphaMap ? 32 : 0)
+}
+
+interface GuardedPair {
+  material: THREE.Material
+  geometry: THREE.BufferGeometry
+  version: number
+  flags: number
+  /** Null once its program is linked and in use. */
+  waiting: LinkedProgram | null
+  since: number
+  askedAt: number
+}
+
+/** Longest an object stays undrawn for its link; after that it draws (and blocks) as three always did. */
+const GUARD_MAX_WAIT_MS = 15_000
+/** How often the driver is asked whether one waiting program is done. */
+const GUARD_ASK_MS = 60
+/** First-use work (uniform lookups) the guard lets into one frame, in milliseconds. */
+const GUARD_FIRST_USE_BUDGET_MS = 5
+
+type RenderBufferDirect = THREE.WebGLRenderer['renderBufferDirect']
+interface ProgramProperties { currentProgram?: LinkedProgram }
+
+/**
+ * The safety net under every warm-up: an object whose program is still linking
+ * is simply not drawn yet, instead of freezing the page until the driver is
+ * done (a first shot glass, a fist, a material that just became see-through
+ * used to cost 0.4-7 s mid-hand).
+ *
+ * three asks for a program and blocks on it inside the same call, so the guard
+ * sits in front of renderer.renderBufferDirect (the scene, contact-shadow and
+ * shadow-map passes all draw through it): the first time an object meets a
+ * material it has the program created without waiting (renderer.compile for
+ * that one object), and lets the draw through once it is linked. Everything
+ * already seen costs one lookup.
+ */
+export class LinkGuard {
+  private readonly pairs = new WeakMap<THREE.Object3D, GuardedPair[]>()
+  private readonly native: RenderBufferDirect
+  private readonly lights: THREE.Object3D[] = []
+  private readonly depthMaterials = new Map<number, THREE.MeshDepthMaterial>()
+  private lightsFrame = -1
+  private budgetFrame = -1
+  private budgetLeft = 0
+  /** Draws skipped so far because their program was still linking (diagnostics). */
+  skipped = 0
+
+  constructor(
+    private readonly renderer: THREE.WebGLRenderer,
+    private readonly scene: THREE.Scene,
+    private readonly camera: THREE.Camera
+  ) {
+    this.native = renderer.renderBufferDirect
+    renderer.renderBufferDirect = (camera, scene, geometry, material, object, group) => {
+      // Full-screen passes and environment bakes draw their own little scenes: never skip those.
+      const shadowPass = (scene as THREE.Scene | null) === null
+      if ((shadowPass || (scene as THREE.Object3D) === this.scene) && !this.ready(material, geometry, object, shadowPass)) {
+        this.skipped += 1
+        return
+      }
+      this.native.call(renderer, camera, scene, geometry, material, object, group)
+    }
+  }
+
+  dispose() {
+    this.renderer.renderBufferDirect = this.native
+    this.depthMaterials.forEach(material => material.dispose())
+    this.depthMaterials.clear()
+  }
+
+  private ready(material: THREE.Material, geometry: THREE.BufferGeometry, object: THREE.Object3D, shadowPass: boolean): boolean {
+    let list = this.pairs.get(object)
+    if (list === undefined) this.pairs.set(object, list = [])
+    const flags = programFlags(material)
+    let pair: GuardedPair | undefined
+    for (const entry of list) {
+      if (entry.material === material && entry.flags === flags) {
+        pair = entry
+        break
+      }
+    }
+    // (A two-sided see-through material is drawn back then front, which bumps its version every
+    // frame: with the same flags that is not a new program.)
+    if (pair && pair.geometry === geometry && (pair.version === material.version || material.transparent)) {
+      if (pair.waiting === null) return true
+      return this.settle(pair, performance.now())
+    }
+    let program: LinkedProgram | undefined
+    try {
+      program = this.request(material, object, shadowPass)
+    } catch {
+      return true
+    }
+    if (!pair) {
+      // (An object meets its own materials, the contact-shadow one and a shadow one: a few.)
+      if (list.length >= 12) list.shift()
+      list.push(pair = { material, geometry, version: 0, flags, waiting: null, since: 0, askedAt: 0 })
+    }
+    const now = performance.now()
+    pair.geometry = geometry
+    pair.version = material.version
+    pair.since = now
+    pair.askedAt = Number.NEGATIVE_INFINITY
+    pair.waiting = program && !this.finished.has(program) ? program : null
+    return pair.waiting === null || this.settle(pair, now)
+  }
+
+  /** Programs already linked and used once. */
+  private readonly finished = new WeakSet<object>()
+
+  private settle(pair: GuardedPair, now: number): boolean {
+    const program = pair.waiting!
+    if (!this.finished.has(program) && now - pair.since < GUARD_MAX_WAIT_MS) {
+      if (now - pair.askedAt < GUARD_ASK_MS) return false
+      pair.askedAt = now
+      if (program.isReady && !program.isReady()) return false
+      const frame = this.renderer.info.render.frame
+      if (frame !== this.budgetFrame) {
+        this.budgetFrame = frame
+        this.budgetLeft = GUARD_FIRST_USE_BUDGET_MS
+      }
+      if (this.budgetLeft <= 0) {
+        pair.askedAt = Number.NEGATIVE_INFINITY
+        return false
+      }
+      const start = performance.now()
+      try {
+        program.getUniforms?.()
+      } catch {
+        // Reports itself on the draw.
+      }
+      this.budgetLeft -= performance.now() - start
+    }
+    this.finished.add(program)
+    pair.waiting = null
+    return true
+  }
+
+  /** Has three create (not wait for) the program `object` needs with `material`, the way this pass draws it. */
+  private request(material: THREE.Material, object: THREE.Object3D, shadowPass: boolean): LinkedProgram | undefined {
+    const mesh = object as THREE.Mesh
+    const own = mesh.material
+    mesh.material = material
+    try {
+      this.compile(visit => visit(object), shadowPass)
+    } finally {
+      mesh.material = own
+    }
+    return (this.renderer.properties.get(material) as ProgramProperties).currentProgram
+  }
+
+  /** renderer.compile for just the objects `each` visits, with the room's lights (looked up once per frame). */
+  private compile(each: (visit: (object: THREE.Object3D) => void) => void, shadowPass: boolean) {
+    const { scene } = this
+    const frame = this.renderer.info.render.frame
+    if (frame !== this.lightsFrame) {
+      this.lightsFrame = frame
+      this.lights.length = 0
+      scene.traverseVisible(object => { if ((object as THREE.Light).isLight) this.lights.push(object) })
+    }
+    const only = { traverse: each, traverseVisible: () => {} } as unknown as THREE.Object3D
+    const { fog } = scene
+    // The shadow pass draws without the scene, so without its fog.
+    if (shadowPass) scene.fog = null
+    scene.traverseVisible = visit => { this.lights.forEach(visit) }
+    try {
+      this.renderer.compile(only, this.camera, scene)
+    } finally {
+      delete (scene as Partial<THREE.Scene>).traverseVisible
+      scene.fog = fog
+    }
+  }
+
+  /**
+   * Starts the links the shadow map needs for the casters under `root`:
+   * compile() never visits its depth materials, so they used to link on the
+   * first frame each kind of caster was drawn.
+   */
+  startShadowCompile(root: THREE.Object3D) {
+    if (!this.renderer.shadowMap.enabled) return
+    const jobs: Array<{ mesh: THREE.Mesh; material: THREE.Material }> = []
+    root.traverse(object => {
+      const mesh = object as THREE.Mesh
+      if (!mesh.isMesh || !mesh.castShadow || !mesh.material) return
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        jobs.push({ mesh, material: mesh.customDepthMaterial ?? this.depthMaterialFor(material) })
+      }
+    })
+    if (jobs.length === 0) return
+    this.compile(visit => {
+      for (const { mesh, material } of jobs) {
+        const own = mesh.material
+        mesh.material = material
+        try {
+          visit(mesh)
+        } finally {
+          mesh.material = own
+        }
+      }
+    }, true)
+  }
+
+  /** A depth material with the program three's shadow pass will pick for `material` (kept, so the program stays alive). */
+  private depthMaterialFor(material: THREE.Material) {
+    const lit = material as THREE.MeshStandardMaterial
+    const side = material.shadowSide ?? SHADOW_SIDE[material.side]!
+    const key = side | (lit.map ? 4 : 0) | (material.alphaTest > 0 ? 8 : 0) | (lit.alphaMap ? 16 : 0)
+    let depth = this.depthMaterials.get(key)
+    if (!depth) {
+      depth = new THREE.MeshDepthMaterial()
+      depth.side = side
+      depth.map = lit.map ?? null
+      depth.alphaMap = lit.alphaMap ?? null
+      depth.alphaTest = material.alphaTest
+      this.depthMaterials.set(key, depth)
+    }
+    return depth
   }
 }
 

@@ -1160,6 +1160,41 @@ function measureRocketboxChest(
   const b = new THREE.Vector3()
   const c = new THREE.Vector3()
 
+  // Every ray below runs level (at one height up the body), so only the triangles that cross that
+  // height can be hit: they are sorted into thin slices once. Testing the whole body for each of the
+  // few hundred rays of a chain set was a third of a second per player.
+  const triangleCount = tris.length / 9
+  const spans = new Float64Array(triangleCount * 4)
+  let lowest = Infinity
+  let highest = -Infinity
+  for (let t = 0; t < triangleCount; t += 1) {
+    let hLo = Infinity, hHi = -Infinity, rLo = Infinity, rHi = -Infinity
+    for (let corner = 0; corner < 9; corner += 3) {
+      a.set(tris[t * 9 + corner]!, tris[t * 9 + corner + 1]!, tris[t * 9 + corner + 2]!).sub(neckOrigin)
+      const h = a.dot(up)
+      const r = a.dot(right)
+      hLo = Math.min(hLo, h)
+      hHi = Math.max(hHi, h)
+      rLo = Math.min(rLo, r)
+      rHi = Math.max(rHi, r)
+    }
+    // (A hair of slack: the dot products round differently from the ray test.)
+    const slack = unit * 1e-4
+    spans[t * 4] = hLo - slack
+    spans[t * 4 + 1] = hHi + slack
+    spans[t * 4 + 2] = rLo - slack
+    spans[t * 4 + 3] = rHi + slack
+    lowest = Math.min(lowest, hLo - slack)
+    highest = Math.max(highest, hHi + slack)
+  }
+  const SLICES = 160
+  const sliceOf = (h: number) => Math.min(SLICES - 1, Math.max(0, Math.floor(((h - lowest) / (highest - lowest)) * SLICES)))
+  const slices: number[][] = Array.from({ length: SLICES }, () => [])
+  for (let t = 0; t < triangleCount; t += 1) {
+    const last = sliceOf(spans[t * 4 + 1]!)
+    for (let slice = sliceOf(spans[t * 4]!); slice <= last; slice += 1) slices[slice]!.push(t)
+  }
+
   const frontAt = (r: number, h: number): number => {
     rayOrigin.copy(neckOrigin)
       .addScaledVector(right, r)
@@ -1167,7 +1202,9 @@ function measureRocketboxChest(
       .addScaledVector(forward, unit * 1.4)
     ray.set(rayOrigin, rayDir)
     let best = -Infinity
-    for (let i = 0; i < tris.length; i += 9) {
+    for (const t of slices[sliceOf(h)]!) {
+      if (h < spans[t * 4]! || h > spans[t * 4 + 1]! || r < spans[t * 4 + 2]! || r > spans[t * 4 + 3]!) continue
+      const i = t * 9
       a.set(tris[i]!, tris[i + 1]!, tris[i + 2]!)
       b.set(tris[i + 3]!, tris[i + 4]!, tris[i + 5]!)
       c.set(tris[i + 6]!, tris[i + 7]!, tris[i + 8]!)
@@ -1184,7 +1221,9 @@ function measureRocketboxChest(
     radDir.copy(out).negate()
     ray.set(rayOrigin, radDir)
     let best = -Infinity
-    for (let i = 0; i < tris.length; i += 9) {
+    for (const t of slices[sliceOf(h)]!) {
+      if (h < spans[t * 4]! || h > spans[t * 4 + 1]!) continue
+      const i = t * 9
       a.set(tris[i]!, tris[i + 1]!, tris[i + 2]!)
       b.set(tris[i + 3]!, tris[i + 4]!, tris[i + 5]!)
       c.set(tris[i + 6]!, tris[i + 7]!, tris[i + 8]!)

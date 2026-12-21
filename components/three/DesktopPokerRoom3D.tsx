@@ -247,9 +247,9 @@ import {
   type RenderQuality,
   type StageLights,
 } from './sceneLighting'
-import { collectTextures, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
-import { setPbrWorkerBaker } from './themeTextures'
-import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels } from './themeTextureWorkerClient'
+import { collectTextures, LinkGuard, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
+import { setPbrWorkerBaker, setReliefWorker } from './themeTextures'
+import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels, reliefToNormalInWorker } from './themeTextureWorkerClient'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from './texturePaintQueue'
 import {
   disposeSceneTextures,
@@ -5729,6 +5729,7 @@ function createSceneRuntime(
     // start them now (if the room page has not already, see preloadRoom3D.ts)
     // so the pixels are in by the time the theme asks.
     setPbrWorkerBaker(bakePbrInWorker)
+    setReliefWorker(reliefToNormalInWorker)
     // The table's own maps (felt, rail, wood, chairs) go to the workers too.
     setScenePixelBaker(bakeScenePixelsInWorker)
     // Table maps first: they are short, and every theme needs them.
@@ -5833,6 +5834,8 @@ function createSceneRuntime(
   // until its programs are linked, a new avatar stays hidden until its own
   // are, and nothing ever blocks the page waiting for the GPU.
   const programGate = new ProgramGate(renderer)
+  // Whatever the warm-ups missed waits undrawn for its link instead of freezing the page.
+  const linkGuard = deferLinks ? new LinkGuard(renderer, scene, camera) : null
   /** performance.now() deadline while drawing is held for links; 0 = drawing. */
   let holdLinksUntil = 0
   /** Textures to hand to the GPU, a few per frame, while drawing is held (null: not collected for this hold yet). */
@@ -5858,6 +5861,7 @@ function createSceneRuntime(
       try {
         if (runtime.postFx) runtime.postFx.startCompile(root)
         else startCompile(renderer, root, camera, scene, null)
+        linkGuard?.startShadowCompile(root)
         if (sceneWarm) {
           const textures = new Set<THREE.Texture>()
           collectTextures(root, textures)
@@ -6871,6 +6875,7 @@ function createSceneRuntime(
     environment.dispose()
     disposeTableTheme(runtime)
     disposeObject(scene)
+    linkGuard?.dispose()
     disposeSceneTextures()
     disposeChipTextures()
     disposeCardTextures()
@@ -6888,6 +6893,7 @@ function createSceneRuntime(
     // Start every link and hold the first frame until they are done (animate
     // polls the gate): the tab stays responsive while the driver compiles.
     precompileScene(renderer, scene, camera, postFx, false)
+    linkGuard?.startShadowCompile(scene)
     holdLinksUntil = performance.now() + SCENE_LINK_WAIT_MS
   } else {
     precompileScene(renderer, scene, camera, postFx)

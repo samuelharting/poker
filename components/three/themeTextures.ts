@@ -108,6 +108,13 @@ export function setPbrWorkerBaker(baker: PbrWorkerBaker | null) {
   pbrWorkerBaker = baker
 }
 
+/** Off-thread heightToNormal (themeTextureWorkerClient.ts reliefToNormalInWorker), injected like the baker above. */
+let reliefWorker: ((relief: Float32Array, width: number, height: number, strength: number) => Promise<Uint8ClampedArray | null>) | null = null
+
+export function setReliefWorker(worker: typeof reliefWorker) {
+  reliefWorker = worker
+}
+
 interface PbrCanvases {
   albedo: HTMLCanvasElement
   normal: HTMLCanvasElement
@@ -634,78 +641,104 @@ export function createBasementAtlasNormal(sink: TextureSink) {
   const key = 'basement-atlas-normal'
   let canvas = pbrCache.get(key)?.normal ?? null
   if (!pbrCache.has(key) && typeof document !== 'undefined') {
-    const size = BASEMENT_ATLAS_SIZE
-    const heightCanvas = document.createElement('canvas')
-    heightCanvas.width = size
-    heightCanvas.height = size
-    const context = heightCanvas.getContext('2d', { willReadFrequently: true })
-    if (context) {
-      const random = seededRandom(0xa7a5)
-      context.fillStyle = 'rgb(128,128,128)'
-      context.fillRect(0, 0, size, size)
-      for (const rect of [BASEMENT_ATLAS.posterA, BASEMENT_ATLAS.posterB, BASEMENT_ATLAS.calendar]) {
-        for (let blot = 0; blot < 18; blot += 1) {
-          const x = rect.x + random() * rect.w
-          const y = rect.y + random() * rect.h
-          const radius = 20 + random() * 60
-          const cockle = context.createRadialGradient(x, y, 0, x, y, radius)
-          const tone = random() > 0.5 ? 150 : 108
-          cockle.addColorStop(0, `rgba(${tone},${tone},${tone},0.5)`)
-          cockle.addColorStop(1, `rgba(${tone},${tone},${tone},0)`)
-          context.fillStyle = cockle
-          context.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+    const relief = paintBasementAtlasRelief()
+    if (relief) {
+      const size = BASEMENT_ATLAS_SIZE
+      const target = canvas = blankCanvas(size, size)
+      if (isTexturePaintDeferred() && reliefWorker) {
+        unpaintedCanvases.set(target, [])
+        markCanvasUnpainted(target)
+        const finish = trackAsyncTexturePaint()
+        const apply = (pixels: Uint8ClampedArray) => {
+          putPixels(target, pixels)
+          for (const texture of unpaintedCanvases.get(target) ?? []) texture.needsUpdate = true
+          unpaintedCanvases.delete(target)
+          markCanvasPainted(target)
+          finish()
         }
+        const here = () => queueTexturePaint(() => apply(heightToNormal(relief, size, size, 0.2)), key)
+        reliefWorker(relief, size, size, 0.2).then(pixels => (pixels ? apply(pixels) : here()), here)
+      } else {
+        putPixels(target, heightToNormal(relief, size, size, 0.2))
       }
-      context.filter = 'blur(1.5px)'
-      context.strokeStyle = 'rgb(70,70,70)'
-      context.lineWidth = 3
-      for (const rect of [BASEMENT_ATLAS.posterA, BASEMENT_ATLAS.posterB]) {
-        context.beginPath()
-        context.moveTo(rect.x + rect.w / 2, rect.y)
-        context.lineTo(rect.x + rect.w / 2, rect.y + rect.h)
-        context.moveTo(rect.x, rect.y + rect.h / 2)
-        context.lineTo(rect.x + rect.w, rect.y + rect.h / 2)
-        context.stroke()
-      }
-      context.filter = 'none'
-      const d = BASEMENT_ATLAS.dartboard
-      const cx = d.x + d.w / 2
-      const cy = d.y + d.h / 2
-      for (let fibre = 0; fibre < 26000; fibre += 1) {
-        const angle = random() * Math.PI * 2
-        const radius = Math.sqrt(random()) * d.w * 0.49
-        const tone = 90 + random() * 80
-        context.fillStyle = `rgb(${tone},${tone},${tone})`
-        context.fillRect(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius, 1.5, 1.5)
-      }
-      context.strokeStyle = 'rgb(240,240,240)'
-      context.lineWidth = 2.2
-      for (const ratio of [0.09, 0.18, 0.55, 0.62, 0.9, 0.97]) {
-        context.beginPath()
-        context.arc(cx, cy, (d.w / 2) * ratio, 0, Math.PI * 2)
-        context.stroke()
-      }
-      for (let segment = 0; segment < 20; segment += 1) {
-        const angle = (segment / 20) * Math.PI * 2 - Math.PI / 2 - Math.PI / 20
-        context.beginPath()
-        context.moveTo(cx + Math.cos(angle) * d.w * 0.09, cy + Math.sin(angle) * d.w * 0.09)
-        context.lineTo(cx + Math.cos(angle) * d.w * 0.485, cy + Math.sin(angle) * d.w * 0.485)
-        context.stroke()
-      }
-      const p = BASEMENT_ATLAS.pennant
-      for (let speck = 0; speck < 5000; speck += 1) {
-        const tone = 100 + random() * 56
-        context.fillStyle = `rgb(${tone},${tone},${tone})`
-        context.fillRect(p.x + random() * p.w, p.y + random() * p.h, 2, 2)
-      }
-      const pixels = context.getImageData(0, 0, size, size).data
-      const relief = new Float32Array(size * size)
-      for (let index = 0; index < relief.length; index += 1) relief[index] = (pixels[index * 4]! / 255) * 6
-      canvas = canvasFromPixels(size, size, heightToNormal(relief, size, size, 0.2))
     }
-    pbrCache.set(key, canvas ? { albedo: heightCanvas, normal: canvas, roughness: null } : null)
+    pbrCache.set(key, canvas ? { albedo: canvas, normal: canvas, roughness: null } : null)
   }
   return wrapCanvas(sink, canvas, { linear: true })
+}
+
+/** The atlas relief as heights (null without a 2D context). */
+function paintBasementAtlasRelief(): Float32Array | null {
+  const size = BASEMENT_ATLAS_SIZE
+  const heightCanvas = document.createElement('canvas')
+  heightCanvas.width = size
+  heightCanvas.height = size
+  const context = heightCanvas.getContext('2d', { willReadFrequently: true })
+  if (context) {
+    const random = seededRandom(0xa7a5)
+    context.fillStyle = 'rgb(128,128,128)'
+    context.fillRect(0, 0, size, size)
+    for (const rect of [BASEMENT_ATLAS.posterA, BASEMENT_ATLAS.posterB, BASEMENT_ATLAS.calendar]) {
+      for (let blot = 0; blot < 18; blot += 1) {
+        const x = rect.x + random() * rect.w
+        const y = rect.y + random() * rect.h
+        const radius = 20 + random() * 60
+        const cockle = context.createRadialGradient(x, y, 0, x, y, radius)
+        const tone = random() > 0.5 ? 150 : 108
+        cockle.addColorStop(0, `rgba(${tone},${tone},${tone},0.5)`)
+        cockle.addColorStop(1, `rgba(${tone},${tone},${tone},0)`)
+        context.fillStyle = cockle
+        context.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+      }
+    }
+    context.filter = 'blur(1.5px)'
+    context.strokeStyle = 'rgb(70,70,70)'
+    context.lineWidth = 3
+    for (const rect of [BASEMENT_ATLAS.posterA, BASEMENT_ATLAS.posterB]) {
+      context.beginPath()
+      context.moveTo(rect.x + rect.w / 2, rect.y)
+      context.lineTo(rect.x + rect.w / 2, rect.y + rect.h)
+      context.moveTo(rect.x, rect.y + rect.h / 2)
+      context.lineTo(rect.x + rect.w, rect.y + rect.h / 2)
+      context.stroke()
+    }
+    context.filter = 'none'
+    const d = BASEMENT_ATLAS.dartboard
+    const cx = d.x + d.w / 2
+    const cy = d.y + d.h / 2
+    for (let fibre = 0; fibre < 26000; fibre += 1) {
+      const angle = random() * Math.PI * 2
+      const radius = Math.sqrt(random()) * d.w * 0.49
+      const tone = 90 + random() * 80
+      context.fillStyle = `rgb(${tone},${tone},${tone})`
+      context.fillRect(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius, 1.5, 1.5)
+    }
+    context.strokeStyle = 'rgb(240,240,240)'
+    context.lineWidth = 2.2
+    for (const ratio of [0.09, 0.18, 0.55, 0.62, 0.9, 0.97]) {
+      context.beginPath()
+      context.arc(cx, cy, (d.w / 2) * ratio, 0, Math.PI * 2)
+      context.stroke()
+    }
+    for (let segment = 0; segment < 20; segment += 1) {
+      const angle = (segment / 20) * Math.PI * 2 - Math.PI / 2 - Math.PI / 20
+      context.beginPath()
+      context.moveTo(cx + Math.cos(angle) * d.w * 0.09, cy + Math.sin(angle) * d.w * 0.09)
+      context.lineTo(cx + Math.cos(angle) * d.w * 0.485, cy + Math.sin(angle) * d.w * 0.485)
+      context.stroke()
+    }
+    const p = BASEMENT_ATLAS.pennant
+    for (let speck = 0; speck < 5000; speck += 1) {
+      const tone = 100 + random() * 56
+      context.fillStyle = `rgb(${tone},${tone},${tone})`
+      context.fillRect(p.x + random() * p.w, p.y + random() * p.h, 2, 2)
+    }
+    const pixels = context.getImageData(0, 0, size, size).data
+    const relief = new Float32Array(size * size)
+    for (let index = 0; index < relief.length; index += 1) relief[index] = (pixels[index * 4]! / 255) * 6
+    return relief
+  }
+  return null
 }
 
 // ---------------------------------------------------------------------------
