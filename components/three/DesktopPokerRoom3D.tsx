@@ -1118,6 +1118,7 @@ function setSeatPosition(seat: SeatRuntime, visualSeat: number) {
   const railOuter = at(RAIL_WIDTH, RAIL_PEAK_Y)
   seat.seatShiftZ = THREE.MathUtils.clamp(railOuter[2] + 0.18 - 0.12, -1.1, 0)
   seat.chair.position.z = seat.seatShiftZ
+  seat.anchors.bodyZ = 0.03 + seat.seatShiftZ
 
   // Forearms rest on the padded rail; hole cards sit on the felt just inside it.
   // The wrist target sits a forearm's thickness above the padding so arms lie
@@ -4351,6 +4352,7 @@ function animateSeat(
     punch: prank?.punch ?? null,
     punchedElapsed: prank?.punchedElapsed ?? null,
     punchedSide: prank?.punchedSide,
+    punchedByHero: prank?.punchedByHero,
     punchedFrom: prank?.punchedFrom ?? null,
     dealing,
     chat: tableChat,

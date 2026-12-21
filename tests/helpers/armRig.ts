@@ -148,6 +148,7 @@ export class ArmSeat {
     const f = this.fixture
     this.asset = createAvatarAssetInstanceFromTemplate(templates.get(person)!)
     this.anchors = structuredClone(f.anchors)
+    this.anchors.bodyZ = 0.03 + f.shiftZ
     this.state = createAvatarAnimatorState(seedName)
     this.root.position.fromArray(f.pos)
     this.root.rotation.y = f.rotY
@@ -342,4 +343,10 @@ export class ArmRecorder {
       this.last[side] = [now, before ? before[0] : null]
     }
   }
+}
+
+/** A body's lips in its head bone's space (from the room: the face rig's own measurement). */
+export function mouthOf(person: Person) {
+  const own = SEATS.find(entry => entry.person === person)?.mouth
+  return own ? new THREE.Vector3().fromArray(own) : null
 }

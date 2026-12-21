@@ -30,7 +30,7 @@ export const ARM_MOVES: ArmMove[] = [
   ...[0, 1, 2, 3].map(kind => ({ name: `rest-${['rail', 'cup', 'protector', 'touch'][kind]}`, seconds: 6, setup: () => { DEV.__cardRest = kind } })),
   { name: 'peek', seconds: 4.5, input: t => ({ peeking: t < 2.6 }) },
   ...[0, 1, 2, 3, 4].map(kind => ({ name: `fidget-${['corner', 'tap', 'square', 'protect', 'hold'][kind]}`, seconds: 4.5, setup: () => { DEV.__cardFidget = kind } })),
-  ...[0, 1].map(kind => ({ name: `chips-${['cascade', 'clicks'][kind]}`, seconds: 8, input: () => ({ chipTricks: true }), setup: (seat: ArmSeat) => { seat.state.chipTrickRequest = kind } })),
+  ...[0, 1].map(kind => ({ name: `chips-${['cascade', 'clicks'][kind]}`, seconds: 8, input: (_t: number, seat: ArmSeat) => { seat.state.chipTrickGrip = [seat.anchors.stack[0] - 0.2, seat.anchors.stack[1] + 0.1, seat.anchors.stack[2] + 0.1]; return { chipTricks: true } }, setup: (seat: ArmSeat) => { seat.state.chipTrickRequest = kind } })),
   ...Object.entries(IDLES).map(([name, kind]) => ({ name: `idle-${name}`, seconds: 6, input: () => ({ tvBearing: [0.5, -0.2] as never }), setup: () => { DEV.__idleForce = kind } })),
   cue('check', 'check'), cue('call', 'call', 0.2), cue('bet', 'bet', 0.4), cue('raise-big', 'raise', 1), cue('all-in', 'all_in', 1),
   ...[0, 1, 2].map(style => cue(`fold-${style}`, 'fold', 0.3, seat => { seat.state.foldStyleForce = style })),
