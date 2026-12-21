@@ -38,6 +38,8 @@ async function capture(pin) {
     window.__pokerBakedFit = false
     localStorage.setItem('poker-night:render-pin', want)
   }, { id: `calib${Math.random().toString(36).slice(2, 8)}`, want: pin, party: process.env.PARTY ?? 'localhost:1999' })
+  page.on('pageerror', error => console.log('page:', error.message.slice(0, 200)))
+  page.on('console', message => { if (message.type() === 'error') console.log('page:', message.text().slice(0, 300)) })
   await page.goto(`${appUrl}/room/1`, { waitUntil: 'load', timeout: 200000 })
   await page.getByPlaceholder('e.g. PhilIvey').fill('Calib')
   await page.getByRole('button', { name: 'Enter Room' }).click()
@@ -60,11 +62,19 @@ async function capture(pin) {
     target.depthBuffer = true
     target.texture.type = 1015
     target.setSize(width, height)
+    // A stand-in scene with the same children: the room's LinkGuard (shaderWarmup.ts) skips whatever is not linked yet, here we wait for it.
+    const stand = new scene.constructor()
+    stand.children = scene.children
+    stand.background = scene.background
+    stand.environment = scene.environment
+    stand.environmentIntensity = scene.environmentIntensity
+    stand.environmentRotation.copy(scene.environmentRotation)
+    stand.fog = scene.fog
     const grab = () => {
       renderer.shadowMap.needsUpdate = true
       renderer.setRenderTarget(target)
       renderer.clear()
-      renderer.render(scene, camera)
+      renderer.render(stand, camera)
       const pixels = new Float32Array(width * height * 4)
       renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels)
       renderer.setRenderTarget(null)
@@ -95,6 +105,7 @@ async function capture(pin) {
       else object.visible = false
     })
     renderer.setClearColor(0, 0)
+    stand.background = null
     return { colour, where: encode(grab()) }
   }, { width: W, height: H, roots: [...new Set(manifest.groups.flatMap(group => group.members.map(member => member.key.split('/')[0].replace(/#\d+$/, ''))))], groups: manifest.groups.map(group => group.name), baked: pin === '2.0' })
   await page.context().close()
@@ -104,6 +115,9 @@ async function capture(pin) {
 
 const live = await capture('1.0')
 const baked = await capture('2.0')
+const filled = pixels => pixels.reduce((count, value, index) => count + (index % 4 < 3 && value !== 0 ? 1 : 0), 0) / (W * H * 3)
+console.log(`drawn: realtime ${filled(live.colour).toFixed(2)}, baked ${filled(baked.colour).toFixed(2)}, positions ${filled(baked.where).toFixed(2)}`)
+if (filled(baked.where) < 0.3) { console.error('The positions did not draw: nothing written.', [...new Set(baked.where.filter((_, index) => index % 4 === 3))].slice(0, 9)); process.exit(1) }
 await browser.close()
 
 function solve(A, b) {
