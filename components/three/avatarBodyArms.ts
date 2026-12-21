@@ -477,9 +477,14 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
         const above = 1 - smoothstep(anchors.stack[1] + 0.25, anchors.stack[1] + 0.4, ikTarget.y)
         const w = stackFree * above
         if (w > 0.001) {
-          const k = (STACK_CLEAR_RADIUS / dist - 1) * w
+          // Out to the side near the edge, up and over near the middle. (Arms round: pushed only
+          // sideways, a hand crossing the stack was thrown from one side of it to the other as it
+          // passed the middle.)
+          const k = (STACK_CLEAR_RADIUS / dist - 1) * w * smoothstep(0.02, 0.14, dist)
           ikTarget.x += dx * k
           ikTarget.z += dz * k
+          const over = anchors.stack[1] + 0.24
+          if (ikTarget.y < over) ikTarget.y += (over - ikTarget.y) * w * (1 - smoothstep(0.04, 0.17, dist))
         }
       }
     }

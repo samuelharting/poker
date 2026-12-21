@@ -19,9 +19,11 @@
  */
 
 export const BIG_WIN_STYLES = ['lean', 'fist', 'smug', 'rake'] as const
-export const BIG_LOSS_STYLES = ['headhands', 'stare', 'exhale', 'crossed'] as const
+// (Arms round: head in hands, crossed arms, the chin rest and the neck rub are gone. Hands at the
+// face and arms across the chest only ever read as puppetry on these bodies, half inside them.)
+export const BIG_LOSS_STYLES = ['stare', 'exhale'] as const
 export const ALL_IN_STYLES = ['conviction', 'nervous'] as const
-export const FACING_STYLES = ['tank', 'chin', 'neck', 'stare'] as const
+export const FACING_STYLES = ['tank', 'stare'] as const
 export const CHECK_STYLES = ['knuckle', 'tap'] as const
 
 export type ReactionFamily = 'bigwin' | 'bigloss' | 'allin' | 'facing' | 'check'
@@ -58,16 +60,12 @@ export const WIN_LEAN = 0
 export const WIN_FIST = 1
 export const WIN_SMUG = 2
 export const WIN_RAKE = 3
-export const LOSS_HEADHANDS = 0
-export const LOSS_STARE = 1
-export const LOSS_EXHALE = 2
-export const LOSS_CROSSED = 3
+export const LOSS_STARE = 0
+export const LOSS_EXHALE = 1
 export const ALLIN_CONVICTION = 0
 export const ALLIN_NERVOUS = 1
 export const FACING_TANK = 0
-export const FACING_CHIN = 1
-export const FACING_NECK = 2
-export const FACING_STARE = 3
+export const FACING_STARE = 1
 export const CHECK_KNUCKLE = 0
 export const CHECK_TAP = 1
 
@@ -95,12 +93,12 @@ export function reactionHash(text: string) {
 const HEAT_FAVOURS: Record<ReactionFamily, readonly number[]> = {
   // A monster pot: the fist and the rake.
   bigwin: [WIN_FIST, WIN_RAKE],
-  // A brutal loss: head in hands and the stare.
-  bigloss: [LOSS_HEADHANDS, LOSS_STARE],
+  // A brutal loss: the stare.
+  bigloss: [LOSS_STARE],
   // A huge shove (most of a deep stack): nerves.
   allin: [ALLIN_NERVOUS],
-  // A huge bet to call: the tank and the stare down.
-  facing: [FACING_TANK, FACING_STARE],
+  // A huge bet to call: the stare down.
+  facing: [FACING_STARE],
   check: [],
 }
 
