@@ -17,6 +17,7 @@ import {
   MIN_HAND_DEPTH,
   MAX_REACH_Y,
   type HandPose,
+  HandTouch,
   type HeroHandsAnchors,
   type HeroDealInput,
   type HeroHandsInput,
@@ -54,7 +55,8 @@ import { loadRocketboxSource } from './avatarAssetLoader'
 import { ROCKETBOX_BODY_SKIN_TONE, type RocketboxAvatarModelId } from './avatarModelCatalog'
 import { setAvatarSkinTone } from './avatarStyle'
 import {
-  buildRealisticHandGeometry,
+  buildRiggedHandGeometry,
+  realisticTouchShapes,
   createRealisticHandMaterial,
   sleeveDebug,
   setSleeveOutfit,
@@ -66,13 +68,14 @@ import {
   REAL_REST,
   realisticFlipShapes,
   realisticPropShapes,
-  measureRealisticHandSites,
   type HandSite,
   realisticHandShapes,
   realisticHoldShape,
   realisticShapeReference,
   setActiveRealisticHand,
+  type RealisticHandSource,
 } from './firstPersonHandRealistic'
+import { addStillSkin, aimForearm, createDirectSkeleton, createHandRig, createHandRigShape, getRigSite, HAND_JOINTS, mixHandAngles, poseHandRig, resetSkeleton, skinVertex, type HandRig, type HandRigShape } from './firstPersonHandRig'
 import { getPokerActionMotionProfile } from './pokerActionPose'
 import { getPunchImpactAt } from './prankTimeline'
 import { DEFAULT_PEEK_STYLE_3D, readPeekStyle3D, type PeekStyle3D } from '@/lib/peekStyle'
@@ -253,8 +256,12 @@ const MIN_FORWARD = MIN_HAND_DEPTH
 
 export interface FirstPersonHands {
   root: THREE.Group
-  right: THREE.Mesh
-  left: THREE.Mesh
+  right: THREE.SkinnedMesh
+  left: THREE.SkinnedMesh
+  /** The joints of each realistic hand (null while the drawn hands stand in): see firstPersonHandRig.ts. */
+  rigs: { right: HandRig; left: HandRig } | null
+  /** How far each hand is moved so its fingers are on what they touch (camera space, m; eased: see applyTouch). */
+  touch: { right: THREE.Vector3; left: THREE.Vector3 }
   geometry: THREE.BufferGeometry
   material: THREE.MeshStandardMaterial
   /** Silhouette ink: a back-face hull of each hand (a child mesh, one extra draw per hand). */
@@ -306,7 +313,7 @@ export interface FirstPersonHands {
    * Each hand's cast shadow (right, left): the hand's own shape, laid flat on the rail away from the
    * lamp, so fingers throw finger-shaped shadows (the soft blob above is only the dark under the palm).
    */
-  casts: THREE.Mesh[]
+  casts: THREE.SkinnedMesh[]
   castMaterial: THREE.MeshBasicMaterial
   /** The soft dark under the two hole cards while they lie on the rail. */
   cardsShadow: THREE.Mesh
@@ -402,11 +409,15 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     cuff: new THREE.Color('#d6d0c4'), // off-white: a near-white cuff bloomed into a glow under the lamps
   }
   const geometry = buildHandGeometry()
+  addStillSkin(geometry)
   const material = createHandMaterial(colors)
   const hull = createHandHullMaterial()
   const hulls: THREE.Mesh[] = []
   const makeHand = (mirror: boolean) => {
-    const mesh = new THREE.Mesh(geometry, material)
+    const mesh = new THREE.SkinnedMesh(geometry, material)
+    // (The joints are the hand's own space: the rig writes their matrices, see firstPersonHandRig.ts.)
+    mesh.bindMode = THREE.DetachedBindMode
+    mesh.bind(createDirectSkeleton(), new THREE.Matrix4())
     mesh.name = mirror ? 'first-person-hand-left' : 'first-person-hand-right'
     mesh.frustumCulled = false
     mesh.castShadow = false
@@ -477,7 +488,9 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   })
   const castMaterial = createCastShadowMaterial()
   const casts = [right, left].map((hand, index) => {
-    const cast = new THREE.Mesh(geometry, index === 0 ? castMaterial : castMaterial.clone())
+    const cast = new THREE.SkinnedMesh(geometry, index === 0 ? castMaterial : castMaterial.clone())
+    cast.bindMode = THREE.DetachedBindMode
+    cast.bind(hand.skeleton, new THREE.Matrix4())
     cast.name = index === 0 ? 'first-person-hand-cast-right' : 'first-person-hand-cast-left'
     cast.frustumCulled = false
     cast.castShadow = false
@@ -509,6 +522,8 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     root,
     right,
     left,
+    rigs: null,
+    touch: { right: new THREE.Vector3(), left: new THREE.Vector3() },
     geometry,
     material,
     hull,
@@ -570,6 +585,11 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   // Dev: put the drawn (fallback) hands back, to look at them with every shape.
   if (DEV_HOOKS && hands.dev) hands.dev.useProcedural = () => {
     hands.realisticGeneration += 1
+    hands.rigs = null
+    for (const mesh of [hands.right, hands.left]) {
+      resetSkeleton(mesh.skeleton)
+      mesh.morphTargetInfluences = undefined
+    }
     for (const mesh of [hands.right, hands.left, ...hands.hulls, ...hands.casts]) {
       mesh.geometry = geometry
       mesh.updateMorphTargets()
@@ -584,6 +604,27 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   hands.input.anchors = hands.anchors
   root.visible = false
   return hands
+}
+
+/** One person's jointed hand with every shape the gestures use (a real hand's resting fan, curl and thumb): its geometry and what its two rigs share. */
+export function buildHeroHand(source: RealisticHandSource, person: RocketboxAvatarModelId, occlusion?: Float32Array): { geometry: THREE.BufferGeometry; shape: HandRigShape } {
+  const drawn = getHandShapePoses()
+  const relaxed = realisticShapeReference(drawn)
+  const shapes = [...realisticHandShapes(drawn, person), realisticHoldShape(drawn), ...realisticFlipShapes(drawn, person), ...realisticPropShapes(drawn, person), ...realisticTouchShapes(drawn, person)]
+  const geometry = buildRiggedHandGeometry(source, shapes[0]!, relaxed, HAND_JOINTS, occlusion)
+  setHandMorphSlots(geometry, REALISTIC_SLOTS)
+  return { geometry, shape: createHandRigShape(source, shapes, relaxed) }
+}
+
+/** Puts a built hand on both meshes (and their shadows). */
+export function installHeroHand(hands: FirstPersonHands, geometry: THREE.BufferGeometry, shape: HandRigShape) {
+  hands.geometry = geometry
+  hands.rigs = { right: createHandRig(shape), left: createHandRig(shape) }
+  for (const mesh of [hands.right, hands.left, ...hands.casts, ...hands.hulls]) mesh.geometry = geometry
+  // (The pose code writes shape weights where a morph's influences would be; the rig reads them.)
+  hands.right.morphTargetInfluences = hands.rigs.right.weights
+  hands.left.morphTargetInfluences = hands.rigs.left.weights
+  for (const mesh of [...hands.casts, ...hands.hulls]) mesh.morphTargetInfluences = undefined
 }
 
 /**
@@ -605,11 +646,7 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
         hands.realisticFailed = true
         return
       }
-      const shapes = getHandShapePoses()
-      // The same gestures, with a real hand's resting fan, curl and thumb.
-      const geometry = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes, person), realisticHoldShape(shapes), ...realisticFlipShapes(shapes, person), ...realisticPropShapes(shapes, person)], realisticShapeReference(shapes))
-      setHandMorphSlots(geometry, REALISTIC_SLOTS)
-      geometry.userData.handSites = measureRealisticHandSites(source, geometry)
+      const { geometry, shape } = buildHeroHand(source, person)
       setSleeveOutfit(source, person)
       const material = createRealisticHandMaterial(source)
       setAvatarSkinTone(material, ROCKETBOX_BODY_SKIN_TONE[person])
@@ -621,42 +658,31 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
         }
         hands.geometry.dispose()
         hands.material.dispose()
-        hands.geometry = geometry
+        installHeroHand(hands, geometry, shape)
         hands.material = material
-        for (const mesh of [hands.right, hands.left]) {
-          mesh.geometry = geometry
-          mesh.material = material
-          mesh.updateMorphTargets()
-        }
-        for (const ink of [...hands.hulls, ...hands.casts]) {
-          ink.geometry = geometry
-          ink.updateMorphTargets()
-        }
-        setActiveRealisticHand({ person, source, relaxed: shapes[0]!, occlusion: geometry.userData.occlusion as Float32Array | undefined })
+        hands.right.material = material
+        hands.left.material = material
+        setActiveRealisticHand({ person, source, relaxed: getHandShapePoses()[0]!, occlusion: geometry.userData.occlusion as Float32Array | undefined })
         hands.realisticReady = true
         // Dev: re-pose the hand shapes in place (tune REAL_HOLD from the console, then call this).
         if (DEV_HOOKS && hands.dev) hands.dev.rebuild = () => {
-          const next = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes, person), realisticHoldShape(shapes), ...realisticFlipShapes(shapes, person), ...realisticPropShapes(shapes, person)], realisticShapeReference(shapes), geometry.userData.occlusion as Float32Array | undefined)
-          setHandMorphSlots(next, REALISTIC_SLOTS)
-          next.userData.handSites = measureRealisticHandSites(source, next)
-          for (const mesh of [hands.right, hands.left, ...hands.hulls, ...hands.casts]) {
-            mesh.geometry = next
-            mesh.updateMorphTargets()
-          }
+          const next = buildHeroHand(source, person, geometry.userData.occlusion as Float32Array | undefined)
           hands.geometry.dispose()
-          hands.geometry = next
+          installHeroHand(hands, next.geometry, next.shape)
         }
       }
       if (!hands.linkBeforeSwap) {
         swap()
         return
       }
-      // Same geometry, material and shadow flags as the drawn hands: the same program.
-      const probe = new THREE.Mesh(geometry, material)
+      // Same geometry, material, joints and shadow flags as the drawn hands: the same program.
+      const probe = new THREE.SkinnedMesh(geometry, material)
+      probe.bind(hands.right.skeleton, new THREE.Matrix4())
       probe.castShadow = hands.right.castShadow
       probe.receiveShadow = hands.right.receiveShadow
-      // (And the cast shadow's program for this geometry: its morph count differs from the drawn hand's.)
-      const castProbe = new THREE.Mesh(geometry, hands.castMaterial)
+      // (And the cast shadow's program for this geometry: it has no morphs, the drawn hand has.)
+      const castProbe = new THREE.SkinnedMesh(geometry, hands.castMaterial)
+      castProbe.bind(hands.right.skeleton, new THREE.Matrix4())
       castProbe.castShadow = false
       castProbe.receiveShadow = false
       const probes = new THREE.Group()
@@ -670,7 +696,7 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
 }
 
 /** The realistic hand's extra shapes: the card hold after the four of HAND_MORPH, then the raised middle finger (half, up), then the smoke's cigarette and lighter holds. */
-const REALISTIC_SLOTS = { hold: HAND_HOLD_MORPH, flipHalf: HAND_HOLD_MORPH + 1, flip: HAND_HOLD_MORPH + 2, smoke: HAND_HOLD_MORPH + 3, lighter: HAND_HOLD_MORPH + 4 }
+const REALISTIC_SLOTS = { hold: HAND_HOLD_MORPH, flipHalf: HAND_HOLD_MORPH + 1, flip: HAND_HOLD_MORPH + 2, smoke: HAND_HOLD_MORPH + 3, lighter: HAND_HOLD_MORPH + 4, chip: HAND_HOLD_MORPH + 5, card: HAND_HOLD_MORPH + 6, rake: HAND_HOLD_MORPH + 7 }
 
 export interface BendableCard {
   geometries: THREE.BufferGeometry[]
@@ -878,13 +904,13 @@ function createCastShadowMaterial() {
   })
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vCastFade;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCastFade = 1.0 - smoothstep(-0.02, 0.085, position.z);')
+      .replace('#include <common>', '#include <common>\n#ifdef USE_SKINNING\nattribute vec3 handRest;\n#endif\nvarying float vCastFade;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef USE_SKINNING\nvCastFade = 1.0 - smoothstep(-0.02, 0.085, handRest.z);\n#else\nvCastFade = 1.0 - smoothstep(-0.02, 0.085, position.z);\n#endif')
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vCastFade;')
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vCastFade;')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-cast-shadow-v1'
+  material.customProgramCacheKey = () => 'first-person-hand-cast-shadow-v2'
   return material
 }
 
@@ -997,7 +1023,8 @@ function getContactVertices(geometry: THREE.BufferGeometry) {
   if (list) return list
   const position = geometry.getAttribute('position')
   const picked: number[] = []
-  for (let index = 0; index < position.count; index += 2) if (position.getZ(index) < 0.03) picked.push(index)
+  const step = geometry.getAttribute('handRest') ? 4 : 2
+  for (let index = 0; index < position.count; index += step) if (position.getZ(index) < 0.03) picked.push(index)
   list = Uint32Array.from(picked)
   contactVertices.set(geometry, list)
   return list
@@ -1030,12 +1057,14 @@ const unseatedGap = [0, 0]
  */
 export function getRailClearance(mesh: THREE.Mesh, origin: THREE.Vector3, up: THREE.Vector3, forward: THREE.Vector3) {
   const geometry = mesh.geometry
+  const rigged = (mesh as Partial<THREE.SkinnedMesh>).isSkinnedMesh === true && !geometry.morphAttributes.position
   const base = geometry.getAttribute('position').array as ArrayLike<number>
   const morphs = geometry.morphAttributes.position ?? []
   const influences = mesh.morphTargetInfluences ?? []
   const list = getContactVertices(geometry)
   mesh.updateMatrix()
   const e = mesh.matrix.elements
+  const joints = rigged ? (mesh as THREE.SkinnedMesh).skeleton.boneMatrices : null
   let lowest = Infinity
   for (let n = 0; n < list.length; n += 1) {
     const i = list[n]! * 3
@@ -1049,6 +1078,12 @@ export function getRailClearance(mesh: THREE.Mesh, origin: THREE.Vector3, up: TH
       x += w * d[i]!
       y += w * d[i + 1]!
       z += w * d[i + 2]!
+    }
+    if (joints) {
+      skinVertex(geometry, joints, list[n]!, seatPoint)
+      x = seatPoint.x
+      y = seatPoint.y
+      z = seatPoint.z
     }
     seatPoint.set(e[0]! * x + e[4]! * y + e[8]! * z + e[12]!, e[1]! * x + e[5]! * y + e[9]! * z + e[13]!, e[2]! * x + e[6]! * y + e[10]! * z + e[14]!).sub(origin)
     const f = seatPoint.dot(forward)
@@ -1068,7 +1103,7 @@ export function getRailClearance(mesh: THREE.Mesh, origin: THREE.Vector3, up: TH
 function seatOnRail(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1) {
   if (!mesh.visible) return
   const near = (value: number, soft: number, hard: number) => 1 - smoothstep01((Math.abs(value) - soft) / (hard - soft))
-  const w = getGrounded(pose) * near(pose.y - getRestY(side), 0.03, 0.1) * near(pose.depth - HAND_DEPTH, 0.03, 0.1) * (1 - clamp(pose.flip, 0, 1)) * (1 - clamp(pose.hold, 0, 1))
+  const w = getGrounded(pose) * near(pose.y - getRestY(side), 0.03, 0.1) * near(pose.depth - HAND_DEPTH, 0.03, 0.1) * (1 - clamp(pose.air, 0, 1)) * (1 - clamp(pose.flip, 0, 1)) * (1 - clamp(pose.hold, 0, 1))
   if (w <= 0.001 || !SEAT.on) return
   const gap = getRailClearance(mesh, restSpot, railUp, railForward) - SEAT.lift
   if (!Number.isFinite(gap)) return
@@ -1107,12 +1142,29 @@ function applyHand(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, tanHalf: numb
     const up = bird < 0.5 ? 0 : 2 * bird - 1
     // The grip is a shape of its own on a real hand (it takes over from the resting shape as the
     // hand comes onto the cards); the drawn hand makes do with a loose pinch.
-    const rest = (holds ? 1 - grip : 1) * (1 - half - up)
+    // The shapes that touch things take over from the resting one by their weights.
+    const touches = slots.chip !== undefined && influences.length > slots.rake!
+    const chip = clamp(pose.chip, 0, 1)
+    const cardPinch = clamp(pose.card, 0, 1) * (1 - chip)
+    const rake = clamp(pose.rake, 0, 1) * (1 - chip) * (1 - cardPinch)
+    const handled = touches ? 1 - chip - cardPinch - rake : 1
+    const rest = (holds ? 1 - grip : 1) * (1 - half - up) * handled
     influences[HAND_MORPH.fist] = (holds ? pose.fist : pose.fist + 0.2 * grip) * rest
     influences[HAND_MORPH.open] = pose.open * rest
     influences[HAND_MORPH.pinch] = (holds ? pose.pinch : pose.pinch + 0.35 * grip) * rest
     influences[HAND_MORPH.flutter] = pose.flutter * rest
-    if (holds) influences[slots.hold] = grip * (1 - half - up)
+    if (touches) {
+      const own = (1 - grip) * (1 - half - up)
+      influences[slots.chip!] = chip * own
+      influences[slots.card!] = cardPinch * own
+      influences[slots.rake!] = rake * own
+      // (Opening and closing still work on top: fingers open before they close on something.)
+      influences[HAND_MORPH.open] = pose.open * (rest + 0.8 * (1 - handled) * own)
+    } else {
+      influences[HAND_MORPH.fist] = Math.max(influences[HAND_MORPH.fist]!, 0.4 * Math.max(chip, cardPinch, rake) * rest)
+      influences[HAND_MORPH.pinch] = Math.max(influences[HAND_MORPH.pinch]!, 0.5 * Math.max(chip, cardPinch) * rest)
+    }
+    if (holds) influences[slots.hold] = grip * (1 - half - up) * handled
     if (flips) {
       influences[slots.flipHalf] = half
       influences[slots.flip] = up
@@ -1312,13 +1364,95 @@ function applyGuard(hands: FirstPersonHands, time: number) {
   basisY.copy(gripPalm)
   basisZ.copy(gripFingers).negate()
   setHandFrame(mesh, gripOrigin, mirrored, weight)
+}
+
+/** The guarding hand's fingers: cupped (see GUARD.fist). Written before the joints are worked out. */
+function shapeGuard(hands: FirstPersonHands, time: number) {
+  const spec = PEEK_STYLE_SPECS[hands.peek.style]
+  const tune = spec.guard
+  const mesh = spec.side === -1 ? hands.right : hands.left
   const influences = mesh.morphTargetInfluences
-  if (influences) {
-    influences[HAND_MORPH.fist] = influences[HAND_MORPH.fist]! + (tune.fist + 0.015 * breath - influences[HAND_MORPH.fist]!) * weight
-    influences[HAND_MORPH.open] = influences[HAND_MORPH.open]! * (1 - weight)
-    influences[HAND_MORPH.pinch] = influences[HAND_MORPH.pinch]! * (1 - weight)
-    influences[HAND_MORPH.flutter] = influences[HAND_MORPH.flutter]! * (1 - weight)
+  const weight = mesh.visible ? hands.peek.guard : 0
+  if (!tune || !influences || weight <= 0.001) return
+  const breath = Math.sin(time * 1.15) * weight
+  influences[HAND_MORPH.fist] = influences[HAND_MORPH.fist]! + (tune.fist + 0.015 * breath - influences[HAND_MORPH.fist]!) * weight
+  influences[HAND_MORPH.open] = influences[HAND_MORPH.open]! * (1 - weight)
+  influences[HAND_MORPH.pinch] = influences[HAND_MORPH.pinch]! * (1 - weight)
+  influences[HAND_MORPH.flutter] = influences[HAND_MORPH.flutter]! * (1 - weight)
+}
+
+/** Works out the joints from the shapes as mixed this frame. A fast drive (the punch) takes them straight. */
+function mixJoints(hands: FirstPersonHands, side: 1 | -1, dt: number, snap: boolean) {
+  const mesh = side === 1 ? hands.right : hands.left
+  const rig = rigOf(hands, side)
+  if (!rig || !mesh.visible) return
+  mixHandAngles(rig, dt, snap || (side === 1 && hands.target.punch.side === 1))
+  poseHandRig(rig, mesh.skeleton)
+}
+
+/**
+ * Where each forearm comes from (the lens's space, m): a point behind and outside the elbow, low by the
+ * player's ribs. The hand is placed by its pose; the forearm runs from it toward here and the wrist
+ * takes up the difference, so a hand that cocks, dips or turns does it at the wrist.
+ */
+export const ELBOW = { x: 0.36, y: -0.6, z: -0.24 }
+const elbowAt = new THREE.Vector3()
+const elbowQuat = new THREE.Quaternion()
+function aimArm(hands: FirstPersonHands, side: 1 | -1) {
+  const mesh = side === 1 ? hands.right : hands.left
+  const rig = rigOf(hands, side)
+  if (!rig || !mesh.visible) return
+  const shown = side === 1 ? hands.shown.right : hands.shown.left
+  // (The punch and the raised finger turn hand and forearm as one: they are built that way.)
+  const weight = (1 - smoothstep01(clamp(shown.punch, 0, 1))) * (1 - smoothstep01(clamp(shown.flip, 0, 1)))
+  elbowAt.set(ELBOW.x * side, ELBOW.y, ELBOW.z).sub(mesh.position).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
+  elbowAt.x *= side
+  aimForearm(rig, elbowAt, weight)
+  poseHandRig(rig, mesh.skeleton)
+}
+
+/** How quickly a hand eases onto what it touches and off it again (s). */
+const TOUCH_EASE = 0.028
+const touchSite = new THREE.Vector3()
+const touchOther = new THREE.Vector3()
+
+/** The touching point of a hand in its own space (see HandTouch). */
+function getTouchLocal(hands: FirstPersonHands, side: 1 | -1, what: HandTouch, out: THREE.Vector3): boolean {
+  const rig = rigOf(hands, side)
+  if (!rig) return false
+  getRigSite(rig, 'indexTip', out).add(getRigSite(rig, 'middleTip', touchOther))
+  if (what === HandTouch.Tips) {
+    out.add(getRigSite(rig, 'ringTip', touchOther)).multiplyScalar(1 / 3)
+    return true
   }
+  out.multiplyScalar(0.5).add(getRigSite(rig, 'thumbTip', touchOther)).multiplyScalar(0.5)
+  return true
+}
+
+/**
+ * Brings the fingers onto what the pose says they touch (HandPose.touch): the hand is slid, across the
+ * screen only, until its touching point is on the target. The slide is eased, so a touch cut short by
+ * another action lets go without a jump.
+ */
+function applyTouch(hands: FirstPersonHands, side: 1 | -1, tanHalf: number, aspect: number, dt: number, snap: boolean) {
+  const mesh = side === 1 ? hands.right : hands.left
+  const shown = side === 1 ? hands.shown.right : hands.shown.left
+  const offset = side === 1 ? hands.touch.right : hands.touch.left
+  const weight = mesh.visible ? clamp(shown.touch, 0, 1) : 0
+  let goalX = 0
+  let goalY = 0
+  if (weight > 0 && getTouchLocal(hands, side, shown.touchAt, touchSite)) {
+    mesh.updateMatrix()
+    touchSite.applyMatrix4(mesh.matrix)
+    const depth = Math.max(0.2, -touchSite.z)
+    goalX = weight * (shown.touchX * depth * tanHalf * aspect - touchSite.x)
+    goalY = weight * (shown.touchY * depth * tanHalf - touchSite.y)
+  }
+  const k = snap ? 1 : 1 - Math.exp(-dt / TOUCH_EASE)
+  offset.x += (goalX - offset.x) * k
+  offset.y += (goalY - offset.y) * k
+  mesh.position.x += offset.x
+  mesh.position.y += offset.y
 }
 
 const pairPos = new THREE.Vector3()
@@ -1987,6 +2121,30 @@ export function getPileOffset(wager: HeroWagerLike, out: THREE.Vector3): THREE.V
   return out.set(cx * cos + cz * sin, 0, -cx * sin + cz * cos)
 }
 
+/** The room's chips (see DesktopPokerRoom3D): radius and thickness (world m). */
+const PILE_CHIP = { radius: 0.13, height: 0.042, perColumn: 6 }
+const pileSize = { halfW: 0, halfD: 0, height: 0 }
+/** Half the width and depth of a wager's pile and how tall its columns stand (world m; one column before it is laid out). */
+export function getPileSize(wager: HeroWagerLike, out: { halfW: number; halfD: number; height: number }) {
+  const bases = wager.chipBasePositions
+  const count = Math.min(wager.layoutCount ?? 0, bases?.length ?? 0)
+  let minX = 0
+  let maxX = 0
+  let minZ = 0
+  let maxZ = 0
+  for (let index = 0; index < count; index += 1) {
+    const base = bases![index]!
+    minX = index ? Math.min(minX, base.x) : base.x
+    maxX = index ? Math.max(maxX, base.x) : base.x
+    minZ = index ? Math.min(minZ, base.z) : base.z
+    maxZ = index ? Math.max(maxZ, base.z) : base.z
+  }
+  out.halfW = (maxX - minX) / 2 + PILE_CHIP.radius
+  out.halfD = (maxZ - minZ) / 2 + PILE_CHIP.radius
+  out.height = PILE_CHIP.height * Math.min(PILE_CHIP.perColumn, count || 4)
+  return out
+}
+
 /** A wager the table made without a press here (another tab, a reconnect): the street's bet over what the hero had. */
 export function getStreetShare(stack: number, bet: number): number {
   return stack + bet > 0 ? Math.max(0, Math.min(1, bet / (stack + bet))) : 0
@@ -2074,6 +2232,16 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     projectToNdc(scratchPile.copy(wager.target).add(pileOffset), camera, ndc)
     anchors.betX = ndc.x
     anchors.betY = ndc.y
+    // How big the pile looks where it starts, and how much further off the spot is (see HeroHandsAnchors.pileUp).
+    getPileSize(wager, pileSize)
+    const away = scratchPile.copy(wager.start).add(pileOffset).distanceTo(camera.position)
+    projectToNdc(scratchPile.copy(wager.start).add(pileOffset).setY(wager.start.y + pileSize.height * 0.8), camera, ndc)
+    anchors.pileUp = clamp(ndc.y - anchors.stackY, 0.01, 0.2)
+    const metre = 1 / (Math.max(0.5, away) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)))
+    anchors.pileHalfW = clamp((pileSize.halfW * metre) / camera.aspect, 0.02, 0.2)
+    // (Seen from above at a slant: the near edge is about half as far down the screen as it is deep.)
+    anchors.pileNear = clamp(pileSize.halfD * metre * 0.55, 0.01, 0.15)
+    anchors.betScale = scratchPile.copy(wager.target).add(pileOffset).distanceTo(camera.position) / Math.max(0.5, away)
   }
   // A won pot: where its chips stop in front of the hero (the hands cup them there) and where they go.
   const pot = scene.pot
@@ -2352,12 +2520,19 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   setRailFrame(camera, anchors, tanHalf, aspect, peekSpec)
   applyHand(hands.right, shown.right, 1, tanHalf, aspect, true, peekSpec.side === 1 ? peek.reach : 0, hands.override.right)
   applyHand(hands.left, shown.left, -1, tanHalf, aspect, true, peekSpec.side === -1 ? peek.reach : 0, hands.override.left)
+  shapeGuard(hands, frame.time)
+  mixJoints(hands, 1, dt, snap)
+  mixJoints(hands, -1, dt, snap)
   seatOnRail(hands.right, shown.right, 1)
   seatOnRail(hands.left, shown.left, -1)
+  applyTouch(hands, 1, tanHalf, aspect, dt, snap)
+  applyTouch(hands, -1, tanHalf, aspect, dt, snap)
   applyGrip(hands, frame.time)
   applyGuard(hands, frame.time)
   applyFlip(hands, hands.target)
   applyPunch(hands, hands.target, tanHalf, aspect)
+  aimArm(hands, 1)
+  aimArm(hands, -1)
   // (Each hand's shadows fall on the level it is on: the rail, or the look's as it comes over to the cards.)
   const lookRight = peekSpec.side === 1 ? peek.slide : peek.guard
   const lookLeft = peekSpec.side === 1 ? peek.guard : peek.slide
@@ -2595,8 +2770,14 @@ const siteX = new THREE.Vector3()
 const siteY = new THREE.Vector3()
 const siteZ = new THREE.Vector3()
 
+const rigOf = (hands: FirstPersonHands, side: 1 | -1) => (hands.rigs ? (side === 1 ? hands.rigs.right : hands.rigs.left) : null)
+
 /** A site's place in the hand mesh's own space as drawn this frame (its morph blend), or false. */
-function getSiteLocal(mesh: THREE.Mesh, site: HandSite, out: THREE.Vector3): boolean {
+function getSiteLocal(mesh: THREE.Mesh, site: HandSite, out: THREE.Vector3, rig: HandRig | null): boolean {
+  if (rig) {
+    getRigSite(rig, site, out)
+    return true
+  }
   const sites = mesh.geometry.userData.handSites as Record<HandSite, Float32Array> | null | undefined
   const packed = sites?.[site]
   if (!packed) return false
@@ -2616,7 +2797,7 @@ function getSiteLocal(mesh: THREE.Mesh, site: HandSite, out: THREE.Vector3): boo
  */
 export function getHeroHandSite(hands: FirstPersonHands, side: 1 | -1, site: HandSite, out: THREE.Vector3): boolean {
   const mesh = side === 1 ? hands.right : hands.left
-  if (!hands.root.visible || !mesh.visible || !getSiteLocal(mesh, site, out)) return false
+  if (!hands.root.visible || !mesh.visible || !getSiteLocal(mesh, site, out, rigOf(hands, side))) return false
   mesh.updateWorldMatrix(true, false)
   out.applyMatrix4(mesh.matrixWorld)
   return Number.isFinite(out.x + out.y + out.z)
@@ -2633,7 +2814,7 @@ export function getHeroHandSiteFrame(hands: FirstPersonHands, side: 1 | -1, site
   if (!getHeroHandSite(hands, side, site, siteLocal)) return false
   const e = mesh.matrixWorld.elements
   siteY.set(e[4]!, e[5]!, e[6]!).normalize()
-  if (site === 'between' && getSiteLocal(mesh, 'indexMid', siteZ) && getSiteLocal(mesh, 'middleMid', siteOther)) {
+  if (site === 'between' && getSiteLocal(mesh, 'indexMid', siteZ, rigOf(hands, side)) && getSiteLocal(mesh, 'middleMid', siteOther, rigOf(hands, side))) {
     siteZ.applyMatrix4(mesh.matrixWorld)
     siteOther.applyMatrix4(mesh.matrixWorld)
     siteZ.subVectors(siteOther, siteZ).normalize()
