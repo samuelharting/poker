@@ -249,6 +249,8 @@ export const WIN_GATHER_SECONDS = 1.25
 export const HERO_RAKE = { meetAt: 0.4, meet: 0.72, pullFrom: 0.55, pullSeconds: 0.55 }
 /** How far either side of the raked heap's middle each wrist sits (NDC). */
 const RAKE_SIDE = 0.1
+/** Where the fingertips take hold of a raked heap, from its middle (NDC: out to the side, and up its far side). */
+const RAKE_HEAP = { x: 0.055, y: 0.05 }
 /** How far along the rake's draw (0..1) at `seconds` into the win: the same curve the hands follow. */
 export function getHeroRakePull(seconds: number): number {
   return smooth((seconds - HERO_RAKE.pullFrom) / HERO_RAKE.pullSeconds)
@@ -1250,7 +1252,7 @@ function poseCheck(e: number, input: HeroHandsInput, hand: HandPose) {
   hand.yaw = lerp(hand.yaw, REST_YAW_RIGHT + 0.06, hold)
   hand.roll = lerp(hand.roll, 0.06, hold)
   // Fingers: closing as the hand comes up, opening a beat after it starts home.
-  const close = smooth((e - 0.03) / 0.15) * (1 - smooth((e - last - 0.14) / 0.3))
+  const close = smooth((e - 0.01) / 0.19) * (1 - smooth((e - last - 0.14) / 0.3))
   if (fingers) {
     // Index and middle out, the others tucked: a two-finger tap.
     hand.fist = lerp(hand.fist, 0.3, close)
@@ -1306,6 +1308,8 @@ export function keepCardOffLabel(x: number, y: number, shrink: number, flying: b
 
 /** When the folding fingers let go of the cards (the fold's own clock, s at tempo 1). */
 export const FOLD_RELEASE_AT = 0.53
+/** When they have hold of them (the same clock). */
+export const FOLD_GRIP_AT = 0.19
 
 /** The hand that has the hole cards (they lie under its fingers, or it holds them up): the left. */
 export const CARD_HAND: 1 | -1 = -1
@@ -1320,60 +1324,62 @@ function poseFold(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   const other = side === 1 ? out.left : out.right
   const restX = hand.x
   const restY = hand.y
-  const restPitch = hand.pitch
-  const restYaw = hand.yaw
-  const restRoll = hand.roll
-  const restFist = hand.fist
-  // The fingers close on the cards where they lie (under the resting hand), the wrist draws
-  // back a touch, then a short lift-and-flick forward: the hand slides out to the lane beside
-  // the pot label and only then climbs, so the cards never rise through the label.
-  const gatherX = restX + side * -0.012
-  const gatherY = restY + 0.012
+  // The hand comes over to the cards with the fingers opening, the thumb goes under their near edge and
+  // the first two fingers close on top; a small draw back at the wrist, then the arm carries them out
+  // beside the pot label and the wrist flicks: the fingers open and the cards go.
   const tossX = getFoldLaneX(anchors, side)
   const tossY = clearPotLabel(Math.min(MAX_REACH_Y - 0.06, anchors.cardsTopY + 0.08), tossX, anchors)
-  const reach = smooth(t / 0.22)
-  // A small draw back (anticipation) before the toss, then the flick.
-  const cock = smooth((t - 0.2) / 0.14) * (1 - smooth((t - 0.36) / 0.1))
-  const sweep = smooth((t - 0.34) / 0.24)
-  const sweepX = smooth((t - 0.31) / 0.17)
-  const back = smooth((t - 0.76) / 0.34)
-  blendTo(hand, gatherX, gatherY, reach)
-  hand.y -= 0.035 * cock
-  hand.x = lerp(hand.x, tossX, sweepX)
-  hand.y = lerp(hand.y, tossY, sweep)
-  const arc = style === 'toss' ? 0.06 : style === 'snap' ? 0.02 : 0.035
-  hand.y += Math.sin(sweep * Math.PI) * arc
+  // Where the pair is pinched: a little in from its corner on this hand's side.
+  const gripX = anchors.cardsX + side * 0.045
+  const gripY = anchors.cardsRailY - 0.012
+  const reach = smooth(t / FOLD_GRIP_AT)
+  const cock = smooth((t - FOLD_GRIP_AT) / 0.1) * (1 - smooth((t - 0.32) / 0.1))
+  const sweep = smooth((t - 0.29) / 0.26)
+  const sweepX = smooth((t - 0.26) / 0.24)
+  const back = smooth((t - 0.72) / 0.46)
   const away = reach * (1 - back)
-  // Return to the rail, with a small pat down as it lands (a settle, not a stop dead).
+  hand.direct = smooth(t / 0.09)
+  hand.air = away
+  // Wrist: beside the pair, then out along the lane; an arc over, another home, a pat as it lands.
+  hand.x = lerp(lerp(restX, gripX + side * 0.13, reach), tossX, sweepX)
+  hand.y = lerp(lerp(restY, gripY - 0.07, reach), tossY, sweep)
+  const arc = style === 'toss' ? 0.06 : style === 'snap' ? 0.02 : 0.035
+  const landing = Math.sin(clamp01((t - 1.02) / 0.24) * Math.PI) * back
   hand.x = lerp(hand.x, restX, back)
-  hand.y = lerp(hand.y, restY, back)
-  const settle = Math.sin(clamp01((t - 0.98) / 0.26) * Math.PI) * back
-  hand.y -= 0.01 * settle
-  const release = smooth((t - 0.5) / 0.08)
+  hand.y = lerp(hand.y, restY, back) + 0.03 * Math.sin(Math.PI * clamp01(t / FOLD_GRIP_AT)) ** 2 - 0.02 * cock
+    + Math.sin(sweep * Math.PI) * arc * (1 - back) + 0.03 * Math.sin(Math.PI * back) - 0.008 * landing
+  // The rig puts the pinch on the pair until it has them; from there they ride in the fingers.
+  hand.touch = smooth((t - 0.04) / (FOLD_GRIP_AT - 0.04)) * (1 - smooth((t - FOLD_GRIP_AT - 0.02) / 0.2))
+  hand.touchAt = HandTouch.Pinch
+  hand.touchX = gripX
+  hand.touchY = gripY
+  const release = smooth((t - FOLD_RELEASE_AT + 0.03) / 0.07)
   // The snap: the wrist whips through the release past where it then hangs (follow through).
-  const snap = Math.sin(clamp01((t - 0.48) / 0.2) * Math.PI)
-  hand.fist = lerp(restFist, smooth((t - 0.1) / 0.12) * 0.55 * (1 - release), away) + 0.06 * settle
-  hand.pinch = smooth((t - 0.12) / 0.12) * 0.5 * (1 - release)
-  hand.open = release * (1 - back) * 0.8
-  // The wrist cocks back on the draw, then snaps forward through the release.
-  hand.pitch = lerp(restPitch, REST_PITCH, away) + (0.18 * cock - 0.1 * sweep + 0.22 * release + 0.16 * snap) * (1 - back) - 0.04 * settle
-  hand.yaw = lerp(restYaw, REST_YAW_RIGHT, away) + 0.2 * sweep * (1 - back)
-  hand.roll = lerp(restRoll, 0.05, away) - 0.28 * sweep * (1 - back) * (style === 'toss' ? 1.3 : 1)
+  const snap = Math.sin(clamp01((t - FOLD_RELEASE_AT + 0.07) / 0.24) * Math.PI)
+  hand.card = smooth((t - 0.07) / (FOLD_GRIP_AT - 0.07)) * (1 - release)
+  hand.open = 0.36 * Math.sin(Math.PI * clamp01(t / 0.19)) + 0.6 * Math.sin(Math.PI * clamp01((t - FOLD_RELEASE_AT + 0.03) / 0.4))
+  hand.fist = lerp(hand.fist, 0.04, away)
+  hand.flutter *= 1 - away
+  hand.pitch = lerp(hand.pitch, REST_PITCH - 0.06, away) + (0.24 * cock + 0.34 * snap) * (1 - back) - 0.03 * landing
+  // The fingers point across at the cards to take them, and turn out with the throw.
+  hand.yaw = lerp(hand.yaw, lerp(0.72, 0.16, sweep), away)
+  hand.roll = lerp(hand.roll, 0.12 - 0.3 * sweep * (style === 'toss' ? 1.3 : 1), away)
   // The other hand steadies the rail while this one works.
-  other.y += 0.012 * away
-  other.fist += 0.12 * away
+  other.y += 0.006 * away
+  other.fist += 0.1 * away
 
   // The two cards: gathered under the fingers, they ride with the hand, then fly off toward the muck.
   const cards = out.cards
-  const grab = smooth((t - 0.16) / 0.14)
+  // (From the moment the fingers have them: they do not come to the hand, the hand came to them.)
+  const grab = clamp01((t - FOLD_GRIP_AT) / 0.02)
   const flightT = clamp01((t - FOLD_RELEASE_AT) / 0.5)
   cards.toss = grab
   cards.flight = flightT
-  if (t >= 0.14 && flightT < 1) {
+  if (t >= FOLD_GRIP_AT && flightT < 1) {
     cards.visible = true
-    const carryX = lerp(anchors.cardsX, hand.x + side * -0.02, grab)
+    const carryX = lerp(anchors.cardsX, hand.x + side * -0.02, sweepX)
     // Held under the fingertips (as deep as they reach, so the fingers draw over the cards).
-    const carryY = lerp(anchors.cardsY, hand.y + 0.15 * K, grab)
+    const carryY = lerp(anchors.cardsY, hand.y + 0.15 * K, sweep)
     // Off the fingertips, forward and in toward the muck in the middle, dropping as they go.
     // Let go: they stay where the fingertips released them (the rig flies them to the muck from there).
     cards.x = flightT > 0 ? tossX + side * -0.02 : carryX
@@ -1484,7 +1490,7 @@ function poseWager(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   const back = smooth((e - letGoAt - 0.05) / 0.42)
   const away = reach * (1 - back)
   // Fingers: open on the way out, closed round the chips by WAGER_GRIP_AT, open again to let go.
-  const open = smooth((e - 0.02) / 0.09) * (1 - smooth((e - 0.1) / 0.1))
+  const open = Math.sin(Math.PI * clamp01((e - 0.01) / 0.2))
   const grip = smooth((e - 0.07) / (WAGER_GRIP_AT - 0.07))
   const loose = smooth((e - letGoAt) / 0.11)
   const held = grip * (1 - loose)
@@ -1497,12 +1503,13 @@ function poseWager(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   // Round the column's middle, or behind the heap's near right side.
   hand.touch = touch
   hand.touchAt = pinch > 0.5 ? HandTouch.Pinch : HandTouch.Tips
-  hand.touchX = pileX + ((1 - pinch) * (0.25 + 0.4 * both) * anchors.pileHalfW) / far
-  hand.touchY = pileY + (pinch > 0.5 ? anchors.pileUp : -0.5 * anchors.pileNear) / far
-  hand.direct = smooth(e / 0.1)
+  hand.touchX = pileX + (((1 - pinch) * (0.2 + 0.35 * both) * anchors.pileHalfW) - pinch * 0.2 * anchors.pileHalfW) / far
+  hand.touchY = pileY + (pinch > 0.5 ? anchors.pileUp : -0.1 * anchors.pileNear) / far
+  hand.direct = smooth(e / 0.15)
 
   // The wrist by itself: behind the pile and a little to its right (the rig does the last centimetres).
-  const wristX = pileX + (PUSH_SIDE * (0.55 + 0.25 * (1 - pinch))) / far
+  // (Never under the action tray, whose glass hides a hand: the wrist stays left of it and the fingers turn out to the stack.)
+  const wristX = Math.min(Math.max(restX, anchors.trayLeftX - HAND_SCREEN_HALF_W * 0.9), pileX + (PUSH_SIDE * (0.55 + 0.25 * (1 - pinch))) / far)
   const wristY = Math.min(MAX_REACH_Y, pileY - STACK_WRIST_BELOW / far)
   hand.x = lerp(restX, wristX, away)
   hand.y = lerp(restY, wristY, away)
@@ -1527,7 +1534,7 @@ function poseWager(e: number, input: HeroHandsInput, out: HeroHandsPose) {
   hand.flutter *= 1 - away
   hand.chip = held * pinch
   hand.rake = held * (1 - pinch)
-  hand.open = 0.55 * open + 0.42 * Math.sin(Math.PI * clamp01((e - letGoAt) / 0.4))
+  hand.open = 0.44 * open + 0.42 * Math.sin(Math.PI * clamp01((e - letGoAt) / 0.4))
 
   // The left hand stays by the hole cards and takes a little weight through the push. A big bet (and
   // all in) has it come over and push too, as much as the bet is big.
@@ -1553,7 +1560,7 @@ function poseShoveLeft(
   amount = 1,
 ) {
   const { anchors, far, letGoAt } = pile
-  const join = smooth((e - 0.05) / 0.3)
+  const join = smooth((e - 0.06) / 0.33)
   const home = smooth((e - letGoAt - 0.1) / 0.46)
   const weight = join * (1 - home) * amount
   const restX = getRestX(-1, anchors)
@@ -1571,8 +1578,8 @@ function poseShoveLeft(
   left.direct = smooth((e - 0.05) / 0.12) * amount
   left.touch = smooth((e - 0.16) / 0.2) * (1 - smooth((e - letGoAt) / 0.18)) * smooth((amount - 0.4) / 0.5)
   left.touchAt = HandTouch.Tips
-  left.touchX = pile.pileX - (0.75 * anchors.pileHalfW) / far
-  left.touchY = pile.pileY - (0.35 * anchors.pileNear) / far
+  left.touchX = pile.pileX - (0.6 * anchors.pileHalfW) / far
+  left.touchY = pile.pileY
   left.pitch = lerp(left.pitch, REST_PITCH - 0.08, weight) + 0.12 * arc * amount
   left.yaw = lerp(left.yaw, 0.42, weight)
   left.roll = lerp(left.roll, 0.02, weight)
@@ -1608,45 +1615,65 @@ function mixHand(hand: HandPose, rest: HandPose, weight: number) {
 function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors, style = 0) {
   // First the pot: both hands go out to meet the chips as they slide in beside the stack, cup
   // round them and draw them home (the payout lands about 0.7 to 1.1 s in).
-  const gather = smooth(w / HERO_RAKE.meetAt) * (1 - smooth((w - WIN_GATHER_SECONDS + 0.25) / 0.45))
+  const gather = smooth(w / HERO_RAKE.meetAt) * (1 - smooth((w - WIN_GATHER_SECONDS + 0.12) / 0.6))
   if (gather > 0) {
     // The chips slide out of the pot and stop in front of the hero (rakeMeet) as the hands arrive and
     // cup round them, one either side; then the hands draw the heap home (rakeHome) and the chips
     // come with them (the room moves them on the same curve: getHeroRakePull).
     const pull = getHeroRakePull(w)
-    const cup = smooth((w - HERO_RAKE.meetAt * 0.6) / (HERO_RAKE.meetAt * 0.6))
+    const cup = smooth((w - HERO_RAKE.meetAt * 0.6) / (HERO_RAKE.meetAt * 0.5))
+    // (The fingers let go as the heap comes to rest, a beat before the hands leave it.)
+    const pulled = HERO_RAKE.pullFrom + HERO_RAKE.pullSeconds
+    const loose = smooth((w - pulled) / 0.14)
+    const hold = cup * (1 - loose)
     const pileX = lerp(anchors.rakeMeetX, anchors.rakeHomeX, pull)
     const pileY = lerp(anchors.rakeMeetY, anchors.rakeHomeY, pull)
     const trayLimit = Math.max(getRestX(1, anchors), anchors.trayLeftX - HAND_SCREEN_HALF_W * 0.9)
     const wristY = Math.min(MAX_REACH_Y, pileY - STACK_WRIST_BELOW)
+    const outArc = Math.sin(Math.PI * clamp01(w / HERO_RAKE.meetAt)) ** 2
+    const open = 0.55 * Math.sin(Math.PI * clamp01((w - 0.03) / (HERO_RAKE.meetAt * 1.05)))
     const right = out.right
     const rightX = Math.min(trayLimit, pileX + RAKE_SIDE)
+    right.direct = smooth(w / 0.12) * gather
+    right.air = gather
     right.x = lerp(right.x, rightX, gather)
-    right.y = lerp(right.y, wristY, gather)
-    right.pitch = lerp(right.pitch, REST_PITCH + 0.1 - 0.06 * pull, gather)
+    right.y = lerp(right.y, wristY, gather) + 0.035 * outArc
+    right.pitch = lerp(right.pitch, REST_PITCH - 0.1 - 0.12 * pull * (1 - loose), gather) + 0.16 * outArc
     // Fingers turned in round the heap's right side (aimed at it, like the push).
     const aimR = Math.min(0.9, Math.max(-STACK_REACH_MAX_YAW, Math.atan2((rightX - pileX) * anchors.aspect, HAND_SCREEN_REACH * 1.25))) + 0.25
     right.yaw = lerp(right.yaw, aimR, gather)
-    right.roll = lerp(right.roll, REST_ROLL_RIGHT - 0.1, gather)
-    // Open on the way out, curled into a scoop once round the chips.
-    right.fist = lerp(right.fist, lerp(0.05, 0.42, cup), gather)
-    right.open = lerp(right.open, 0.5 * (1 - cup), gather)
-    // The left a beat behind, round the heap's left side, riding above the hole cards on its way. It
-    // lets go once the heap is moving and the right hand draws it the rest of the way, so it walks
-    // home over half a second instead of being thrown back when the rake ends.
-    const lag = smooth((w - 0.06) / HERO_RAKE.meetAt) * (1 - smooth((w - 0.8) / 0.6))
+    right.roll = lerp(right.roll, 0.05, gather)
+    right.fist = lerp(right.fist, 0, gather)
+    right.rake = hold * gather
+    right.open = open
+    right.touch = smooth((w - 0.14) / (HERO_RAKE.meetAt - 0.14)) * (1 - loose)
+    right.touchAt = HandTouch.Tips
+    // Round its far right shoulder: the fingertips are behind the chips they draw in.
+    right.touchX = pileX + RAKE_HEAP.x
+    right.touchY = pileY + RAKE_HEAP.y
+    // The left a beat behind, round the heap's left side, riding above the hole cards on its way.
+    const lag = smooth((w - 0.06) / HERO_RAKE.meetAt)
+    const reachL = gather * lag
     const left = out.left
     const leftRestX = left.x
     const leftX = pileX - RAKE_SIDE * 1.15
-    left.x = lerp(left.x, leftX, gather * lag)
-    let leftY = lerp(left.y, wristY - 0.008, gather * lag)
+    left.direct = smooth((w - 0.06) / 0.12) * gather
+    left.air = reachL
+    left.x = lerp(left.x, leftX, reachL)
+    let leftY = lerp(left.y, wristY - 0.008, reachL) + 0.035 * Math.sin(Math.PI * clamp01((w - 0.06) / HERO_RAKE.meetAt)) ** 2
     const overCards = (1 - smooth((Math.abs(left.x - anchors.cardsX) - cardColumn(anchors)) / CARDS_CLEAR_FADE)) * smooth(Math.abs(left.x - leftRestX) / 0.045)
     leftY = lerp(leftY, Math.max(leftY, anchors.cardsTopY), overCards)
     left.y = leftY
-    left.pitch = lerp(left.pitch, REST_PITCH_LEFT + 0.1 - 0.06 * pull, gather * lag)
-    left.yaw = lerp(left.yaw, REST_YAW_LEFT + 0.2, gather * lag)
-    left.fist = lerp(left.fist, lerp(0.05, 0.4, cup), gather * lag)
-    left.open = lerp(left.open, 0.45 * (1 - cup), gather * lag)
+    left.pitch = lerp(left.pitch, REST_PITCH - 0.1 - 0.12 * pull * (1 - loose), reachL) + 0.14 * outArc * lag
+    left.yaw = lerp(left.yaw, 0.6, reachL)
+    left.roll = lerp(left.roll, 0.05, reachL)
+    left.fist = lerp(left.fist, 0, reachL)
+    left.rake = hold * reachL
+    left.open = open * lag
+    left.touch = smooth((w - 0.2) / (HERO_RAKE.meetAt - 0.14)) * (1 - loose)
+    left.touchAt = HandTouch.Tips
+    left.touchX = pileX - RAKE_HEAP.x
+    left.touchY = pileY + RAKE_HEAP.y
   }
   w -= WIN_GATHER_SECONDS - 0.15
   if (w <= 0) return
@@ -1661,7 +1688,7 @@ function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors, style
   // One controlled "yes": both fists come up a little off the rail, give one firm pull down and in
   // toward the body, hold it a beat and go back down (a row of pumps read as cartoonish, and the
   // owner wants the reactions subtle). The right leads; the left is a beat behind and a little looser.
-  const raise = smooth(w / 0.5) * (1 - smooth((w - (WIN_HOLD_SECONDS - WIN_GATHER_SECONDS + 0.05)) / 0.55))
+  const raise = smooth(w / 0.75) * (1 - smooth((w - (WIN_HOLD_SECONDS - WIN_GATHER_SECONDS + 0.05)) / 0.55))
   for (let index = 0; index < 2; index += 1) {
     const sign: 1 | -1 = index === 0 ? 1 : -1
     const hand = sign === 1 ? out.right : out.left

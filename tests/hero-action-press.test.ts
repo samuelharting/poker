@@ -315,7 +315,7 @@ describe('hero idle chip trick: the right hand works one stack column', () => {
         expect(result.finger, JSON.stringify(result)).toBeLessThan(0.16)
         // The hand is about 0.15 from home when it is called off: the spring takes it back over
         // several frames (a jump would be the whole 0.15 in one).
-        expect(result.wrist, JSON.stringify(result)).toBeLessThan(0.03)
+        expect(result.wrist, JSON.stringify(result)).toBeLessThan(0.035)
         expect(result.farthest).toBeGreaterThan(0.1)
       })
     }

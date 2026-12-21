@@ -262,6 +262,7 @@ export interface FirstPersonHands {
   rigs: { right: HandRig; left: HandRig } | null
   /** How far each hand is moved so its fingers are on what they touch (camera space, m; eased: see applyTouch). */
   touch: { right: THREE.Vector3; left: THREE.Vector3 }
+  touchSpeed: { right: THREE.Vector3; left: THREE.Vector3 }
   geometry: THREE.BufferGeometry
   material: THREE.MeshStandardMaterial
   /** Silhouette ink: a back-face hull of each hand (a child mesh, one extra draw per hand). */
@@ -299,6 +300,9 @@ export interface FirstPersonHands {
     facesOn: boolean
     /** 0..1: how far the cards are bowed in the hand (their own geometry, re-bent as it changes). */
     bend: number
+    /** The fold's fingers have the pair: where each card is from the pinch (camera space, m) and how it lies, as they closed on it. */
+    carrying: boolean
+    carry: Array<{ offset: THREE.Vector3; quaternion: THREE.Quaternion }>
     /** The folded cards' flight to the muck, their skid and their fade (-1: none). */
     muckAt: number
     muckKey: string
@@ -332,7 +336,7 @@ export interface FirstPersonHands {
   /** Scratch for the dealer gesture. */
   deal: HeroDealInput
   /** Where the resting and dealing wrists want to be (NDC x); the anchors ease toward it so a tray opening or closing slides the hands, never snaps them. */
-  layoutTarget: { dealRightX: number; dealLeftX: number; restRightX: number; restLeftX: number }
+  layoutTarget: { dealRightX: number; dealLeftX: number; restRightX: number; restLeftX: number; trayLeftX: number }
   /** The hands were hidden last frame (they ease back in). */
   wasHidden: boolean
   winnerSince: number
@@ -524,6 +528,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     left,
     rigs: null,
     touch: { right: new THREE.Vector3(), left: new THREE.Vector3() },
+    touchSpeed: { right: new THREE.Vector3(), left: new THREE.Vector3() },
     geometry,
     material,
     hull,
@@ -534,6 +539,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     bendable,
     hole: {
       key: '', landedCount: 0, landedAt: -1, foldedKey: '', foldSeenAt: -1, row: null, rowAt: -1, host: null, up: 0, faces: [], facesOn: false, bend: -1,
+      carrying: false, carry: [0, 1].map(() => ({ offset: new THREE.Vector3(), quaternion: new THREE.Quaternion() })),
       muckAt: -1, muckKey: '', muckSeed: 0,
       muckFrom: [0, 1].map(() => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() })),
       muckLand: new THREE.Vector3(),
@@ -556,7 +562,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     },
     anchors: createHeroHandsAnchors(),
     deal: { weight: 0, rightX: 0, rightY: 0, leftX: 0, leftY: 0, pinch: 0, cock: 0, snap: 0, holdLeft: 0 },
-    layoutTarget: { dealRightX: DEAL_RIGHT_X, dealLeftX: DEAL_LEFT_X, restRightX: REST_X, restLeftX: -REST_X },
+    layoutTarget: { dealRightX: DEAL_RIGHT_X, dealLeftX: DEAL_LEFT_X, restRightX: REST_X, restLeftX: -REST_X, trayLeftX: 1.2 },
     wasHidden: true,
     winnerSince: -1,
     actionClock: createHeroActionClock(),
@@ -1208,6 +1214,12 @@ function setRailFrame(camera: THREE.Camera, anchors: HeroHandsAnchors, tanHalf: 
   peekLevel = peekSpot.dot(railUp)
 }
 
+/** The rail as the hands see it this frame (camera space): for the contact tests and the dev probe. */
+export function getRailFrame(hands: FirstPersonHands, camera: THREE.PerspectiveCamera) {
+  setRailFrame(camera, hands.anchors, Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), camera.aspect)
+  return { origin: restSpot.clone(), up: railUp.clone(), forward: railForward.clone() }
+}
+
 /** The fold line's distance from the middle of a hole card (metres; 0 for a look with no fold across the card). */
 const FOLD_FROM_MIDDLE = (spec: PeekStyleSpec = PEEK_STYLE_SPECS.lift) => (spec.cards.corner > 0 || spec.cards.tilt > 0 ? 0 : (0.5 - spec.cards.curl) * CARD_ASPECT * HOLE_CARD_WIDTH)
 
@@ -1405,7 +1417,8 @@ function aimArm(hands: FirstPersonHands, side: 1 | -1) {
   const shown = side === 1 ? hands.shown.right : hands.shown.left
   // (The punch and the raised finger turn hand and forearm as one: they are built that way.)
   const weight = (1 - smoothstep01(clamp(shown.punch, 0, 1))) * (1 - smoothstep01(clamp(shown.flip, 0, 1)))
-  elbowAt.set(ELBOW.x * side, ELBOW.y, ELBOW.z).sub(mesh.position).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
+  // (A hand out over the table lifts its elbow: the sleeve passes over the rail and the cards, not through them.)
+  elbowAt.set(ELBOW.x * side, ELBOW.y + 0.22 * clamp(shown.air, 0, 1), ELBOW.z).sub(mesh.position).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
   elbowAt.x *= side
   aimForearm(rig, elbowAt, weight)
   poseHandRig(rig, mesh.skeleton)
@@ -1413,6 +1426,7 @@ function aimArm(hands: FirstPersonHands, side: 1 | -1) {
 
 /** How quickly a hand eases onto what it touches and off it again (s). */
 const TOUCH_EASE = 0.028
+const TOUCH_LET_GO = 0.13
 const touchSite = new THREE.Vector3()
 const touchOther = new THREE.Vector3()
 
@@ -1448,9 +1462,25 @@ function applyTouch(hands: FirstPersonHands, side: 1 | -1, tanHalf: number, aspe
     goalX = weight * (shown.touchX * depth * tanHalf * aspect - touchSite.x)
     goalY = weight * (shown.touchY * depth * tanHalf - touchSite.y)
   }
-  const k = snap ? 1 : 1 - Math.exp(-dt / TOUCH_EASE)
-  offset.x += (goalX - offset.x) * k
-  offset.y += (goalY - offset.y) * k
+  const speed = side === 1 ? hands.touchSpeed.right : hands.touchSpeed.left
+  if (snap || dt <= 0) {
+    if (snap) {
+      offset.set(goalX, goalY, 0)
+      speed.set(0, 0, 0)
+    }
+  } else if (weight > 0) {
+    const k = 1 - Math.exp(-dt / TOUCH_EASE)
+    speed.set(((goalX - offset.x) * k) / dt, ((goalY - offset.y) * k) / dt, 0)
+    offset.addScaledVector(speed, dt)
+  } else {
+    // Nothing touched (any more): a slower spring back, carrying on at the speed it had.
+    const omega = 2 / TOUCH_LET_GO
+    const x = omega * dt
+    const damp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x)
+    touchOther.copy(speed).addScaledVector(offset, omega).multiplyScalar(dt)
+    speed.addScaledVector(touchOther, -omega).multiplyScalar(damp)
+    offset.add(touchOther).multiplyScalar(damp)
+  }
   mesh.position.x += offset.x
   mesh.position.y += offset.y
 }
@@ -1776,12 +1806,33 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
       cardZ.crossVectors(cardX, railUp)
       cardBasis.makeBasis(cardY.copy(cardX).negate(), heldScale.copy(railUp).negate(), cardZ)
       tossQuat.setFromRotationMatrix(cardBasis)
-      group.position.lerp(tossPos, toss)
-      group.quaternion.slerp(tossQuat, toss)
-      scale = width * (1 + (TOSS_CARD_SCALE * pose.scale - 1) * toss)
+      const carrier = hands.left
+      if (carrier.visible && getTouchLocal(hands, -1, HandTouch.Pinch, touchSite)) {
+        // In the fingers: from the frame they close on the pair, each card keeps its place in the hand
+        // (it does not come to the hand: the hand came to it), turning with the wrist as it flicks.
+        carrier.updateMatrix()
+        touchSite.applyMatrix4(carrier.matrix)
+        const held = hole.carry[index]!
+        if (!hole.carrying) {
+          held.offset.copy(group.position).sub(touchSite)
+          held.quaternion.copy(group.quaternion)
+          if (index === 0) carryQuat.copy(carrier.quaternion).invert()
+        }
+        carryTurn.copy(carrier.quaternion).multiply(carryQuat)
+        carryTurn.slerp(CARRY_STILL, 0.45)
+        group.position.copy(held.offset).applyQuaternion(carryTurn).add(touchSite)
+        group.quaternion.copy(held.quaternion).premultiply(carryTurn)
+        // (A thumb's push spreads the pair a little on the way out.)
+        group.position.addScaledVector(railRight, dir * 0.012 * fan)
+      } else {
+        group.position.lerp(tossPos, toss)
+        group.quaternion.slerp(tossQuat, toss)
+        scale = width * (1 + (TOSS_CARD_SCALE * pose.scale - 1) * toss)
+      }
     }
     group.scale.setScalar(scale)
   }
+  hole.carrying = toss > 0.001
   // The pair's own soft shadow on the rail leather (it goes with them as they are drawn in; gone as they are thrown or turned over).
   const pairShadow = hands.cardsShadow
   const onRail = show[0] && show[1] && !mucking ? (1 - toss) * (1 - smoothstep01(up * 2)) * (picked ? 1 - smoothstep01(held * 2) : 1) : 0
@@ -1797,6 +1848,11 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
     ;(pairShadow.material as THREE.MeshBasicMaterial).opacity = 0.5 * onRail
   }
 }
+
+/** The carrying hand's turn since it took the cards (fold). */
+const carryQuat = new THREE.Quaternion()
+const carryTurn = new THREE.Quaternion()
+const CARRY_STILL = new THREE.Quaternion()
 
 const muckLocal = new THREE.Vector3()
 const muckRay = new THREE.Vector3()
@@ -2079,7 +2135,7 @@ function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame) {
   // tray's glass is still seen).
   // Both hands lie beside the hole cards with a clear gap (every person's thumb is a different length): no finger is ever through a card.
   hands.layoutTarget.restLeftX = clamp(toNdcX((cardsLeft + cardsRight) / 2 - CARDS_ON_RAIL.restLeftPx * handPx), -0.6, -0.08)
-  anchors.trayLeftX = trayLeft < width ? toNdcX(trayLeft) : 2
+  hands.layoutTarget.trayLeftX = trayLeft < width ? toNdcX(trayLeft) : 1.2
   anchors.aspect = width / Math.max(1, height)
   // The right hand rests just left of the chip stack, its fingertips by the stack's near corner
   // (straight under it, the chips stood on the back of the hand).
@@ -2222,6 +2278,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   anchors.dealLeftX += (target.dealLeftX - anchors.dealLeftX) * dealEase
   anchors.restRightX += (target.restRightX - anchors.restRightX) * dealEase
   anchors.restLeftX += (target.restLeftX - anchors.restLeftX) * dealEase
+  anchors.trayLeftX += (target.trayLeftX - anchors.trayLeftX) * dealEase
   const wager = scene.wagers.get(frame.hero.id)
   if (wager) {
     // The pile is a few columns spread around the wager's origin: the hand pushes the pile where it is drawn, not its origin.
