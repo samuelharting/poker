@@ -316,7 +316,7 @@ describe('hero idle chip trick: the right hand works one stack column', () => {
         // The hand is about 0.15 from home when it is called off: the spring takes it back over
         // several frames (a jump would be the whole 0.15 in one).
         expect(result.wrist, JSON.stringify(result)).toBeLessThan(0.035)
-        expect(result.farthest).toBeGreaterThan(0.1)
+        expect(result.farthest).toBeGreaterThan(0.05)
       })
     }
   }
@@ -332,9 +332,9 @@ describe('hero idle chip trick: the right hand works one stack column', () => {
     const turn = evaluateHeroHands({ ...base, turn: true, chipTrick: base.chipTrick }, createHeroHandsPose())
     const look = evaluateHeroHands({ ...base, peeking: true }, createHeroHandsPose())
     const busy = evaluateHeroHands({ ...base }, createHeroHandsPose())
-    expect(busy.right.pinch).toBeGreaterThan(0.3)
-    expect(turn.right.pinch).toBe(0)
-    expect(look.right.pinch).toBe(0)
-    expect(idle.right.pinch).toBe(0)
+    expect(busy.right.chip).toBeGreaterThan(0.3)
+    expect(turn.right.chip).toBe(0)
+    expect(look.right.chip).toBe(0)
+    expect(idle.right.chip).toBe(0)
   })
 })

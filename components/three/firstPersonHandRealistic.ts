@@ -780,13 +780,13 @@ export function realisticFlipShapes(shapes: readonly HandPoseSpec[], person?: st
 
 /**
  * Holding things for the first-person smoke (components/three/firstPersonSmoke.ts): the cigarette
- * between the index and middle fingers (both nearly straight and a little apart at their middle
- * joints, ring and little finger curled in, the thumb at rest), and the lighter in a loose fist with
+ * between the index and middle fingers (both easily bent, a cigarette's width apart, ring and little
+ * finger hanging loose below them, the thumb at rest), and the lighter in a loose fist with
  * the thumb along the top of the index finger, on the wheel. Angles as in HandPoseSpec.
  */
 export const REAL_SMOKE = {
-  curls: [[0.3, 0.32, 0.16], [0.34, 0.36, 0.18], [1.25, 1.5, 0.9], [1.3, 1.5, 0.9]] as Array<[number, number, number]>,
-  spreads: [0.12, -0.05, -0.07, -0.11] as [number, number, number, number],
+  curls: [[0.35, 0.5, 0.25], [0.42, 0.56, 0.28], [0.75, 0.95, 0.5], [0.85, 1.0, 0.55]] as Array<[number, number, number]>,
+  spreads: [0.07, -0.02, -0.03, -0.02] as [number, number, number, number],
 }
 export const REAL_LIGHTER = {
   curls: [[1.15, 1.35, 0.8], [1.3, 1.45, 0.9], [1.35, 1.5, 0.9], [1.4, 1.5, 0.9]] as Array<[number, number, number]>,
