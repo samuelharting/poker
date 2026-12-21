@@ -68,6 +68,7 @@ import { loadDesktopRoom3DAfterPaint } from '@/lib/preloadRoom3D'
 import { useThreeFallback } from '@/components/three/threeFallback'
 import { ThreeErrorBoundary } from '@/components/three/ThreeErrorBoundary'
 import { ThreeFallbackNotice } from './ThreeFallbackNotice'
+import { SlowThreeOffer } from './SlowThreeOffer'
 import { TurnClockSlot, useTurnClock, useTurnClockSelect, useTurnClockValue, type TurnClock, type TurnClockValue } from './turnClock'
 import type { PokerSoundCueKind } from '@/lib/poker/soundscape'
 import {
@@ -2850,6 +2851,8 @@ function PokerTableView({
         </ThreeErrorBoundary>
       ) : null}
       {showThreeFallbackNotice && threeFallback ? <ThreeFallbackNotice fallback={threeFallback} /> : null}
+      {/* 3D runs, but badly: the player chooses (Settings > Table view brings 3D back). */}
+      {shouldRenderDesktopThree ? <SlowThreeOffer onSwitch={() => onSetSceneMode('chill')} /> : null}
       {!isMobileViewport && showdownCinematic}
       <BigMomentCallout callout={bigMoments.callout} />
       {/* Busted: the cashier card is the one status, so no Watching bar on top of it. */}

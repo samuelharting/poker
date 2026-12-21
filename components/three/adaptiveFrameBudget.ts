@@ -1,337 +1,548 @@
-import { FINE_QUALITY_MAX, FrameBudget, LOWEST_RENDER_QUALITY, type RenderQuality } from './sceneLighting'
+import type { RenderQuality } from './sceneLighting'
+import {
+  QUALITY_LADDER,
+  boostUseful,
+  findRung,
+  rungCpuCost,
+  rungGpuCost,
+  type QualityRung,
+  type QualityView,
+} from './qualityLadder'
 
 /**
- * The room's frame budget: FrameBudget's ladder plus three things it lacks.
+ * Picks the best looking rung of the quality ladder (qualityLadder.ts) that
+ * holds 55 to 60 fps, from what frames really cost.
  *
- * - Fast drop. FrameBudget judges 120-frame windows and moves one rung per two
- *   slow ones, so a GPU at 15 fps walks five rungs for about a minute before it
- *   reaches tier 2. Here frame times are also judged over short windows of
- *   wall time: three seconds clearly under 30 fps skips the fine rungs and
- *   drops a whole tier at once. A tier reached that way is held for a while
- *   (doubling each time it has to happen again), so it does not bounce.
- * - Boost ("4K"). Tier 0 renders at a capped pixel ratio (getSafePixelRatio).
- *   A device that holds its frame rate there for a while gets one more rung on
- *   top: the full device pixel ratio (fine step -1, see boostPixelRatio). If the
- *   frame rate slips, it goes straight back, and is not tried again on this
- *   device.
- * - Memory. The last rung that held is kept in localStorage, so the next visit
- *   starts on it instead of walking the ladder again. The two "do not try
- *   again" verdicts (boost failed, fast drops bought nothing) expire after a
- *   few days: one bad stretch (a hot laptop, a busy tab) must not cost a strong
- *   machine its 4K rung for good.
- * - Very slow frames. FrameBudget ignores frames over 250 ms (a hiccup, a tab
- *   switch); a device that never gets under that would never step down. The
- *   short windows count them as they are (a median shrugs off one hiccup), and
- *   skip only real pauses (over 1 s).
- * - Weak devices start low. The room passes the tier deviceTier.ts guessed
- *   (cores, memory, GPU, ChromeOS / phone); with nothing stored, the budget
- *   starts there, and "cutting bought nothing" goes back there, not to tier 0.
- *   It still climbs when the frames say there is headroom.
- * - 30 fps cap. On the bottom tier (and on tier 2 while it cannot hold about
- *   48 fps) the room draws every other vsync for an even cadence (`capFps`).
- *   It then feeds `push` the time from a drawn frame to the next vsync, which
- *   is what that frame cost (the uncapped frame time), so the budget can still
- *   see headroom and step back up.
+ * - It judges windows of about a second by their AVERAGE frame time, not the
+ *   median: a machine at 34 fps shows a mix of 16.7 and 33.3 ms frames whose
+ *   median can read a perfect 60.
+ * - It knows what is slow. The room feeds the main-thread time and, where the
+ *   browser has GPU timers, the GPU time of the frames. A slow GPU gets fewer
+ *   pixels and samples; a slow main thread gets fewer draw calls (AO pass,
+ *   shadow refreshes, tiers), never a pointless blur; a display that simply
+ *   runs at 30 Hz is left alone. Without a GPU timer it infers (long frames,
+ *   short main thread) and takes the cut back if it bought nothing.
+ * - It jumps. The ladder carries a cost per rung, so it goes straight to the
+ *   rung that should fit instead of walking there; the costs are corrected by
+ *   what was measured on each rung visited.
+ * - It does not flip-flop: it climbs only when the better rung is predicted to
+ *   fit with room to spare, and a rung that failed is left alone for a minute,
+ *   then two, four...
+ * - A machine that cannot hold about 45 fps on the last rung gets a steady 30
+ *   (`capFps`) and the best picture that fits THAT.
+ * - What held is remembered per device (GPU and pixel count) for next time.
  */
 
-/** Wall-time window of the fast checks (seconds). */
-const SHORT_WINDOW_SECONDS = 1.5
-/** Median frame time (ms) over a short window that counts as clearly too slow (under about 28 fps; a 30 Hz cap is not it). */
-const VERY_SLOW_MS = 36
-/** Short windows in a row that must be very slow before a whole tier is dropped. */
-const VERY_SLOW_WINDOWS = 2
-/** How long a fast-dropped tier is held before FrameBudget may climb again (doubles on each repeat). */
-const FAST_DROP_HOLD_SECONDS = 60
-/** Boost: steady seconds at tier 0 before it is tried, and the frame times that count as steady. */
-const BOOST_STEADY_SECONDS = 15
-/**
- * A boost that held last visit is not switched on at load (the first seconds
- * of a room are its busiest: uploads, people arriving, links), where a slip
- * would wrongly mark it failed. It comes back after this much steady time.
- */
-const BOOST_RESUME_SECONDS = 6
-const BOOST_FAST_MS = 17.5
-const BOOST_FAST_P80_MS = 18.5
-/** While boosted: short windows whose p80 is over this (ms) undo the boost (the median hides missed vsyncs). */
-const BOOST_SLOW_MS = 17.8
-const BOOST_SLOW_WINDOWS = 2
-/** A rung is remembered once it has held this long (seconds). */
-const REMEMBER_AFTER_SECONDS = 20
-const STORAGE_KEY = 'poker-night:render-step'
-/** Never render more than about a 4K frame's pixels, and never above 2x. */
-const BOOST_MAX_PIXELS = 3840 * 2160
-const BOOST_MAX_DPR = 2
-/** How long a stored "boost failed" or "fast drops bought nothing" verdict holds (ms): then it is tried again. */
-export const STORED_VERDICT_MS = 3 * 24 * 3600 * 1000
-/** Short-window frames over this (ms) are pauses (a tab switch, a debugger), not slow frames. */
+/** Frame time (ms) over which a window is slow (under about 55 fps), and clearly slow. */
+const SLOW_MS = 18.3
+const VERY_SLOW_MS = 23
+/** A window at or under this (ms) is holding its rate. */
+const FAST_MS = 17.5
+/** What a frame may cost the GPU, and the main thread, to make every 60 Hz refresh. */
+const GPU_BUDGET_MS = 13.5
+const CPU_BUDGET_MS = 13.5
+/** The same at a steady 30. */
+const CAP_BUDGET_MS = 26
+/** Climb only to a rung predicted under this share of the budget. */
+const CLIMB_SHARE = 0.86
+const WINDOW_SECONDS = 1
+/** Frames longer than this (ms) are pauses (a tab switch, a debugger), not slow frames. */
 const PAUSE_MS = 1000
-/** Tier 2: a short-window median over this (ms, about 48 fps) turns the 30 fps cap on; under CAP_OFF_MS (a frame that fits one 60Hz vsync: while capped, what a frame costs never reads under the vsync) turns it off. */
-const CAP_ON_MS = 21
-const CAP_OFF_MS = 17.5
+/** While a room is new it settles fast: shorter holds. */
+const CONVERGE_SECONDS = 30
+/** Under about 15 fps for this long: the room offers the 2D table. */
+const HOPELESS_MS = 66
+const HOPELESS_SECONDS = 10
+const REMEMBER_AFTER_SECONDS = 10
+const STORAGE_KEY = 'poker-night:render-step'
+const PIN_KEY = 'poker-night:render-pin'
+/** Verdicts about a device ("cutting pixels bought nothing", "the realtime room was too much") are tried again after this long. */
+export const STORED_VERDICT_MS = 14 * 24 * 3600 * 1000
 
-interface StoredStep {
+export interface FrameLoad {
+  /** Main-thread time spent on the frame (ms). */
+  cpuMs?: number
+  /** GPU times (ms) that arrived since the last frame, for frames drawn on the current rung. */
+  gpuMs?: readonly number[]
+}
+
+interface StoredRung {
+  v: 2
   level: RenderQuality
   fine: number
-  boostFailed: boolean
-  /** Fast drops bought nothing on this device (it is CPU-bound or capped). */
-  noFastDrop?: boolean
-  /** When (Date.now()) each verdict was reached: they expire after STORED_VERDICT_MS. */
-  boostFailedAt?: number
-  noFastDropAt?: number
+  cap: boolean
+  baked: boolean
+  /** What the rung costs on the screen it held on (rungGpuCost), so a bigger screen starts lower. */
+  cost: number
+  device: string
+  /** Date.now() of the verdicts. */
+  pixelsFutileAt?: number
+  liveRoomFailedAt?: number
 }
 
-const wallClock = () => (typeof Date !== 'undefined' ? Date.now() : 0)
-
-/** A stored verdict still holds: it has a time, and that time is recent (a missing time is an old format: try again). */
-function verdictHolds(flag: boolean | undefined, at: unknown, now: number) {
-  return flag === true && typeof at === 'number' && Number.isFinite(at) && now - at < STORED_VERDICT_MS && at <= now + 60_000
+const wallClock = () => Date.now()
+const recent = (at: unknown): at is number => {
+  const now = wallClock()
+  return typeof at === 'number' && Number.isFinite(at) && now - at < STORED_VERDICT_MS && at <= now + 60_000
 }
 
-function readStored(): StoredStep | null {
+function readStored(key: string, device: string): StoredRung | null {
   try {
-    if (typeof localStorage === 'undefined') return null
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return null
-    const value = JSON.parse(raw) as Partial<StoredStep>
-    const level = value.level
-    const fine = value.fine
+    const value = JSON.parse(localStorage.getItem(key) ?? 'null') as Partial<StoredRung> | null
+    if (!value || value.v !== 2 || value.device !== device) return null
+    const { level, fine } = value
     if (level !== 0 && level !== 1 && level !== 2 && level !== 3) return null
-    if (typeof fine !== 'number' || !Number.isInteger(fine) || fine < -1 || fine > FINE_QUALITY_MAX) return null
-    const now = wallClock()
-    const boostFailed = verdictHolds(value.boostFailed, value.boostFailedAt, now)
-    const noFastDrop = verdictHolds(value.noFastDrop, value.noFastDropAt, now)
+    if (!QUALITY_LADDER.some(rung => rung.level === level && rung.fine === fine)) return null
     return {
+      v: 2,
       level,
-      fine: level === 0 ? fine : FINE_QUALITY_MAX,
-      boostFailed,
-      noFastDrop,
-      boostFailedAt: boostFailed ? value.boostFailedAt : undefined,
-      noFastDropAt: noFastDrop ? value.noFastDropAt : undefined,
+      fine: fine!,
+      cap: value.cap === true,
+      baked: value.baked === true,
+      cost: typeof value.cost === 'number' && Number.isFinite(value.cost) ? value.cost : Number.POSITIVE_INFINITY,
+      device,
+      pixelsFutileAt: recent(value.pixelsFutileAt) ? value.pixelsFutileAt : undefined,
+      liveRoomFailedAt: recent(value.liveRoomFailedAt) ? value.liveRoomFailedAt : undefined,
     }
   } catch {
     return null
   }
 }
 
-function writeStored(step: StoredStep) {
+/** The tier that held last visit (null: none yet). Read before there is a WebGL context, so the GPU is not checked. */
+export function rememberedLevel(): number | null {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(step))
+    const pin = readPin()
+    if (pin !== null) return QUALITY_LADDER[pin]!.level
+    const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Partial<StoredRung> | null
+    return value?.v === 2 && typeof value.level === 'number' ? value.level : null
   } catch {
-    // Private mode or quota: the next visit walks the ladder again.
+    return null
   }
 }
 
-/**
- * The pixel ratio of the boost rung: the device's own, up to 2x and about a 4K
- * frame's pixels, and never below the capped tier-0 ratio it replaces.
- */
-export function boostPixelRatio(devicePixelRatio: number, cssWidth: number, cssHeight: number, cappedRatio: number) {
-  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1
-  const area = Math.max(1, cssWidth * cssHeight)
-  return Math.max(cappedRatio, Math.min(dpr, BOOST_MAX_DPR, Math.sqrt(BOOST_MAX_PIXELS / area)))
+/** Support and probes: localStorage 'poker-night:render-pin' = "1.0" holds that rung. */
+function readPin(): number | null {
+  try {
+    const match = /^([0-3])\.(-?\d)$/.exec(localStorage.getItem(PIN_KEY) ?? '')
+    return match ? findRung(Number(match[1]), Number(match[2])) : null
+  } catch {
+    return null
+  }
 }
 
-export class AdaptiveFrameBudget extends FrameBudget {
-  /** Whether the boost rung would render more pixels than tier 0 already does (the room sets it on resize). */
-  boostAvailable = false
-  /** True when the last change was a fast drop: the room applies it without the long wait for a still table. */
+export interface FrameBudgetOptions {
+  remember?: boolean
+  /** Where to start with nothing remembered (deviceTier.ts). */
+  startLevel?: RenderQuality
+  startFine?: number
+  view?: QualityView
+  /** Identifies the GPU: a rung remembered on another one does not count. */
+  device?: string
+  storageKey?: string
+  warmupSeconds?: number
+}
+
+const median = (values: number[]) => values.length ? values.slice().sort((a, b) => a - b)[values.length >> 1]! : null
+
+export class AdaptiveFrameBudget {
+  level: RenderQuality
+  fine: number
+  /** The last change should not wait long for a still table. */
   urgent = false
-  /** Tier 2 only: the last short windows could not hold about 48 fps (see capFps). */
-  private capLatched = false
-  private ownSettleUntil: number
-  private short: number[] = []
-  private shortStart = Number.NaN
-  private verySlowWindows = 0
-  private holdUntil = Number.NEGATIVE_INFINITY
-  private heldLevel: RenderQuality = 0
-  private fastDrops = 0
-  /** Short-window median at full quality when the first fast drop was taken (0: none). */
-  private fastDropFrom = 0
-  /** Fast drops are off until then (they bought nothing last time). */
-  private fastDropBlockedUntil = Number.NEGATIVE_INFINITY
-  /** FrameBudget's own slow walk down is held off until then (same reason, this session only). */
-  private walkBlockedUntil = Number.NEGATIVE_INFINITY
-  private steadySince = Number.NaN
-  /** The boost held last visit: it resumes after BOOST_RESUME_SECONDS of steady frames. */
-  private boostHeldBefore = false
-  private boostSlowWindows = 0
-  private boostFailed = false
-  private boostFailedAt: number | undefined
-  private noFastDropAt: number | undefined
-  private lastKey: string
-  private changedAt = 0
-  private savedKey = ''
+  /** Draw at most 30 frames a second. */
+  capFps = false
+  /** Under about 15 fps with nothing left to cut: the room offers the 2D table. */
+  hopeless = false
+  /** Whether to build the baked room (bakedRoom.ts): decided before the first frame, kept for the visit. */
+  readonly baked: boolean
+  /** Last window, for the debug readout. */
+  stats = ''
+
+  private view: QualityView
+  private readonly key: string
+  private readonly device: string
   private readonly remember: boolean
+  private readonly pinned: boolean
+  private startedAt: number
+  private settleUntil: number
+  private frames: number[] = []
+  private cpu: number[] = []
+  private gpu: number[] = []
+  private windowSeconds = 0
+  private slowScore = 0
+  private otherWindows = 0
+  private fastWindows = 0
+  private capWindows = 0
+  private hopelessSeconds = 0
+  private holdUntil = 0
+  private changedAt: number
+  private climbedAt = Number.NEGATIVE_INFINITY
+  private climbedFrom = 0
+  private readonly blockedUntil = new Map<number, number>()
+  private readonly failures = new Map<number, number>()
+  /** Measured GPU cost of a rung over the ladder's own number, relative to the other rungs. */
+  private readonly correction = new Map<number, number>()
+  private measured: { index: number; gpu: number } | null = null
+  private gpuBudget = GPU_BUDGET_MS
+  private cpuBudget = CPU_BUDGET_MS
+  private uncapBlockedUntil = 0
+  private uncapFailures = 0
+  private uncappedAt = Number.NEGATIVE_INFINITY
+  /** Without a GPU timer: where the cuts started, to tell whether they bought anything. */
+  private descent: { index: number; frame: number } | null = null
+  private pixelsFutileAt: number | undefined
+  private liveRoomFailedAt: number | undefined
+  private saved = ''
 
-  constructor(startTime = 0, options: { remember?: boolean; startLevel?: RenderQuality } = {}) {
-    super(startTime)
-    this.ownSettleUntil = startTime + 5
+  constructor(startTime = 0, options: FrameBudgetOptions = {}) {
+    this.view = options.view ?? { width: 1920, height: 1080, dpr: 1 }
+    this.key = options.storageKey ?? STORAGE_KEY
+    this.device = options.device ?? ''
     this.remember = options.remember !== false
-    const startLevel = options.startLevel ?? 0
-    this.restLevel = startLevel
-    if (startLevel > 0) {
-      this.level = startLevel
-      this.fine = FINE_QUALITY_MAX
-    }
-    const stored = this.remember ? readStored() : null
-    if (stored) {
-      this.level = stored.level
-      this.fine = stored.fine
-      this.boostFailed = stored.boostFailed
-      this.boostFailedAt = stored.boostFailedAt
-      this.noFastDropAt = stored.noFastDropAt
-      if (stored.noFastDrop) this.fastDropBlockedUntil = Number.POSITIVE_INFINITY
-      if (this.fine < 0) {
-        this.boostHeldBefore = !this.boostFailed
-        this.fine = 0
-      }
-      this.savedKey = this.key()
-    }
-    this.lastKey = this.key()
+    this.startedAt = startTime
     this.changedAt = startTime
-  }
-
-  private stored(): StoredStep {
-    const noFastDrop = this.fastDropBlockedUntil === Number.POSITIVE_INFINITY
-    return {
-      level: this.level,
-      fine: this.fine,
-      boostFailed: this.boostFailed,
-      noFastDrop,
-      ...(this.boostFailed ? { boostFailedAt: this.boostFailedAt ?? wallClock() } : {}),
-      ...(noFastDrop ? { noFastDropAt: this.noFastDropAt ?? wallClock() } : {}),
+    this.settleUntil = startTime + (options.warmupSeconds ?? 3)
+    let index = findRung(options.startLevel ?? 0, options.startFine ?? 0)
+    let baked = QUALITY_LADDER[index]!.level >= 2
+    const stored = this.remember ? readStored(this.key, this.device) : null
+    if (stored) {
+      index = findRung(stored.level, stored.fine)
+      this.capFps = stored.cap
+      this.pixelsFutileAt = stored.pixelsFutileAt
+      this.liveRoomFailedAt = stored.liveRoomFailedAt
+      // A bigger screen than last time: start on the rung that costs the same there.
+      while (index < QUALITY_LADDER.length - 1 && this.cost(index) > stored.cost * 1.12) index += 1
+      // The baked room stays until this device held the very top with it (then the realtime room gets a try).
+      baked = stored.level >= 2 || (stored.baked && (stored.level > 0 || stored.fine > 0 || recent(stored.liveRoomFailedAt)))
+      // The boost waits until the room is up and running.
+      if (index === 0) index = 1
     }
+    const pin = readPin()
+    this.pinned = pin !== null
+    if (pin !== null) {
+      index = pin
+      baked = QUALITY_LADDER[index]!.level >= 2
+      this.capFps = false
+    }
+    this.baked = baked
+    this.level = QUALITY_LADDER[index]!.level
+    this.fine = QUALITY_LADDER[index]!.fine
+    if (index === 1 && !boostUseful(this.view)) this.blockedUntil.set(0, Number.POSITIVE_INFINITY)
   }
 
-  /** Draw at most 30 frames a second (bottom tier, or tier 2 while it is slow); see the module comment. */
-  get capFps() {
-    return this.level >= LOWEST_RENDER_QUALITY || (this.level === 2 && this.capLatched)
+  /** The settings of the rung asked for. */
+  get rung(): QualityRung {
+    return QUALITY_LADDER[this.index]!
   }
 
-  private key() {
-    return `${this.level}.${this.fine}`
+  private get index() {
+    return findRung(this.level, this.fine)
   }
 
+  /** The canvas or the screen changed size. */
+  setView(view: QualityView) {
+    if (view.width === this.view.width && view.height === this.view.height && view.dpr === this.view.dpr) return
+    this.view = view
+    this.measured = null
+    if (boostUseful(view)) {
+      if (this.blockedUntil.get(0) === Number.POSITIVE_INFINITY) this.blockedUntil.delete(0)
+    } else this.blockedUntil.set(0, Number.POSITIVE_INFINITY)
+  }
+
+  /** Ignore frames until `time + seconds` (loads, resumes, resizes). */
   settle(time: number, seconds = 2.5) {
-    super.settle(time, seconds)
-    this.ownSettleUntil = Math.max(this.ownSettleUntil, time + seconds)
-    this.short.length = 0
-    this.shortStart = Number.NaN
-    this.steadySince = Number.NaN
+    this.settleUntil = Math.max(this.settleUntil, time + seconds)
+    this.clearWindow()
   }
 
-  push(deltaSeconds: number, time: number): RenderQuality | null {
-    const before = this.level
-    const fineBefore = this.fine
-    let result = super.push(deltaSeconds, time)
-    // After drops that bought nothing, the picture stays: FrameBudget may not walk down again either.
-    if (time < this.walkBlockedUntil && (this.level > before || (this.level === before && this.fine > fineBefore))) {
-      this.level = before
-      this.fine = fineBefore
-      result = null
-    }
-    // FrameBudget gave up (the bottom of the ladder bought nothing): full quality, no hold.
-    if (before === LOWEST_RENDER_QUALITY && result !== null && result === this.restLevel && result < before) this.holdUntil = Number.NEGATIVE_INFINITY
-    // A tier reached by a fast drop is held: FrameBudget may not climb out of it yet.
-    if (result !== null && result < this.heldLevel && time < this.holdUntil) {
-      this.level = this.heldLevel
-      this.fine = FINE_QUALITY_MAX
-      result = null
-    }
-    if (result !== null) this.urgent = false
-    const fast = this.pushShort(deltaSeconds * 1000, time)
-    if (fast !== null) result = fast
-    const key = this.key()
-    if (key !== this.lastKey) {
-      this.lastKey = key
-      this.changedAt = time
-      this.steadySince = Number.NaN
-    } else if (this.remember && key !== this.savedKey && time - this.changedAt >= REMEMBER_AFTER_SECONDS) {
-      this.savedKey = key
-      writeStored(this.stored())
-    }
-    return result
-  }
-
-  /** The short-window checks; returns a new tier when it drops one. */
-  private pushShort(ms: number, time: number): RenderQuality | null {
-    if (time < this.ownSettleUntil || ms > PAUSE_MS) return null
-    if (Number.isNaN(this.shortStart)) this.shortStart = time
-    this.short.push(ms)
-    if (time - this.shortStart < SHORT_WINDOW_SECONDS || this.short.length < 8) return null
-    const sorted = this.short.slice().sort((a, b) => a - b)
-    this.short.length = 0
-    this.shortStart = time
-    const median = sorted[sorted.length >> 1]!
-    const p80 = sorted[Math.floor(sorted.length * 0.8)]!
-    if (median > CAP_ON_MS) this.capLatched = true
-    else if (median < CAP_OFF_MS) this.capLatched = false
-
-    // Boosted and slipping: back to the capped ratio, and never again on this device.
-    if (this.level === 0 && this.fine < 0) {
-      this.boostSlowWindows = p80 > BOOST_SLOW_MS ? this.boostSlowWindows + 1 : 0
-      if (this.boostSlowWindows >= BOOST_SLOW_WINDOWS) {
-        this.boostSlowWindows = 0
-        this.boostFailed = true
-        this.boostFailedAt = wallClock()
-        this.fine = 0
-        this.settle(time, 1.5)
-        if (this.remember) {
-          this.savedKey = this.key()
-          writeStored(this.stored())
-        }
-      }
+  /**
+   * Feed one real (unclamped) frame time. Under the 30 fps cap feed the capped interval too.
+   * @returns the new tier when the tier changes, otherwise null. A step inside a tier changes `fine` only.
+   */
+  push(deltaSeconds: number, time: number, load: FrameLoad = {}): RenderQuality | null {
+    const ms = deltaSeconds * 1000
+    if (!(ms > 0) || ms > PAUSE_MS) {
+      this.clearWindow()
       return null
     }
+    if (time < this.settleUntil) return null
+    this.frames.push(ms)
+    this.windowSeconds += deltaSeconds
+    if (load.cpuMs !== undefined) this.cpu.push(load.cpuMs)
+    if (load.gpuMs) for (const value of load.gpuMs) this.gpu.push(value)
+    const enough = this.windowSeconds >= WINDOW_SECONDS && this.frames.length >= 20
+    if (!enough && !(this.windowSeconds >= WINDOW_SECONDS * 1.6 && this.frames.length >= 4)) return null
 
-    this.verySlowWindows = median > VERY_SLOW_MS ? this.verySlowWindows + 1 : 0
-    // At the bottom after fast drops and no faster: the pixels were never the
-    // cost (a CPU-bound or capped device). Give the picture back and stop.
-    if (this.verySlowWindows >= VERY_SLOW_WINDOWS && this.level === LOWEST_RENDER_QUALITY && this.fastDropFrom > 0) {
-      this.verySlowWindows = 0
-      if (median > this.fastDropFrom * 0.9) {
-        this.fastDropFrom = 0
-        // For good on this device (kept with the stored rung): the frame time is not the pixels'.
-        this.fastDropBlockedUntil = Number.POSITIVE_INFINITY
-        this.noFastDropAt = wallClock()
-        this.walkBlockedUntil = time + 1800
-        this.holdUntil = Number.NEGATIVE_INFINITY
-        this.heldLevel = 0
-        this.level = this.restLevel
-        this.fine = this.restLevel === 0 ? 0 : FINE_QUALITY_MAX
+    // The average without the odd hitch (a GC, a link, a React commit): the worst 4% are left out.
+    const sorted = this.frames.slice().sort((a, b) => a - b)
+    const kept = sorted.slice(0, Math.max(1, sorted.length - Math.max(1, Math.round(sorted.length * 0.04))))
+    const frame = kept.reduce((sum, value) => sum + value, 0) / kept.length
+    const steady = kept[kept.length - 1]! - kept[0]! < kept[0]! * 0.15
+    const cpu = median(this.cpu)
+    const gpu = median(this.gpu)
+    const seconds = this.windowSeconds
+    this.clearWindow()
+    this.stats = `fps=${Math.round(1000 / frame)} cpu=${cpu?.toFixed(1) ?? '?'} gpu=${gpu?.toFixed(1) ?? '?'}${this.capFps ? ' cap30' : ''}`
+    if (this.pinned) return null
+
+    const before = this.level
+    const from = this.index
+    const capBefore = this.capFps
+    this.judge(frame, steady, cpu, gpu, seconds, time)
+    const now = this.index
+    if (now !== from) {
+      this.changedAt = time
+      this.measured = gpu !== null ? { index: from, gpu } : null
+      this.settleUntil = Math.max(this.settleUntil, time + 0.4)
+    }
+    if (now !== from || capBefore !== this.capFps) {
+      this.slowScore = 0
+      this.otherWindows = 0
+      this.fastWindows = 0
+    } else if (this.remember && time - this.changedAt >= REMEMBER_AFTER_SECONDS) this.save()
+    return this.level !== before ? this.level : null
+  }
+
+  private clearWindow() {
+    this.frames.length = 0
+    this.cpu.length = 0
+    this.gpu.length = 0
+    this.windowSeconds = 0
+  }
+
+  private cost(index: number) {
+    return rungGpuCost(QUALITY_LADDER[index]!, this.view) * (this.correction.get(index) ?? 1)
+  }
+
+  private go(index: number) {
+    this.level = QUALITY_LADDER[index]!.level
+    this.fine = QUALITY_LADDER[index]!.fine
+  }
+
+  private judge(frame: number, steady: boolean, cpu: number | null, gpu: number | null, seconds: number, time: number) {
+    const from = this.index
+    const converging = time - this.startedAt < CONVERGE_SECONDS
+    this.learn(from, gpu)
+
+    this.hopelessSeconds = frame > HOPELESS_MS ? this.hopelessSeconds + seconds : 0
+    if (this.hopelessSeconds >= HOPELESS_SECONDS) this.hopeless = true
+
+    if (this.capFps) {
+      this.judgeCapped(from, frame, cpu, gpu, time)
+      return
+    }
+
+    if (frame <= SLOW_MS) {
+      this.slowScore = 0
+      this.otherWindows = 0
+      this.capWindows = 0
+      if (frame > FAST_MS) {
+        this.fastWindows = 0
+        return
+      }
+      this.fastWindows += 1
+      // It holds at this load after all: give the learned limits back.
+      if (gpu !== null && gpu > this.gpuBudget * 0.9) this.gpuBudget = Math.min(GPU_BUDGET_MS, gpu * 1.05)
+      if (cpu !== null && cpu > this.cpuBudget * 0.9) this.cpuBudget = Math.min(CPU_BUDGET_MS, cpu * 1.05)
+      this.tryClimb(from, cpu, gpu, time, converging)
+      return
+    }
+
+    this.fastWindows = 0
+    this.slowScore += frame > VERY_SLOW_MS ? 2 : 1
+    if (this.slowScore < 2) return
+    // Straight after a climb: that rung does not hold here, the one before it did.
+    if (time - this.climbedAt < 20) {
+      this.blockFrom(from, time)
+      this.go(this.climbedFrom)
+      this.urgent = frame > VERY_SLOW_MS
+      this.holdUntil = time + 10
+      return
+    }
+
+    const cpuMs = cpu ?? 0
+    let gpuMs = gpu ?? 0
+    if (gpu !== null) {
+      if (gpu <= this.gpuBudget && cpuMs <= this.cpuBudget) {
+        // Neither is over its budget. A perfectly even beat is the display's own rate (30 Hz, battery saver).
+        if (steady && frame > VERY_SLOW_MS) return
+        // Otherwise the two get in each other's way (or another program does): after a while, trim the bigger one.
+        this.otherWindows += 1
+        if (this.otherWindows < 4 || Math.max(gpu, cpuMs) < 6) return
+        this.otherWindows = 0
+        if (gpu >= cpuMs) this.gpuBudget = Math.max(7, gpu * 0.88)
+        else this.cpuBudget = Math.max(9, cpuMs * 0.92)
+      }
+    } else if (this.pixelsFutileAt === undefined && cpuMs < frame * 0.7) {
+      // No timer: a long frame with a short main thread is the GPU's.
+      if (this.descent && this.cost(from) < this.cost(this.descent.index) * 0.45 && frame > this.descent.frame * 0.9) {
+        // More than half the work gone and no faster: it never was the pixels. Give the picture back.
+        this.go(this.descent.index)
+        this.descent = null
+        this.pixelsFutileAt = wallClock()
         this.urgent = true
-        this.settle(time, 1.5)
-        return this.level
+        return
       }
-    }
-    if (this.verySlowWindows >= VERY_SLOW_WINDOWS && this.level < LOWEST_RENDER_QUALITY && time >= this.fastDropBlockedUntil) {
-      this.verySlowWindows = 0
-      if (this.level === this.restLevel && this.fastDropFrom === 0) this.fastDropFrom = median
-      this.level = (this.level + 1) as RenderQuality
-      this.fine = FINE_QUALITY_MAX
-      this.fastDrops += 1
-      this.heldLevel = this.level
-      this.holdUntil = time + FAST_DROP_HOLD_SECONDS * 2 ** (this.fastDrops - 1)
-      this.urgent = true
-      this.settle(time, 1.5)
-      return this.level
-    }
+      this.descent ??= { index: from, frame }
+      gpuMs = frame
+    } else if (cpuMs < this.cpuBudget) return
 
-    // Steady at full quality: try the boost rung once.
-    if (this.level === 0 && this.fine === 0 && this.boostAvailable && !this.boostFailed) {
-      if (median < BOOST_FAST_MS && p80 < BOOST_FAST_P80_MS) {
-        if (Number.isNaN(this.steadySince)) this.steadySince = time
-        const wait = this.boostHeldBefore ? BOOST_RESUME_SECONDS : BOOST_STEADY_SECONDS
-        if (time - this.steadySince >= wait && time - this.changedAt >= wait) {
-          this.boostHeldBefore = false
-          this.fine = -1
-          this.boostSlowWindows = 0
-          this.settle(time, 1.5)
-        }
-      } else {
-        this.steadySince = Number.NaN
-      }
+    const target = this.pick(from, cpuMs, gpuMs, this.gpuBudget, this.cpuBudget)
+    if (target > from) {
+      this.go(target)
+      this.urgent = converging || frame > VERY_SLOW_MS
+      this.holdUntil = time + (converging ? 6 : 25)
+      return
     }
-    return null
+    // Nothing cheaper helps. A machine this slow looks better at an even 30 than at a ragged 35.
+    this.capWindows += frame > 21.5 ? 1 : 0
+    if (this.capWindows >= 3) {
+      this.capWindows = 0
+      this.capFps = true
+      if (time - this.uncappedAt < 60) this.uncapFailures += 1
+      this.uncapBlockedUntil = time + 60 * 2 ** this.uncapFailures
+      this.holdUntil = time + 2
+    }
+  }
+
+  /** At a steady 30: the best picture that fits it, and the way back to 60. */
+  private judgeCapped(from: number, frame: number, cpu: number | null, gpu: number | null, time: number) {
+    const cpuMs = cpu ?? 0
+    const holds = frame < 36
+    const gpuMs = gpu ?? (holds ? 0 : frame)
+    if (!holds) {
+      this.fastWindows = 0
+      this.slowScore += 1
+      if (this.slowScore < 2) return
+      if (time - this.climbedAt < 20) {
+        this.blockFrom(from, time)
+        this.go(this.climbedFrom)
+        this.holdUntil = time + 20
+        return
+      }
+      const target = this.pick(from, cpuMs, gpuMs, CAP_BUDGET_MS, CAP_BUDGET_MS)
+      if (target > from) {
+        this.go(target)
+        this.urgent = true
+      }
+      this.holdUntil = time + 20
+      return
+    }
+    this.slowScore = 0
+    this.fastWindows += 1
+    if (time < this.holdUntil || this.fastWindows < 3) return
+    const last = QUALITY_LADDER.length - 1
+    const lowestGpu = gpuMs * this.cost(last) / this.cost(from)
+    if (time >= this.uncapBlockedUntil && gpu !== null && lowestGpu < GPU_BUDGET_MS * 0.85 && cpuMs < CPU_BUDGET_MS * 0.85) {
+      this.capFps = false
+      this.uncappedAt = time
+      this.go(Math.max(from, this.pick(from, cpuMs, gpuMs, GPU_BUDGET_MS * CLIMB_SHARE, CPU_BUDGET_MS)))
+      return
+    }
+    // The pretty tiers stay off here: they would only heat a machine that is already at its limit.
+    const next = from - 1
+    if (gpu === null || QUALITY_LADDER[next]!.level < 2 || time < (this.blockedUntil.get(next) ?? 0)) return
+    if (gpuMs * this.cost(next) / this.cost(from) < CAP_BUDGET_MS * 0.8 && cpuMs * this.cpuRatio(from, next) < CAP_BUDGET_MS * 0.9) {
+      this.climb(next, time)
+      this.holdUntil = time + 8
+    }
+  }
+
+  private cpuRatio(from: number, to: number) {
+    return rungCpuCost(QUALITY_LADDER[to]!) / rungCpuCost(QUALITY_LADDER[from]!)
+  }
+
+  /** The best looking rung below `from` that should fit both budgets; failing that, the best looking of the fastest ones. */
+  private pick(from: number, cpuMs: number, gpuMs: number, gpuBudget: number, cpuBudget: number): number {
+    let fastest = Number.POSITIVE_INFINITY
+    const predicted: number[] = []
+    for (let index = from; index < QUALITY_LADDER.length; index += 1) {
+      const gpu = gpuMs * this.cost(index) / this.cost(from)
+      const cpu = cpuMs * this.cpuRatio(from, index)
+      if (index > from && gpu <= gpuBudget && cpu <= cpuBudget) return index
+      predicted[index] = Math.max(gpu, cpu)
+      fastest = Math.min(fastest, predicted[index]!)
+    }
+    for (let index = from; index < QUALITY_LADDER.length; index += 1) if (predicted[index]! <= fastest * 1.08) return index
+    return from
+  }
+
+  private tryClimb(from: number, cpu: number | null, gpu: number | null, time: number, converging: boolean) {
+    if (from === 0 || time < this.holdUntil) return
+    if (gpu === null) {
+      // No timer: one careful step at a time, and only after a good while.
+      const next = from - 1
+      if (this.fastWindows < (converging ? 6 : 15) || time < (this.blockedUntil.get(next) ?? 0)) return
+      if ((cpu ?? 0) * this.cpuRatio(from, next) > this.cpuBudget) return
+      this.climb(next, time)
+      return
+    }
+    if (this.fastWindows < (converging ? 3 : 8)) return
+    // As far up as should fit, but only a couple of rungs at a time once the room is running.
+    const highest = converging ? 0 : Math.max(0, from - 2)
+    for (let index = highest; index < from; index += 1) {
+      if (time < (this.blockedUntil.get(index) ?? 0)) continue
+      if (gpu * this.cost(index) / this.cost(from) > this.gpuBudget * CLIMB_SHARE) continue
+      if ((cpu ?? 0) * this.cpuRatio(from, index) > this.cpuBudget) continue
+      // The boost is a luxury: not while people are still sitting down.
+      if (index === 0 && time - this.startedAt < 12) continue
+      this.climb(index, time)
+      return
+    }
+  }
+
+  private climb(index: number, time: number) {
+    this.climbedFrom = this.index
+    this.go(index)
+    this.climbedAt = time
+    this.descent = null
+    this.urgent = false
+    this.holdUntil = time + 5
+  }
+
+  /** The rung just climbed to did not hold: it and everything above it wait, longer each time. */
+  private blockFrom(index: number, time: number) {
+    const failures = (this.failures.get(index) ?? 0) + 1
+    this.failures.set(index, failures)
+    for (let above = 0; above <= index; above += 1) {
+      this.blockedUntil.set(above, Math.max(this.blockedUntil.get(above) ?? 0, time + Math.min(1800, 60 * 2 ** (failures - 1))))
+    }
+    this.climbedAt = Number.NEGATIVE_INFINITY
+  }
+
+  /** After a move: what the new rung really costs against the old one. */
+  private learn(index: number, gpu: number | null) {
+    const last = this.measured
+    if (!last || gpu === null || last.index === index) return
+    this.measured = null
+    const expected = this.cost(index) / this.cost(last.index)
+    const factor = Math.min(1.6, Math.max(0.6, gpu / last.gpu / expected))
+    // Half way: one window is a noisy measure.
+    this.correction.set(index, (this.correction.get(index) ?? 1) * Math.sqrt(factor))
+  }
+
+  private save() {
+    const index = this.index
+    if (this.level >= 2 && !this.baked) this.liveRoomFailedAt = wallClock()
+    const stored: StoredRung = {
+      v: 2,
+      level: this.level,
+      fine: this.fine,
+      cap: this.capFps,
+      baked: this.baked,
+      cost: Math.round(rungGpuCost(QUALITY_LADDER[index]!, this.view) * 100) / 100,
+      device: this.device,
+      ...(this.pixelsFutileAt !== undefined ? { pixelsFutileAt: this.pixelsFutileAt } : {}),
+      ...(this.liveRoomFailedAt !== undefined ? { liveRoomFailedAt: this.liveRoomFailedAt } : {}),
+    }
+    const key = `${stored.level}.${stored.fine}.${stored.cap}.${stored.cost}.${this.pixelsFutileAt ?? 0}`
+    if (key === this.saved) return
+    this.saved = key
+    try {
+      localStorage.setItem(this.key, JSON.stringify(stored))
+    } catch {
+      // Private mode or quota: the next visit works it out again.
+    }
   }
 }

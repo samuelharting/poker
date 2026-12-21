@@ -76,10 +76,3 @@ export function getSafeViewportSize(
   // real size instead of reallocating every render target at 1x1.
   return previous
 }
-
-/** Device pixel ratio for the 3D canvas: capped for big viewports, never NaN or below 0.75. */
-export function getSafePixelRatio(devicePixelRatio: number, renderArea: number, reducedQuality: boolean): number {
-  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1
-  const cap = renderArea > 2_200_000 ? 1.15 : renderArea > 1_300_000 ? 1.35 : 1.5
-  return Math.max(0.75, Math.min(dpr, cap) * (reducedQuality ? 0.85 : 1))
-}
