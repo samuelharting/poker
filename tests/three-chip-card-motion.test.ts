@@ -296,7 +296,7 @@ describe('sliding chips and the board', () => {
     }
     // The far seats sweep over the board; the hero and the near side do not.
     expect(crossing).toBeGreaterThanOrEqual(1)
-    expect(flat).toBeGreaterThanOrEqual(2)
+    expect(flat).toBeGreaterThanOrEqual(1)
     // The hop is higher than a propped card's top edge.
     expect(HOP).toBeGreaterThan(BOARD_CARD_DEPTH * Math.sin(BOARD_CARD_TILT) + 0.1)
   })

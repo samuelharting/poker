@@ -65,7 +65,7 @@ describe('animated WebGL desktop player presentation', () => {
     // The felt bet label is its own component (it lingers to fade out), placed by the room.
     expect(renderer).toContain('<SeatBetLabel player={player}')
     expect(readFileSync(join(process.cwd(), 'components', 'three', 'SeatBetLabel.tsx'), 'utf8')).toContain('className="cinematic-seat-bet"')
-    expect(renderer).toContain("syncSafely('wager', () => syncWagers(liveRuntime, view))")
+    expect(renderer).toContain("syncSafely('wager', () => syncWagers(liveRuntime, played))")
     expect(renderer).toContain('data-table-wager-count')
   })
 

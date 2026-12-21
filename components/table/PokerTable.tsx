@@ -1301,6 +1301,9 @@ function getWaitingStatusText(
   return isHost ? 'Ready to deal' : 'Waiting for the host to deal'
 }
 
+/** Your own win counts up as your hands bring the pot in and its chips go onto your stack (HERO_RAKE). */
+const WIN_COUNT_MS = 1800
+
 /** The engine's "Won $X" action line, which must wait for the payout stage. */
 function isPayoutLabel(label: string | undefined): boolean {
   return Boolean(label && label.trim().toLowerCase().startsWith('won '))
@@ -1539,11 +1542,14 @@ function PokerTableView({
 
     return {
       ...threeTableView,
+      payoutHeld: holdPayout,
+      payoutIds: isAgreedSplit ? state.winners?.map(winner => winner.playerId) : undefined,
       collectedPot: clearCollectedPot ? 0 : threeTableView.collectedPot,
       players: threeTableView.players.map(presentPlayer),
       hero: threeTableView.hero ? presentPlayer(threeTableView.hero) : threeTableView.hero,
     }
   }, [
+    isAgreedSplit,
     showWinnerBadges,
     showdownPresentation.isShowdown,
     showdownPresentation.payoutStarted,
@@ -3335,7 +3341,7 @@ function PokerTableView({
               aria-label={`${visibleOwnPlayer.nickname}, chips ${formatAmount(getDisplayStack(visibleOwnPlayer))}`}
             >
               <span className="hero-bottom-summary-name">{visibleOwnPlayer.nickname}</span>
-              <span className="hero-bottom-summary-stack"><TickingAmount value={getDisplayStack(visibleOwnPlayer)} format={formatAmount} /></span>
+              <span className="hero-bottom-summary-stack"><TickingAmount value={getDisplayStack(visibleOwnPlayer)} format={formatAmount} durationMs={winnerTotals.has(visibleOwnPlayer.id) ? momentView.payout?.countMs ?? WIN_COUNT_MS : undefined} easing={winnerTotals.has(visibleOwnPlayer.id) ? 'linear' : undefined} /></span>
             </div>
           )}
 

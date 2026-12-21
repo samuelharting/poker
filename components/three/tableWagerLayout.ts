@@ -49,15 +49,42 @@ export const MAX_WAGER_CHIPS = 45
 export const WAGER_CHIPS_PER_COLUMN = 9
 
 /**
- * The collected pot sits front-left of the board, between it and the hero's
- * betting spot: it never covers a board card from the first-person camera
- * (the camera looks over it, not through it at the board) and stays well clear
- * of the hero's own committed chips on the betting line.
+ * The collected pot lies in the middle of the table, just in front of the board's foot and short of the
+ * hero's betting spot: a wide, shallow pile (TABLE_POT_RADIUS_*, the reach of its chips' centres), so
+ * the first-person camera looks over it at the cards.
  */
-export const TABLE_POT_POSITION: TableVec3 = [-1.5, TABLE_WAGER_Y, 1.3]
+export const TABLE_POT_POSITION: TableVec3 = [0, TABLE_WAGER_Y, 0.86]
+export const TABLE_POT_RADIUS_X = 1.15
+export const TABLE_POT_RADIUS_Z = 0.2
+/** As many chips as the pile holds and still lets the board be read over it (how it looks, not a bet's size). */
+export const TABLE_POT_MAX_CHIPS = 60
+
+/**
+ * How many of a raked bet's `chips` become part of a pile that already has `lying`. The first street's
+ * all do. After that the pile takes a share, smaller the fuller it is, so every street visibly adds to
+ * it; the others slide in under the chips already there.
+ */
+export function getPotShare(chips: number, lying: number, max = TABLE_POT_MAX_CHIPS): number {
+  const room = Math.max(0, max - lying)
+  return Math.min(room, chips <= 0 ? 0 : Math.ceil(chips * room / max))
+}
 
 const SEAT_EDGE_INSET = 0.88
 const DEFAULT_WAGER_ARC_HEIGHT = 0.34
+
+/**
+ * Chips the last call (or shove) of a street puts in. The engine closes the street in the same step, so
+ * the snapshot already shows every bet at zero: only the player's new action and what they have put
+ * into the whole hand tell. 0 when this sync is not one.
+ */
+export function getClosingChips(
+  before: { actionKey: string; committed: number },
+  player: { actionKey: string; bet: number; committed?: number },
+  isWager: boolean
+): number {
+  if (!isWager || player.bet > 0 || !player.actionKey || player.actionKey === before.actionKey) return 0
+  return Math.max(0, (player.committed ?? 0) - before.committed)
+}
 
 /** Returns the persistent committed-chip position on the inward betting line. */
 export function getTableWagerAnchor(visualSeat: TableVisualSeat): TableVec3 {

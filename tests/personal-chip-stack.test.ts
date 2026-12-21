@@ -150,3 +150,33 @@ describe('chip leader hysteresis', () => {
     expect(isClearLeaderStack(0, 0, true)).toBe(false)
   })
 })
+
+describe('a pot landing on the stack', () => {
+  it('grows chip by chip, each one appearing in place at its own moment', () => {
+    const chips = Array.from({ length: PERSONAL_STACK_MAX_CHIPS }, () => new THREE.Mesh())
+    const stack = new PersonalChipStack(chips, 0.044, 0.042)
+    const group = new THREE.Group()
+    stack.sync(300, START, 0)
+    stack.settle()
+    const shown = () => chips.filter(chip => chip.visible).length
+    const before = shown()
+    stack.sync(1500, START, 10)
+    const total = stack.arrivalCount
+    expect(total).toBeGreaterThan(5)
+    stack.bookArrivals(rank => 11 + rank * 0.1, 10)
+    stack.update(10.9, 1 / 60, false, group, null)
+    const waiting = shown()
+    expect(waiting).toBeLessThanOrEqual(before)
+    let last = waiting
+    for (let rank = 0; rank < total; rank += 1) {
+      const place = stack.getArrivalPoint(rank, new THREE.Vector3())
+      stack.update(11 + rank * 0.1 + 0.001, 1 / 60, false, group, null)
+      expect(shown()).toBe(last + 1)
+      last = shown()
+      // It is set down on the spot, never dropped from above.
+      expect(chips.some(chip => chip.visible && chip.position.distanceTo(place) < 0.005)).toBe(true)
+    }
+    stack.update(40, 1 / 60, false, group, null)
+    expect(shown()).toBe(stack.count)
+  })
+})
