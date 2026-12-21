@@ -4533,7 +4533,8 @@ function animateSeat(
       let jawOpen = 0
       const inf = seat.blingJawMesh?.morphTargetInfluences
       if (inf && seat.blingJawIdx !== undefined) {
-        if (!seat.passedOut) {
+        // (Only the few who wear a grill.)
+        if (!seat.passedOut && seat.bling.lowerGrill) {
           // Subtle confident lip-part bias so the iced-out diamond/gold grillz flash cleanly at the table.
           // (Round 12: it comes and goes on each player's own slow rhythm; a mouth held open all the
           // time read as a slack stare.)
