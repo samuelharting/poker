@@ -341,8 +341,9 @@ export interface AvatarAnimatorState {
    * (avatarEventReactions.ts FACING_*): 3 tank, 4 rub the neck, 5 stare the bettor down (chin rest is 0).
    */
   thinkingStyle: number
-  /** When their turn ended (the thinking pose eases out under the action instead of snapping off). */
+  /** When the thinking pose stopped (the turn ended or the action began): it eases out from there instead of snapping off. */
   actingEndedAt: number
+  /** The thinking pose's weight when it stopped (0: nothing to ease out). */
   thinkingOut: number
   /** (Players alive round) The facing / big-win / big-loss / all-in style picked last (-1: none), never repeated. */
   lastFacing: number
@@ -363,6 +364,8 @@ export interface AvatarAnimatorState {
   loseFade: number
   /** Fallback event counter (no server hand key): still a different pick per event. */
   eventCount: number
+  /** 1 at rest, 0.35 while acting or in a cue: the stance and posture settle, eased (no step when the turn ends). */
+  settleActing: number
   /** How this loss is taken (picked when it lands; a bad beat after a big bet leans to head-in-hands). */
   loserStyle: number
   /** The beat after the winner's celebration: 0 lounge, 1 laugh back, 2 point at the pot, 3 pull-down fist pump. */
@@ -701,6 +704,7 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
     winFade: 0,
     loseFade: 0,
     eventCount: 0,
+    settleActing: 1,
     loserStyle: 0,
     winFlair: 0,
     realWinBeat: 0,
@@ -1449,7 +1453,6 @@ export function computeAvatarTargetPose(
     state.actingSince = time
     state.thinkingStyle = pickThinkingStyle(state, input)
   }
-  if (!input.acting && Number.isFinite(state.actingSince)) state.actingEndedAt = time
   if (!input.acting) state.actingSince = Number.NEGATIVE_INFINITY
   // Dev review (avatarReactionDebug.ts): a forced reaction holds its style, and `elapsed` pins its clock.
   if (reaction) {
@@ -1558,7 +1561,8 @@ export function computeAvatarTargetPose(
   }
   state.stance += (state.stanceTarget - state.stance) * (1 - Math.exp(-dt / 0.6))
   state.posture += (state.postureTarget - state.posture) * (1 - Math.exp(-dt / 0.9))
-  const settleBody = idleMotion * (input.acting || input.cueActive ? 0.35 : 1)
+  state.settleActing += ((input.acting || input.cueActive ? 0.35 : 1) - state.settleActing) * (1 - Math.exp(-dt / 0.25))
+  const settleBody = idleMotion * state.settleActing
   const stance = state.stance * settleBody
   const posture = state.posture * settleBody
   add(bones.Torso, 0, 0.042 * stance, 0.06 * stance)
@@ -2021,14 +2025,15 @@ export function computeAvatarTargetPose(
   if (input.acting && !input.cueActive) {
     think = smoothStep((time - state.actingSince) / 0.55)
     state.thinkingOut = think
-  } else if (!input.acting && state.thinkingOut > 0 && Number.isFinite(state.actingEndedAt)) {
+    state.actingEndedAt = Number.NaN
+  } else if (state.thinkingOut > 0) {
+    // The turn ended, or the action (call, fold, bet) began: the pose eases out under it.
+    if (!(state.actingEndedAt <= time)) state.actingEndedAt = time
     think = state.thinkingOut * (1 - smoothStep((time - state.actingEndedAt) / THINK_RELEASE))
     if (think <= 0.001) {
       think = 0
       state.thinkingOut = 0
     }
-  } else {
-    state.thinkingOut = 0
   }
   if (think > 0) {
     const tap = Math.max(0, Math.sin(time * 9 + seed * 5)) * motion
@@ -3028,9 +3033,13 @@ export function computeAvatarTargetPose(
         add(bones.Chest, 0, yawTo * 0.12, 0, look * w)
         add(bones.Head, pitchTo * 0.6 + 0.06 * nod, 0, 0, look * w)
         add(bones.Neck, pitchTo * 0.3, 0, 0, look * w)
-        // Sat back a touch, one forearm slack on the rail.
+        // Sat back a touch, the hand on the TV side drawn back off the rail to rest on the edge.
         add(bones.Chest, -0.05, 0, 0, w)
-        pose.bodyPosition[2] += 0.03 * w
+        pose.bodyPosition[2] += 0.05 * w
+        const tvHand = yawTo >= 0 ? pose.handL : pose.handR
+        tvHand[2] += 0.09 * w
+        tvHand[1] -= 0.015 * w
+        handShape(pose, yawTo >= 0 ? 'L' : 'R', 'relaxed', w)
         break
       }
       case IDLE_STRETCH: { // a seated stretch: shoulders roll back, chest opens, the head tips to one side and then the other
@@ -3044,9 +3053,10 @@ export function computeAvatarTargetPose(
         add(bones.Torso, -0.04 * roll, 0, 0, w)
         add(bones.Head, -0.1 * roll, 0, 0.2 * first * (tipA - tipB), w)
         add(bones.Neck, 0, 0, 0.08 * first * (tipA - tipB), w)
-        // The hands stay on the rail, sliding back a little as the chest opens.
-        pose.handR[2] += 0.04 * roll * w
-        pose.handL[2] += 0.04 * roll * w
+        // The hands stay on the rail, sliding back a little as the chest opens and the back presses into the chair.
+        pose.handR[2] += 0.05 * roll * w
+        pose.handL[2] += 0.05 * roll * w
+        pose.bodyPosition[2] += 0.03 * roll * w
         break
       }
       default: { // fix the hat brim, push the glasses up, or scratch the head
