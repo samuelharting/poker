@@ -282,8 +282,8 @@ function createSeatTag(host: HTMLElement) {
 
 // ---------------------------------------------------------------------------
 
-/** One slice of the chip maps takes a desktop about 30 ms; three times that is a weak machine. */
-const SLOW_SLICE_MS = 95
+/** One slice of the chip maps takes a desktop about 25 ms; three times that is a weak machine. */
+const SLOW_SLICE_MS = 70
 
 /** Builds the room in short steps. Resolves to null when the page went away first. */
 export async function createLandingRuntime(host: HTMLDivElement, options: LandingRuntimeOptions): Promise<LandingRuntime | null> {
@@ -904,6 +904,8 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
       if (readyFrames >= 2) {
         readyCalled = true
         host.dataset.sceneReady = 'true'
+        // One more frame with everything still: the name tags only show from here on.
+        dirty = true
         frameBudget.settle(time, 2)
         try {
           options.onReady()

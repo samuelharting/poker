@@ -30,8 +30,6 @@ const NO_SEATS: readonly SeatState[] = []
 const ALL_SEATS = Array.from({ length: MAX_SEATS }, (_, seat) => seat)
 /** The status read is one HTTP call; after this long with no answer, say so. */
 const STATUS_GIVE_UP_MS = 6000
-/** The "Pick a chair" hint fades in this long after the page is ready to use. */
-const HINT_DELAY_MS = 150
 /** The still's name tags stay until the live room has faded in over them (landing-d.css). */
 const FADE_MS = 1200
 /** Tall screens get the still shot for phones. */
@@ -155,7 +153,6 @@ export default function LandingD() {
   const [sceneState, setSceneState] = useState<SceneState>('waiting')
   /** The chair waiting for a name; null when no prompt is open. */
   const [promptSeat, setPromptSeat] = useState<number | null>(null)
-  const [hintShown, setHintShown] = useState(false)
   const [hintGone, setHintGone] = useState(false)
   const [busy, setBusy] = useState(false)
   const [stillDone, setStillDone] = useState(false)
@@ -220,15 +217,9 @@ export default function LandingD() {
     return () => observer.disconnect()
   }, [sceneState])
 
-  // "Pick a chair" fades in soon after the page is ready, and leaves for good at the first real hover or tap.
+  // "Pick a chair" is there from the first paint, and leaves for good at the first real hover or tap.
   useEffect(() => {
     if (hintGone) return
-    const timer = window.setTimeout(() => setHintShown(true), HINT_DELAY_MS)
-    return () => window.clearTimeout(timer)
-  }, [hintGone])
-
-  useEffect(() => {
-    if (!hintShown || hintGone) return
     let travelled = 0
     let last: { x: number; y: number } | null = null
     const onMove = (event: PointerEvent) => {
@@ -244,7 +235,7 @@ export default function LandingD() {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerdown', onDown)
     }
-  }, [hintGone, hintShown])
+  }, [hintGone])
 
   const handleSceneReady = useCallback(() => {
     setSceneState(s => (s === 'loading' ? 'ready' : s))
@@ -336,7 +327,7 @@ export default function LandingD() {
       )}
 
       {canPickChairs && promptSeat === null && !busy && (
-        <p className="ld-hint" data-shown={hintShown && !hintGone ? 'true' : undefined} aria-hidden="true">
+        <p className="ld-hint" data-shown={hintGone ? undefined : 'true'} aria-hidden="true">
           Pick a chair
         </p>
       )}
