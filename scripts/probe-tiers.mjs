@@ -115,7 +115,7 @@ for (let attempt = 0; attempt < 20 && (await read()).seats < 7; attempt += 1) {
   await clickVisible('Fill seats')
   await sleep(600)
 }
-await clickVisible(/^Start game$/)
+for (let attempt = 0; attempt < 5 && !(await clickVisible(/^Start game$/)); attempt += 1) await sleep(1000)
 await read()
 let line = ''
 for (let second = 2; second <= seconds; second += 2) {
@@ -125,6 +125,16 @@ for (let second = 2; second <= seconds; second += 2) {
   console.log(line)
 }
 if (env.PERF_SHOT) await page.screenshot({ path: env.PERF_SHOT })
+// SWEEP=0.0,0.2,1.0: hold each rung for 7 s in this same page; SWEEP_DIR saves a picture of each.
+for (const rung of (env.SWEEP ?? '').split(',').filter(Boolean)) {
+  await page.evaluate(want => { window.__pokerRenderPin = want }, rung)
+  await sleep(3500)
+  await read()
+  const loads = []
+  for (let i = 0; i < 4; i += 1) { await sleep(1000); loads.push((await read())) }
+  console.log(`${label} sweep ${rung} -> ${loads[3].step} ${loads[3].canvas} ${loads.map(state => state.load).join(' | ')}`)
+  if (env.SWEEP_DIR) await page.screenshot({ path: `${env.SWEEP_DIR}/${label}-${rung}.png` })
+}
 if (env.LOSE) {
   await page.evaluate(() => document.querySelector('.desktop-3d-canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext())
   await sleep(1200)

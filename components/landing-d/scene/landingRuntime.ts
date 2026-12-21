@@ -967,7 +967,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     }
 
     if (!reducedMotion) {
-      const next = frameBudget.push(frameSeconds, time, { cpuMs: lastCpuMs, gpuMs: gpuTimer.take() })
+      const next = frameBudget.push(frameSeconds, time, { cpuMs: lastCpuMs, gpu: gpuTimer.take() })
       lastCpuMs = cpuMs
       if (next !== null || frameBudget.fine !== fine) {
         if (next !== null) quality = next

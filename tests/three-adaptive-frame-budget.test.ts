@@ -49,7 +49,7 @@ function run(budget: AdaptiveFrameBudget, clock: { time: number }, machine: Mach
     owed = Math.max(0, Math.min(owed - (ticks - 1) * interval - interval, 0)) + (ticks > 1 ? owed - ticks * interval : 0)
     clock.time += frame / 1000
     frames += 1
-    budget.push(frame / 1000, clock.time, { cpuMs: cpu, gpuMs: machine.noTimer ? [] : [gpu] })
+    budget.push(frame / 1000, clock.time, { cpuMs: cpu, gpu: machine.noTimer ? [] : [{ gpuMs: Math.max(gpu, cpu * 0.6), submitMs: cpu * 0.6 }] })
     const now = `${budget.level}.${budget.fine}`
     if (now !== last) {
       changes.push({ at: clock.time, to: now })
@@ -118,6 +118,22 @@ describe('AdaptiveFrameBudget', () => {
     expect(budget.fine).toBe(0)
   })
 
+  it('takes a cut back when the main thread did not get faster for it', () => {
+    const budget = make()
+    const clock = { time: 0 }
+    const machine = { gpu: 6, cpu: 20, flatCpu: true }
+    const { changes } = run(budget, clock, machine, 120)
+    expect(rungOf(budget)).toBe('0.0')
+    expect(changes.length).toBeLessThanOrEqual(2)
+  })
+
+  it('does not take a GPU that waits for the main thread for a slow one', () => {
+    const budget = make()
+    // 15 ms of GPU time, but the draw calls took 14 ms to arrive.
+    for (let time = 0; time < 40; time += 0.0167) budget.push(0.0167, time, { cpuMs: 13, gpu: [{ gpuMs: 15, submitMs: 14 }] })
+    expect(rungOf(budget)).toBe('0.0')
+  })
+
   it('gives a true potato a steady 30, at the best picture that fits it', () => {
     const budget = make({ startLevel: 3 })
     const clock = { time: 0 }
@@ -160,7 +176,7 @@ describe('AdaptiveFrameBudget', () => {
   it('climbs from a careful start when there is room', () => {
     const budget = make({ startLevel: 1 })
     const clock = { time: 0 }
-    run(budget, clock, { gpu: 7, cpu: 6 }, 10)
+    run(budget, clock, { gpu: 7, cpu: 6 }, 16)
     expect(rungOf(budget)).toBe('0.0')
   })
 

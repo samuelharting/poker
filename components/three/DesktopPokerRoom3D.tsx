@@ -6167,12 +6167,7 @@ function createSceneRuntime(
     if (runtime.frameBudget.capFps && !lowEndOff && tickAt - lastDrawnAt < FPS_CAP_INTERVAL_MS) return
     lastDrawnAt = tickAt
     try {
-      gpuTimer.begin()
-      try {
-        renderFrame()
-      } finally {
-        gpuTimer.end()
-      }
+      renderFrame()
       lastFrameCpu = performance.now() - tickAt
     } catch (error) {
       // One bad update (a half-synced seat, a missing bone) must never leave the
@@ -6293,7 +6288,7 @@ function createSceneRuntime(
     // moving (a deal, a flip, chips in flight, the hero's own hands), so it is never seen mid-animation.
     // While a change is waiting the budget is not fed: it would be judging the old picture.
     if (!qualityGate.pending) {
-      const nextQuality = runtime.frameBudget.push(frameSeconds, time, { cpuMs: lastFrameCpu, gpuMs: gpuTimer.take() })
+      const nextQuality = runtime.frameBudget.push(frameSeconds, time, { cpuMs: lastFrameCpu, gpu: gpuTimer.take() })
       if (nextQuality !== null) wantedQuality = nextQuality
       wantedFine = runtime.frameBudget.fine
       if (wantedQuality !== quality || wantedFine !== fineQuality) qualityGate.request(time)
@@ -6659,6 +6654,7 @@ function createSceneRuntime(
     // Static backdrop (staticBackdrop.ts; off by default, window.__staticBackdrop = true turns it on): the cached
     // room goes down first, only the live meshes draw. Never at tier 0 (scene MSAA, contact-shadow pass).
     runtime.staticBackdrop.prepare(quality >= 1 && staticBackdropWanted(quality), runtime.postFx?.composer.readBuffer ?? null)
+    gpuTimer.begin()
     try {
     if (runtime.postFx && quality >= 2) {
       // Lowest tier: no effects, but still through the composer (scene pass +
@@ -6699,6 +6695,7 @@ function createSceneRuntime(
       renderer.render(scene, camera)
     }
     } finally {
+      gpuTimer.end()
       runtime.staticBackdrop.finish()
     }
     wakeRestingSkeletons()

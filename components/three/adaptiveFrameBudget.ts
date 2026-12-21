@@ -1,4 +1,5 @@
 import type { RenderQuality } from './sceneLighting'
+import type { GpuSample } from './gpuFrameTimer'
 import {
   QUALITY_LADDER,
   boostUseful,
@@ -20,15 +21,17 @@ import {
  *   browser has GPU timers, the GPU time of the frames. A slow GPU gets fewer
  *   pixels and samples; a slow main thread gets fewer draw calls (AO pass,
  *   shadow refreshes, tiers), never a pointless blur; a display that simply
- *   runs at 30 Hz is left alone. Without a GPU timer it infers (long frames,
- *   short main thread) and takes the cut back if it bought nothing.
+ *   runs at 30 Hz is left alone. A GPU time that is no longer than the main
+ *   thread took to hand the work over is not evidence of a slow GPU: it was
+ *   waiting. Without a GPU timer it infers (long frames, short main thread).
+ * - It checks. A cut that bought no speed is taken back and not repeated.
  * - It jumps. The ladder carries a cost per rung, so it goes straight to the
  *   rung that should fit instead of walking there; the costs are corrected by
  *   what was measured on each rung visited.
  * - It does not flip-flop: it climbs only when the better rung is predicted to
  *   fit with room to spare, and a rung that failed is left alone for a minute,
  *   then two, four...
- * - A machine that cannot hold about 45 fps on the last rung gets a steady 30
+ * - A machine that cannot hold about 42 fps on the last rung gets a steady 30
  *   (`capFps`) and the best picture that fits THAT.
  * - What held is remembered per device (GPU and pixel count) for next time.
  */
@@ -45,6 +48,8 @@ const CPU_BUDGET_MS = 13.5
 const CAP_BUDGET_MS = 26
 /** Climb only to a rung predicted under this share of the budget. */
 const CLIMB_SHARE = 0.86
+/** Over this (ms, under about 42 fps) with nothing left to cut, the room goes to a steady 30. */
+const CAP_FROM_MS = 24
 const WINDOW_SECONDS = 1
 /** Frames longer than this (ms) are pauses (a tab switch, a debugger), not slow frames. */
 const PAUSE_MS = 1000
@@ -62,8 +67,8 @@ export const STORED_VERDICT_MS = 14 * 24 * 3600 * 1000
 export interface FrameLoad {
   /** Main-thread time spent on the frame (ms). */
   cpuMs?: number
-  /** GPU times (ms) that arrived since the last frame, for frames drawn on the current rung. */
-  gpuMs?: readonly number[]
+  /** GPU times that arrived since the last frame, for frames drawn on the current rung. */
+  gpu?: readonly GpuSample[]
 }
 
 interface StoredRung {
@@ -124,11 +129,17 @@ export function rememberedLevel(): number | null {
 /** Support and probes: localStorage 'poker-night:render-pin' = "1.0" holds that rung. */
 function readPin(): number | null {
   try {
-    const match = /^([0-3])\.(-?\d)$/.exec(localStorage.getItem(PIN_KEY) ?? '')
-    return match ? findRung(Number(match[1]), Number(match[2])) : null
+    return parsePin(localStorage.getItem(PIN_KEY))
   } catch {
     return null
   }
+}
+function readLivePin(): number | null {
+  return parsePin((globalThis as { __pokerRenderPin?: string }).__pokerRenderPin)
+}
+function parsePin(value: string | null | undefined): number | null {
+  const match = /^([0-3])\.(-?\d)$/.exec(value ?? '')
+  return match ? findRung(Number(match[1]), Number(match[2])) : null
 }
 
 export interface FrameBudgetOptions {
@@ -169,6 +180,7 @@ export class AdaptiveFrameBudget {
   private frames: number[] = []
   private cpu: number[] = []
   private gpu: number[] = []
+  private submit: number[] = []
   private windowSeconds = 0
   private slowScore = 0
   private otherWindows = 0
@@ -183,7 +195,12 @@ export class AdaptiveFrameBudget {
   private readonly failures = new Map<number, number>()
   /** Measured GPU cost of a rung over the ladder's own number, relative to the other rungs. */
   private readonly correction = new Map<number, number>()
-  private measured: { index: number; gpu: number } | null = null
+  /** GPU milliseconds per unit of rungGpuCost on this machine, from windows where the GPU was the busy one. */
+  private unit: number | null = null
+  /** The last cut made for the main thread, until it is known whether it helped. */
+  private cpuCut: { index: number; frame: number; windows: number } | null = null
+  private cpuFutileUntil = Number.NEGATIVE_INFINITY
+  private cpuFutile = 0
   private gpuBudget = GPU_BUDGET_MS
   private cpuBudget = CPU_BUDGET_MS
   private uncapBlockedUntil = 0
@@ -228,7 +245,7 @@ export class AdaptiveFrameBudget {
     this.baked = baked
     this.level = QUALITY_LADDER[index]!.level
     this.fine = QUALITY_LADDER[index]!.fine
-    if (index === 1 && !boostUseful(this.view)) this.blockedUntil.set(0, Number.POSITIVE_INFINITY)
+    if (!boostUseful(this.view)) this.blockedUntil.set(0, Number.POSITIVE_INFINITY)
   }
 
   /** The settings of the rung asked for. */
@@ -244,7 +261,7 @@ export class AdaptiveFrameBudget {
   setView(view: QualityView) {
     if (view.width === this.view.width && view.height === this.view.height && view.dpr === this.view.dpr) return
     this.view = view
-    this.measured = null
+    this.cpuCut = null
     if (boostUseful(view)) {
       if (this.blockedUntil.get(0) === Number.POSITIVE_INFINITY) this.blockedUntil.delete(0)
     } else this.blockedUntil.set(0, Number.POSITIVE_INFINITY)
@@ -270,7 +287,12 @@ export class AdaptiveFrameBudget {
     this.frames.push(ms)
     this.windowSeconds += deltaSeconds
     if (load.cpuMs !== undefined) this.cpu.push(load.cpuMs)
-    if (load.gpuMs) for (const value of load.gpuMs) this.gpu.push(value)
+    if (load.gpu) {
+      for (const sample of load.gpu) {
+        this.gpu.push(sample.gpuMs)
+        this.submit.push(sample.submitMs)
+      }
+    }
     const enough = this.windowSeconds >= WINDOW_SECONDS && this.frames.length >= 20
     if (!enough && !(this.windowSeconds >= WINDOW_SECONDS * 1.6 && this.frames.length >= 4)) return null
 
@@ -281,19 +303,28 @@ export class AdaptiveFrameBudget {
     const steady = kept[kept.length - 1]! - kept[0]! < kept[0]! * 0.15
     const cpu = median(this.cpu)
     const gpu = median(this.gpu)
+    // Longer than handing the work over took: this is the GPU's own time.
+    const gpuBusy = gpu !== null && gpu > (median(this.submit) ?? 0) * 1.2 + 0.5
     const seconds = this.windowSeconds
     this.clearWindow()
-    this.stats = `fps=${Math.round(1000 / frame)} cpu=${cpu?.toFixed(1) ?? '?'} gpu=${gpu?.toFixed(1) ?? '?'}${this.capFps ? ' cap30' : ''}`
+    this.stats = `fps=${Math.round(1000 / frame)} cpu=${cpu?.toFixed(1) ?? '?'} gpu=${gpu === null ? '?' : `${gpuBusy ? '' : '<'}${gpu.toFixed(1)}`}${this.capFps ? ' cap30' : ''}`
+    // Probes sweep the ladder in one page: window.__pokerRenderPin = '2.1'.
+    const live = readLivePin()
+    if (live !== null) {
+      const before = this.level
+      this.go(live)
+      this.urgent = true
+      return this.level !== before ? this.level : null
+    }
     if (this.pinned) return null
 
     const before = this.level
     const from = this.index
     const capBefore = this.capFps
-    this.judge(frame, steady, cpu, gpu, seconds, time)
+    this.judge(frame, steady, cpu, gpu, gpuBusy, seconds, time)
     const now = this.index
     if (now !== from) {
       this.changedAt = time
-      this.measured = gpu !== null ? { index: from, gpu } : null
       this.settleUntil = Math.max(this.settleUntil, time + 0.4)
     }
     if (now !== from || capBefore !== this.capFps) {
@@ -308,6 +339,7 @@ export class AdaptiveFrameBudget {
     this.frames.length = 0
     this.cpu.length = 0
     this.gpu.length = 0
+    this.submit.length = 0
     this.windowSeconds = 0
   }
 
@@ -320,17 +352,35 @@ export class AdaptiveFrameBudget {
     this.fine = QUALITY_LADDER[index]!.fine
   }
 
-  private judge(frame: number, steady: boolean, cpu: number | null, gpu: number | null, seconds: number, time: number) {
+  private judge(frame: number, steady: boolean, cpu: number | null, gpu: number | null, gpuBusy: boolean, seconds: number, time: number) {
     const from = this.index
     const converging = time - this.startedAt < CONVERGE_SECONDS
-    this.learn(from, gpu)
+    if (gpuBusy) this.learn(from, gpu!)
+    /** What this rung costs the GPU, or an upper limit when it was waiting for work. */
+    const work = gpu === null ? null : gpuBusy || this.unit === null ? gpu : Math.min(gpu, this.unit * this.cost(from))
 
     this.hopelessSeconds = frame > HOPELESS_MS ? this.hopelessSeconds + seconds : 0
     if (this.hopelessSeconds >= HOPELESS_SECONDS) this.hopeless = true
 
     if (this.capFps) {
-      this.judgeCapped(from, frame, cpu, gpu, time)
+      this.judgeCapped(from, frame, cpu, work, time)
       return
+    }
+
+    // A cut made for the main thread: two windows later it has to show.
+    if (this.cpuCut) {
+      this.cpuCut.windows += 1
+      if (this.cpuCut.windows < 2) return
+      const cut = this.cpuCut
+      this.cpuCut = null
+      if (frame > SLOW_MS && frame > cut.frame * 0.93) {
+        this.cpuFutile += 1
+        this.cpuFutileUntil = time + 600 * 2 ** (this.cpuFutile - 1)
+        this.go(cut.index)
+        this.urgent = false
+        this.holdUntil = time + 20
+        return
+      }
     }
 
     if (frame <= SLOW_MS) {
@@ -343,9 +393,9 @@ export class AdaptiveFrameBudget {
       }
       this.fastWindows += 1
       // It holds at this load after all: give the learned limits back.
-      if (gpu !== null && gpu > this.gpuBudget * 0.9) this.gpuBudget = Math.min(GPU_BUDGET_MS, gpu * 1.05)
+      if (gpuBusy && gpu! > this.gpuBudget * 0.9) this.gpuBudget = Math.min(GPU_BUDGET_MS, gpu! * 1.05)
       if (cpu !== null && cpu > this.cpuBudget * 0.9) this.cpuBudget = Math.min(CPU_BUDGET_MS, cpu * 1.05)
-      this.tryClimb(from, cpu, gpu, time, converging)
+      this.tryClimb(from, cpu, work, gpuBusy, time, converging)
       return
     }
 
@@ -361,18 +411,22 @@ export class AdaptiveFrameBudget {
       return
     }
 
-    const cpuMs = cpu ?? 0
-    let gpuMs = gpu ?? 0
+    let cpuMs = cpu ?? 0
+    let gpuMs = work ?? 0
+    // Cutting draw calls did not help here before: only the pixels are left to work with.
+    const cpuCuts = time >= this.cpuFutileUntil
+    let gpuSlow = gpuBusy && gpuMs > this.gpuBudget
+    const cpuSlow = cpuMs > this.cpuBudget
     if (gpu !== null) {
-      if (gpu <= this.gpuBudget && cpuMs <= this.cpuBudget) {
+      if (!gpuSlow && !cpuSlow) {
         // Neither is over its budget. A perfectly even beat is the display's own rate (30 Hz, battery saver).
         if (steady && frame > VERY_SLOW_MS) return
-        // Otherwise the two get in each other's way (or another program does): after a while, trim the bigger one.
+        // Otherwise the two get in each other's way (or another program does): after a while, trim a busy GPU.
         this.otherWindows += 1
-        if (this.otherWindows < 4 || Math.max(gpu, cpuMs) < 6) return
+        if (this.otherWindows < 4 || !gpuBusy || gpuMs < 7) return
         this.otherWindows = 0
-        if (gpu >= cpuMs) this.gpuBudget = Math.max(7, gpu * 0.88)
-        else this.cpuBudget = Math.max(9, cpuMs * 0.92)
+        this.gpuBudget = Math.max(7, gpuMs * 0.88)
+        gpuSlow = true
       }
     } else if (this.pixelsFutileAt === undefined && cpuMs < frame * 0.7) {
       // No timer: a long frame with a short main thread is the GPU's.
@@ -386,24 +440,34 @@ export class AdaptiveFrameBudget {
       }
       this.descent ??= { index: from, frame }
       gpuMs = frame
-    } else if (cpuMs < this.cpuBudget) return
+      gpuSlow = true
+    }
+    if (!gpuSlow && (!cpuSlow || !cpuCuts)) {
+      this.considerCap(frame, time)
+      return
+    }
+    if (!cpuCuts) cpuMs = 0
 
     const target = this.pick(from, cpuMs, gpuMs, this.gpuBudget, this.cpuBudget)
     if (target > from) {
+      if (!gpuSlow) this.cpuCut = { index: from, frame, windows: 0 }
       this.go(target)
       this.urgent = converging || frame > VERY_SLOW_MS
       this.holdUntil = time + (converging ? 6 : 25)
       return
     }
-    // Nothing cheaper helps. A machine this slow looks better at an even 30 than at a ragged 35.
-    this.capWindows += frame > 21.5 ? 1 : 0
-    if (this.capWindows >= 3) {
-      this.capWindows = 0
-      this.capFps = true
-      if (time - this.uncappedAt < 60) this.uncapFailures += 1
-      this.uncapBlockedUntil = time + 60 * 2 ** this.uncapFailures
-      this.holdUntil = time + 2
-    }
+    this.considerCap(frame, time)
+  }
+
+  /** Nothing cheaper helps. A machine this slow looks better at an even 30 than at a ragged 38. */
+  private considerCap(frame: number, time: number) {
+    this.capWindows = frame > CAP_FROM_MS ? this.capWindows + 1 : 0
+    if (this.capWindows < 4) return
+    this.capWindows = 0
+    this.capFps = true
+    if (time - this.uncappedAt < 60) this.uncapFailures += 1
+    this.uncapBlockedUntil = time + 60 * 2 ** this.uncapFailures
+    this.holdUntil = time + 2
   }
 
   /** At a steady 30: the best picture that fits it, and the way back to 60. */
@@ -468,28 +532,24 @@ export class AdaptiveFrameBudget {
     return from
   }
 
-  private tryClimb(from: number, cpu: number | null, gpu: number | null, time: number, converging: boolean) {
+  private tryClimb(from: number, cpu: number | null, gpu: number | null, gpuBusy: boolean, time: number, converging: boolean) {
     if (from === 0 || time < this.holdUntil) return
-    if (gpu === null) {
-      // No timer: one careful step at a time, and only after a good while.
-      const next = from - 1
-      if (this.fastWindows < (converging ? 6 : 15) || time < (this.blockedUntil.get(next) ?? 0)) return
-      if ((cpu ?? 0) * this.cpuRatio(from, next) > this.cpuBudget) return
-      this.climb(next, time)
-      return
-    }
-    if (this.fastWindows < (converging ? 3 : 8)) return
-    // As far up as should fit, but only a couple of rungs at a time once the room is running.
-    const highest = converging ? 0 : Math.max(0, from - 2)
-    for (let index = highest; index < from; index += 1) {
-      if (time < (this.blockedUntil.get(index) ?? 0)) continue
-      if (gpu * this.cost(index) / this.cost(from) > this.gpuBudget * CLIMB_SHARE) continue
-      if ((cpu ?? 0) * this.cpuRatio(from, index) > this.cpuBudget) continue
+    const open = (index: number) =>
+      time >= (this.blockedUntil.get(index) ?? 0)
+      && (cpu ?? 0) * this.cpuRatio(from, index) <= this.cpuBudget
       // The boost is a luxury: not while people are still sitting down.
-      if (index === 0 && time - this.startedAt < 12) continue
-      this.climb(index, time)
-      return
+      && (index > 0 || time - this.startedAt >= 12)
+    if (gpu !== null && this.fastWindows >= (converging ? 3 : 8)) {
+      // As far up as should fit, but only a couple of rungs at a time once the room is running.
+      for (let index = converging ? 0 : Math.max(0, from - 2); index < from; index += 1) {
+        if (!open(index) || gpu * this.cost(index) / this.cost(from) > this.gpuBudget * CLIMB_SHARE) continue
+        this.climb(index, time)
+        return
+      }
     }
+    // Nothing known about the GPU, only that it keeps up: one careful step, soon when it was seen waiting for work.
+    if (gpu !== null && (gpuBusy || this.unit !== null)) return
+    if (this.fastWindows >= (gpu !== null ? 4 : converging ? 6 : 15) && open(from - 1)) this.climb(from - 1, time)
   }
 
   private climb(index: number, time: number) {
@@ -511,15 +571,15 @@ export class AdaptiveFrameBudget {
     this.climbedAt = Number.NEGATIVE_INFINITY
   }
 
-  /** After a move: what the new rung really costs against the old one. */
-  private learn(index: number, gpu: number | null) {
-    const last = this.measured
-    if (!last || gpu === null || last.index === index) return
-    this.measured = null
-    const expected = this.cost(index) / this.cost(last.index)
-    const factor = Math.min(1.6, Math.max(0.6, gpu / last.gpu / expected))
-    // Half way: one window is a noisy measure.
-    this.correction.set(index, (this.correction.get(index) ?? 1) * Math.sqrt(factor))
+  /** What a unit of the ladder's cost table takes on this machine, and what this rung costs against the table. */
+  private learn(index: number, gpu: number) {
+    const unit = gpu / rungGpuCost(QUALITY_LADDER[index]!, this.view)
+    if (this.unit === null) {
+      this.unit = unit
+      return
+    }
+    // Half way each time: one window is a noisy measure.
+    this.correction.set(index, Math.min(1.8, Math.max(0.55, Math.sqrt((this.correction.get(index) ?? 1) * (unit / this.unit)))))
   }
 
   private save() {
