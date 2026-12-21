@@ -125,16 +125,33 @@ export function tuneDogMaterial(material: THREE.MeshPhysicalMaterial) {
   material.metalnessMap = null
   material.roughness = 1
   // The basement light is warm orange: a slightly cool, paler multiplier keeps
-  // the coat a cream-gold lab instead of an orange one.
-  material.color.set('#eee9e6')
+  // the coat a cream-gold lab instead of an orange one. Over 1: the bed is in the room's
+  // darkest corner, and at the map's own value the dog melted into the paneling.
+  material.color.set('#eee9e6').multiplyScalar(1.55)
   material.specularIntensity = 0.25
   material.specularColor.set('#fff4e4')
   // Short fur: a soft, pale rim (sheen) rather than a hard highlight.
   material.sheen = 0.4
   material.sheenRoughness = 0.5
   material.sheenColor.set('#efe0c4')
-  material.envMapIntensity = 0.8
+  material.envMapIntensity = 1.2
   if (material.normalMap) material.normalScale.set(0.35, 0.35)
+  // Form and outline without a light: the back is paler and the belly and the insides of the
+  // legs fall into shade, and the short fur along the top edge catches a little of the lamp,
+  // so the shape lifts off the dark boards. Scaled by the coat colour, so the fade-in still works.
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      /* glsl */ `#include <emissivemap_fragment>
+      {
+        float coatUp = dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+        float coatRim = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+        diffuseColor.rgb *= mix(0.5, 1.18, smoothstep(-0.55, 0.75, coatUp));
+        totalEmissiveRadiance += diffuse * vec3(0.05, 0.036, 0.022) * coatRim * coatRim * smoothstep(-0.1, 0.8, coatUp);
+      }`
+    )
+  }
+  material.customProgramCacheKey = () => 'room-dog-coat-v1'
   material.needsUpdate = true
 }
 
@@ -423,9 +440,10 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
   const breath = pose.breath * (reducedMotion ? 0.7 : 1)
   const sigh = reducedMotion ? 0 : pose.sigh ?? 0
   const chest = bone('Torso2')
-  const swell = 1 + breath * (0.012 + 0.014 * lying) + sigh * 0.035
+  const swell = 1 + breath * (0.012 + 0.03 * lying) + sigh * 0.035
   chest.scale.set(swell, 1, swell)
-  bone('Torso').scale.set(1 + breath * 0.008 * lying, 1, 1 + breath * 0.008 * lying)
+  const belly = 1 + breath * 0.02 * lying
+  bone('Torso').scale.set(belly, 1, belly)
 
   // Neck and head. Lying asleep: chin down on the forepaws, turned a little to the room.
   const asleep = lying * (1 - pose.head)
@@ -435,7 +453,8 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
   // Pricked and lying with the head up: the head carries a little higher and cocks a touch.
   const alert = ears * look
   const neckDown = 0.78 * asleep - 0.06 * look - 0.08 * alert
-  turn(model, bone('Torso3'), X, neckDown * 0.5)
+  // The neck rides the breath a little.
+  turn(model, bone('Torso3'), X, neckDown * 0.5 - breath * 0.012 * lying)
   turn(model, bone('Neck1'), X, neckDown * 0.5 - 0.3 * bow)
   turn(model, bone('Neck2'), X, neckDown * 0.35 + 0.1 * lying)
   // Head turn: toward what it watches (gaze), plus the idle scan of a look round.
@@ -513,10 +532,16 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
   // Tail: curled along the bed lying, held out and wagging standing, sweeping the
   // blanket when it is pleased lying down, up in the bow.
   const thump = reducedMotion ? 0 : (pose.thump ?? 0) * lying
-  const wag = reducedMotion ? 0 : pose.wag * Math.sin(time * 9.5) * 0.45 + thump * Math.sin(time * 7.2) * 0.42
   for (let index = 0; index < TAILS.length; index += 1) {
     const tail = bone(TAILS[index]!)
     const share = index / (TAILS.length - 1)
+    // The swing starts at the root and runs out to the tip, like a whip, not a windscreen wiper.
+    // Asleep, only the last joints stir now and then.
+    const lag = share * 1.5
+    const wag = reducedMotion ? 0
+      : pose.wag * Math.sin(time * 9.5 - lag) * 0.45
+        + thump * Math.sin(time * 7.2 - lag) * 0.42
+        + asleep * share * share * 0.16 * Math.sin(time * 0.8) * Math.max(0, Math.sin(time * 0.29))
     turn(model, tail, X, -lying * (index === 0 ? 0.28 : index < 4 ? 0.1 : 0) + bow * (index === 0 ? 0.45 : 0.06))
     turn(model, tail, Y, lying * (0.22 + share * 0.16) + wag * (0.5 + share * 0.5) * (index < 3 ? 1 : 0.6))
   }

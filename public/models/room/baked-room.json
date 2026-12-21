@@ -213,7 +213,7 @@
    "members": [
     {
      "key": "theme-props/theme-decor.0/theme-basement-enamel.7",
-     "verts": 28920,
+     "verts": 28020,
      "index": 0
     }
    ]
@@ -239,7 +239,7 @@
    "members": [
     {
      "key": "theme-props/theme-decor.0/theme-basement-cans.9",
-     "verts": 12804,
+     "verts": 9240,
      "index": 0
     }
    ]
@@ -304,7 +304,7 @@
    "members": [
     {
      "key": "theme-props/theme-paneling-sheets.4",
-     "verts": 978,
+     "verts": 1530,
      "index": 0
     }
    ]
@@ -317,7 +317,7 @@
    "members": [
     {
      "key": "theme-props/theme-basement-trim.5",
-     "verts": 4176,
+     "verts": 3168,
      "index": 0
     }
    ]

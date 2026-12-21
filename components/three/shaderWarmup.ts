@@ -103,7 +103,7 @@ export class ProgramGate {
   }
 }
 
-/** Adds every texture the materials under `root` sample (maps and shader uniforms) to `into`. */
+/** Adds every texture the materials under `root` sample (maps and shader uniforms) to `into`, but not those of decor the theme never shows. */
 export function collectTextures(root: THREE.Object3D, into: Set<THREE.Texture>) {
   const visit = (material: THREE.Material | null | undefined) => {
     if (!material) return
@@ -120,11 +120,14 @@ export function collectTextures(root: THREE.Object3D, into: Set<THREE.Texture>) 
       }
     }
   }
-  root.traverse(object => {
+  const walk = (object: THREE.Object3D) => {
+    if (object.userData.themeHidden) return
     const material = (object as THREE.Mesh).material
     if (Array.isArray(material)) material.forEach(visit)
     else visit(material)
-  })
+    for (const child of object.children) walk(child)
+  }
+  walk(root)
 }
 
 function canUploadNow(texture: THREE.Texture) {

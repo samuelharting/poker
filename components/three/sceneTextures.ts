@@ -28,6 +28,8 @@ export const CARD_ASPECT = 88 / 63
 /** Print resolution: fine enough for the court cards and a card held near the lens; mipmaps do the rest. */
 const CARD_TEXTURE_WIDTH = 768
 const CARD_TEXTURE_HEIGHT = Math.round(CARD_TEXTURE_WIDTH * CARD_ASPECT)
+/** The community cards lie on the felt about 100 px wide (200 at 4K) and never come nearer: under half the memory each. */
+const BOARD_CARD_TEXTURE_WIDTH = 512
 
 export type { SuitColorMode } from '@/lib/suitColors'
 
@@ -208,7 +210,7 @@ export function drawSuit(
 const CARD_FACE_CACHE_LIMIT = 40
 const cardFaceRecency: string[] = []
 
-function cardFaceTexture(key: string, rank: string, suit: CardSuit, mode: SuitColorMode, layout: CardFaceLayout, paint = paintCardFace) {
+function cardFaceTexture(key: string, rank: string, suit: CardSuit, mode: SuitColorMode, layout: CardFaceLayout, paint = paintCardFace, textureWidth = CARD_TEXTURE_WIDTH) {
   const at = cardFaceRecency.indexOf(key)
   if (at >= 0) cardFaceRecency.splice(at, 1)
   cardFaceRecency.push(key)
@@ -217,7 +219,7 @@ function cardFaceTexture(key: string, rank: string, suit: CardSuit, mode: SuitCo
     textureCache.get(old)?.dispose()
     textureCache.delete(old)
   }
-  return cachedCanvasTexture(key, CARD_TEXTURE_WIDTH, CARD_TEXTURE_HEIGHT, (context, width, height) => {
+  return cachedCanvasTexture(key, textureWidth, Math.round(textureWidth * CARD_ASPECT), (context, width, height) => {
     paint(context, width, height, rank, suit, getSuitInk(suit, mode), layout)
   }, { fontFree: true, anisotropy: 16 })
 }
@@ -237,7 +239,7 @@ export function getCardFaceTexture(rank: string, suit: CardSuit, mode: SuitColor
  * index poker rooms use for the board.
  */
 export function getBoardCardFaceTexture(rank: string, suit: CardSuit, mode: SuitColorMode = 'two') {
-  return cardFaceTexture(`card-board-face-${mode}-${rank}-${suit}`, rank, suit, mode, CARD_FACE_LAYOUTS.board)
+  return cardFaceTexture(`card-board-face-${mode}-${rank}-${suit}`, rank, suit, mode, CARD_FACE_LAYOUTS.board, paintCardFace, BOARD_CARD_TEXTURE_WIDTH)
 }
 
 /**

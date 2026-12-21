@@ -18,6 +18,7 @@ import {
   createDogPose,
   createRoomDog,
   disposeRoomDog,
+  dogBreath,
   dogHandHash,
   getDogRoutineSeconds,
   getDogPathLength,
@@ -117,6 +118,21 @@ describe('basement dog', () => {
       expect(Math.cos(after.heading)).toBeCloseTo(1, 5)
       expect(Math.sin(after.heading)).toBeCloseTo(0, 5)
     }
+  })
+
+  it('breathes in faster than out, rests, and never jumps', () => {
+    let previous = dogBreath(0)
+    let peak = 0
+    for (let step = 1; step <= 400; step += 1) {
+      const phase = (step / 400) * Math.PI * 2
+      const value = dogBreath(phase)
+      expect(Math.abs(value)).toBeLessThanOrEqual(1)
+      expect(Math.abs(value - previous)).toBeLessThan(0.03)
+      if (value > dogBreath((peak / 400) * Math.PI * 2)) peak = step
+      previous = value
+    }
+    expect(peak / 400).toBeLessThan(0.45)
+    expect(previous).toBeCloseTo(dogBreath(0), 5)
   })
 
   it('reduced motion: it only breathes', () => {
