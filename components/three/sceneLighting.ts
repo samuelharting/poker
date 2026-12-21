@@ -8,6 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js'
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
+import { DeferredPmrem } from './deferredPmrem'
 import { startCompile, startOverrideCompile } from './shaderWarmup'
 
 // ---------------------------------------------------------------------------
@@ -124,12 +125,12 @@ function disposeEnvironmentScene(scene: THREE.Scene) {
   })
 }
 
-const ENV_PROBE_CAMERA = new THREE.PerspectiveCamera()
-
 export interface EnvironmentLibrary {
   kind: EnvironmentKind
   /** Points scene.environment at `kind`, baking its PMREM on first use (a few ms, cached). */
   use: (kind: EnvironmentKind) => void
+  /** Bakes the maps whose shaders are linked (`force`: all of them, now). True when none is outstanding. */
+  poll: (now: number, force?: boolean) => boolean
   dispose: () => void
 }
 
@@ -141,55 +142,50 @@ export interface EnvironmentLibrary {
  *
  * `initial` is the map baked up front (a bake is a few hundred blocking
  * milliseconds): pass the one the room will open with, so the other is only
- * baked if the player switches to a theme that uses it.
+ * baked if the player switches to a theme that uses it. `deferred`: the maps are
+ * baked by `poll` once their shaders have linked in the background (the caller
+ * polls every frame and draws nothing before the first is in).
  */
 export function applyEnvironmentLighting(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
-  initial: EnvironmentKind = 'room'
+  initial: EnvironmentKind = 'room',
+  deferred = false
 ): EnvironmentLibrary {
-  const targets = new Map<EnvironmentKind, THREE.WebGLRenderTarget>()
-  const bake = (kind: EnvironmentKind) => {
-    const pmrem = new THREE.PMREMGenerator(renderer)
+  const maps = new Map<EnvironmentKind, DeferredPmrem>()
+  const begin = (kind: EnvironmentKind) => {
     const source = kind === 'basement' ? createBasementEnvironment() : new RoomEnvironment()
-    // The bake draws the little environment scene at once, and every program
-    // it needs would link one after the other as it is first drawn. Start all
-    // of those links together first (the bake draws into a linear buffer, so
-    // compile against one): the driver then links them side by side.
-    const probeTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType })
-    try {
-      startCompile(renderer, source, ENV_PROBE_CAMERA, source, probeTarget)
-    } catch {
-      // The bake links them itself.
-    } finally {
-      probeTarget.dispose()
-    }
-    try {
-      return pmrem.fromScene(source, ENV_SIGMA)
-    } finally {
-      disposeEnvironmentScene(source)
-      pmrem.dispose()
-    }
+    return new DeferredPmrem(renderer, { scene: source, sigma: ENV_SIGMA, done: () => disposeEnvironmentScene(source) })
   }
   const library: EnvironmentLibrary = {
     kind: 'room',
     use(kind) {
-      let target = targets.get(kind)
-      if (!target) {
+      let map = maps.get(kind)
+      if (!map) {
         try {
-          target = bake(kind)
+          map = begin(kind)
         } catch (error) {
           console.warn(`Environment '${kind}' could not be baked; keeping the current one.`, error)
           return
         }
-        targets.set(kind, target)
+        maps.set(kind, map)
+        if (!deferred) map.poll(0, true)
       }
       library.kind = kind
-      scene.environment = target.texture
+      // A map still linking takes over once it is in (the first one is only waited for: see `poll`).
+      if (map.baked || !scene.environment) scene.environment = map.target.texture
+    },
+    poll(now, force = false) {
+      let ready = true
+      for (const [kind, map] of maps) {
+        if (!map.poll(now, force)) ready = false
+        else if (kind === library.kind && scene.environment !== map.target.texture) scene.environment = map.target.texture
+      }
+      return ready
     },
     dispose() {
-      targets.forEach(target => target.dispose())
-      targets.clear()
+      maps.forEach(map => map.dispose())
+      maps.clear()
     },
   }
   library.use(initial)
@@ -611,7 +607,7 @@ function materialSkipsAmbientOcclusion(material: THREE.Material | undefined) {
 
 function skipsAmbientOcclusion(object: THREE.Object3D) {
   if (object.userData.skipAmbientOcclusion) return true
-  if ((object as THREE.Sprite).isSprite) return true
+  if ((object as THREE.Sprite).isSprite || (object as THREE.Points).isPoints || (object as THREE.Line).isLine) return true
   const mesh = object as THREE.Mesh
   if (!mesh.isMesh) return false
   const material = mesh.material
@@ -714,6 +710,10 @@ class ContactShadowPass extends GTAOPass {
       renderer.setClearAlpha(alphaBefore)
     }
   }
+
+  /** GTAOPass walks the whole scene for points and lines here; render() has set those aside already. */
+  _overrideVisibility() {}
+  _restoreVisibility() {}
 
   override setSize(width: number, height: number) {
     super.setSize(

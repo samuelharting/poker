@@ -101,6 +101,38 @@ export function startOverrideCompile(
   }
 }
 
+interface GpuQueue { newest: number; fence: WebGLSync | null }
+const gpuQueues = new WeakMap<THREE.WebGLRenderer, GpuQueue>()
+
+/**
+ * Has the GPU process worked through the shaders handed to it so far? Any
+ * question about a program (even "is it done?") first waits for everything
+ * queued before it: right after a hundred links were started, the first ask
+ * froze the page for a second. A fence can be watched without waiting, so
+ * nothing is asked until it has been passed.
+ */
+export function gpuCaughtUp(renderer: THREE.WebGLRenderer): boolean {
+  const gl = typeof renderer.getContext === 'function' ? renderer.getContext() as WebGL2RenderingContext : null
+  if (!gl || typeof gl.fenceSync !== 'function') return true
+  let queue = gpuQueues.get(renderer)
+  if (!queue) gpuQueues.set(renderer, queue = { newest: -1, fence: null })
+  let newest = -1
+  for (const program of renderer.info.programs ?? []) newest = Math.max(newest, (program as unknown as { id: number }).id)
+  if (newest > queue.newest) {
+    queue.newest = newest
+    if (queue.fence) gl.deleteSync(queue.fence)
+    queue.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    gl.flush()
+    return false
+  }
+  if (!queue.fence) return true
+  const status = gl.getSyncParameter(queue.fence, gl.SYNC_STATUS) as number
+  if (status === gl.UNSIGNALED && !gl.isContextLost()) return false
+  gl.deleteSync(queue.fence)
+  queue.fence = null
+  return true
+}
+
 /**
  * Tracks which of the renderer's programs have finished linking. A finished
  * program also gets its first-use work (uniform lookups) done here, a few
@@ -134,6 +166,7 @@ export class ProgramGate {
     for (const program of programs) if (!this.finished.has(program)) unfinished += 1
     if (unfinished === 0 || now - this.lastStatusAt < this.statusIntervalMs) return unfinished
     this.lastStatusAt = now
+    if (!gpuCaughtUp(this.renderer)) return unfinished
     const start = performance.now()
     for (const program of programs) {
       if (this.finished.has(program)) continue
@@ -189,6 +222,10 @@ const GUARD_ASK_MS = 60
 /** First-use work (uniform lookups) the guard lets into one frame, in milliseconds. */
 const GUARD_FIRST_USE_BUDGET_MS = 5
 
+function markLate(name: string) {
+  if (typeof performance.mark === 'function') performance.mark(`p3d-late:${name}`)
+}
+
 type RenderBufferDirect = THREE.WebGLRenderer['renderBufferDirect']
 interface ProgramProperties { currentProgram?: LinkedProgram }
 
@@ -210,6 +247,7 @@ export class LinkGuard {
   private readonly native: RenderBufferDirect
   private readonly lights: THREE.Object3D[] = []
   private readonly depthMaterials = new Map<number, THREE.MeshDepthMaterial>()
+  private readonly bufferTarget = new THREE.WebGLRenderTarget(1, 1)
   private lightsFrame = -1
   private budgetFrame = -1
   private budgetLeft = 0
@@ -237,6 +275,7 @@ export class LinkGuard {
     this.renderer.renderBufferDirect = this.native
     this.depthMaterials.forEach(material => material.dispose())
     this.depthMaterials.clear()
+    this.bufferTarget.dispose()
   }
 
   private ready(material: THREE.Material, geometry: THREE.BufferGeometry, object: THREE.Object3D, shadowPass: boolean): boolean {
@@ -273,7 +312,12 @@ export class LinkGuard {
     pair.since = now
     pair.askedAt = Number.NEGATIVE_INFINITY
     pair.waiting = program && !this.finished.has(program) ? program : null
-    return pair.waiting === null || this.settle(pair, now)
+    if (pair.waiting && !this.settle(pair, now)) {
+      // Something no warm-up knew about: named on the timeline for scripts/probe-game.mjs.
+      markLate(`${object.name || object.parent?.name || object.type}/${material.name || material.type}`)
+      return false
+    }
+    return true
   }
 
   /** Programs already linked and used once. */
@@ -284,7 +328,7 @@ export class LinkGuard {
     if (!this.finished.has(program) && now - pair.since < GUARD_MAX_WAIT_MS) {
       if (now - pair.askedAt < GUARD_ASK_MS) return false
       pair.askedAt = now
-      if (program.isReady && !program.isReady()) return false
+      if (!gpuCaughtUp(this.renderer) || (program.isReady && !program.isReady())) return false
       const frame = this.renderer.info.render.frame
       if (frame !== this.budgetFrame) {
         this.budgetFrame = frame
@@ -358,6 +402,9 @@ export class LinkGuard {
       }
     })
     if (jobs.length === 0) return
+    // (Into a buffer, as the shadow map is: the canvas would pick another variant.)
+    const previous = this.renderer.getRenderTarget()
+    this.renderer.setRenderTarget(this.bufferTarget)
     this.compile(visit => {
       for (const { mesh, material } of jobs) {
         const own = mesh.material
@@ -369,6 +416,7 @@ export class LinkGuard {
         }
       }
     }, true)
+    this.renderer.setRenderTarget(previous)
   }
 
   /** A depth material with the program three's shadow pass will pick for `material` (kept, so the program stays alive). */
@@ -452,4 +500,31 @@ export function uploadTextures(renderer: THREE.WebGLRenderer, pending: THREE.Tex
   }
   for (const texture of later) pending.push(texture)
   return pending.length
+}
+
+const sampledVertex = new THREE.Vector3()
+const BOUND_SAMPLES = 32
+
+/**
+ * Gives every skinned mesh under `root` its bounding sphere from a few posed
+ * vertices. three poses all of them in JavaScript the first time it sorts the
+ * mesh (even an uncullable one), 20-60 ms per person on their first frame;
+ * only the rough centre is ever used.
+ */
+export function primeSkinnedBounds(root: THREE.Object3D) {
+  root.traverse(object => {
+    const mesh = object as THREE.SkinnedMesh
+    if (!mesh.isSkinnedMesh || mesh.boundingSphere !== null) return
+    const count = mesh.geometry.getAttribute('position')?.count ?? 0
+    const box = new THREE.Box3()
+    for (let sample = 0; sample < Math.min(BOUND_SAMPLES, count); sample += 1) {
+      mesh.getVertexPosition(Math.floor((sample * count) / BOUND_SAMPLES) % count, sampledVertex)
+      box.expandByPoint(sampledVertex)
+    }
+    const sphere = new THREE.Sphere()
+    if (!box.isEmpty()) box.getBoundingSphere(sphere)
+    // Sampled, so a little generous.
+    sphere.radius *= 1.4
+    mesh.boundingSphere = sphere
+  })
 }

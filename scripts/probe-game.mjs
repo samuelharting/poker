@@ -56,10 +56,13 @@ await page.addInitScript(id => {
   window.__js = []
   let last = 0
   const raf = window.requestAnimationFrame.bind(window)
+  let step = ''
   const tick = now => {
     const at = performance.now()
     if (last) { window.__frames.push(at - last); if (at - last > 45) window.__gaps.push({ start: last, end: at }) }
     last = at
+    const now2 = document.querySelector('.desktop-3d-stage')?.dataset.qualityStep
+    if (now2 && now2 !== step) { step = now2; window.__beats.push({ at, name: `tier${now2}` }) }
     raf(tick)
   }
   raf(tick)
@@ -160,7 +163,7 @@ if (process.env.GAME_ONLY !== 'load') {
   await shot('allin')
 }
 const { profile } = await cdp.send('Profiler.stop')
-const data = await page.evaluate(() => { for (const e of window.__gl) { e.note = e.program ? window.__describe(e.program) : ''; delete e.program } return ({ gaps: window.__gaps, beats: window.__beats, gl: window.__gl, frames: window.__frames, marks: performance.getEntriesByType('mark').filter(m => m.name.startsWith('p3d:')).map(m => `${m.name.slice(4)}@${Math.round(m.startTime)}`), tier: document.querySelector('.desktop-3d-stage')?.dataset.qualityStep }) })
+const data = await page.evaluate(() => { for (const e of window.__gl) { e.note = e.program ? window.__describe(e.program) : ''; delete e.program } return ({ gaps: window.__gaps, beats: window.__beats, gl: window.__gl, frames: window.__frames, marks: performance.getEntriesByType('mark').filter(m => m.name.startsWith('p3d:')).map(m => `${m.name.slice(4)}@${Math.round(m.startTime)}`), late: performance.getEntriesByType('mark').filter(m => m.name.startsWith('p3d-late:')).map(m => `@${Math.round(m.startTime)} ${m.name.slice(9)}`), tier: document.querySelector('.desktop-3d-stage')?.dataset.qualityStep }) })
 await browser.close()
 
 const byId = new Map(profile.nodes.map(node => [node.id, node]))
@@ -199,6 +202,7 @@ const report = (title, from, to) => {
 report('LOAD', 0, playAt)
 if (process.env.GAME_ONLY !== 'load') {
   report('PLAY', playAt, Infinity)
+  console.log(`\n===== drawn late (still linking): ${data.late.join(' ; ')}`)
   console.log('\n===== links during play')
   for (const link of data.gl.filter(e => e.name === 'linkProgram' && e.at >= playAt)) console.log(`@${Math.round(link.at)} [${data.beats.filter(b => b.at <= link.at).slice(-2).map(b => b.name).join(' > ')}] ${link.note}`)
 }

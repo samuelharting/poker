@@ -641,25 +641,31 @@ export function createBasementAtlasNormal(sink: TextureSink) {
   const key = 'basement-atlas-normal'
   let canvas = pbrCache.get(key)?.normal ?? null
   if (!pbrCache.has(key) && typeof document !== 'undefined') {
-    const relief = paintBasementAtlasRelief()
-    if (relief) {
-      const size = BASEMENT_ATLAS_SIZE
+    const size = BASEMENT_ATLAS_SIZE
+    const probe = document.createElement('canvas').getContext('2d')
+    if (probe) {
       const target = canvas = blankCanvas(size, size)
-      if (isTexturePaintDeferred() && reliefWorker) {
+      if (isTexturePaintDeferred()) {
         unpaintedCanvases.set(target, [])
         markCanvasUnpainted(target)
         const finish = trackAsyncTexturePaint()
-        const apply = (pixels: Uint8ClampedArray) => {
-          putPixels(target, pixels)
+        const apply = (pixels: Uint8ClampedArray | null) => {
+          if (pixels) putPixels(target, pixels)
           for (const texture of unpaintedCanvases.get(target) ?? []) texture.needsUpdate = true
           unpaintedCanvases.delete(target)
           markCanvasPainted(target)
           finish()
         }
-        const here = () => queueTexturePaint(() => apply(heightToNormal(relief, size, size, 0.2)), key)
-        reliefWorker(relief, size, size, 0.2).then(pixels => (pixels ? apply(pixels) : here()), here)
+        // The relief is drawn here (a fifth of a second), its normals worked out in a worker.
+        queueTexturePaint(() => {
+          const relief = paintBasementAtlasRelief()
+          const here = () => queueTexturePaint(() => apply(relief && heightToNormal(relief, size, size, 0.2)), key)
+          if (relief && reliefWorker) reliefWorker(relief, size, size, 0.2).then(pixels => (pixels ? apply(pixels) : here()), here)
+          else here()
+        }, `${key}-relief`)
       } else {
-        putPixels(target, heightToNormal(relief, size, size, 0.2))
+        const relief = paintBasementAtlasRelief()
+        if (relief) putPixels(target, heightToNormal(relief, size, size, 0.2))
       }
     }
     pbrCache.set(key, canvas ? { albedo: canvas, normal: canvas, roughness: null } : null)

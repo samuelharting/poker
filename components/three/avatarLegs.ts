@@ -99,9 +99,17 @@ const identity = new THREE.Quaternion()
 const euler = new THREE.Euler()
 const rootQ = new THREE.Quaternion()
 
-function seatPoint(root: THREE.Object3D, object: THREE.Object3D, out: THREE.Vector3) {
-  object.getWorldPosition(out)
-  return root.worldToLocal(out)
+const rootInverse = new THREE.Matrix4()
+const chairInverse = new THREE.Matrix4()
+const rootQInverse = new THREE.Quaternion()
+const unusedPosition = new THREE.Vector3()
+const unusedScale = new THREE.Vector3()
+
+// World matrices are read as they stand: solveSeatedLegs brings each leg's chain up to date once
+// and aimBone everything below the bone it turned. (getWorldPosition and getWorldQuaternion walk
+// the whole chain again on every call: a few hundred matrix products per player per frame.)
+function seatPoint(object: THREE.Object3D, out: THREE.Vector3) {
+  return out.setFromMatrixPosition(object.matrixWorld).applyMatrix4(rootInverse)
 }
 
 /**
@@ -112,14 +120,13 @@ function aimBone(ctx: SeatedLegContext, bone: THREE.Bone, fromDir: THREE.Vector3
   if (fromDir.lengthSq() < 1e-10 || toDir.lengthSq() < 1e-10) return
   // The swing in seat space, carried to world space.
   swing.setFromUnitVectors(from.copy(fromDir).normalize(), to.copy(toDir).normalize())
-  ctx.root.getWorldQuaternion(rootQ)
-  swing.premultiply(rootQ).multiply(rootQ.clone().invert())
+  swing.premultiply(rootQ).multiply(rootQInverse)
   if (weight < 0.999) swing.slerp(identity, 1 - weight)
   // New world rotation, then the bone's local one.
-  bone.getWorldQuaternion(worldQ)
+  bone.matrixWorld.decompose(unusedPosition, worldQ, unusedScale)
   worldQ.premultiply(swing)
   const parent = bone.parent
-  if (parent) parent.getWorldQuaternion(parentQ)
+  if (parent) parent.matrixWorld.decompose(unusedPosition, parentQ, unusedScale)
   else parentQ.identity()
   localQ.copy(parentQ).invert().multiply(worldQ)
   euler.setFromQuaternion(localQ, bone.rotation.order)
@@ -142,8 +149,12 @@ function aimBone(ctx: SeatedLegContext, bone: THREE.Bone, fromDir: THREE.Vector3
 export function solveSeatedLegs(ctx: SeatedLegContext, style: SeatedLegStyle, weight: number) {
   if (weight <= 0.001) return
   const { bones, root } = ctx
-  root.updateMatrixWorld(true)
-  ctx.chair.updateMatrixWorld(true)
+  root.updateWorldMatrix(true, false)
+  ctx.chair.updateWorldMatrix(true, false)
+  rootInverse.copy(root.matrixWorld).invert()
+  chairInverse.copy(ctx.chair.matrixWorld).invert()
+  root.matrixWorld.decompose(unusedPosition, rootQ, unusedScale)
+  rootQInverse.copy(rootQ).invert()
   for (let i = 0; i < 2; i += 1) {
     const side = i === 0 ? 'R' : 'L'
     const out = i === 0 ? 1 : -1
@@ -152,21 +163,21 @@ export function solveSeatedLegs(ctx: SeatedLegContext, style: SeatedLegStyle, we
     const foot = bones.get(`Bip01_${side}_Foot`)
     const toes = bones.get(`Bip01_${side}_Toe0`)
     if (!thigh || !calf || !foot) continue
-    seatPoint(root, thigh, hip)
-    seatPoint(root, calf, knee)
-    seatPoint(root, foot, ankle)
+    foot.updateWorldMatrix(true, false)
+    toes?.updateWorldMatrix(false, false)
+    seatPoint(thigh, hip)
+    seatPoint(calf, knee)
+    seatPoint(foot, ankle)
     const thighLength = hip.distanceTo(knee)
     const shinLength = knee.distanceTo(ankle)
 
     // The ankle just over the front of the foot ring, under this hip (a little wider):
     // the heel or arch rests on the ring, the toes point forward and a little down.
     ball.copy(hip).setX(hip.x + out * style.spread)
-    root.localToWorld(ball)
-    ctx.chair.worldToLocal(ball)
+    ball.applyMatrix4(root.matrixWorld).applyMatrix4(chairInverse)
     const ringX = ball.x
     goalAnkle.set(ringX, FOOT_RING_Y + FOOT_RING_TUBE + ANKLE_OVER_RING + style.lift[i]!, getFootRingFrontZ(ringX) + ANKLE_BEHIND_RING - style.ahead[i]!)
-    ctx.chair.localToWorld(goalAnkle)
-    root.worldToLocal(goalAnkle)
+    goalAnkle.applyMatrix4(ctx.chair.matrixWorld).applyMatrix4(rootInverse)
     const pitch = style.pitch[i]!
     fwd.set(0, -Math.sin(pitch), -Math.cos(pitch))
 
@@ -190,12 +201,12 @@ export function solveSeatedLegs(ctx: SeatedLegContext, style: SeatedLegStyle, we
 
     aimBone(ctx, thigh, from.subVectors(knee, hip).clone(), to.subVectors(goalKnee, hip).clone(), weight)
     // Re-read the moved knee and ankle, then aim the shin.
-    seatPoint(root, calf, knee)
-    seatPoint(root, foot, ankle)
+    seatPoint(calf, knee)
+    seatPoint(foot, ankle)
     aimBone(ctx, calf, from.subVectors(ankle, knee).clone(), to.subVectors(goalAnkle, knee).clone(), weight)
     if (toes) {
-      seatPoint(root, foot, ankle)
-      seatPoint(root, toes, toe)
+      seatPoint(foot, ankle)
+      seatPoint(toes, toe)
       const want = fwd.clone()
       // Toes splay out a little, like real feet.
       want.x += out * 0.12

@@ -51,7 +51,7 @@ import { solveAvatarArms, type ArmSolveContext } from './avatarBodyArms'
 import { blendHeldPose, followFingers, followHoldFingers, getHeldCentre, getHoleCardsPose, HOLD_FAN, HOLE_CARD_LENGTH, HOLE_CARD_NEAR_EDGE_INSET, HOLE_CARD_SPREAD, HOLE_CARD_STACK_GAP, HOLE_CARD_WIDTH, type CardHoldRequest, type HoleCardsLift, type HoleCardsPose } from './avatarCardHold'
 import { measureCardFingers } from './avatarCardFingers'
 import { updateHatSecondary } from './avatarBodySecondary'
-import { createAvatarBling, disposeAvatarBling, updateAvatarBling, type AvatarBling } from './avatarBling'
+import { clearBakedJewelryEnv, createAvatarBlingInSteps, disposeAvatarBling, getJewelryEnvMap, setBakedJewelryEnv, updateAvatarBling, type AvatarBling } from './avatarBling'
 import { applyAvatarAccessoryFabrics, applyBlink, getBlinkAmount, stylizeAvatar, updateRealisticSuitSeat, type StylizedAvatar } from './avatarStyle'
 import { disposeStickyNoteFx, syncStickyNoteFx, type StickyNoteFx } from './stickyNote'
 import { isRealisticAvatarRig } from './avatarRigAdapter'
@@ -247,7 +247,8 @@ import {
   type RenderQuality,
   type StageLights,
 } from './sceneLighting'
-import { collectTextures, LinkGuard, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
+import { DeferredPmrem } from './deferredPmrem'
+import { collectTextures, LinkGuard, primeSkinnedBounds, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
 import { setPbrWorkerBaker, setReliefWorker } from './themeTextures'
 import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels, reliefToNormalInWorker } from './themeTextureWorkerClient'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from './texturePaintQueue'
@@ -657,6 +658,8 @@ interface SceneRuntime {
   chill: boolean
   /** Table theme layer (themeApply.ts): null while the original lounge is untouched. */
   theme: ThemeState | null
+  /** The room's first theme is about to be applied (its own task): nothing is drawn before it. */
+  themePending: boolean
   /** Parks the pill-trip effect around a theme switch so its saved baselines stay current. */
   retheme?: (apply: () => void) => void
   effects: { cone: LightCone; confetti: Confetti; shockwave: Shockwave; winnerKey: string; allInKey: string }
@@ -1698,6 +1701,68 @@ function applySeatFoldVisualState(seat: SeatRuntime) {
   })
 }
 
+/** Resolves in a fresh task after the next frame (or shortly, in a hidden tab, where no frame comes). */
+function afterNextFrame() {
+  return new Promise<void>(resolve => {
+    let done = false
+    const go = () => {
+      if (done) return
+      done = true
+      setTimeout(resolve, 0)
+    }
+    window.requestAnimationFrame(go)
+    setTimeout(go, 120)
+  })
+}
+
+let avatarDressing: Promise<void> = Promise.resolve()
+
+/** Waits for the player being dressed before this one; call the result when done. */
+async function avatarDressingTurn() {
+  const before = avatarDressing
+  let release = () => {}
+  avatarDressing = new Promise<void>(resolve => { release = resolve })
+  await before
+  return release
+}
+
+/** Everything that turns a loaded body into this player, in short tasks. Null once `wanted` says no (all of it freed). */
+async function dressAvatar(
+  avatar: AvatarAssetInstance,
+  seat: SeatRuntime,
+  profile: ThreePlayerView['avatarProfile'],
+  playerId: string,
+  wanted: () => boolean
+) {
+  const pause = async () => {
+    await afterNextFrame()
+    return wanted()
+  }
+  if (!await pause()) return null
+  const style = stylizeAvatar(avatar.model, avatar.materials, { skinColor: profile.skinColor, seed: playerId, jacketColor: profile.isCustomized ? profile.jacketColor : undefined, seat: seat.visualSeat })
+  let face: SeatRuntime['face'] = null
+  let accessories: SeatRuntime['riggedAccessories'] = null
+  let bling: AvatarBling | null = null
+  let finished = false
+  try {
+    if (!await pause()) return null
+    face = createAvatarFace(avatar.model, avatar.bones.get('Head'), style.materials, style.skinColor, profile.glasses, seat.animator.seed, profile)
+    accessories = createRiggedAvatarAccessories(avatar.root, avatar.bones, { ...profile, seed: playerId })
+    applyAvatarAccessoryFabrics(accessories)
+    if (!await pause()) return null
+    bling = await createAvatarBlingInSteps(avatar.root, avatar.bones, profile.realisticPerson, playerId, pause)
+    if (!wanted()) return null
+    finished = true
+    return { style, face, accessories, bling }
+  } finally {
+    if (!finished) {
+      disposeAvatarFace(face)
+      disposeAvatarAccessorySet(accessories)
+      disposeAvatarBling(bling)
+    }
+  }
+}
+
 async function requestRiggedAvatar(
   runtime: SceneRuntime,
   playerId: string,
@@ -1713,32 +1778,48 @@ async function requestRiggedAvatar(
 
   try {
     const avatar = await createAvatarAssetInstanceForSeat(modelKey, playerId, seat.avatarProfile.realisticPerson)
-    const isCurrent = !runtime.disposed &&
+    const stillWanted = () => !runtime.disposed &&
       seat.avatarGeneration === generation &&
       seat.requestedAvatarKey === modelKey &&
       runtime.seats.get(playerId) === seat
 
-    if (!isCurrent) {
+    if (!stillWanted()) {
+      disposeAvatarAssetInstance(avatar)
+      return
+    }
+
+    // Dressed off stage, a piece per frame, one player at a time: the seat keeps what it has
+    // (its stand-in, or the previous body) until the new one is complete.
+    const profile = seat.avatarProfile
+    const release = await avatarDressingTurn()
+    let dressed: Awaited<ReturnType<typeof dressAvatar>> = null
+    try {
+      dressed = await dressAvatar(avatar, seat, profile, playerId, stillWanted)
+    } finally {
+      release()
+    }
+    if (!dressed) {
       disposeAvatarAssetInstance(avatar)
       return
     }
 
     detachRiggedAvatar(seat)
-    const style = stylizeAvatar(avatar.model, avatar.materials, { skinColor: seat.avatarProfile.skinColor, seed: playerId, jacketColor: seat.avatarProfile.isCustomized ? seat.avatarProfile.jacketColor : undefined, seat: seat.visualSeat })
+    const { style } = dressed
     seat.avatar = { ...avatar, materials: style.materials }
     seat.avatarStyle = style
-    seat.face = createAvatarFace(avatar.model, avatar.bones.get('Head'), style.materials, style.skinColor, seat.avatarProfile.glasses, seat.animator.seed, seat.avatarProfile)
+    seat.face = dressed.face
     seat.skinBaseColor = style.skinColor ? style.skinColor.clone() : null
     seat.avatarMount.add(avatar.root)
     seat.avatarMount.position.set(0, AVATAR_SEAT_LIFT, 0)
     seat.anchorsFromRig = false
-    seat.riggedAccessories = createRiggedAvatarAccessories(
-      avatar.root,
-      avatar.bones,
-      { ...seat.avatarProfile, seed: playerId }
-    )
-    applyAvatarAccessoryFabrics(seat.riggedAccessories)
-    seat.bling = createAvatarBling(avatar.root, avatar.bones, seat.avatarProfile.realisticPerson, playerId)
+    seat.riggedAccessories = dressed.accessories
+    seat.bling = dressed.bling
+    if (getAvatarAppearanceKey(profile) !== getAvatarAppearanceKey(seat.avatarProfile)) {
+      // The look changed while it was being dressed: the accessories follow (see syncSeatAppearance).
+      disposeAvatarAccessorySet(seat.riggedAccessories)
+      seat.riggedAccessories = createRiggedAvatarAccessories(avatar.root, avatar.bones, { ...seat.avatarProfile, seed: playerId })
+      applyAvatarAccessoryFabrics(seat.riggedAccessories)
+    }
     if (seat.bling) {
       avatar.model.traverse(object => {
         if (seat.blingJawMesh) return
@@ -1776,6 +1857,7 @@ async function requestRiggedAvatar(
       runtime.shaders.start(seat.root)
       runtime.shaders.whenLinked(() => {
         if (runtime.disposed || seat.avatar?.root !== avatarRoot) return
+        primeSkinnedBounds(avatarRoot)
         avatarRoot.visible = true
         seat.fallbackAvatar.visible = false
         // First draw uploads the model's textures: keep that out of the frame budget.
@@ -2617,13 +2699,33 @@ export function getChipVisibility(chip: THREE.Object3D, scene: THREE.Scene): 1 |
   return -1
 }
 
+/** Chips the instancer draws: the scene's matrix walk and render lists skip the lot (hundreds of objects, twice a frame). */
+const NO_MATRIX_WALK = () => {}
+const hiddenChipGroups: THREE.Object3D[] = []
+
+/** Hides the groups that hold nothing but chip proxies while the scene is drawn (the walk through them finds nothing to draw). */
+function hideChipGroups() {
+  for (const parent of chipParents) {
+    if (parent.userData.chipGroup !== true || !parent.visible) continue
+    parent.visible = false
+    hiddenChipGroups.push(parent)
+  }
+}
+
+function showChipGroups() {
+  for (const parent of hiddenChipGroups) parent.visible = true
+  hiddenChipGroups.length = 0
+}
+
 /** Copies every visible chip proxy into its denomination's instanced mesh. */
 const chipInstanceCounts: number[] = []
+const chipParents = new Set<THREE.Object3D>()
 
 function updateChipInstances(instancer: ChipInstancer, scene: THREE.Scene) {
   const counts = chipInstanceCounts
   counts.length = instancer.meshes.length
   counts.fill(0)
+  chipParents.clear()
   let contactCount = 0
   for (const chip of chipProxies) {
     const visibility = getChipVisibility(chip, scene)
@@ -2637,7 +2739,15 @@ function updateChipInstances(instancer: ChipInstancer, scene: THREE.Scene) {
     const denomination = Number(chip.userData.denomination ?? 0)
     const mesh = instancer.meshes[denomination]
     if (!mesh || counts[denomination]! >= CHIP_INSTANCE_CAPACITY) continue
-    chip.updateWorldMatrix(true, false)
+    // (Chips are out of the scene's own matrix walk, and share their few groups' matrices:
+    // each group's chain is brought up to date once.)
+    const parent = chip.parent!
+    if (!chipParents.has(parent)) {
+      chipParents.add(parent)
+      parent.updateWorldMatrix(true, false)
+    }
+    chip.updateMatrix()
+    chip.matrixWorld.multiplyMatrices(parent.matrixWorld, chip.matrix)
     const slot = counts[denomination]!
     mesh.setMatrixAt(slot, chip.matrixWorld)
     const tint = mesh.instanceColor?.array as Float32Array | undefined
@@ -2875,11 +2985,13 @@ function createChipSet(maxChips: number, layout: 'mound' | 'stack' = 'mound') {
     // Proxy only: the instancer draws it, so hide it from the camera and shadows.
     chip.layers.set(CHIP_PROXY_LAYER)
     chip.castShadow = false
+    chip.updateMatrixWorld = NO_MATRIX_WALK
     chipProxies.add(chip)
     chipMeshes.push(chip)
     chipBasePositions.push(chip.position.clone())
   }
 
+  group.userData.chipGroup = true
   return { group, chipMeshes, chipBasePositions, materials }
 }
 
@@ -4428,7 +4540,6 @@ function animateSeat(
     if (hasSeatedLegRig(bones)) {
       // (Players round 2) Realistic rigs: the legs are aimed (avatarLegs.ts), feet on the stool's
       // front bar. The fixed offsets below twisted the Biped shins out sideways.
-      seat.body.updateMatrixWorld(true)
       solveSeatedLegs(getSeatedLegContext(seat), getSeatedLegStyle(seat.animator.seed), sit)
     } else {
       for (const side of ['R', 'L'] as const) {
@@ -5738,7 +5849,11 @@ function createSceneRuntime(
     if (readStoredTableTheme() === 'basement') prebakeBasementPbr()
   }
   // Bake only the environment map the saved theme opens with (see applyRenderProfile).
-  const environment = applyEnvironmentLighting(renderer, scene, getRenderProfile(readStoredTableTheme()).environment)
+  const environment = applyEnvironmentLighting(renderer, scene, getRenderProfile(readStoredTableTheme()).environment, deferLinks)
+  // The jewelry's own studio environment, filtered the same way before anybody sits down.
+  const jewelryEnv = new DeferredPmrem(renderer, { equirectangular: getJewelryEnvMap() })
+  setBakedJewelryEnv(jewelryEnv.target.texture)
+  if (!deferLinks) jewelryEnv.poll(0, true)
   markLoad('environment')
   const lights = createStageLights(scene, { baked: bakedRoomOn })
   const beforeRoom = new Set(scene.children)
@@ -5896,7 +6011,10 @@ function createSceneRuntime(
         return
       }
       shaders.start(root)
-      shaders.whenLinked(attach)
+      shaders.whenLinked(() => {
+        primeSkinnedBounds(root)
+        attach()
+      })
     })
   }
   /**
@@ -5922,6 +6040,31 @@ function createSceneRuntime(
     companionPreload = typeof window.requestIdleCallback === 'function'
       ? window.requestIdleCallback(start, { timeout: 8000 })
       : window.setTimeout(start, 3000)
+  }
+  /**
+   * Things that only exist once somebody uses them (a beer, a shot glass): one of each is built
+   * in idle time and its shaders linked, so the first one of the night is not late. Never drawn;
+   * kept because three drops a program with its last material.
+   */
+  let warmProps: { dispose: () => void } | null = null
+  const linkRarePropsWhenIdle = () => {
+    if (!deferLinks) return
+    const build = () => {
+      if (runtime.disposed || warmProps) return
+      const drinks = (['beer', 'water'] as const).flatMap(kind => [createDrinkProp(kind), createDrinkProp(kind, { firstPerson: true })])
+      const plain = [THREE.FrontSide, THREE.DoubleSide].map(side => new THREE.Mesh(getChipGeometry(), new THREE.MeshStandardMaterial({ transparent: true, side })))
+      const group = new THREE.Group()
+      group.add(...drinks.map(drink => drink.group), ...plain)
+      shaders.start(group)
+      warmProps = {
+        dispose: () => {
+          drinks.forEach(disposeDrinkProp)
+          plain.forEach(mesh => (mesh.material as THREE.Material).dispose())
+        },
+      }
+    }
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(build, { timeout: 4000 })
+    else window.setTimeout(build, 1500)
   }
   firstPersonHands.linkBeforeSwap = (probe, swap) => {
     if (!deferLinks) {
@@ -5979,6 +6122,7 @@ function createSceneRuntime(
     reducedMotion: motionPreference.matches,
     chill: false as boolean,
     theme: null as ThemeState | null,
+    themePending: false as boolean,
     retheme: undefined as ((apply: () => void) => void) | undefined,
     pause: () => {},
     resume: () => {},
@@ -6008,7 +6152,10 @@ function createSceneRuntime(
     link: (root, reveal) => {
       if (!shaders.deferred) return reveal()
       shaders.start(root)
-      shaders.whenLinked(reveal)
+      shaders.whenLinked(() => {
+        primeSkinnedBounds(root)
+        reveal()
+      })
     },
   })
   scene.add(roomDog.group)
@@ -6200,6 +6347,9 @@ function createSceneRuntime(
    * whatever was waiting for its own links (a new avatar, the hero's arms).
    */
   const linksReady = (now: number) => {
+    if (runtime.themePending) return false
+    const roomEnvironmentIn = environment.poll(now)
+    const environmentsIn = jewelryEnv.poll(now) && roomEnvironmentIn
     if (holdLinksUntil > 0 && now < holdLinksUntil) {
       // Three things overlap during a hold: the driver links shaders in the
       // background, the queued texture bakes paint (one per task), and, once
@@ -6227,9 +6377,11 @@ function createSceneRuntime(
         uploadsMarked = true
         markLoad('uploads-done')
       }
-      if (linking > 0 || uploading > 0) return false
+      if (linking > 0 || uploading > 0 || !environmentsIn) return false
     }
     if (holdLinksUntil > 0) {
+      environment.poll(now, true)
+      jewelryEnv.poll(now, true)
       holdLinksUntil = 0
       warmUploads = null
       earlyUploads = null
@@ -6237,6 +6389,7 @@ function createSceneRuntime(
         sceneWarm = true
         markLoad('links-done')
         preloadCompanionBody()
+        linkRarePropsWhenIdle()
         try {
           finishScenePrecompile(runtime.postFx)
         } catch (error) {
@@ -6653,6 +6806,7 @@ function createSceneRuntime(
     }
     // Static backdrop (staticBackdrop.ts; off by default, window.__staticBackdrop = true turns it on): the cached
     // room goes down first, only the live meshes draw. Never at tier 0 (scene MSAA, contact-shadow pass).
+    hideChipGroups()
     runtime.staticBackdrop.prepare(quality >= 1 && staticBackdropWanted(quality), runtime.postFx?.composer.readBuffer ?? null)
     try {
     if (runtime.postFx && quality >= 2) {
@@ -6694,6 +6848,7 @@ function createSceneRuntime(
       renderer.render(scene, camera)
     }
     } finally {
+      showChipGroups()
       runtime.staticBackdrop.finish()
     }
     wakeRestingSkeletons()
@@ -6873,9 +7028,12 @@ function createSceneRuntime(
     disposeShockwave(runtime.effects.shockwave)
     runtime.postFx?.dispose()
     environment.dispose()
+    clearBakedJewelryEnv(jewelryEnv.target.texture)
+    jewelryEnv.dispose()
     disposeTableTheme(runtime)
     disposeObject(scene)
     linkGuard?.dispose()
+    warmProps?.dispose()
     disposeSceneTextures()
     disposeChipTextures()
     disposeCardTextures()
@@ -7281,11 +7439,24 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
   useEffect(() => {
     const runtime = runtimeRef.current
     if (!runtime) return
-    try {
-      applyTableTheme(runtime, tableTheme, { chill: sceneMode === 'chill' })
-    } catch (error) {
-      console.error('Table theme could not be applied; the room keeps its current look.', error)
+    const apply = () => {
+      runtime.themePending = false
+      if (runtime.disposed) return
+      try {
+        applyTableTheme(runtime, tableTheme, { chill: sceneMode === 'chill' })
+      } catch (error) {
+        console.error('Table theme could not be applied; the room keeps its current look.', error)
+      }
     }
+    if (runtime.theme) {
+      apply()
+      return
+    }
+    // The first look of a new room is built in a task of its own (the room itself was a long one);
+    // nothing is drawn before it is in.
+    runtime.themePending = true
+    const timer = window.setTimeout(apply, 0)
+    return () => window.clearTimeout(timer)
   }, [tableTheme, sceneMode, sceneGeneration])
 
   // Pranks and house-rule drinks: each server event plays exactly once.
