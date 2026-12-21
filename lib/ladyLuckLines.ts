@@ -1,7 +1,7 @@
 import type { LadyLuckCompanionState } from './poker/types'
 
 /**
- * Lady Luck's voice: a cheeky pool-party cocktail server and hype-girl.
+ * Lady Luck's voice: a cheeky pool-party hype-girl.
  * Flirty but PG, always short (<= 5 words + an emoji). Shared by the 3D
  * renderer (speech bubble) and the 2D badge + table toast. `{name}` is
  * replaced with another player's nickname.
@@ -19,7 +19,6 @@ export type LadyLuckLineContext =
   | 'owner_all_in'
   | 'other_all_in'
   | 'sass_other'
-  | 'serve'
   | 'muted'
 
 export const LADY_LUCK_LINES: Record<LadyLuckLineContext, readonly string[]> = {
@@ -38,11 +37,9 @@ export const LADY_LUCK_LINES: Record<LadyLuckLineContext, readonly string[]> = {
     'You look expensive',
     'Deal ’em, gorgeous',
     'I’m your lucky charm',
-    'Winners get extra cherries',
     'Keep that streak warm',
     'Table’s yours, champ',
     'Chips look good on you',
-    'Another round, lucky?',
     'Eyes on the prize',
   ],
   cheer: [
@@ -90,13 +87,7 @@ export const LADY_LUCK_LINES: Record<LadyLuckLineContext, readonly string[]> = {
     '{name}? Please',
     'Nice try, {name}',
     '{name} needs a nap',
-    'Tip your server, {name}',
     'Sorry {name}, I’m taken',
-  ],
-  serve: [
-    'On the house',
-    'Your usual, champ',
-    'Drink up, lucky',
   ],
   muted: [
     'Fine.',
