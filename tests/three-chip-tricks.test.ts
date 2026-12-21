@@ -138,13 +138,13 @@ describe('idle chip tricks', () => {
       }
       const e = time - start
       // While the chips are in hand (past the reach and the springs' settle, before the put-back),
-      // the wrist stays near the grip spot over that column: up and back from the fingertips.
+      // the wrist stays behind that column, low, with the forearm on the rail and the fingers reaching over it.
       if (start >= 0 && e > 2.6 && e < CHIP_TRICK_SECONDS[0] - 1.8) {
         const hand = pose.handR as V
-        const d = Math.hypot(hand[0] - (0.52 + 0.08), hand[2] - (-1.45 + 0.21))
+        const d = Math.hypot(hand[0] - (0.52 + 0.07), hand[2] - (-1.45 + 0.29))
         worst = Math.max(worst, d)
-        expect(hand[1]).toBeGreaterThan(0.62 + 0.2)
-        expect(hand[1]).toBeLessThan(0.62 + 0.24 + 0.09 + 0.03)
+        expect(hand[1]).toBeGreaterThan(0.62 + 0.1)
+        expect(hand[1]).toBeLessThan(0.62 + 0.2)
       }
     }
     expect(start).toBeGreaterThan(0)

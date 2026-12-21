@@ -4258,7 +4258,7 @@ export function computeAvatarTargetPose(
       // forward lean stays for the reach over the table only. Bent double at a neighbour, the
       // body hid the arm and the punch read as a shoulder barge.)
       // (Watched: upright until the drive, then the whole trunk goes in behind the fist.)
-      const lean = watched && (near || walk) ? 0.4 + 0.85 * drive : near ? 0.5 : 1.45
+      const lean = watched && (near || walk) ? 0.35 + 0.5 * drive : near ? 0.5 : 1.45
       // (Round 13: it is a right-hand punch, so at contact the chest faces a little to the
       // left of the target with the right shoulder through. A target on the right needs more
       // turn to get there; before, the body ended up facing the table and the arm went out
@@ -4420,7 +4420,8 @@ export function computeAvatarTargetPose(
       blendTo(pose.handR, fist, rightArm)
       // The body goes with the fist for the last of the reach and the follow-through.
       pose.lunge = smoothStep((e - driveStart) / 0.05) * (1 - smoothStep((e - PUNCH_FOLLOW_END) / 0.2))
-      pose.elbowOut = Math.max(pose.elbowOut, 0.6 * coil + 0.15 * fistOn)
+      // (Watched: the elbow comes up level behind the fist as it goes out, not slung under it.)
+      pose.elbowOut = Math.max(pose.elbowOut, 0.6 * coil + 0.15 * fistOn, watched ? 0.9 * thrust * (1 - follow) : 0)
       pose.fingerCurlR = pose.fingerCurlR * (1 - fistOn) + fistOn
       handShape(pose, 'R', 'fist', fistOn)
       // After the follow-through the fingers open and shake loose.
@@ -5093,7 +5094,7 @@ export function getPunchWalkFrame(walk: PunchWalk, raw: number): PunchWalkFrame 
   const atHome = 0
   const startYaw = back ? walk.spotYaw : atHome
   const endYaw = back ? atHome : walk.spotYaw
-  const leave = smoothStep((back ? 1 - p : p) / 0.22)
+  const leave = smoothStep((back ? 1 - p : p) / 0.26)
   const arrive = smoothStep(((back ? p : 1 - p)) / 0.18)
   // (Arms round: each step used to be wrapped on its own, and where the path turned a corner the
   // whole body spun half round in one frame, the arms flung out after it.)
@@ -5104,7 +5105,7 @@ export function getPunchWalkFrame(walk: PunchWalk, raw: number): PunchWalkFrame 
   out.oz = z
   out.yaw = yaw
   const moving = p > 0 && p < 1 ? 1 : 0
-  out.walking = moving * smoothStep(Math.min(p, 1 - p) / 0.1)
+  out.walking = moving * smoothStep(Math.min(p, 1 - p) / 0.16)
   out.away = smoothStep(p / 0.06)
   // Steps: a whole number of them along the path, at least 5.5 a second (a quick hustle)
   // and never longer than the legs can stride (a long way round is a comic scurry).
