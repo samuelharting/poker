@@ -236,8 +236,7 @@ export function CompanionBadge({
     const schedule = () => {
       timeout = window.setTimeout(() => {
         counterRef.current += 1
-        const context = counterRef.current % 3 === 0 ? 'serve' : 'flirt'
-        show(`${chattyKey}:quip:${counterRef.current}`, pickLadyLuckLine(context, `${chattyKey}:${counterRef.current}`))
+        show(`${chattyKey}:quip:${counterRef.current}`, pickLadyLuckLine('flirt', `${chattyKey}:${counterRef.current}`))
         schedule()
       }, QUIP_MIN_MS + Math.random() * QUIP_SPREAD_MS)
     }

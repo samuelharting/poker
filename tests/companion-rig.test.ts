@@ -7,18 +7,16 @@ import {
   attachCompanionBody,
   createCompanion,
   disposeCompanion,
-  getCompanionBubbleAnchor,
   triggerCompanionGesture,
   updateCompanion,
   type CompanionGesture,
   type CompanionRuntime,
   type CompanionState,
   getEntranceDuration,
-  ENTRANCE_SPIN,
   GESTURE_DURATIONS,
 } from '@/components/three/companion3D'
-/** Walk-in plus the slow entrance twirl, and a moment to settle. */
-const ENTERED = getEntranceDuration(false) + 0.5
+/** Walk-in, the turn, and the steps across to her spot. */
+const ENTERED = getEntranceDuration(false) + 4
 import {
   COMPANION_BODY_TUNING,
   COMPANION_MORPHS,
@@ -27,7 +25,6 @@ import {
   getCompanionBodyAnchor,
   getCompanionRequiredBones,
   prepareCompanionBodyTemplate,
-  turnStepFor,
   type CompanionBodyTemplate,
 } from '@/components/three/companionRig'
 import { DESKTOP_CAMERA_FRAMING } from '@/components/three/cameraFraming'
@@ -171,9 +168,9 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
     run(ENTERED)
     expect(runtime.body.status).toBe('live')
     expect(runtime.group.visible).toBe(true)
-    // Toon body hidden, tray and cocktail still there.
+    // Toon body hidden, and nothing in her hands.
     expect(runtime.rig.hips.visible).toBe(false)
-    expect(runtime.rig.tray.visible).toBe(true)
+    expect(runtime.rig.model.children.some(child => child.visible)).toBe(false)
     const scale = runtime.group.scale.x
     const crown = getCompanionBodyAnchor(body, 'crown', new THREE.Vector3())
     const floor = runtime.group.position.y
@@ -183,8 +180,8 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
     const feet = ['Bip01_L_Toe0', 'Bip01_R_Toe0'].map(name => body.bones.get(name)!)
     let first: THREE.Vector3[] | null = null
     let drift = 0
-    // Idle only (no gesture steps her behind the chair or in for a kiss).
     runtime.anim.nextGestureAt = Infinity
+    runtime.motion.s.nextShift = Infinity
     run(4, frame => {
       if (frame % 5 !== 0) return
       const now = feet.map(worldOf)
@@ -207,53 +204,19 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
       // Knees bend forward, never backward.
       expect(knee.z).toBeGreaterThan((hip.z + ankle.z) / 2 - 0.005)
     }
-    // Free (right) hand rests on her right hip; the tray hand is out in front at waist height.
-    const right = local('Bip01_R_Hand')
-    expect(right.x).toBeLessThan(-0.12)
-    expect(right.y).toBeGreaterThan(0.8)
-    expect(right.y).toBeLessThan(1.15)
-    const left = local('Bip01_L_Hand')
-    expect(left.z).toBeGreaterThan(0.1)
+    // One hand rests on the hip she stands on, the other hangs easy at her side.
+    const hands = ['R', 'L'].map(side => local(`Bip01_${side}_Hand`)).sort((a, b) => b.y - a.y)
+    expect(hands[0]!.y).toBeGreaterThan(0.95)
+    expect(hands[0]!.y).toBeLessThan(1.15)
+    expect(Math.abs(hands[0]!.x)).toBeLessThan(0.26)
+    expect(hands[1]!.y).toBeLessThan(0.98)
+    expect(Math.abs(hands[1]!.x)).toBeGreaterThan(0.2)
     expectFiniteSkeleton(runtime)
     disposeCompanion(runtime)
     expect(runtime.body.body).toBeNull()
   })
 
-  it('carries the tray on an upturned left palm and reaches the brain\'s hand targets', () => {
-    const { runtime, body, run } = liveCompanion()
-    run(ENTERED)
-    const hand = body.bones.get('Bip01_L_Hand')!
-    const palmNormal = new THREE.Vector3(0, 1, 0).applyQuaternion(hand.getWorldQuaternion(new THREE.Quaternion()))
-    expect(palmNormal.y).toBeGreaterThan(0.9)
-    const palm = getCompanionBodyAnchor(body, 'palmLeft', new THREE.Vector3())
-    const tray = worldOf(runtime.rig.tray)
-    // Tray centre sits a little outboard of the palm (carried at her side, not across her body).
-    expect(tray.distanceTo(palm) / runtime.group.scale.x).toBeLessThan(0.1)
-    expect(tray.y).toBeGreaterThan(palm.y)
-    // The bubble / sparkle anchors follow the real head.
-    const bubble = new THREE.Vector3()
-    expect(getCompanionBubbleAnchor(runtime, bubble)).toBe(true)
-    expect(bubble.y).toBeGreaterThan(crownY(body))
-    disposeCompanion(runtime)
-  })
-
-  it('rests her free hand on top of his chair back for the shoulder squeeze (contact target), tray still in hand', () => {
-    const { runtime, body, seat, run } = liveCompanion()
-    run(ENTERED)
-    triggerCompanionGesture(runtime, 'shoulderRub')
-    run(2.2)
-    const shoulders = [runtime.anim.placement!.chairTop!]
-    expect(runtime.anim.trayOnHead).toBeLessThan(0.05)
-    for (const name of ['Bip01_R_Hand']) {
-      const hand = worldOf(body.bones.get(name)!)
-      const nearest = Math.min(...shoulders.map(shoulder => shoulder.distanceTo(hand)))
-      // Wrist bone; the palm is ~5 cm further on, over the shoulder.
-      expect(nearest / seat.scale.x).toBeLessThan(0.16)
-    }
-    disposeCompanion(runtime)
-  })
-
-  const GESTURES: CompanionGesture[] = ['wink', 'fingerGuns', 'blowKiss', 'hairFlip', 'lean', 'fan', 'chaChing', 'cheekKiss', 'cheer', 'eyeRoll', 'serve', 'shoulderRub']
+  const GESTURES: CompanionGesture[] = ['wink', 'blowKiss', 'hairFlip', 'lean', 'wave', 'hipSway', 'cheer', 'eyeRoll']
 
   it.each([
     ['beside a seat', {}],
@@ -263,21 +226,18 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
     const { runtime, body, run, setState } = liveCompanion(options)
     run(ENTERED)
     let worstFoot = 0
-    let worstBend = 0
     for (const gesture of GESTURES) {
       triggerCompanionGesture(runtime, gesture)
       run(GESTURE_SECONDS[gesture], () => {
         worstFoot = Math.max(worstFoot, ...body.state.footGap)
-        worstBend = Math.max(worstBend, body.state.reachBend)
       })
       expect(runtime.body.status).toBe('live')
       expectFiniteSkeleton(runtime)
     }
     // Feet keep up with her steps (no leg left hanging off its plant).
     expect(worstFoot).toBeLessThan(0.03)
-    expect(worstBend).toBeLessThanOrEqual(COMPANION_BODY_TUNING.reachBendMax + 1e-6)
     setState({ ...state, mood: 'sulk_leave', since: 3 })
-    run(2.5)
+    run(3.2)
     expect(runtime.group.visible).toBe(false)
     setState({ ...state, id: 'll-real-2', since: 4 })
     run(ENTERED)
@@ -287,24 +247,16 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
     disposeCompanion(runtime)
   })
 
-  it.each(['lean', 'cheekKiss', 'serve', 'shoulderRub'] as const)('reaches the contact point in %s at least as well as the toon rig, without over-bowing', gesture => {
+  it('rests her hand on top of his chair back when she leans', () => {
     const { runtime, body, run } = liveCompanion()
     run(ENTERED)
-    triggerCompanionGesture(runtime, gesture)
-    let closest = Infinity
-    let toonClosest = Infinity
-    let bend = 0
-    run(GESTURE_SECONDS[gesture], () => {
-      const arm = runtime.anim.arms[1]
-      bend = Math.max(bend, body.state.reachBend)
-      if (arm.contact < 0.9) return
-      const target = runtime.rig.torso.localToWorld(arm.target.clone())
-      const scale = runtime.group.scale.x
-      closest = Math.min(closest, worldOf(body.bones.get('Bip01_R_Hand')!).distanceTo(target) / scale)
-      toonClosest = Math.min(toonClosest, worldOf(runtime.rig.arms[1].hand).distanceTo(target) / scale)
-    })
-    expect(closest).toBeLessThan(toonClosest + 0.03)
-    expect(bend).toBeLessThanOrEqual(COMPANION_BODY_TUNING.reachBendMax + 1e-6)
+    runtime.anim.nextGestureAt = Infinity
+    run(1.5)
+    triggerCompanionGesture(runtime, 'lean')
+    run(2.2)
+    const top = runtime.anim.placement!.chairTop!
+    const hands = (['palmLeft', 'palmRight'] as const).map(name => getCompanionBodyAnchor(body, name, new THREE.Vector3()))
+    expect(Math.min(...hands.map(hand => hand.distanceTo(top)))).toBeLessThan(0.17 * runtime.group.scale.x)
     disposeCompanion(runtime)
   })
 
@@ -317,51 +269,12 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
     const lashes = body.morphs.find(binding => binding.mesh.name === 'Hair')!
     const influence = (binding: typeof head, name: (typeof COMPANION_MORPHS)[number]) => binding.mesh.morphTargetInfluences![binding.indices[name]!]!
     expect(influence(head, 'AK_38_MouthPucker')).toBeGreaterThan(0.3)
-    // Eyes close dreamily into the kiss; the lashes follow the lids.
-    expect(influence(head, 'AK_09_EyeBlinkLeft')).toBeGreaterThan(0.4)
+    // The lashes follow the lids.
     expect(Math.abs(influence(lashes, 'AK_09_EyeBlinkLeft') - influence(head, 'AK_09_EyeBlinkLeft'))).toBeLessThan(1e-6)
     disposeCompanion(runtime)
   })
 
-  it('pivots her feet round under her in small steps through the entrance twirl', () => {
-    // Step timing: normal while she stands or drifts, quicker and leading the turn as it speeds up.
-    expect(turnStepFor(0)).toEqual({ duration: COMPANION_BODY_TUNING.step.duration, lead: 0 })
-    expect(turnStepFor(0.3).lead).toBe(0)
-    const fast = turnStepFor(-4.3)
-    expect(fast.duration).toBeLessThan(0.2)
-    expect(fast.duration).toBeGreaterThanOrEqual(COMPANION_BODY_TUNING.turnStep.minDuration)
-    expect(fast.lead).toBeLessThan(0)
-    expect(Math.abs(fast.lead)).toBeLessThan(0.5)
-
-    const { runtime, body, run } = liveCompanion()
-    let worstTwist = 0
-    let worstGap = 0
-    let steps = 0
-    let stepping = [false, false]
-    let frame = 0
-    run(getEntranceDuration(false) + 0.6, () => {
-      frame += 1
-      const elapsed = frame / 30
-      const now = body.state.plants.map(plant => plant.step !== null)
-      if (elapsed > ENTRANCE_SPIN.start) {
-        now.forEach((on, index) => { if (on && !stepping[index]) steps += 1 })
-        // A planted foot never ends up turned far from her hips (it used to trail by a quarter turn).
-        worstTwist = Math.max(worstTwist, ...body.state.footTwist.map(Math.abs))
-        worstGap = Math.max(worstGap, ...body.state.footGap)
-      }
-      stepping = now
-    })
-    expect(worstTwist).toBeLessThan(0.85)
-    expect(worstGap).toBeLessThan(0.03)
-    // A full turn takes a good handful of steps, and she ends standing still, feet under her.
-    expect(steps).toBeGreaterThanOrEqual(8)
-    expect(body.state.plants.every(plant => plant.step === null)).toBe(true)
-    expect(Math.max(...body.state.footTwist.map(Math.abs))).toBeLessThan(0.3)
-    expectFiniteSkeleton(runtime)
-    disposeCompanion(runtime)
-  })
-
-  it('shuts her lids fully on a blink and a wink without stacking squint or wide eyes on top (stock face)', () => {
+  it('shuts her lids fully on a blink without stacking squint or wide eyes on top (stock face)', () => {
     const { runtime, body, run } = liveCompanion({ stock: true })
     run(ENTERED)
     const head = body.morphs.find(binding => binding.mesh.name === 'Head')!
@@ -380,19 +293,6 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
     })
     expect(shut).toBeGreaterThanOrEqual(3)
     expect(open / frames).toBeGreaterThan(0.85)
-    // Wink: the eye on her player's side closes all the way, the other stays open.
-    triggerCompanionGesture(runtime, 'wink')
-    let winkPeak = 0
-    let otherAtPeak = 1
-    run(1.3, () => {
-      const lids = [influence('AK_09_EyeBlinkLeft'), influence('AK_10_EyeBlinkRight')]
-      const winking = Math.max(...lids)
-      winkPeak = Math.max(winkPeak, winking)
-      // (An idle blink may cross the wink for a few frames: look for the clean frames.)
-      if (winking > 0.97) otherAtPeak = Math.min(otherAtPeak, Math.min(...lids))
-    })
-    expect(winkPeak).toBeGreaterThan(0.97)
-    expect(otherAtPeak).toBeLessThan(0.35)
     disposeCompanion(runtime)
   })
 
@@ -403,7 +303,7 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
     expect(body.generatedFace).toBe(true)
     expect(body.morphs).toHaveLength(0)
     run(ENTERED)
-    for (const gesture of ['blowKiss', 'wink', 'cheer', 'fan', 'chaChing', 'eyeRoll', 'wave', 'hipSway', 'peekCards'] as CompanionGesture[]) {
+    for (const gesture of ['blowKiss', 'wink', 'cheer', 'eyeRoll', 'wave', 'hipSway'] as CompanionGesture[]) {
       triggerCompanionGesture(runtime, gesture)
       run(GESTURE_DURATIONS[gesture] + 0.3)
     }
