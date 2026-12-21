@@ -31,6 +31,8 @@ import './styles/pokernow-round8.css'
 import './styles/cards-real.css'
 import './styles/run-it-twice.css'
 import './styles/split-pot.css'
+// Big moments: runout edge dim, swing and rare-hand callouts, card glint.
+import './styles/big-moments.css'
 // How the table UI moves (one motion token set). Its few !important rules beat
 // older loops; phone calm still comes after it and keeps the last word.
 import './styles/motion.css'

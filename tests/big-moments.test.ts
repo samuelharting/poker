@@ -182,6 +182,15 @@ describe('river swing callouts', () => {
     expect(callout?.detail).toBe('You were 4% on the flop')
   })
 
+  it('calls a blank turn then a river out a bad beat, not runner runner', () => {
+    const callout = classifyRunoutSwing(memoryWith([
+      odds(3, [['me', 8], ['b', 92]]),
+      odds(4, [['me', 5], ['b', 95]]),
+      odds(5, [['me', 100], ['b', 0]]),
+    ]), names)
+    expect(callout?.kind).toBe('bad_beat')
+  })
+
   it('stays quiet for the favourite winning, a flip, a tie or no river odds', () => {
     expect(classifyRunoutSwing(memoryWith([odds(4, [['a', 84], ['b', 16]]), odds(5, [['a', 100], ['b', 0]])]), names)).toBeNull()
     expect(classifyRunoutSwing(memoryWith([odds(4, [['a', 60], ['b', 40]]), odds(5, [['a', 0], ['b', 100]])]), names)).toBeNull()
@@ -255,5 +264,19 @@ describe('payout stream', () => {
     expect(monster.staggerSeconds).toBeGreaterThan(fifty.staggerSeconds)
     expect(monster.staggerSeconds + monster.flightSeconds).toBeLessThanOrEqual(2.1)
     expect(monster.countMs).toBe(Math.round((monster.staggerSeconds + monster.flightSeconds) * 1000))
+  })
+})
+
+describe('run it twice river sweat', () => {
+  it('turns each run\'s river well before that run is called', async () => {
+    const { RIT_RIVER_SWEAT_SECONDS } = await import('@/components/three/bigMoments3D')
+    const { BOARD_DEAL_SECONDS } = await import('@/components/three/cardMeshes')
+    const { BOARD_TURN_FLIP_END } = await import('@/components/three/dealerDeal')
+    const { RUN_IT_TWICE_RIVER_HOLD_MS } = await import('@/lib/poker/showdown')
+    // runItTwice3D launches a card 70% of a deal early; the river is dealt 1.18x slower, then sweats.
+    const launch = -BOARD_DEAL_SECONDS * 0.7
+    const faceUp = launch + BOARD_DEAL_SECONDS * RUNOUT_DEAL_SCALE.turn * BOARD_TURN_FLIP_END + RIT_RIVER_SWEAT_SECONDS
+    expect(faceUp * 1000).toBeGreaterThan(300)
+    expect(faceUp * 1000).toBeLessThan(RUN_IT_TWICE_RIVER_HOLD_MS - 600)
   })
 })

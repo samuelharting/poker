@@ -214,6 +214,8 @@ function winOf(snapshot: HandOddsSnapshot | undefined, playerId: string): number
 
 /** Below this the winner needed both the turn and the river (on the flop). */
 export const RUNNER_RUNNER_FLOP_MAX = 10
+/** The turn card must lift the winner by this many points to count as the first runner. */
+const RUNNER_RUNNER_TURN_GAIN = 4
 /** The river took it from a hand this far ahead on the turn. */
 export const BAD_BEAT_TURN_MIN = 75
 
@@ -239,7 +241,8 @@ export function classifyRunoutSwing(
   const winnerFlop = winOf(flop, winnerId)
   const key = (kind: MomentKind) => `${memory.handNumber}:${kind}:${winnerId}`
 
-  if (winnerFlop !== null && winnerTurn !== null && winnerFlop <= RUNNER_RUNNER_FLOP_MAX && winnerTurn < 50) {
+  // Runner runner: the turn had to help (a blank turn then a river out is a bad beat).
+  if (winnerFlop !== null && winnerTurn !== null && winnerFlop <= RUNNER_RUNNER_FLOP_MAX && winnerTurn < 50 && winnerTurn >= winnerFlop + RUNNER_RUNNER_TURN_GAIN) {
     return {
       kind: 'runner_runner',
       key: key('runner_runner'),
