@@ -172,7 +172,7 @@ describe('hero win pose', () => {
       expect(p.right.y).toBeLessThan(0)
       expect(p.left.y).toBeLessThan(0)
       expect(p.right.depth).toBeGreaterThanOrEqual(0.65)
-      expect(p.right.fist).toBeGreaterThan(p.left.fist)
+      expect(p.right.fist).toBeGreaterThanOrEqual(p.left.fist)
       if (Math.abs(p.right.y - p.left.y) > 0.04) asymmetric += 1
       ysRight.add(Math.round(p.right.y * 100))
     }

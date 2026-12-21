@@ -7,12 +7,10 @@ import {
   AVATAR_JACKET_COLOR_OPTIONS,
   AVATAR_JACKET_OPTIONS,
   AVATAR_MODEL_KEYS,
-  DEFAULT_PLAYER_AVATAR_CUSTOMIZATION,
   PROFILE_STORAGE_KEY,
   loadStoredPlayerProfile,
   normalizeEmail,
   normalizePlayerUsername,
-  normalizePlayerAvatarCustomization,
   normalizeVenmoUsername,
   saveStoredPlayerProfile,
   validatePlayerProfile,
@@ -60,26 +58,6 @@ describe('player profile helpers', () => {
     ])
     expect(AVATAR_IDLE_TELL_OPTIONS).toEqual(['calm', 'chip_shuffle', 'card_peek', 'table_drum'])
     expect(AVATAR_CELEBRATION_OPTIONS).toEqual(['wave', 'fist_pump', 'victory', 'slow_clap'])
-  })
-
-  it('normalizes partial or untrusted avatar customization', () => {
-    expect(normalizePlayerAvatarCustomization({
-      modelKey: 'punk',
-      hat: 'crown',
-      glasses: 'not-real',
-      jacketColor: 'violet',
-      idleTell: 'table_drum',
-    })).toEqual({
-      ...DEFAULT_PLAYER_AVATAR_CUSTOMIZATION,
-      modelKey: 'punk',
-      hat: 'crown',
-      jacketColor: 'violet',
-      idleTell: 'table_drum',
-    })
-
-    expect(normalizePlayerAvatarCustomization(null)).toEqual(
-      DEFAULT_PLAYER_AVATAR_CUSTOMIZATION
-    )
   })
 
   it('accepts an empty optional Venmo username', () => {
@@ -132,48 +110,12 @@ describe('player profile helpers', () => {
     })
   })
 
-  it('persists normalized avatar customization without breaking legacy profiles', () => {
-    const store = new Map<string, string>()
+  it('drops the saved avatar pick of an older profile and keeps the rest', () => {
     const storage = {
-      getItem: vi.fn((key: string) => store.get(key) ?? null),
-      setItem: vi.fn((key: string, value: string) => { store.set(key, value) }),
+      getItem: () => JSON.stringify({ nickname: 'Legacy', email: '', venmoUsername: '@legacy', avatar: { modelKey: 'punk' } }),
+      setItem: () => {},
     } as unknown as Storage
-
-    saveStoredPlayerProfile({
-      nickname: 'Sam',
-      email: 'sam@example.com',
-      venmoUsername: '',
-      avatar: {
-        modelKey: 'adventurer',
-        hat: 'cowboy',
-        glasses: 'aviator',
-        jacket: 'western',
-        jacketColor: 'gold',
-        idleTell: 'card_peek',
-        celebration: 'victory',
-      },
-    }, storage)
-
-    expect(loadStoredPlayerProfile(storage)?.avatar).toEqual({
-      modelKey: 'adventurer',
-      hat: 'cowboy',
-      glasses: 'aviator',
-      jacket: 'western',
-      jacketColor: 'gold',
-      idleTell: 'card_peek',
-      celebration: 'victory',
-    })
-
-    store.set(PROFILE_STORAGE_KEY, JSON.stringify({
-      nickname: 'Legacy',
-      email: 'legacy@example.com',
-      venmoUsername: '',
-    }))
-    expect(loadStoredPlayerProfile(storage)).toEqual({
-      nickname: 'Legacy',
-      email: 'legacy@example.com',
-      venmoUsername: '',
-    })
+    expect(loadStoredPlayerProfile(storage)).toEqual({ nickname: 'Legacy', email: '', venmoUsername: '@legacy' })
   })
 })
 

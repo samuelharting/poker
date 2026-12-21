@@ -70,54 +70,15 @@ describe('targeted table chat protocol', () => {
     })
   })
 
-  it('normalizes optional avatar data on join and avatar updates', () => {
-    const expectedAvatar = {
-      modelKey: 'hoodie',
-      hat: 'beanie',
-      glasses: 'none',
-      jacket: 'none',
-      jacketColor: 'emerald',
-      idleTell: 'chip_shuffle',
-      celebration: 'wave',
-    }
-
-    expect(parseC2S(JSON.stringify({
+  it('takes messages from older clients that still send an avatar, and drops it', () => {
+    expect(parseC2S(JSON.stringify({ type: 'join_room', nickname: 'Sam', email: 'sam@example.com', avatar: { modelKey: 'hoodie' } }))).toEqual({
       type: 'join_room',
       nickname: 'Sam',
       email: 'sam@example.com',
       venmoUsername: '',
-      avatar: {
-        modelKey: 'hoodie',
-        hat: 'beanie',
-        jacketColor: 'emerald',
-        idleTell: 'chip_shuffle',
-      },
-    }))).toEqual({
-      type: 'join_room',
-      nickname: 'Sam',
-      email: 'sam@example.com',
-      venmoUsername: '',
-      avatar: expectedAvatar,
       reconnectToken: undefined,
     })
-
-    expect(parseC2S(JSON.stringify({
-      type: 'update_avatar',
-      avatar: {
-        modelKey: 'hoodie',
-        hat: 'beanie',
-        jacketColor: 'emerald',
-        idleTell: 'chip_shuffle',
-      },
-    }))).toEqual({
-      type: 'update_avatar',
-      avatar: expectedAvatar,
-    })
-
-    expect(parseC2S(JSON.stringify({
-      type: 'update_avatar',
-      avatar: 'hoodie',
-    }))).toBeNull()
+    expect(parseC2S(JSON.stringify({ type: 'update_avatar', avatar: { modelKey: 'hoodie' } }))).toEqual({ type: 'update_avatar' })
   })
 
   it('only accepts explicit yes or no run-it-twice votes', () => {

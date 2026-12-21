@@ -25,7 +25,7 @@ import { createRiggedJewelry, measureForearm } from '@/components/three/avatarJe
 import { updateRealisticSuitSeat } from '@/components/three/avatarStyle'
 import { createRiggedAvatarAccessories, hairCapEdge } from '@/components/three/avatarCustomization'
 import { AVATAR_TRIM_BODY_LEVEL } from '@/components/three/avatarStyle'
-import { AVATAR_MODEL_KEYS, normalizePlayerAvatarCustomization } from '@/lib/profile'
+import { AVATAR_MODEL_KEYS } from '@/lib/profile'
 
 const HEX = /^#[0-9a-f]{6}$/i
 // The six skin tones the table view model hands out (tableViewModel AVATAR_SKIN_COLORS).
@@ -229,15 +229,11 @@ describe('rigged jewellery', () => {
     expect(none.groups).toHaveLength(0)
   })
 
-  it('maps every model to a wardrobe family and keeps saved profiles valid', () => {
+  it('maps every model to a wardrobe family', () => {
     for (const key of AVATAR_MODEL_KEYS) {
       const spec = pickJewelry(key === 'business_man' ? 'Suit' : 'Casual', 7)
       expect(spec.wrist.length).toBeGreaterThanOrEqual(0)
     }
-    // Old saved profiles (no new fields) still normalise to a full valid customization.
-    const old = normalizePlayerAvatarCustomization({ modelKey: 'punk', hat: 'cowboy', glasses: 'aviator', jacket: 'western' })
-    expect(old.modelKey).toBe('punk')
-    expect(old.jacketColor).toBe('burgundy')
   })
 })
 

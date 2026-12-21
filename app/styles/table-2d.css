@@ -2248,10 +2248,6 @@
   height: 20px;
 }
 
-.table-scene[data-layout='2d'] .social-dock-toggle strong {
-  display: none;
-}
-
 .table-scene[data-layout='2d'] .social-dock-toggle em {
   position: absolute;
   top: -4px;

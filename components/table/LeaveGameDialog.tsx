@@ -12,6 +12,7 @@ export function LeaveGameDialog({
   lastPerson,
   onLeave,
   onLeaveAndReset,
+  onWatch,
   onCancel,
 }: {
   open: boolean
@@ -19,6 +20,8 @@ export function LeaveGameDialog({
   lastPerson: boolean
   onLeave: () => void
   onLeaveAndReset: () => void
+  /** Seated players: stand up and stay to watch, chips kept. */
+  onWatch?: () => void
   onCancel: () => void
 }) {
   const leaveRef = useRef<HTMLButtonElement>(null)
@@ -54,6 +57,11 @@ export function LeaveGameDialog({
           <button ref={leaveRef} type="button" className="leave-dialog-btn is-primary" onClick={onLeave}>
             Leave
           </button>
+          {onWatch && !lastPerson && (
+            <button type="button" className="leave-dialog-btn" onClick={onWatch}>
+              Stand up and watch
+            </button>
+          )}
           {!lastPerson && (
             <button type="button" className="leave-dialog-btn is-reset" onClick={onLeaveAndReset}>
               Leave and start a new game

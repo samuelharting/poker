@@ -3,7 +3,7 @@
 import type { SceneMode } from '@/components/three/sceneMode'
 import dynamic from 'next/dynamic'
 import React, { type CSSProperties, memo, useState, useMemo, useCallback, useEffect, useRef } from 'react'
-import type { Card, CardRevealRequest, HandHistoryEntry, TableState, SeatPlayer, LobbyPlayer, ShowCardsMode, PlayerStats, SevenTwoBountyMode } from '@/lib/poker/types'
+import type { Card, CardRevealRequest, HandHistoryEntry, TableState, SeatPlayer, LobbyPlayer, ShowCardsMode, PlayerStats } from '@/lib/poker/types'
 import {
   isAllowedEmote,
   type PlayerSocialState,
@@ -28,7 +28,7 @@ import { useDrinks } from './DrinkContext'
 import { PrankControls } from './PrankControls'
 import { StickyNoteChip } from './StickyNoteChip'
 import { StickyNoteControl } from './StickyNoteControl'
-import type { BlindScheduleId } from '@/lib/poker/blindSchedule'
+import type { TableSettingsUpdate } from './SettingsModal'
 import { STICKY_NOTE_COOLDOWN_MS } from '@/lib/stickyNote'
 import { getShotBlockReasonFromState, isLiveInHand, type DrinkEvent } from '@/lib/drinks'
 import { CHIP_FLICK_COOLDOWN_MS, PUNCH_COOLDOWN_MS, type PrankEvent } from '@/lib/pranks'
@@ -99,10 +99,6 @@ import {
 import { formatRebuyCash, formatStackChips, getRebuyStatus, requestRebuy, type LedgerC2SMessage } from './LedgerPanel'
 import { formatTemptation, getRebuyTemptation, pickRebuyHeadline } from './rebuyCashier'
 import {
-  DEFAULT_PLAYER_AVATAR_CUSTOMIZATION,
-  type PlayerAvatarCustomization,
-} from '@/lib/profile'
-import {
   createThreeChatMessages,
   createThreeEmoteReactions,
   createThreeTableViewModel,
@@ -131,13 +127,11 @@ interface PokerTableProps {
   yourId: string
   isHost: boolean
   isConnected: boolean
-  startingStackSetting: number
   settingsOpen: boolean
   suitColorMode: 'two' | 'four'
   sceneMode?: SceneMode
   soundMuted?: boolean
   soundVolume?: number
-  avatarCustomization?: PlayerAvatarCustomization
   onAction: (
     action: 'fold' | 'check' | 'call' | 'raise' | 'all_in',
     amount?: number
@@ -149,22 +143,9 @@ interface PokerTableProps {
   onSplitPot?: (agree: boolean, key: string) => void
   autoStartEnabled: boolean
   onSetAutoStart: (enabled: boolean) => void
-  onUpdateSettings: (settings: {
-    smallBlind?: number
-    bigBlind?: number
-    startingStack?: number
-    actionTimerDuration?: number
-    autoStartDelay?: number
-    rabbitHuntingEnabled?: boolean
-    sevenTwoRuleEnabled?: boolean
-    sevenTwoBountyPercent?: number
-    sevenTwoBountyMode?: SevenTwoBountyMode
-    funModeEnabled?: boolean
-    blindSchedule?: BlindScheduleId
-  }) => void
+  onUpdateSettings: (settings: TableSettingsUpdate) => void
   onRemovePlayer: (targetId: string) => void
   onAdjustPlayerStack: (targetId: string, amount: number) => void
-  onSetPlayerSpectator: (targetId: string, spectator: boolean) => void
   onSeatMe: () => void
   onSetShowCards: (mode: ShowCardsMode) => void
   onRequestCardReveal?: (targetId: string) => void
@@ -173,7 +154,6 @@ interface PokerTableProps {
   onSetSceneMode?: (mode: SceneMode) => void
   onSetSoundMuted?: (muted: boolean) => void
   onSetSoundVolume?: (volume: number) => void
-  onUpdateAvatar?: (avatar: PlayerAvatarCustomization) => void
   onSoundCue?: (cue: PokerSoundCueKind) => void
   /** You started/stopped privately peeking at your hole cards. */
   onPeekCards?: (peeking: boolean) => void
@@ -1178,44 +1158,6 @@ function formatEquityPercent(value: number): string {
 
 export { getVisibleOwnHandDescription }
 
-export function getLobbyStatusLabel(state: TableState, player: LobbyPlayer): string {
-  if (player.isSpectator) {
-    return state.phase === 'in_hand' && state.players.some(seatedPlayer => seatedPlayer.id === player.id)
-      ? 'spectating next hand'
-      : 'spectating'
-  }
-
-  if (!player.isSeated && state.phase === 'in_hand') {
-    return 'waiting for next hand'
-  }
-
-  return player.status.replace('_', ' ')
-}
-
-export function buildPlayerManagementTags(
-  player: LobbyPlayer,
-  options: { yourId: string }
-): string[] {
-  const tags: string[] = []
-  if (player.id === options.yourId) {
-    tags.push('You')
-  }
-  if (player.isBot) {
-    tags.push('Bot')
-  }
-  if (player.isSpectator) {
-    tags.push('Spectator')
-  } else if (player.isSeated) {
-    tags.push('Seated')
-  }
-  if (!player.isConnected) {
-    tags.push('Away')
-  } else if (player.isAway) {
-    tags.push('Sitting out')
-  }
-  return tags
-}
-
 export function getSpectatorRailState(
   lobbyPlayer: LobbyPlayer | undefined,
   isConnected: boolean,
@@ -1344,13 +1286,11 @@ function PokerTableView({
   yourId,
   isHost,
   isConnected,
-  startingStackSetting,
   settingsOpen,
   suitColorMode,
   sceneMode = 'classic',
   soundMuted = false,
   soundVolume = 0.65,
-  avatarCustomization = DEFAULT_PLAYER_AVATAR_CUSTOMIZATION,
   onAction,
   onStartGame,
   onAddBots,
@@ -1361,7 +1301,6 @@ function PokerTableView({
   onUpdateSettings,
   onRemovePlayer,
   onAdjustPlayerStack,
-  onSetPlayerSpectator,
   onSeatMe,
   onSetShowCards,
   onRequestCardReveal = () => {},
@@ -1370,7 +1309,6 @@ function PokerTableView({
   onSetSceneMode = () => {},
   onSetSoundMuted = () => {},
   onSetSoundVolume = () => {},
-  onUpdateAvatar = () => {},
   onSoundCue = () => {},
   onPeekCards,
   onCloseSettings,
@@ -3428,20 +3366,17 @@ function PokerTableView({
           showThreePeekStyle={shouldRenderDesktopThree}
           soundMuted={soundMuted}
           soundVolume={soundVolume}
-          avatarCustomization={avatarCustomization}
           onClose={onCloseSettings}
           onSetSuitColorMode={onSetSuitColorMode}
           onSetSceneMode={onSetSceneMode}
           onSetSoundMuted={onSetSoundMuted}
           onSetSoundVolume={onSetSoundVolume}
-          onUpdateAvatar={onUpdateAvatar}
           onUpdateSettings={onUpdateSettings}
+          onAddBots={onAddBots}
           onRemovePlayer={onRemovePlayer}
           onAdjustPlayerStack={onAdjustPlayerStack}
-          onSetPlayerSpectator={onSetPlayerSpectator}
           onLeaveGame={onLeaveGame}
           onResetTable={onResetTable}
-          onFeedback={onFeedback}
           onSendLedgerMessage={onSendLedgerMessage}
           turnClock={hasActionTray ? turnClock : undefined}
           turnToCall={toCall}
@@ -3861,7 +3796,6 @@ const TableSocialDock = memo(function TableSocialDock({
             : 'Open table chat and reactions'}
       >
         <span aria-hidden="true"><ChatBubbleIcon /></span>
-        <strong>Table talk</strong>
         {unreadCount > 0 && <em aria-hidden="true">{Math.min(unreadCount, 99)}</em>}
       </button>
     </aside>
@@ -4167,8 +4101,8 @@ function ShowCardsControl({
 }
 
 /** Player-card stat names spelled out ("FOLD 0%" read like an instruction). */
-export const STAT_LABELS: Record<string, string> = { Fold: 'Fold rate', Games: 'Hands', Won: 'Won' }
-export const STAT_HINTS: Record<string, string> = {
+const STAT_LABELS: Record<string, string> = { Fold: 'Fold rate', Games: 'Hands', Won: 'Won' }
+const STAT_HINTS: Record<string, string> = {
   Fold: 'How often they fold',
   Games: 'Hands played tonight',
   Won: 'Hands won tonight',

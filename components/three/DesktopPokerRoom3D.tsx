@@ -23,6 +23,7 @@ import {
 } from './pokerActionPose'
 import {
   createFallbackAvatarAccessories,
+  shapeStandIn,
   createRiggedAvatarAccessories,
   disposeAvatarAccessorySet,
   getAvatarAppearanceKey,
@@ -1145,6 +1146,7 @@ function setSeatPosition(seat: SeatRuntime, visualSeat: number) {
   const railOuter = at(RAIL_WIDTH, RAIL_PEAK_Y)
   seat.seatShiftZ = THREE.MathUtils.clamp(railOuter[2] + 0.18 - 0.12, -1.1, 0)
   seat.chair.position.z = seat.seatShiftZ
+  seat.anchors.bodyZ = 0.03 + seat.seatShiftZ
 
   // Forearms rest on the padded rail; hole cards sit on the felt just inside it.
   // The wrist target sits a forearm's thickness above the padding so arms lie
@@ -1344,7 +1346,7 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
   const hair = addMesh(head, new THREE.SphereGeometry(0.405, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMaterial, [0, 0.1, 0])
   hair.scale.set(1.02, profile.hairStyle === 'waves' ? 0.62 : 0.52, 1.02)
 
-  const fallbackAccessories = createFallbackAvatarAccessories(head, fallbackAvatar, profile)
+  const fallbackAccessories = createFallbackAvatarAccessories(head, fallbackAvatar, profile, Boolean(profile.realisticPerson))
 
   const leftArm = addMesh(fallbackAvatar, new THREE.CylinderGeometry(0.105, 0.12, 0.92, 18), sleeveMaterial, [-0.52, 0.5, -0.28])
   const rightArm = addMesh(fallbackAvatar, new THREE.CylinderGeometry(0.105, 0.12, 0.92, 18), sleeveMaterial, [0.52, 0.5, -0.28])
@@ -1352,6 +1354,7 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
   rightArm.rotation.set(1.08, 0, 0.22)
   addMesh(fallbackAvatar, new THREE.SphereGeometry(0.13, 18, 14), skinMaterial, [-0.57, 0.29, -0.68])
   addMesh(fallbackAvatar, new THREE.SphereGeometry(0.13, 18, 14), skinMaterial, [0.57, 0.29, -0.68])
+  if (profile.realisticPerson) materials.push(shapeStandIn({ figure: fallbackAvatar, head, headMesh, hair, neck, torso }))
 
   const cards = new THREE.Group()
   cards.position.set(0, 0.55, -1.02)
@@ -1706,7 +1709,7 @@ async function dressAvatar(
     return wanted()
   }
   if (!await pause()) return null
-  const style = stylizeAvatar(avatar.model, avatar.materials, { skinColor: profile.skinColor, seed: playerId, jacketColor: profile.isCustomized ? profile.jacketColor : undefined, seat: seat.visualSeat })
+  const style = stylizeAvatar(avatar.model, avatar.materials, { skinColor: profile.skinColor, seed: playerId, seat: profile.outfit ?? seat.visualSeat })
   let face: SeatRuntime['face'] = null
   let accessories: SeatRuntime['riggedAccessories'] = null
   let bling: AvatarBling | null = null
@@ -1871,7 +1874,8 @@ function syncSeatAppearance(
   seat.fallbackAccessories = createFallbackAvatarAccessories(
     seat.head,
     seat.fallbackAvatar,
-    profile
+    profile,
+    Boolean(profile.realisticPerson)
   )
 
   // A model swap loads asynchronously. Keep accessories calibrated to the
@@ -1914,7 +1918,7 @@ interface SeatDealInfo {
 
 function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal: SeatDealInfo = { order: 0, count: 1 }) {
   if (seat.visualSeat !== player.visualSeat) setSeatPosition(seat, player.visualSeat)
-  updateRealisticSuitSeat(seat.avatarStyle, seat.visualSeat)
+  updateRealisticSuitSeat(seat.avatarStyle, player.avatarProfile.outfit ?? seat.visualSeat)
   // Desktop is framed from the local player's chair. Their physical avatar would
   // sit between the camera and their DOM-rendered hole cards, so keep that seat
   // out of the 3D scene while retaining its readable fixed hand and stack HUD.
@@ -2026,6 +2030,8 @@ function withDistinctOutfits(players: ThreePlayerView[]): ThreePlayerView[] {
   const used = new Set<string>()
   const usedModels = new Map<string, number>()
   return players.map((player, index) => {
+    // The server already keeps the looks it draws apart.
+    if (player.avatarProfile.outfit !== undefined) return player
     let profile = player.avatarProfile
     const keyOf = (candidate: typeof profile) => `${candidate.modelKey}|${candidate.hat}|${candidate.jacket}|${candidate.glasses}`
     let attempt = 0
@@ -2186,12 +2192,12 @@ const WAGER_CHIPS_PER_COLUMN = 9
  * chip is drawn several times the size of one across the table: a rich hero's stack shows
  * its size in its rows of towers, and stays below the board and the pot in the view.
  */
-const HERO_STACK_MAX_LEVELS = 17
+const HERO_STACK_MAX_LEVELS = 14
 /**
  * Tallest column an opponent's stack may build: a chip leader's tower stands in front of
  * their chest from the hero's seat and must stop under the chin, never over the face.
  */
-const OPPONENT_STACK_MAX_LEVELS = 28
+const OPPONENT_STACK_MAX_LEVELS = 22
 /** How far right of the hero's chair their own stack sits. */
 const HERO_STACK_SIDE = 1.1
 /**
@@ -4697,6 +4703,7 @@ function animateSeat(
     punch: prank?.punch ?? null,
     punchedElapsed: prank?.punchedElapsed ?? null,
     punchedSide: prank?.punchedSide,
+    punchedByHero: prank?.punchedByHero,
     punchedFrom: prank?.punchedFrom ?? null,
     dealing,
     chat: tableChat,
@@ -4883,7 +4890,8 @@ function animateSeat(
       let jawOpen = 0
       const inf = seat.blingJawMesh?.morphTargetInfluences
       if (inf && seat.blingJawIdx !== undefined) {
-        if (!seat.passedOut) {
+        // (Only the few who wear a grill.)
+        if (!seat.passedOut && seat.bling.lowerGrill) {
           // Subtle confident lip-part bias so the iced-out diamond/gold grillz flash cleanly at the table.
           // (Round 12: it comes and goes on each player's own slow rhythm; a mouth held open all the
           // time read as a slack stare.)

@@ -9,6 +9,7 @@ const css = readFileSync(join(process.cwd(), 'app', 'globals.css'), 'utf8') + '\
 const polishCss = readFileSync(join(process.cwd(), 'app', 'poker-polish.css'), 'utf8') + '\n' + tableBaseCss
 const table2dCss = readFileSync(join(process.cwd(), 'app', 'styles', 'table-2d.css'), 'utf8')
 const panelsCss = readFileSync(join(process.cwd(), 'app', 'styles', 'panels.css'), 'utf8')
+const settingsMenuCss = readFileSync(join(process.cwd(), 'app', 'styles', 'settings-menu.css'), 'utf8')
 const pokerTableSource = readFileSync(join(process.cwd(), 'components', 'table', 'PokerTable.tsx'), 'utf8')
 const desktopThreeSource = readFileSync(join(process.cwd(), 'components', 'three', 'DesktopPokerRoom3D.tsx'), 'utf8')
 const emojiPickerSource = readFileSync(join(process.cwd(), 'components', 'ui', 'SearchableEmojiPicker.tsx'), 'utf8')
@@ -44,7 +45,7 @@ describe('room UI layering', () => {
     ])
     expectRule('.settings-modal-overlay', [
       'z-index: var(--room-layer-modal);',
-    ], panelsCss)
+    ], settingsMenuCss)
     expectRule(".table-scene[data-settings-open='true']", [
       'z-index: var(--room-layer-modal);',
     ])
@@ -275,11 +276,6 @@ describe('room UI layering', () => {
   })
 
   it('keeps settings, between-hand chat, and four-card reveal controls collision free', () => {
-    // The save bar sticks to the bottom of the scrolling settings body.
-    expectRule('.settings-footer', [
-      'position: sticky;',
-      'z-index: 2;',
-    ], panelsCss)
     // 2D table: the table-talk toggle sits in the top bar in every phase.
     expectRule(".table-scene[data-layout='2d'] .social-dock", [
       'position: fixed;',
