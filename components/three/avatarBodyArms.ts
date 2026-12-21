@@ -484,11 +484,14 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
       }
     }
     // Never into the padded rail: over its cushion a wrist stays at least a
-    // forearm's thickness above the crown (the rail anchor sits there).
+    // forearm's thickness above it (the rail anchor sits on the crown).
+    // (Arms round: this was a box with an edge. A hand crossing it on the way to or from the cards
+    // or the chips jumped five centimetres in one frame: the twitch in nearly every move. The guard
+    // now follows the cushion's round shape down to the felt, and fades in on the player's side.)
     const railAnchor = out > 0 ? anchors.railR : anchors.railL
-    if (ikTarget.z < railAnchor[2] + 0.05 && ikTarget.z > railAnchor[2] - 0.4) {
-      ikTarget.y = Math.max(ikTarget.y, railAnchor[1] - 0.03)
-    }
+    const past = railAnchor[2] - ikTarget.z
+    const floor = railAnchor[1] - 0.03 - (railAnchor[1] - anchors.cards[1] - 0.12) * smoothstep(0.12, 0.42, past)
+    if (ikTarget.y < floor) ikTarget.y += (floor - ikTarget.y) * smoothstep(-0.12, 0, past) * (1 - smoothstep(0.42, 0.55, past))
     if (guardRadius > 0) {
       faceGuardOffset.subVectors(ikTarget, faceGuardCenter)
       const across = guardRadius * guardRadius - faceGuardOffset.y * faceGuardOffset.y - faceGuardOffset.z * faceGuardOffset.z
