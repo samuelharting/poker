@@ -428,8 +428,8 @@ export function updateCompanionMotion(motion: CompanionMotion, input: CompanionM
   let startled = 0
   let air = 0
   if (slapped >= 0 && slapped < 1.1 && !calm) {
-    startled = hold(slapped, 0, 0.1, 0.2, 0.75)
-    const u = clamp((slapped - 0.04) / 0.32, 0, 1)
+    startled = hold(slapped, -0.02, 0.08, 0.2, 0.75)
+    const u = clamp(slapped / 0.32, 0, 1)
     air = 4 * u * (1 - u)
     c.py += 0.062 * air - 0.018 * hold(slapped, 0.33, 0.42, 0.44, 0.7)
     c.pz += 0.045 * startled

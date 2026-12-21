@@ -3,7 +3,7 @@ import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { parseGltf } from '@/components/three/gltfLoader'
-import { attachCompanionBody, createCompanion, getCompanionSlap, getEntranceDuration, updateCompanion, type CompanionState } from '@/components/three/companion3D'
+import { attachCompanionBody, createCompanion, getCompanionSlap, getEntranceDuration, SLAP_SOUND_LEAD, updateCompanion, type CompanionState } from '@/components/three/companion3D'
 import { createCompanionBody, getCompanionBodyAnchor, prepareCompanionBodyTemplate, type CompanionBodyTemplate } from '@/components/three/companionRig'
 import { createSlapState, isSlapFree, SLAP, slapSwing, stepSlap } from '@/components/three/companionSlap'
 import { createHandTarget } from '@/components/three/avatarHands'
@@ -11,6 +11,7 @@ import { applyHeroSlap } from '@/components/three/firstPersonSlap'
 import { applySlapPose } from '@/components/three/avatarSlap'
 import { DESKTOP_CAMERA_FRAMING } from '@/components/three/cameraFraming'
 import { TABLE_SEAT_POSITIONS } from '@/components/three/tableWagerLayout'
+import { SOUND_BOARD_FLIP_END } from '@/lib/audio/tableSoundSynth'
 import { resetTableSoundBus, subscribeTableSound } from '@/lib/audio/tableSoundBus'
 
 const GLB = path.resolve(__dirname, '../public/models/avatars/rocketbox/lady-luck.glb')
@@ -88,10 +89,16 @@ describe('the slap: when it happens', () => {
   it('swings in fastest at contact, rests there and comes away', () => {
     const at = (since: number) => slapSwing(since, { back: 0, up: 0 }).back
     expect(at(0)).toBeCloseTo(0)
-    expect(at(0.05)).toBeCloseTo(0, 2)
-    expect(at(-0.02) - at(-0.001)).toBeGreaterThan(at(-0.2) - at(-0.181))
+    // Touching her for one to three frames at 60 fps, and only then.
+    let touching = 0
+    for (let frame = -40; frame <= 40; frame += 1) if (at(frame / 60) < 0.02) touching += 1
+    expect(touching).toBeGreaterThanOrEqual(1)
+    expect(touching).toBeLessThanOrEqual(3)
+    expect(at(-0.2)).toBeGreaterThan(0.3)
+    expect(at(0.12)).toBeGreaterThan(0.18)
+    expect(at(-0.02) - at(-0.001)).toBeGreaterThan(at(-0.13) - at(-0.111))
     expect(at(0.25)).toBeGreaterThan(0.1)
-    for (let t = -0.62; t < 0.6; t += 1 / 60) expect(Math.abs(at(t + 1 / 60) - at(t))).toBeLessThan(0.07)
+    for (let t = -0.62; t < 0.6; t += 1 / 60) expect(Math.abs(at(t + 1 / 60) - at(t))).toBeLessThan(0.14)
   })
 })
 
@@ -144,6 +151,10 @@ describe('the slap: on her real body', () => {
       expect(seen).toBe(false)
       expect(sounds).toBe(0)
     }
+  })
+
+  it('sounds on the contact frame (the snap sits that far into the cue)', () => {
+    expect(SLAP_SOUND_LEAD).toBeCloseTo(0.1 * SOUND_BOARD_FLIP_END)
   })
 
   it('sits on the back of her hip, one on each side', () => {

@@ -14,7 +14,11 @@ export const SLAP = {
   decide: 0.7,
   /** Seconds before contact the hand sets off, and after it that it is back. */
   reach: 0.62,
-  home: 0.72,
+  home: 0.55,
+  /** The swing in, the contact, and the bounce off her (s). */
+  swing: 0.14,
+  touch: 0.03,
+  bounce: 0.15,
   /** Seconds a called-off hand takes to go home. */
   withdraw: 0.22,
 } as const
@@ -84,7 +88,7 @@ export function stepSlap(slap: SlapState, elapsed: number, free: boolean, possib
   }
   // His turn came, or he picked something up: the hand goes home and she just finishes her spin.
   if (slap.offAt < 0 && since < 0 && !(free && possible)) slap.offAt = elapsed
-  let weight = hold(since, -SLAP.reach, -0.24, 0.12, SLAP.home)
+  let weight = hold(since, -SLAP.reach, -0.24, 0.16, SLAP.home)
   if (slap.offAt >= 0) weight *= 1 - smooth(elapsed, slap.offAt, slap.offAt + SLAP.withdraw)
   slap.cue.since = since
   slap.cue.weight = weight
@@ -93,21 +97,25 @@ export function stepSlap(slap: SlapState, elapsed: number, free: boolean, possib
 }
 
 /**
- * How far the hand is drawn back from the contact point (along the push, world units per unit of arm)
- * and lifted, `since` contact: back and up, a quick accelerating swing in, a short rest, a rebound.
+ * How far the hand is drawn back from the contact point (along the push, world units) and lifted,
+ * `since` contact: it waits well off her, one fast swing still speeding up as it lands, about two
+ * frames of contact, and it bounces straight off.
  */
 export function slapSwing(since: number, out: { back: number; up: number }) {
-  if (since < -0.2) {
-    const cock = smooth(since, -SLAP.reach, -0.22)
-    out.back = 0.1 + 0.24 * cock
-    out.up = 0.13 * cock
+  const { swing, touch, bounce } = SLAP
+  if (since < -swing) {
+    const cock = smooth(since, -SLAP.reach, -swing - 0.04)
+    out.back = 0.24 + 0.12 * cock
+    out.up = 0.11 * cock
   } else if (since < 0) {
-    const u = (since + 0.2) / 0.2
-    out.back = 0.34 * (1 - u * u)
-    out.up = 0.13 * (1 - u * u)
+    const u = (since + swing) / swing
+    out.back = 0.36 * (1 - u * u * u)
+    out.up = 0.11 * (1 - u * u)
   } else {
-    out.back = 0.13 * smooth(since, 0.06, 0.24)
-    out.up = 0.05 * smooth(since, 0.06, 0.3)
+    const u = Math.min(1, Math.max(0, (since - touch) / bounce))
+    const off = 1 - (1 - u) ** 3
+    out.back = 0.3 * off
+    out.up = 0.05 * off
   }
   return out
 }

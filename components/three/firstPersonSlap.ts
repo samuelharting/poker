@@ -33,7 +33,11 @@ export function applyHeroSlap(hands: FirstPersonHands, cue: SlapCue | null, came
   push.copy(cue.push).applyQuaternion(toCamera).normalize()
   slapSwing(cue.since, swing)
   point.addScaledVector(push, -swing.back * 0.8)
-  point.y += swing.up * 0.8
+  point.y += swing.up * 0.4
+  // From outside, not from over her: the hand waits well clear of her, snaps in and is gone.
+  point.x += side * swing.back * 1.7
+  // On its way out and home it dips under the rail, in front of her: it never crosses her.
+  point.y -= weight < 1 ? 1.1 * Math.sin(Math.PI * weight) : 0
   // The forearm comes up from low at his side to the hand; the palm faces the way it swings.
   along.set(-ELBOW.x * side, -ELBOW.y, -ELBOW.z).normalize()
   backOfHand.copy(push).negate().addScaledVector(along, push.dot(along)).normalize()

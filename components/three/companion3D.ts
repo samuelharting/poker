@@ -2356,14 +2356,14 @@ function stepSlapFor(runtime: CompanionRuntime, input: CompanionUpdateInput, pla
 }
 /** The board card's flat snap (tableSoundSynth.ts), cut short: its slap sits at SOUND_BOARD_FLIP_END of its length. */
 const SLAP_SOUND_SECONDS = 0.1
-const SLAP_SOUND_LEAD = 0.1
+export const SLAP_SOUND_LEAD = 0.088
 
 const slapSpots = [new THREE.Vector3(), new THREE.Vector3()] as const
 
 /** After she is posed: where the palm lands on her (it rides with her until it has landed) and which way it swings. */
 function aimSlap(runtime: CompanionRuntime, body: CompanionBody, placement: CompanionPlacement) {
   const { slap } = runtime
-  if (!slap.active || slap.cue.since > 0.05) return
+  if (!slap.active || slap.cue.since > SLAP.touch) return
   getCompanionBodyAnchor(body, 'seatLeft', slapSpots[0])
   getCompanionBodyAnchor(body, 'seatRight', slapSpots[1])
   const near = slapSpots[0].distanceTo(placement.slapShoulder) <= slapSpots[1].distanceTo(placement.slapShoulder) ? 0 : 1
