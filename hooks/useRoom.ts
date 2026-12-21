@@ -26,6 +26,7 @@ import {
   type TableChatEntry,
 } from '@/shared/protocol'
 import { takeSeatRequest } from '@/lib/tableStatus'
+import { noteHeroActionIntent } from '@/lib/heroActionIntent'
 import { GIF_STALE_MS, normalizeGifDimension, normalizeGifUrl, type GifEvent } from '@/lib/tableGifs'
 
 /** A GIF event as this tab received it (display timing runs from receipt, not the server clock). */
@@ -256,6 +257,9 @@ export function useRoom(
   devTableRef.current = tableState
   const [socialState, setSocialState] = useState<SocialSnapshot>({ active: [], chatLog: [] })
   const [yourId, setYourId] = useState('')
+  /** The latest table and id as refs: an action press notes what it was without re-creating sendAction. */
+  const yourIdRef = useRef('')
+  yourIdRef.current = yourId
   const [isHost, setIsHost] = useState(false)
   const [isConnected, setIsConnected] = useState(false)
   const [connectionIssue, setConnectionIssue] = useState<string | null>(null)
@@ -279,6 +283,8 @@ export function useRoom(
   const sendAction = useCallback(
     (action: 'fold' | 'check' | 'call' | 'raise' | 'all_in', amount?: number) => {
       sendMessage({ type: 'player_action', action, amount })
+      // The 3D hands start on the press, not on the server's answer (lib/heroActionIntent.ts).
+      if (socketRef.current?.readyState === WebSocket.OPEN) noteHeroActionIntent(action, amount, devTableRef.current, yourIdRef.current)
     },
     [sendMessage]
   )

@@ -25,7 +25,7 @@ export function normalizePeekStyle(_value?: unknown): PeekStyle {
  * Every style is the same peek to the table: the eye badge and the head duck
  * show for as long as you look.
  */
-export const PEEK_STYLES_3D = ['lift', 'corner', 'pickup'] as const
+export const PEEK_STYLES_3D = ['lift', 'corner', 'pickup', 'glance', 'cupped'] as const
 export type PeekStyle3D = typeof PEEK_STYLES_3D[number]
 export const DEFAULT_PEEK_STYLE_3D: PeekStyle3D = 'lift'
 
@@ -33,6 +33,8 @@ export const PEEK_STYLE_3D_LABELS: Record<PeekStyle3D, { name: string; blurb: st
   lift: { name: 'Thumb lift', blurb: 'One hand bends the near ends up, the other guards' },
   corner: { name: 'Sideways', blurb: 'Turn the cards sideways under your hands and bend the corners up' },
   pickup: { name: 'Pick up', blurb: 'Pick both cards up, tilt them to your eyes, lay them back' },
+  glance: { name: 'Quick glance', blurb: 'A quick thumb flick at the corners, the other hand still guards' },
+  cupped: { name: 'Cupped hands', blurb: 'Both hands cup round the cards while a thumb lifts the corners' },
 }
 
 const STORAGE_KEY_3D = 'poker-night:peek-style-3d'

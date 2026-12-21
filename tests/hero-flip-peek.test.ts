@@ -127,8 +127,9 @@ describe('hero flip-off', () => {
 })
 
 describe('3D peek styles', () => {
-  it('has three styles with labels, a default, and falls back to the default', () => {
-    expect([...PEEK_STYLES_3D]).toEqual(['lift', 'corner', 'pickup'])
+  it('has five styles with labels, a default, and falls back to the default', () => {
+    // The first three ids are saved picks: they keep their places.
+    expect([...PEEK_STYLES_3D]).toEqual(['lift', 'corner', 'pickup', 'glance', 'cupped'])
     expect(DEFAULT_PEEK_STYLE_3D).toBe('lift')
     expect(normalizePeekStyle3D('nope')).toBe('lift')
     expect(normalizePeekStyle3D('pickup')).toBe('pickup')
@@ -156,6 +157,18 @@ describe('3D peek styles', () => {
       }
       // The faces show only once the cards are on the move toward the eye: the bend comes after the reach.
       expect(spec.timing.bend[0]).toBeGreaterThanOrEqual(spec.timing.reach[0])
+    }
+  })
+
+  it('no style pops: each part of the look takes at least 0.16 s, up and down (the quick glance too)', () => {
+    // (The peek parts drive the hand and cards straight, past the spring: a short window is a jump.)
+    for (const style of PEEK_STYLES_3D) {
+      const { timing } = PEEK_STYLE_SPECS[style]
+      for (const part of [timing.reach, timing.slide, timing.bend, timing.guard]) {
+        const width = part[1]! - part[0]!
+        expect(width * timing.up, `${style} up`).toBeGreaterThanOrEqual(0.16)
+        expect(width * timing.down, `${style} down`).toBeGreaterThanOrEqual(0.16)
+      }
     }
   })
 })

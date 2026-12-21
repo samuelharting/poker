@@ -26,6 +26,7 @@ import {
   HERO_PUNCH,
   PUNCH_GUARD,
   HERO_PUNCH_SECONDS,
+  HERO_CHIP_TRICK_SECONDS,
   HERO_RAKE,
   RECEIVE_SECONDS,
   FLIP_POSE,
@@ -46,7 +47,9 @@ import {
   getHandMorphSlots,
   setHandMorphSlots,
 } from './firstPersonHandMesh'
-import { getActionPlaybackSnapshot, type ThreeActionPlaybackState } from './actionPlayback'
+import { type ThreeActionPlaybackState } from './actionPlayback'
+import { createHeroActionClock, createHeroActionClockOut, resetHeroActionClock, stepHeroActionClock, type HeroActionClock, type HeroActionClockOut } from './heroActionClock'
+import { readHeroActionIntent } from '@/lib/heroActionIntent'
 import { loadRocketboxSource } from './avatarAssetLoader'
 import { ROCKETBOX_BODY_SKIN_TONE, type RocketboxAvatarModelId } from './avatarModelCatalog'
 import { setAvatarSkinTone } from './avatarStyle'
@@ -200,6 +203,26 @@ export const PEEK_STYLE_SPECS: Record<PeekStyle3D, PeekStyleSpec> = {
     guard: null,
     timing: { up: 1.05, down: 0.6, reach: [0, 0.4], slide: [0.3, 0.85], bend: [0.55, 1], guard: [0.6, 1] },
   },
+  // Quick glance: the thumb lift done fast and small. The cards are hardly drawn in (they stay near
+  // where they lie), the corners come up a little less, and the other hand still guards the far side,
+  // a touch nearer and late in the look (early, at this pace, it was thrown across the cards).
+  glance: {
+    side: 1,
+    cards: { ...PEEK_CARDS, angle: 1.85, depth: 0.71, arc: 0.4 },
+    grip: { ...GRIP, lift: 0.03 },
+    guard: { ...GUARD, lift: 0.03, forward: 0.07 },
+    timing: { up: 0.5, down: 0.4, reach: [0, 0.5], slide: [0.2, 0.62], bend: [0.48, 1], guard: [0.4, 1] },
+  },
+  // Cupped hands: both hands come in at once and cup round the cards from either side, the left
+  // close in at their near-left corner, leaning over them (not standing off beyond them); the right
+  // thumb lifts the near ends inside the cup.
+  cupped: {
+    side: 1,
+    cards: { ...PEEK_CARDS, angle: 1.9, depth: 0.66 },
+    grip: GRIP,
+    guard: { right: -0.1, forward: 0.03, up: 0.045, turn: 0.75, lean: 0.62, dip: 0, fist: 0.58, lift: 0.04 },
+    timing: { up: 0.95, down: 0.6, reach: [0, 0.42], slide: [0.3, 0.7], bend: [0.62, 1], guard: [0.05, 0.6] },
+  },
 }
 /**
  * The hole cards once they are face up for good (showdown, between hands): no hand holds them.
@@ -307,6 +330,19 @@ export interface FirstPersonHands {
   wasHidden: boolean
   winnerSince: number
   /**
+   * The hero's own action gesture's clock: it starts on the button press (lib/heroActionIntent.ts),
+   * not on the server's answer, and carries on from there when the answer comes (heroActionClock.ts).
+   */
+  actionClock: HeroActionClock
+  actionClockOut: HeroActionClockOut
+  /**
+   * The idle chip trick (poseChipTrick): when it began (scene s; -Infinity: none), when the next may
+   * start, which kind. `enabled` is the room's (off on the low render tiers); the room moves the
+   * column's chips on this clock and reports where the top one is on screen (`gripX`, `gripY`, NDC;
+   * `gripOk` once it has a column). Any action, look, win or held prop calls it off at once.
+   */
+  chipTrick: { at: number; next: number; kind: number; count: number; enabled: boolean; gripX: number; gripY: number; gripOk: boolean }
+  /**
    * Another module's hold on a hand (the first-person smoke): each given pose field is eased toward
    * by `weight` on the drawn pose, and `shape` takes over the fingers by it. Null or weight 0: the
    * hand is this rig's alone. Set it every frame before updateHeroHands.
@@ -348,7 +384,7 @@ export interface FirstPersonHands {
    * Development builds only (never read in production): a gesture forced on a fixed clock for
    * capture scripts. It cannot look at the cards: a peek is only ever the real one.
    */
-  debugForce: { cue: ThreeActionCue; elapsedMs: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number; punch?: { seconds: number; x: number; y: number }; received?: { seconds: number; count: number }; winStyle?: number; loseSeconds?: number; loseStyle?: number } | null
+  debugForce: { cue: ThreeActionCue; elapsedMs: number; wagerShare?: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number; punch?: { seconds: number; x: number; y: number }; received?: { seconds: number; count: number }; winStyle?: number; loseSeconds?: number; loseStyle?: number } | null
   /** Development builds only (not created in production): live tuning tables and a rebuild of the hand shapes. */
   dev?: Record<string, unknown>
 }
@@ -508,6 +544,9 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     layoutTarget: { dealRightX: DEAL_RIGHT_X, dealLeftX: DEAL_LEFT_X, restRightX: REST_X, restLeftX: -REST_X },
     wasHidden: true,
     winnerSince: -1,
+    actionClock: createHeroActionClock(),
+    actionClockOut: createHeroActionClockOut(),
+    chipTrick: { at: Number.NEGATIVE_INFINITY, next: 20, kind: 0, count: 0, enabled: false, gripX: 0, gripY: 0, gripOk: false },
     override: { right: null, left: null },
     busy: { right: true, left: true },
     wins: 0,
@@ -526,6 +565,8 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   }
   if (DEV_HOOKS) hands.dev = { punch: HERO_PUNCH, punchGuard: PUNCH_GUARD, punchKnuckles: PUNCH_KNUCKLES, flipPose: FLIP_POSE, flipShape: REAL_FLIP, peek: PEEK_CARDS, grip: GRIP, guard: GUARD, timing: PEEK_TIMING, styles: PEEK_STYLE_SPECS, pickupFlat: PICKUP_FLAT, shown: CARDS_SHOWN, rail: CARDS_ON_RAIL, shape: REAL_HOLD, rest: REAL_REST, fist: REAL_FIST, muck: MUCK, seat: SEAT, frame: { origin: peekSpot, rest: restSpot, right: railRight, forward: railForward, up: railUp } }
   if (DEV_HOOKS && hands.dev) hands.dev.sleeve = sleeveDebug
+  // Dev: start the idle chip trick now (it still waits for the hands to be free).
+  if (DEV_HOOKS && hands.dev) hands.dev.chipTrickNow = () => { hands.chipTrick.next = 0 }
   // Dev: put the drawn (fallback) hands back, to look at them with every shape.
   if (DEV_HOOKS && hands.dev) hands.dev.useProcedural = () => {
     hands.realisticGeneration += 1
@@ -1780,7 +1821,7 @@ export interface HeroHandsFrame {
   height: number
   reducedMotion: boolean
   /** The hero is seated at the table (not a spectator). */
-  hero: { id: string; avatarProfile: { skinColor: string; sleeveColor: string; realisticPerson?: RocketboxAvatarModelId } } | null
+  hero: { id: string; stack?: number; bet?: number; avatarProfile: { skinColor: string; sleeveColor: string; realisticPerson?: RocketboxAvatarModelId } } | null
   /** The camera is the hero's eyes (not the full-table spectator view). */
   firstPerson: boolean
   /** It is the hero's turn to act. */
@@ -1946,6 +1987,11 @@ export function getPileOffset(wager: HeroWagerLike, out: THREE.Vector3): THREE.V
   return out.set(cx * cos + cz * sin, 0, -cx * sin + cz * cos)
 }
 
+/** A wager the table made without a press here (another tab, a reconnect): the street's bet over what the hero had. */
+export function getStreetShare(stack: number, bet: number): number {
+  return stack + bet > 0 ? Math.max(0, Math.min(1, bet / (stack + bet))) : 0
+}
+
 const flickScan = { latest: -1, time: 0 }
 /** Module-level so the per-frame scan allocates no closure. */
 function scanFlick(flick: { fromHero: boolean; startedAt: number }) {
@@ -2047,11 +2093,16 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   }
 
   const input = hands.input
-  const nowMs = frame.time * 1000
   const forced = DEV_HOOKS ? hands.debugForce : null
+  // The gesture's own clock: from the button press when there was one (see heroActionClock.ts).
+  const clock = hands.actionClockOut
   if (forced) {
+    resetHeroActionClock(hands.actionClock, readHeroActionIntent())
+    clock.local = false
+    clock.pending = false
     input.cue = forced.cue
     input.elapsedMs = forced.elapsedMs
+    input.wagerShare = forced.wagerShare ?? (forced.cue === 'all_in' ? 1 : 0)
     input.peeking = false
     input.winnerSeconds = forced.winnerSeconds ?? -1
     input.winStyle = forced.winStyle ?? 0
@@ -2059,10 +2110,17 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     input.loseStyle = forced.loseStyle ?? 0
     input.flickSeconds = forced.flickSeconds ?? -1
   } else {
-    const snapshot = getActionPlaybackSnapshot(heroSeat.playback, nowMs)
-    input.cue = snapshot.cue
-    input.elapsedMs = snapshot.elapsedMs
-    input.pileless = isPileless(input.cue, input.elapsedMs / 1000, frame.time, wager)
+    const intent = readHeroActionIntent()
+    const playback = heroSeat.playback
+    // (The press is stamped on performance.now(); the room's clock is the same one, offset.)
+    const intentAt = frame.time - (performance.now() - intent.atMs) / 1000
+    stepHeroActionClock(hands.actionClock, intent, intentAt, playback.key, playback.cue, playback.startedAtMs / 1000, frame.time, clock)
+    input.cue = clock.cue
+    input.elapsedMs = clock.elapsed * 1000
+    // (Pressed but not answered: no chips are out yet, and none may be judged missing.)
+    input.pileless = !clock.pending && isPileless(input.cue, clock.serverElapsed, frame.time, wager)
+    // How much of the stack goes in (two hands for a big one): the press's own figure, else the table's.
+    input.wagerShare = clock.local ? hands.actionClock.share : input.cue === 'all_in' ? 1 : getStreetShare(frame.hero.stack ?? 0, frame.hero.bet ?? 0)
     input.peeking = heroSeat.peeking
     if (heroSeat.winner) {
       if (hands.winnerSince < 0) {
@@ -2088,10 +2146,15 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   const dealPose = heroSeat.dealPose
   // (An action taken mid-deal shares the hands: see evaluateHeroHands. The deal keeps its weight, so the cards
   // still leave drawn fingertips: the free left hand's, or the deck's spot when both hands are busy.)
+  // A pressed gesture keeps the styles it started with (a fold's flick, a check's knock: the server's
+  // key would pick others mid-gesture). A wager takes the table's once it is answered: its chips go out
+  // on the table's style, and the hand rides them.
+  const pressedWager = input.cue === 'call' || input.cue === 'bet' || input.cue === 'raise' || input.cue === 'all_in'
+  const pressKey = clock.local && !(pressedWager && !clock.pending) ? `press:${hands.actionClock.seq}` : heroSeat.actionKey
   const profile = getPokerActionMotionProfile(input.cue, {
-    actionKey: heroSeat.actionKey,
+    actionKey: pressKey,
     playerId: heroSeat.playerId,
-    wagerIntensity: heroSeat.wagerIntensity,
+    wagerIntensity: clock.local && clock.pending ? hands.actionClock.intensity : heroSeat.wagerIntensity,
   })
   hands.deal.weight = 0
   if (!forced && !frame.reducedMotion && scene.dealer?.seatId === heroSeat.playerId && dealPose && dealPose.weight > 0) {
@@ -2217,6 +2280,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   }
   const peekSpec = PEEK_STYLE_SPECS[hands.peek.style]
   input.gripHand = peekSpec.side
+  input.chipTrick = stepChipTrick(hands, input, frame, Boolean(forced), gestureSeconds)
   evaluateHeroHands(input, hands.target)
   // (A style with no guard: the free hand stays where it rests.)
   if (!peekSpec.guard) (peekSpec.side === 1 ? hands.target.left : hands.target.right).hold = 0
@@ -2311,6 +2375,53 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     // (Dev: a forced fold sits on a fixed clock, and so does its toss.)
     hole.muckAt = frame.time - cardsTarget.released
   }
+}
+
+/** Seconds between idle chip tricks (a fresh wait from each one's end, or from anything that calls one off). */
+export const HERO_CHIP_TRICK_GAP = { min: 16, spread: 14, calm: 5 }
+const chipTrickInput = { seconds: 0, kind: 0, x: 0, y: 0 }
+
+/**
+ * Starts, runs and calls off the hero's idle chip trick: only with the hands truly free (off turn, no
+ * action under way, no look, no win or loss, no deal, nothing held, no prank) and the room allowing it.
+ * Returns the pose input (null: none this frame).
+ */
+function stepChipTrick(hands: FirstPersonHands, input: HeroHandsInput, frame: HeroHandsFrame, forced: boolean, gestureSeconds: number) {
+  const trick = hands.chipTrick
+  const time = frame.time
+  const acting = input.cue !== 'ready' && input.elapsedMs / 1000 < gestureSeconds + 0.6
+  const free = trick.enabled && !forced && !frame.reducedMotion && !input.turn && !input.peeking && hands.peek.t <= 0 && hands.peek.guardT <= 0
+    && !acting && input.winnerSeconds < 0 && !((input.loseSeconds ?? -1) >= 0) && !input.deal && input.flickSeconds < 0
+    && !input.punch && !input.flipOff && !((input.hitSeconds ?? -1) >= 0) && !input.received
+    && !(hands.override.right && hands.override.right.weight > 0) && !hands.actionClockOut.pending
+  const length = HERO_CHIP_TRICK_SECONDS[trick.kind] ?? HERO_CHIP_TRICK_SECONDS[0]
+  if (Number.isFinite(trick.at)) {
+    if (!free || time - trick.at >= length) {
+      trick.at = Number.NEGATIVE_INFINITY
+      trick.gripOk = false
+      trick.next = time + HERO_CHIP_TRICK_GAP.min + HERO_CHIP_TRICK_GAP.spread * motionRandom(trick.count + 0.37)
+    }
+  } else if (!free) {
+    // (Something just happened: a calm moment first.)
+    trick.next = Math.max(trick.next, time + HERO_CHIP_TRICK_GAP.calm)
+  } else if (time >= trick.next) {
+    trick.at = time
+    trick.count += 1
+    trick.kind = motionRandom(trick.count) < 0.55 ? 0 : 1
+    trick.gripOk = false
+  }
+  if (!Number.isFinite(trick.at) || !trick.gripOk) return null
+  chipTrickInput.seconds = time - trick.at
+  chipTrickInput.kind = trick.kind
+  chipTrickInput.x = trick.gripX
+  chipTrickInput.y = trick.gripY
+  return chipTrickInput
+}
+
+/** 0..1, a fixed scramble of `n` (no Math.random: the trick's rhythm is the same on a replay). */
+function motionRandom(n: number) {
+  const x = Math.sin(n * 91.7 + 13.1) * 43758.5453
+  return x - Math.floor(x)
 }
 
 /**
