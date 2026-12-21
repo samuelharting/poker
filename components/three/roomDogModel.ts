@@ -114,6 +114,9 @@ const REQUIRED_BONES = [
   'Tail1', 'Tail2', 'Tail3', 'Tail4', 'Tail5', 'Tail6',
 ] as const
 
+/** World height the dog lies on (set by roomDog.ts): the coat darkens where it meets it. */
+export const DOG_GROUND = { value: 0 }
+
 /**
  * Coat look for the basement light: the map's own colour, a soft warm sheen
  * along the silhouette (short fur catching the lamp), and a weak, broad
@@ -136,22 +139,40 @@ export function tuneDogMaterial(material: THREE.MeshPhysicalMaterial) {
   material.sheenColor.set('#efe0c4')
   material.envMapIntensity = 1.2
   if (material.normalMap) material.normalScale.set(0.35, 0.35)
-  // Form and outline without a light: the back is paler and the belly and the insides of the
-  // legs fall into shade, and the short fur along the top edge catches a little of the lamp,
-  // so the shape lifts off the dark boards. Scaled by the coat colour, so the fade-in still works.
+  // Form, contact and fur without a light or a texture: the back is paler, the belly and the insides
+  // of the legs fall into shade, the coat darkens where it presses into the blanket, and the short
+  // fur along the top edge catches a little of the lamp, so the shape lifts off the dark boards.
+  // The coat itself is uneven: broad paler and redder patches, and fine streaks along the hair that
+  // fade out before they can shimmer. Scaled by the coat colour, so the fade-in still works.
   material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace(
+    shader.uniforms.uDogGround = DOG_GROUND
+    shader.fragmentShader = `uniform float uDogGround;
+      float coatHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+      float coatNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(coatHash(i), coatHash(i + vec2(1.0, 0.0)), f.x), mix(coatHash(i + vec2(0.0, 1.0)), coatHash(i + 1.0), f.x), f.y);
+      }
+      ${shader.fragmentShader}`.replace(
       '#include <emissivemap_fragment>',
       /* glsl */ `#include <emissivemap_fragment>
       {
         float coatUp = dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
         float coatRim = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
-        diffuseColor.rgb *= mix(0.5, 1.18, smoothstep(-0.55, 0.75, coatUp));
+        float coatHeight = cameraPosition.y - (vec4(vViewPosition, 0.0) * viewMatrix).y - uDogGround;
+        #ifdef USE_MAP
+          float coatPx = max(length(dFdx(vMapUv)), length(dFdy(vMapUv)));
+          float coatPatch = coatNoise(vMapUv * 11.0) * 0.6 + coatNoise(vMapUv * 27.0 + 7.0) * 0.4;
+          float coatHair = mix(coatNoise(vMapUv * vec2(420.0, 90.0)), 0.5, smoothstep(0.0012, 0.004, coatPx));
+          diffuseColor.rgb *= mix(vec3(0.8, 0.7, 0.58), vec3(1.42, 1.41, 1.4), coatPatch) * (0.86 + 0.28 * coatHair);
+        #endif
+        diffuseColor.rgb *= mix(0.5, 1.18, smoothstep(-0.55, 0.75, coatUp)) * mix(0.42, 1.0, smoothstep(-0.02, 0.2, coatHeight));
         totalEmissiveRadiance += diffuse * vec3(0.05, 0.036, 0.022) * coatRim * coatRim * smoothstep(-0.1, 0.8, coatUp);
       }`
     )
   }
-  material.customProgramCacheKey = () => 'room-dog-coat-v1'
+  material.customProgramCacheKey = () => 'room-dog-coat-v2'
   material.needsUpdate = true
 }
 
@@ -342,7 +363,7 @@ const perp = new THREE.Vector3()
  * `target` (model space), the middle joint pushed toward `pole` (model space,
  * a direction from the upper joint).
  */
-function reach(model: RoomDogModel, leg: Leg, target: THREE.Vector3, pole: THREE.Vector3) {
+function reach(model: RoomDogModel, leg: Leg, target: THREE.Vector3, pole: THREE.Vector3, tuck = 1) {
   const { upper, lower } = leg
   const toWorld = model.modelRoot.matrixWorld
   const scale = worldScale.setFromMatrixScale(toWorld).x
@@ -350,7 +371,8 @@ function reach(model: RoomDogModel, leg: Leg, target: THREE.Vector3, pole: THREE
   worldB.setFromMatrixPosition(lower.matrixWorld)
   worldT.copy(target).applyMatrix4(toWorld)
   const a = leg.upperLength * scale
-  const b = leg.lowerLength * scale
+  const b = leg.lowerLength * scale * tuck
+  lower.scale.y = tuck
   dir.copy(worldT).sub(worldA)
   const d = Math.max(Math.abs(a - b) + 1e-4, Math.min(a + b - 1e-4, dir.length()))
   dir.normalize()
@@ -368,15 +390,20 @@ function reach(model: RoomDogModel, leg: Leg, target: THREE.Vector3, pole: THREE
 /** The lying pose's paw spots (model space), per leg; x is mirrored by side. */
 const LIE = {
   /** How far the hips and the shoulders sink lying down, model units; hip to shoulder length. */
-  dropRear: 1.0,
-  dropFront: 1.02,
+  dropRear: 1.6,
+  dropFront: 1.1,
   hipToShoulder: 2.1,
   /** How far the rump and tail root sit behind the hip pivot (model units). */
   rumpBelowHip: 0.75,
   /** How far the hips roll onto their side. */
-  hipRoll: 0.42,
-  frontPaw: new THREE.Vector3(0.26, 0.13, 1.85),
-  backPaw: new THREE.Vector3(0.62, 0.1, -1.3),
+  hipRoll: 0.24,
+  frontPaw: new THREE.Vector3(0.21, 0.13, 1.85),
+  backPaw: new THREE.Vector3(0.62, 0.1, -0.85),
+  /**
+   * The rig has no knee: thigh and shin are one bone. Lying, that bone draws up to this share of its
+   * length, so the haunch bunches up and the foot comes in beside the body, as a folded leg does.
+   */
+  tuck: 0.62,
   /** Hock lying on the bed behind the paw. */
   backFoot: new THREE.Vector3(0.05, 0.06, -0.44),
 }
@@ -391,6 +418,10 @@ const pole = new THREE.Vector3()
 const FRONT_POLE = new THREE.Vector3(0, -0.2, -1)
 const SIDES = [1, -1] as const
 const TAILS = ['Tail1', 'Tail2', 'Tail3', 'Tail4', 'Tail5', 'Tail6'] as const
+/** The model's face morph that shuts both eyes. */
+const EYES_SHUT = 1
+/** Lying, each tail joint bends this much so the tail runs down off the rump and out flat along the blanket. */
+const TAIL_LIE = [0.06, 0.05, 0.12, 0.12, 0, -0.1] as const
 const BACK_POLE_LEFT = new THREE.Vector3(0.35, 0, 1)
 const BACK_POLE_RIGHT = new THREE.Vector3(-0.35, 0, 1)
 
@@ -452,33 +483,44 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
   const bow = clamp01(pose.bow ?? 0)
   // Pricked and lying with the head up: the head carries a little higher and cocks a touch.
   const alert = ears * look
-  const neckDown = 0.78 * asleep - 0.06 * look - 0.08 * alert
+  const neckDown = -0.06 * look - 0.08 * alert
   // The neck rides the breath a little.
-  turn(model, bone('Torso3'), X, neckDown * 0.5 - breath * 0.012 * lying)
-  turn(model, bone('Neck1'), X, neckDown * 0.5 - 0.3 * bow)
-  turn(model, bone('Neck2'), X, neckDown * 0.35 + 0.1 * lying)
+  turn(model, bone('Torso3'), X, 0.86 * asleep + neckDown * 0.5 - breath * 0.012 * lying)
+  turn(model, bone('Neck1'), X, 1.12 * asleep + neckDown * 0.6 - 0.3 * bow)
+  turn(model, bone('Neck2'), X, neckDown * 0.1 + 0.1 * lying)
   // Head turn: toward what it watches (gaze), plus the idle scan of a look round.
   const gaze = (pose.gaze ?? 0) * look
   turn(model, bone('Neck2'), Y, gaze * 0.25)
+  // Jaw shut while asleep (before the head turns, so it closes straight).
+  turn(model, bone('Neck3001'), X, -0.34 * asleep)
+  // Asleep the last neck joint, which carries skull and jaw together, brings the head back level:
+  // the chin lies along the forepaws (bending the skull alone would leave the mouth hanging open).
+  turn(model, bone('Neck3'), X, -2.05 * asleep)
   turn(model, bone('Neck3'), Y, -0.22 * asleep + gaze * 0.45 + look * 0.45 * (pose.scan ?? 1) * Math.sin(time * 0.55 + 1))
   turn(model, bone('Head'), Y, gaze * 0.3)
-  turn(model, bone('Head'), X, -0.42 * asleep + 0.06 * look - 0.18 * bow)
-  turn(model, bone('Head'), Z, -0.12 * asleep + 0.09 * alert * Math.sin(time * 0.23 + 0.8))
+  turn(model, bone('Head'), X, 0.06 * look - 0.18 * bow)
+  turn(model, bone('Head'), Z, -0.06 * asleep + 0.09 * alert * Math.sin(time * 0.23 + 0.8))
   // Walking: the head nods with the steps.
   turn(model, bone('Neck1'), X, Math.sin(pose.phase * 2 + 0.6) * 0.04 * pose.gait)
-  // Jaw shut while asleep.
-  turn(model, bone('Neck3001'), X, -0.16 * asleep)
 
-  // Ears hang heavier lying down, with a rare twitch while awake; pricked, they lift at the
+  // Eyes: shut asleep, open as the head starts to lift, a blink now and then while awake.
+  const lids = model.mesh.morphTargetInfluences
+  if (lids && lids.length > EYES_SHUT) {
+    const since = (time * 0.23 + 0.35 * Math.sin(time * 0.11)) % 1
+    const blink = reducedMotion || since < 0 || since > 0.045 ? 0 : Math.sin((since / 0.045) * Math.PI)
+    lids[EYES_SHUT] = Math.max(smooth(asleep * 1.7 - 0.6), blink)
+  }
+
+  // Ears hang on their own, with a rare twitch while awake; pricked, they lift at the
   // base and come forward. Asleep, the left one flicks now and then (a dream, a fly).
   const twitch = reducedMotion ? 0 : Math.max(0, Math.sin(time * 0.9) * Math.sin(time * 0.37)) ** 6 * (1 - asleep)
   const flick = reducedMotion ? 0 : pose.flick ?? 0
   for (const side of SIDES) {
     const s = side > 0 ? 'L' : 'R'
     const flap = side > 0 ? flick * (0.42 + 0.2 * Math.sin(time * 38)) : 0
-    turn(model, bone(`Ear1${s}`), Z, side * (0.1 * asleep * (1 - ears) + 0.35 * twitch + 0.12 * ears + flap))
-    turn(model, bone(`Ear1${s}`), X, -0.32 * ears)
-    turn(model, bone(`Ear2${s}`), X, 0.1 * asleep * (1 - ears) - 0.12 * ears)
+    turn(model, bone(`Ear1${s}`), Z, side * (0.35 * twitch + 0.03 * ears + flap))
+    turn(model, bone(`Ear1${s}`), X, -0.2 * ears)
+    turn(model, bone(`Ear2${s}`), X, -0.12 * ears)
   }
 
   // Legs: paws first (free bones on the rig root), then the legs reach them.
@@ -490,8 +532,8 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
     pawTarget.copy(leg.restPaw)
     // Hind legs fold out to the side the hips roll toward (+x side lies under).
     const lie = leg.front ? LIE.frontPaw : LIE.backPaw
-    const lieX = leg.front ? leg.side * lie.x : leg.side > 0 ? lie.x : lie.x * 0.45
-    const lieZ = leg.front ? lie.z + (leg.side > 0 ? 0.08 : -0.06) : lie.z + (leg.side > 0 ? -0.05 : 0.18)
+    const lieX = leg.front ? leg.side * lie.x : leg.side * lie.x
+    const lieZ = leg.front ? lie.z + (leg.side > 0 ? 0.08 : -0.06) : lie.z + (leg.side > 0 ? -0.05 : 0.06)
     pawTarget.set(lerp(leg.restPaw.x, lieX, fold), lerp(leg.restPaw.y, lie.y, fold), lerp(leg.restPaw.z, lieZ, fold))
     // The bow: front paws reach out ahead of the lowered chest.
     if (leg.front && bow > 0) pawTarget.z += 0.42 * bow
@@ -523,7 +565,7 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
       tmpV.x *= leg.side
       footTarget.lerp(tmpV, fold).add(pawTarget)
       const foot = leg.foot!
-      reach(model, leg, footTarget, pole.copy(leg.restPole).lerp(leg.side > 0 ? BACK_POLE_LEFT : BACK_POLE_RIGHT, fold))
+      reach(model, leg, footTarget, pole.copy(leg.restPole).lerp(leg.side > 0 ? BACK_POLE_LEFT : BACK_POLE_RIGHT, fold), lerp(1, LIE.tuck, fold))
       restPawWorld.copy(pawTarget).applyMatrix4(model.modelRoot.matrixWorld)
       aim(foot, restPawWorld)
     }
@@ -542,7 +584,7 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
       : pose.wag * Math.sin(time * 9.5 - lag) * 0.45
         + thump * Math.sin(time * 7.2 - lag) * 0.42
         + asleep * share * share * 0.16 * Math.sin(time * 0.8) * Math.max(0, Math.sin(time * 0.29))
-    turn(model, tail, X, -lying * (index === 0 ? 0.28 : index < 4 ? 0.1 : 0) + bow * (index === 0 ? 0.45 : 0.06))
+    turn(model, tail, X, lying * TAIL_LIE[index]! + bow * (index === 0 ? 0.45 : 0.06))
     turn(model, tail, Y, lying * (0.22 + share * 0.16) + wag * (0.5 + share * 0.5) * (index < 3 ? 1 : 0.6))
   }
 }

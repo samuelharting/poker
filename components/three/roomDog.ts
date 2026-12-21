@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { markFarDetail } from './drawBudget'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { DOG_MODEL_SCALE, DOG_STEP_CYCLE, loadRoomDogModel, poseRoomDogModel, type RoomDogModel } from './roomDogModel'
+import { DOG_GROUND, DOG_MODEL_SCALE, DOG_STEP_CYCLE, loadRoomDogModel, poseRoomDogModel, type RoomDogModel } from './roomDogModel'
 
 /**
  * The basement dog. Mostly it sleeps on its bed: slow breaths, now and then a
@@ -634,6 +634,40 @@ function createBlobTexture() {
   return texture
 }
 
+/**
+ * The lying dog's contact shadow: tight and dark under the trunk, the haunches,
+ * the forelegs and the chin, soft at the edge (one ellipse read as a dark plate
+ * the dog hovered over). Canvas down is the dog's front.
+ */
+function createDogShadowTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 128
+  const context = canvas.getContext('2d')
+  if (context) {
+    // Centre and reach as shares of the plane, then darkness.
+    for (const [x, y, rx, ry, dark] of [
+      [0.5, 0.45, 0.4, 0.42, 0.62], [0.5, 0.42, 0.3, 0.32, 0.75], [0.3, 0.3, 0.17, 0.13, 0.6], [0.7, 0.3, 0.17, 0.13, 0.6],
+      [0.41, 0.8, 0.12, 0.17, 0.6], [0.59, 0.8, 0.12, 0.17, 0.6], [0.4, 0.07, 0.12, 0.09, 0.4],
+    ] as const) {
+      context.save()
+      context.translate(x * 128, y * 128)
+      context.scale(rx * 128, ry * 128)
+      const gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1)
+      gradient.addColorStop(0, `rgba(0,0,0,${dark})`)
+      gradient.addColorStop(0.5, `rgba(0,0,0,${dark * 0.62})`)
+      gradient.addColorStop(0.8, `rgba(0,0,0,${dark * 0.16})`)
+      gradient.addColorStop(1, 'rgba(0,0,0,0)')
+      context.fillStyle = gradient
+      context.fillRect(-1, -1, 2, 2)
+      context.restore()
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
 export interface RoomDog {
   group: THREE.Group
   brain: DogBrain
@@ -697,9 +731,10 @@ export function createRoomDog(options: RoomDogOptions = {}): RoomDog {
 
   const blob = createBlobTexture()
   const floorShade = new THREE.MeshBasicMaterial({ map: blob, color: '#000000', transparent: true, opacity: 0.5, depthWrite: false })
-  const shadowMaterial = new THREE.MeshBasicMaterial({ map: blob, color: '#000000', transparent: true, opacity: 0.45, depthWrite: false })
+  const dogBlob = createDogShadowTexture()
+  const shadowMaterial = new THREE.MeshBasicMaterial({ map: dogBlob, color: '#000000', transparent: true, opacity: 0.45, depthWrite: false })
   const plane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
-  disposables.push(blob, floorShade, shadowMaterial, plane)
+  disposables.push(blob, dogBlob, floorShade, shadowMaterial, plane)
   const under = new THREE.Mesh(plane, floorShade)
   under.position.set(DOG_BED.x - 0.15, FLOOR_Y + 0.012, DOG_BED.z)
   under.scale.set(DOG_BED.width + 1.5, 1, DOG_BED.length + 1.5)
@@ -733,6 +768,7 @@ function loadDog(dog: RoomDog, options: RoomDogOptions) {
         return
       }
       dog.model = model
+      DOG_GROUND.value = DOG_GROUND_Y
       dog.disposables.push(model)
       model.root.visible = false
       model.root.position.y = DOG_GROUND_Y
@@ -795,7 +831,7 @@ export function updateRoomDog(dog: RoomDog, time: number, reducedMotion: boolean
     applyDogFade(dog, fade)
     if (fade >= 1) dog.fade.done = true
   }
-  dog.shadowMaterial.opacity = lerp(0.5, 0.3, stand) * fade
+  dog.shadowMaterial.opacity = lerp(0.92, 0.35, stand) * fade
   if (dog.model) placeModel(dog.model, pose, time, reducedMotion)
 }
 
