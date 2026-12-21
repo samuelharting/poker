@@ -4796,7 +4796,13 @@ export function SettingsModal({
 
     const smallBlind = Math.max(1, Math.floor(Number(draft.smallBlind)))
     const bigBlind = Math.max(smallBlind, Math.floor(Number(draft.bigBlind)))
-    const startingStack = Math.max(bigBlind * 10, Math.floor(Number(draft.startingStack)))
+    // Rising blinds outgrow the 10-big-blind minimum on their own: only hold the
+    // host to it when they change the stack or the big blind themselves.
+    const stackOrBlindChanged = Number(draft.startingStack) !== configuredSettings.startingStack ||
+      bigBlind !== configuredSettings.bigBlind
+    const startingStack = stackOrBlindChanged
+      ? Math.max(bigBlind * 10, Math.floor(Number(draft.startingStack)))
+      : configuredSettings.startingStack
     const actionTimerDuration = Math.min(60000, Math.max(5000, Math.floor(Number(draft.actionTimerSeconds)) * 1000))
     const autoStartDelay = Math.min(30000, Math.max(1000, Math.floor(Number(draft.autoStartDelaySeconds)) * 1000))
     const sevenTwoBountyPercent = Math.min(100, Math.max(0, Number(draft.sevenTwoBountyPercent)))
