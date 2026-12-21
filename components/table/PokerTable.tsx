@@ -1649,8 +1649,9 @@ function PokerTableView({
         const hasOwnRequest = cardRevealRequests.some(request => (
           request.requesterId === yourId && request.targetId === player.id
         ))
-        if (hasOwnRequest) return true
         const alreadyVisible = Boolean(player.holeCards?.length) && player.showCards !== 'none'
+        // From the rail you see every hand: an old "Waiting" tag would only sit on the cards.
+        if (hasOwnRequest) return !(isSpectator && alreadyVisible)
         return !alreadyVisible && !showdownParticipantIds.has(player.id)
       })
     : []

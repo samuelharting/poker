@@ -2270,9 +2270,9 @@
    buttons hid the pressed state) */
 .room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-reactions .social-dock-gif-toggle[aria-pressed='true'],
 .room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-reactions button.social-dock-gif-toggle[aria-pressed='true']:hover:not(:disabled) {
-  border-color: #d9b25a;
-  background: linear-gradient(180deg, #e2bd62, #c99a3c);
-  color: #17140c;
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.14);
+  color: #f4f5f6;
 }
 
 /* Round 6: the phone "Show cards" toggle. The skin's hero lane has no 'side'

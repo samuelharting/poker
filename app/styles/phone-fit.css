@@ -194,11 +194,9 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
   flex: 0 0 auto;
 }
 
-/* GIF toggle: quiet when open, like the other reactions. */
-.room-shell[data-skin='pn'] .social-dock-gif-toggle[aria-pressed='true'] {
-  border-color: rgba(255, 255, 255, 0.4);
-  background: rgba(255, 255, 255, 0.12);
-  color: #f4f5f6;
+/* Sitting out during a hand: "I'm back" is already lit in the top bar, so no banner over the seats. */
+.room-shell[data-skin='pn']:has(.table-scene[data-layout='2d'][data-tray-open='true']:not([data-chill-wide='true'])) > .membership-sitout:not(.is-busted) {
+  display: none;
 }
 
 /* ==========================================================================
@@ -278,7 +276,15 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
   }
 
   .room-shell[data-skin='pn'] .mobile-arena .mobile-pot-wrap > .split-pot-dock[data-state='incoming'] {
+    flex: 0 0 auto;
     flex-flow: row nowrap;
+    width: max-content;
+    max-width: none;
+  }
+
+  /* Their offer takes the whole line: its button names the amount. */
+  .room-shell[data-skin='pn'] .mobile-arena .mobile-pot-wrap:has(> .split-pot-dock[data-state='incoming']) > .pot-display {
+    display: none;
   }
 
   .room-shell[data-skin='pn'] .table-scene .mobile-arena .mobile-board-zone .mobile-edge-winners {
@@ -400,6 +406,16 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
     font-size: 12px;
   }
 
+  .room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot.is-pre {
+    padding-inline: 2px;
+  }
+
+  .room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot.is-pre > .action-slot-box {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+  }
+
   /* Votes and requests sit over the idle band and never push the table. */
   .room-shell .table-scene[data-layout='2d'] > .run-it-twice-prompt.rit-offer {
     position: absolute;
@@ -414,6 +430,33 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 
   .room-shell .table-scene[data-layout='2d'] > .card-reveal-consent.card-reveal-consent {
     grid-area: auto;
+    top: calc(env(safe-area-inset-top) + var(--hud-h, 56px));
+    gap: 4px;
+    width: 236px;
+    padding: 6px 8px;
+  }
+
+  .room-shell .table-scene[data-layout='2d'] > .card-reveal-consent > strong {
+    overflow: hidden;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .room-shell .table-scene[data-layout='2d'] > .card-reveal-consent.card-reveal-consent button {
+    height: 32px;
+    min-height: 0;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  /* Chat: reactions and GIF on one row, so the message box stays in view. */
+  .room-shell[data-skin='pn'] .social-dock.is-open .social-dock-reactions {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+  }
+
+  .room-shell[data-skin='pn'] .social-dock.is-open .social-dock-reactions > .social-dock-gif-toggle {
+    grid-column: auto;
   }
 }
 
@@ -462,7 +505,7 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
     overflow: visible;
     margin-bottom: 0;
     padding-bottom: 8px;
-    border-bottom-color: inherit;
+    border-bottom-color: rgba(255, 255, 255, 0.08);
     border-radius: 12px;
   }
 }
