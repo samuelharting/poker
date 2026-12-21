@@ -930,3 +930,85 @@ export function getWagerLabelLift(count: number, chipHeight: number, fallback: n
   const levels = Math.min(WAGER_CHIPS_PER_COLUMN, Math.ceil(total / columns))
   return levels * chipHeight + 0.04
 }
+
+// ---------------------------------------------------------------------------
+// A split pot: before it is shipped, the pot is cut into one pile per winner
+// (the dealer's hand parting the chips), the piles sit a beat so everyone can
+// see the chop, then each pile slides to its winner.
+
+/** Seconds from the cut starting to the piles setting off (cut, then a short hold). */
+export const SPLIT_DIVIDE_SECONDS = 0.66
+/** Seconds the chips take to slide apart into their piles. */
+export const SPLIT_CUT_SECONDS = 0.38
+/** Centre to centre (table units) of neighbouring piles: two clear heaps side by side (chips are 0.26 across). */
+export const SPLIT_PILE_GAP = 0.9
+/** How far the piles are drawn out of the middle toward the winners (all of them together). */
+export const SPLIT_PILE_REACH = 0.06
+
+/**
+ * Where each winner's pile goes when a pot is cut (offsets from the pot's middle,
+ * x/z pairs into `out`), given the direction to each winner (x/z pairs, any length):
+ * side by side across the way the chips will go, each on its own winner's side,
+ * so no pile has to cross another on its way out.
+ */
+export function getSplitPileOffsets(directions: readonly number[], out: number[]) {
+  const piles = Math.floor(directions.length / 2)
+  out.length = piles * 2
+  let meanX = 0
+  let meanZ = 0
+  for (let index = 0; index < piles; index += 1) {
+    const x = directions[index * 2]!
+    const z = directions[index * 2 + 1]!
+    const length = Math.hypot(x, z) || 1
+    meanX += x / length
+    meanZ += z / length
+  }
+  let meanLength = Math.hypot(meanX, meanZ)
+  // (Winners straight across from each other: cut across the line between them.)
+  if (meanLength < 1e-3) {
+    meanX = -(directions[1] ?? 0)
+    meanZ = directions[0] ?? 1
+    meanLength = Math.hypot(meanX, meanZ) || 1
+  }
+  meanX /= meanLength
+  meanZ /= meanLength
+  // Across: perpendicular to the mean direction. A pile's place along it follows its winner's side.
+  const acrossX = -meanZ
+  const acrossZ = meanX
+  const order: number[] = []
+  for (let index = 0; index < piles; index += 1) order.push(index)
+  const side = (index: number) => {
+    const x = directions[index * 2]!
+    const z = directions[index * 2 + 1]!
+    return (x * acrossX + z * acrossZ) / (Math.hypot(x, z) || 1)
+  }
+  order.sort((a, b) => side(a) - side(b) || a - b)
+  order.forEach((pile, place) => {
+    const along = (place - (piles - 1) / 2) * SPLIT_PILE_GAP
+    out[pile * 2] = acrossX * along + meanX * SPLIT_PILE_REACH
+    out[pile * 2 + 1] = acrossZ * along + meanZ * SPLIT_PILE_REACH
+  })
+  return out
+}
+
+/**
+ * How far through the cut the chips are, `since` seconds after it started:
+ * exactly 0 before, exactly 1 from SPLIT_CUT_SECONDS on, a quick shove that the
+ * felt drags to a stop in between (no linear slide).
+ */
+export function getSplitCut(since: number): number {
+  if (!(since > 0)) return 0
+  const u = since / SPLIT_CUT_SECONDS
+  if (u >= 1) return 1
+  // Still at both ends; fastest a third of the way in (the hand's shove), then the felt's drag.
+  const rest = 1 - u
+  return 1 - rest * rest * rest * (1 + 3 * u)
+}
+
+/** Which pile chip `index` of the pot goes to, and its place in that pile (0 = bottom of the mound). */
+export function getSplitPile(index: number, piles: number, out: { pile: number; rank: number }) {
+  const count = Math.max(1, Math.floor(piles))
+  out.pile = ((index % count) + count) % count
+  out.rank = Math.floor(index / count)
+  return out
+}
