@@ -164,11 +164,6 @@
   font-weight: 800;
 }
 
-.ledger-rate {
-  color: var(--c-text-3, #8a9792);
-  font-size: 12px;
-}
-
 .ledger-payment-list {
   display: grid;
   gap: 6px;
