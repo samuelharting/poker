@@ -427,7 +427,7 @@
 }
 
 .ledger-overlay > .ledger-dialog,
-.settings-modal-overlay > .settings-modal {
+.settings-modal-overlay > .tm-dialog {
   animation: mo-modal-in var(--motion-slow) var(--motion-ease-out) both !important;
 }
 
@@ -443,7 +443,7 @@
 }
 
 .ledger-overlay[data-motion='closing'] > .ledger-dialog,
-.settings-modal-overlay[data-motion='closing'] > .settings-modal {
+.settings-modal-overlay[data-motion='closing'] > .tm-dialog {
   pointer-events: none !important;
   animation: mo-modal-out var(--motion-exit) var(--motion-ease-in) both !important;
 }
@@ -479,7 +479,7 @@
   .ledger-overlay,
   .settings-modal-overlay,
   .ledger-overlay > .ledger-dialog,
-  .settings-modal-overlay > .settings-modal {
+  .settings-modal-overlay > .tm-dialog {
     animation: none !important;
   }
 

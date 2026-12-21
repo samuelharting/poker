@@ -598,7 +598,6 @@ export function useRoom(
           const joinMsg: C2SMessage = {
             type: 'join_room',
             nickname: latestProfile.nickname,
-            avatar: latestProfile.avatar,
             reconnectToken: reconnectTokenRef.current ?? undefined,
             caps: [SNAPSHOT_KEPT_CAPABILITY],
           }

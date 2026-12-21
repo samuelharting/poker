@@ -460,68 +460,6 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
   }
 }
 
-/* ---- Table menu on phones ---- */
-
-@media (max-width: 640px) {
-  /* The panel text already says what is for the host. */
-  .sm-dialog .sm-tab[data-host='true']::after {
-    display: none;
-  }
-
-  .sm-dialog .sm-header .sm-title {
-    font-size: 17px;
-    white-space: nowrap;
-  }
-
-  /* "Menu": the word Table is kept for screen readers, the buttons need the room. */
-  .sm-dialog .sm-title-table {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-
-  .sm-dialog .sm-title-table + span {
-    display: inline-block;
-    text-transform: capitalize;
-  }
-
-  .sm-dialog .sm-header .sm-header-actions .btn-subtle {
-    padding-inline: 10px;
-    font-size: 13px;
-  }
-
-  /* Host tools: amount, add, remove on one line; spectate under them. */
-  .settings-modal .settings-player-row .settings-player-actions {
-    grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1fr);
-  }
-
-  .settings-modal .settings-player-row .settings-player-actions > .btn-subtle:nth-of-type(3) {
-    grid-column: 1 / -1;
-  }
-
-  .settings-modal .settings-stats-section.settings-section:has(> .targeted-player-stats) {
-    overflow: visible;
-    margin-bottom: 0;
-    padding-bottom: 8px;
-    border-bottom-color: rgba(255, 255, 255, 0.08);
-    border-radius: 12px;
-  }
-}
-
-/* A person without a portrait file: their initials, never a broken image. */
-.avatar-portrait-fallback {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  aspect-ratio: 4 / 5;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.7);
-  font: 700 20px / 1 var(--font-ui);
-}
-
 /* You won: the result card and the action band say it already, so no third tag on your cards. */
 html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']):not([data-run-it-twice='accepted']) .mobile-hero-seat.is-winner .mobile-hero-seat-status:not([data-quiet='true']) {
   position: absolute;

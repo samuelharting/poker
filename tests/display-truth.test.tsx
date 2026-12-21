@@ -259,10 +259,10 @@ describe('2D table draws exactly the server cards', () => {
       })
       const markup = renderToStaticMarkup(
         <PokerTable
-          state={state} socialState={social} yourId="hero" isHost={false} isConnected startingStackSetting={1000}
+          state={state} socialState={social} yourId="hero" isHost={false} isConnected
           settingsOpen={false} suitColorMode="two" onAction={() => {}} onStartGame={() => {}} onAddBots={() => {}}
           autoStartEnabled onSetAutoStart={() => {}} onUpdateSettings={() => {}} onRemovePlayer={() => {}}
-          onAdjustPlayerStack={() => {}} onSetPlayerSpectator={() => {}} onSeatMe={() => {}} onSetShowCards={() => {}}
+          onAdjustPlayerStack={() => {}} onSeatMe={() => {}} onSetShowCards={() => {}}
           onSetSuitColorMode={() => {}} onCloseSettings={() => {}} onSendEmote={() => {}} onSendTargetEmote={() => {}}
           onFeedback={() => {}}
         />

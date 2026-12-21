@@ -5,7 +5,6 @@ import {
   canAnyOpponentRespond,
   countUnreadChat,
   formatSeatStack,
-  buildPlayerManagementTags,
   formatPlayerStatsSummary,
   getSpectatorRailState,
   getMobileCheckCallLabel,
@@ -15,7 +14,6 @@ import {
   resolveCheckFoldPreAction,
   updateTargetedQuickEmotes,
 } from '@/components/table/PokerTable'
-import { canSaveTableSettings } from '@/components/table/SettingsModal'
 import type { Card, LobbyPlayer } from '@/lib/poker/types'
 
 function cards(...specs: string[]): Card[] {
@@ -272,29 +270,6 @@ function makeLobbyPlayer(overrides: Partial<LobbyPlayer> = {}): LobbyPlayer {
 }
 
 describe('settings and player management helpers', () => {
-  it('labels roster rows with operational tags', () => {
-    expect(buildPlayerManagementTags(makeLobbyPlayer({ id: 'host' }), {
-      yourId: 'host',
-    })).toEqual(['You', 'Seated'])
-
-    expect(buildPlayerManagementTags(makeLobbyPlayer({
-      id: 'bot_1',
-      isBot: true,
-      isConnected: false,
-      status: 'disconnected',
-    }), {
-      yourId: 'host',
-    })).toEqual(['Bot', 'Seated', 'Away'])
-
-    expect(buildPlayerManagementTags(makeLobbyPlayer({
-      isSeated: false,
-      isSpectator: true,
-      status: 'spectating',
-    }), {
-      yourId: 'host',
-    })).toEqual(['Spectator'])
-  })
-
   it('requires chips before a spectator can take a seat', () => {
     expect(getSpectatorRailState(makeLobbyPlayer({
       stack: 0,
@@ -335,27 +310,6 @@ describe('settings and player management helpers', () => {
     })
   })
 
-  it('allows any connected player to save table settings between hands', () => {
-    expect(canSaveTableSettings({
-      isConnected: true,
-      hasSettingsChanges: true,
-      phase: 'between_hands',
-    })).toBe(true)
-  })
-
-  it('allows table-setting saves during a hand so the server can queue them', () => {
-    expect(canSaveTableSettings({
-      isConnected: true,
-      hasSettingsChanges: true,
-      phase: 'in_hand',
-    })).toBe(true)
-
-    expect(canSaveTableSettings({
-      isConnected: true,
-      hasSettingsChanges: true,
-      phase: 'between_hands',
-    })).toBe(true)
-  })
 })
 
 describe('player stats summary', () => {

@@ -3,11 +3,11 @@ import {
   addBots,
   clickStartGame,
   closeAll,
-  closeSettings,
   createTable,
   fillHydrated,
   newPlayer,
-  openSettingsTab,
+  openSettings,
+  removePlayer,
   RoomTap,
   snap,
   tableScene,
@@ -172,11 +172,9 @@ test('from the rail to a seat and back: take a free seat for the next hand, then
     await clickStartGame(host.page)
     await waitForPhase(host.page, 'in_hand')
 
-    // The host benches a bot mid-hand: the chair frees up once the hand ends.
+    // The host removes a bot mid-hand: the chair frees up once the hand ends.
     const bot = host.tap.snapshot.players.find((seat: Json) => seat.isBot)
-    const players = await openSettingsTab(host.page, 'Players')
-    await players.getByRole('button', { name: `Move ${bot.nickname} to spectator mode` }).click()
-    await closeSettings(host.page)
+    await removePlayer(host, bot.nickname)
 
     const takeSeat = rail.page.locator('.spectator-watch-bar').getByRole('button', { name: 'Take seat' })
     await expect(takeSeat).toBeVisible({ timeout: 90_000 })
@@ -192,9 +190,9 @@ test('from the rail to a seat and back: take a free seat for the next hand, then
     await snap(rail.page, 'spectator-seated-playing')
 
     // Stand up without folding: finish this hand, then back to the rail.
-    const standUp = await openSettingsTab(rail.page, 'Players')
-    await standUp.getByRole('button', { name: 'Stand up and watch' }).click()
-    await closeSettings(rail.page)
+    const menu = await openSettings(rail.page)
+    await menu.getByRole('button', { name: 'Leave game' }).click()
+    await rail.page.getByRole('button', { name: 'Stand up and watch' }).click()
     const standHand = rail.tap.snapshot.handNumber
     if (rail.tap.snapshot.phase === 'in_hand') {
       expect(rail.tap.me()?.status === 'folded').toBe(false)

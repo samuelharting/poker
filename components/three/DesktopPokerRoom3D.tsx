@@ -1705,7 +1705,7 @@ async function dressAvatar(
     return wanted()
   }
   if (!await pause()) return null
-  const style = stylizeAvatar(avatar.model, avatar.materials, { skinColor: profile.skinColor, seed: playerId, jacketColor: profile.isCustomized ? profile.jacketColor : undefined, seat: seat.visualSeat })
+  const style = stylizeAvatar(avatar.model, avatar.materials, { skinColor: profile.skinColor, seed: playerId, seat: profile.outfit ?? seat.visualSeat })
   let face: SeatRuntime['face'] = null
   let accessories: SeatRuntime['riggedAccessories'] = null
   let bling: AvatarBling | null = null
@@ -1914,7 +1914,7 @@ interface SeatDealInfo {
 
 function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal: SeatDealInfo = { order: 0, count: 1 }) {
   if (seat.visualSeat !== player.visualSeat) setSeatPosition(seat, player.visualSeat)
-  updateRealisticSuitSeat(seat.avatarStyle, seat.visualSeat)
+  updateRealisticSuitSeat(seat.avatarStyle, player.avatarProfile.outfit ?? seat.visualSeat)
   // Desktop is framed from the local player's chair. Their physical avatar would
   // sit between the camera and their DOM-rendered hole cards, so keep that seat
   // out of the 3D scene while retaining its readable fixed hand and stack HUD.
@@ -2026,6 +2026,8 @@ function withDistinctOutfits(players: ThreePlayerView[]): ThreePlayerView[] {
   const used = new Set<string>()
   const usedModels = new Map<string, number>()
   return players.map((player, index) => {
+    // The server already keeps the looks it draws apart.
+    if (player.avatarProfile.outfit !== undefined) return player
     let profile = player.avatarProfile
     const keyOf = (candidate: typeof profile) => `${candidate.modelKey}|${candidate.hat}|${candidate.jacket}|${candidate.glasses}`
     let attempt = 0

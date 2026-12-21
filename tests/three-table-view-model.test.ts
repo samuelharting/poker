@@ -567,7 +567,7 @@ describe('createThreeTableViewModel', () => {
     expect(firstSam?.avatarProfile).not.toEqual(firstMaya?.avatarProfile)
   })
 
-  it('uses a player-selected avatar look instead of the automatic cosmetic profile', () => {
+  it('uses the look the server drew, and ignores an old saved pick (no outfit)', () => {
     const avatar = {
       modelKey: 'punk',
       hat: 'crown',
@@ -576,16 +576,21 @@ describe('createThreeTableViewModel', () => {
       jacketColor: 'violet',
       idleTell: 'table_drum',
       celebration: 'victory',
+      person: 'male-adult-18',
+      outfit: 5,
     } as const
     const view = createThreeTableViewModel(
       makeTable({ players: [makePlayer({ id: 'hero', avatar })] }),
       'hero'
     )
 
-    expect(view.hero?.avatarProfile).toMatchObject({
-      ...avatar,
-      isCustomized: true,
-    })
+    const { person, ...rest } = avatar
+    expect(view.hero?.avatarProfile).toMatchObject({ ...rest, realisticPerson: person })
+
+    const old = { ...avatar, outfit: undefined }
+    const automatic = createThreeTableViewModel(makeTable({ players: [makePlayer({ id: 'hero' })] }), 'hero')
+    const ignored = createThreeTableViewModel(makeTable({ players: [makePlayer({ id: 'hero', avatar: old })] }), 'hero')
+    expect(ignored.hero?.avatarProfile).toEqual(automatic.hero?.avatarProfile)
   })
 
   it('scales wager intensity from the displayed action amount and treats all-in as maximum', () => {
