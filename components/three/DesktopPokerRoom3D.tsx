@@ -69,6 +69,12 @@ import {
   getHoleCardDelay,
   getHoleDealTiming,
   sampleDealtCard,
+  BURN_DEAL_SECONDS,
+  FLOP_SPREAD_BEATS,
+  SHOWDOWN_FLIP_SECONDS,
+  SHOWDOWN_FLIP_STAGGER_SECONDS,
+  createShowdownFlipSample,
+  sampleShowdownFlip,
   type DealerPose,
   type DealTiming,
 } from './dealerDeal'
@@ -76,6 +82,7 @@ import {
   createBoardDeal,
   createHoleDeal,
   findBoardCardIndex,
+  findBurnCardIndex,
   findDealingSeat,
   findHoleCardIndex,
   getDealerReleaseWorld,
@@ -203,8 +210,9 @@ import { claimTableSoundRoom, emitDrinkSound, emitHoleDealSound, emitSeatActionS
 import {
   animateBoardRuntime,
   BOARD_CLEAR_SECONDS,
-  BOARD_DEAL_SECONDS,
+  BURN_PILE_POINT,
   createBoardRuntime,
+  isBoardMoving,
   createCardMesh,
   cullHiddenCardSide,
   createCardBatch,
@@ -548,9 +556,7 @@ function isTableBusy(runtime: SceneRuntime, time: number) {
   if (runtime.dealer) return true
   if (time - runtime.pot.payoutStartedAt < POT_PAYOUT_SECONDS + 1) return true
   if (time - runtime.board.clearedAt < BOARD_CLEAR_SECONDS + 0.4) return true
-  for (const slot of runtime.board.slots) {
-    if (slot.card.group.visible && time < slot.dealtAt + BOARD_DEAL_SECONDS + 0.3) return true
-  }
+  if (isBoardMoving(runtime.board, time)) return true
   for (const wager of runtime.wagers.values()) {
     if (time < wager.motionEndsAt + 0.2) return true
   }
@@ -1800,7 +1806,6 @@ function syncSeatAppearance(
 /** Hole cards: each card's flight, the stagger between seats and the flip. */
 const DEAL_STEP_SECONDS = 0.05
 const DEAL_FLIGHT_SECONDS = 0.36
-const SHOWDOWN_FLIP_SECONDS = 0.35
 
 /** Seats in dealing order: clockwise, starting left of the button. */
 function getDealOrder(players: readonly ThreePlayerView[]) {
@@ -4508,22 +4513,25 @@ function animateSeat(
       const baseX = Number(card.userData.baseX ?? (index === 0 ? -HOLE_CARD_SPREAD : HOLE_CARD_SPREAD)) * (1 - CARD_SQUARE_CLOSE * square)
       // Held up in both hands (a pick-up) the pair fans a little more, as fingers spread it.
       const baseYaw = Number(card.userData.baseYaw ?? 0) * (1 - 0.85 * square) + (index === 0 ? -1 : 1) * (CARD_PEEK_FAN * peekLift + HOLD_FAN * cardHeld)
-      // Showdown flips a card over its long edge once its face is known: a
-      // timed ease with a small lift, not an exponential chase.
+      // Showdown flips a card over its long edge once its face is known (and only
+      // then: the face is what the server revealed): picked up by the near edge,
+      // turned over, and dropped face up with one small bounce, the second card a
+      // beat after the first (dealerDeal.ts sampleShowdownFlip).
       const faceUp = Boolean(seat.holeCards[index]?.face)
       const flipTarget = faceUp ? 0 : Math.PI
       const currentFlip = Number(card.userData.flip ?? Math.PI)
       const flips = seat.flipAnim ?? (seat.flipAnim = [])
       let anim = flips[index]
       if (!anim || anim.to !== flipTarget) {
-        anim = { from: currentFlip, to: flipTarget, startedAt: time }
+        anim = { from: currentFlip, to: flipTarget, startedAt: time + (faceUp && currentFlip > 1 ? index * SHOWDOWN_FLIP_STAGGER_SECONDS : 0) }
         flips[index] = anim
       }
       const flipT = reducedMotion ? 1 : THREE.MathUtils.clamp((time - anim.startedAt) / SHOWDOWN_FLIP_SECONDS, 0, 1)
-      const flipEase = flipT < 0.5 ? 4 * flipT * flipT * flipT : 1 - Math.pow(-2 * flipT + 2, 3) / 2
-      const flip = anim.from + (anim.to - anim.from) * flipEase
+      const flipSample = sampleShowdownFlip(flipT, showdownFlipSample)
+      // (Until its own beat the second card lies as it was: face down.)
+      const flip = anim.from + (anim.to - anim.from) * flipSample.turn
       card.userData.flip = flip
-      const flipArc = anim.from === anim.to ? 0 : Math.sin(flipT * Math.PI) * 0.08
+      const flipArc = anim.from === anim.to ? 0 : flipSample.lift
       const travel = 1 - cardEase
       // Launch: a quick grow out of the deck so nothing pops into being.
       const launch = reducedMotion ? 1 : THREE.MathUtils.clamp((time - seat.dealStartedAt - dealDelay) / DEAL_LAUNCH_SECONDS, 0, 1)
@@ -4596,6 +4604,7 @@ function getSeatCardHold(seat: SeatRuntime, pose: AvatarPose, restY: number): Ho
 const foldWrist = new THREE.Vector3()
 const dealReleaseWorld = new THREE.Vector3()
 const dealtCardSample = createDealtCardSample()
+const showdownFlipSample = createShowdownFlipSample()
 const foldTossSample = createFoldStyleTossSample()
 /** Where a card comes from (relative to its resting spot) when nobody deals by hand and no deck point is set. */
 const DEFAULT_DEAL_FROM: Vec3 = [0, 0.3, -1.5]
@@ -5795,6 +5804,12 @@ function createSceneRuntime(
     const dealerSeat = deal ? runtime.seats.get(deal.seatId) : undefined
     return Boolean(deal && dealerSeat && getDealerReleaseWorld(deal, dealerSeat, findBoardCardIndex(deal, slotIndex), out))
   }
+  // Burn cards leave the same hand, on the burn strokes of the same gesture.
+  board.launchBurn = (scheduleIndex, out) => {
+    const deal = runtime.dealer
+    const dealerSeat = deal ? runtime.seats.get(deal.seatId) : undefined
+    return Boolean(deal && dealerSeat && getDealerReleaseWorld(deal, dealerSeat, findBurnCardIndex(deal, scheduleIndex), out))
+  }
 
   // Blackout bonks, hangovers and the pill trip (see funFx.ts).
   scene.add(runtime.smoke.group)
@@ -6418,6 +6433,12 @@ function createSceneRuntime(
       if (seat.root.visible && seat.cards.visible) batchedHoleCards.push(...seat.holeCards)
     }
     for (const slot of runtime.board.slots) batchedHoleCards.push(slot.card)
+    // The burn pile is face down: its backs, edges and shadows join the batch.
+    for (const burn of runtime.board.burns) {
+      if (!burn.card.group.visible) continue
+      cullHiddenCardSide(burn.card, camera.position)
+      batchedHoleCards.push(burn.card)
+    }
     updateCardBatch(runtime.cardBatch, batchedHoleCards, scene)
     runtime.board.slots.forEach(slot => cullHiddenCardSide(slot.card, camera.position))
 
@@ -6688,6 +6709,78 @@ function createSceneRuntime(
 }
 
 // Static, module-owned SVG strings (no user input): see popIcons.ts.
+/**
+ * The board from a snapshot: new cards are burned and dealt (by the dealer's
+ * hand when they can), each heard as it moves. Also the dev replay's way in.
+ */
+function syncBoardFromView(
+  liveRuntime: SceneRuntime,
+  view: ThreeTableViewModel,
+  highlightedCards: ReadonlyArray<{ rank: string; suit: ThreeCardView['suit'] }>
+) {
+  const runtimeNow = (performance.now() - liveRuntime.startTime) / 1000
+  // A hand run twice: Run 1 is dealt onto this board on the showdown clock (runItTwice3D.ts).
+  syncRunItTwice3D(liveRuntime.rit, view.runItTwice, performance.now())
+  const boardCards = getRunItTwiceMainBoardCards(liveRuntime.rit) ?? view.communityCards
+  if (boardCards.length > liveRuntime.board.visibleCount) liveRuntime.boardRevealAt = runtimeNow
+  liveRuntime.anyWinner = view.players.some(player => player.isWinner)
+  // A street that closed with bets out deals its cards once the chips
+  // have been swept into the pot, not through the middle of the sweep.
+  const sweepEndsAt = getWagerCollectEndsAt(liveRuntime, runtimeNow)
+  // The dealer burns and lays out the new cards by hand when they can (the
+  // gesture and each card's launch share one clock); otherwise the board
+  // deals from the deck point as before.
+  const newSlots: number[] = []
+  boardCards.slice(0, 5).forEach((card, slot) => {
+    if (liveRuntime.board.slots[slot]?.key !== `${card.rank}${card.suit}`) newSlots.push(slot)
+  })
+  const boardDealer = newSlots.length > 0
+    ? findDealingSeat(view.players, liveRuntime.seats, liveRuntime.reducedMotion, isDealerRigLoaded)
+    : null
+  // The real streets of the main board (not a run it twice, not rabbit cards) are burned
+  // and dealt by the book: a burn before each street, and a whole flop as one pile that
+  // is turned over and spread (cardMeshes.ts, dealerDeal.ts sampleFlopSpread).
+  const byTheBook = newSlots.length > 0 && !view.runItTwice && !liveRuntime.reducedMotion &&
+    newSlots.every(slot => boardCards[slot]?.rabbit !== true)
+  const boardPlan = boardDealer || byTheBook
+    ? planDealerBoard(newSlots, { byHand: Boolean(boardDealer), flopPile: byTheBook })
+    : null
+  const dealStartsAt = syncBoardRuntime(
+    liveRuntime.board,
+    boardCards,
+    highlightedCards,
+    runtimeNow,
+    sweepEndsAt > runtimeNow ? sweepEndsAt + 0.1 : Number.NEGATIVE_INFINITY,
+    boardPlan?.offsets,
+    { flopSpread: byTheBook, burnOffsets: byTheBook ? boardPlan?.burnOffsets : undefined }
+  )
+  // Each new card is heard as it moves (lib/audio/tableSoundBus.ts): a single card slides
+  // out and slaps flat; the flop pile slides out, is turned over with a snap and is spread.
+  const pileStart = liveRuntime.board.slots[0]?.spreadIndex === 0 && newSlots.includes(0)
+    ? liveRuntime.board.slots[0]!.dealtAt - runtimeNow
+    : null
+  for (const slot of newSlots) {
+    if (pileStart !== null && slot <= 2) continue
+    emitTableSound('card_board', (liveRuntime.board.slots[slot]?.dealtAt ?? runtimeNow) - runtimeNow, BOARD_XS[slot] ?? 0, BOARD_Z)
+  }
+  if (pileStart !== null) {
+    emitTableSound('card_deal', pileStart, BOARD_XS[0] ?? 0, BOARD_Z, 0, 0, FLOP_SPREAD_BEATS.land)
+    emitTableSound('card_flip', pileStart + FLOP_SPREAD_BEATS.flip - 0.09, BOARD_XS[0] ?? 0, BOARD_Z)
+    emitTableSound('card_slide', pileStart + FLOP_SPREAD_BEATS.spread, BOARD_XS[1] ?? 0, BOARD_Z)
+  }
+  if (dealStartsAt !== null && boardPlan && byTheBook) {
+    // The burn card is pitched onto the pile beside the deck.
+    for (const offset of boardPlan.burnOffsets) {
+      emitTableSound('card_deal', dealStartsAt + offset - runtimeNow, BURN_PILE_POINT.x, BURN_PILE_POINT.z, 0, 0, BURN_DEAL_SECONDS)
+    }
+  }
+  if (boardPlan && dealStartsAt !== null) {
+    if (boardDealer) liveRuntime.dealer = createBoardDeal(boardDealer, boardPlan.plan, dealStartsAt)
+    // Everyone looks at the board as the first card lands, not while it is still being burned.
+    liveRuntime.boardRevealAt = dealStartsAt + (boardPlan.offsets[0] ?? 0)
+  }
+}
+
 const SHOT_ICON_HTML = { __html: popIconSvg('shot') }
 const BEER_ICON_HTML = { __html: popIconSvg('beer') }
 
@@ -6816,6 +6909,33 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
             const suit = suits[code[1] as keyof typeof suits]
             if (slot && suit) setCardFace(slot.card, { rank: code[0]!, suit })
           })
+        }
+        // Development-only: deal the board again from `fromSlot` (0 = flop, 3 = turn, 4 = river), burns
+        // included, to review the deal frame by frame. The cards are the ones already showing.
+        ;(host as HTMLDivElement & { __replayBoard?: (fromSlot?: number) => void }).__replayBoard = (fromSlot = 0) => {
+          const board = runtime.board
+          board.slots.forEach((slot, index) => {
+            if (index < fromSlot) return
+            slot.key = ''
+            slot.card.group.visible = false
+            slot.leavingAt = Number.NEGATIVE_INFINITY
+          })
+          const keep = fromSlot <= 0 ? 0 : fromSlot <= 3 ? 1 : 2
+          board.burns.forEach((burn, index) => { if (index >= keep) burn.card.group.visible = false })
+          board.burnCount = Math.min(board.burnCount, keep)
+          board.clearedAt = Number.NEGATIVE_INFINITY
+          syncBoardFromView(runtime, viewRef.current, highlightRef.current)
+        }
+        // Development-only: turn the seats' already revealed hole cards over again (showdown flip review).
+        ;(host as HTMLDivElement & { __replayShowdownFlip?: () => number }).__replayShowdownFlip = () => {
+          let replayed = 0
+          for (const seat of runtime.seats.values()) {
+            if (!seat.holeCards.some(card => card.face)) continue
+            seat.flipAnim = undefined
+            seat.cardMeshes.forEach(card => { card.userData.flip = Math.PI })
+            replayed += 1
+          }
+          return replayed
         }
         // Development-only: replay a prank locally (e.g. a house cheers) for visual checks.
         // Development-only: make a seat drink locally (animation review).
@@ -7009,41 +7129,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
     syncSafely('wager', () => syncWagers(liveRuntime, view))
     syncSafely('pot', () => syncPot(liveRuntime, view))
     syncSafely('board', () => {
-      const runtimeNow = (performance.now() - liveRuntime.startTime) / 1000
-      // A hand run twice: Run 1 is dealt onto this board on the showdown clock (runItTwice3D.ts).
-      syncRunItTwice3D(liveRuntime.rit, view.runItTwice, performance.now())
-      const boardCards = getRunItTwiceMainBoardCards(liveRuntime.rit) ?? view.communityCards
-      if (boardCards.length > liveRuntime.board.visibleCount) liveRuntime.boardRevealAt = runtimeNow
-      liveRuntime.anyWinner = view.players.some(player => player.isWinner)
-      // A street that closed with bets out deals its cards once the chips
-      // have been swept into the pot, not through the middle of the sweep.
-      const sweepEndsAt = getWagerCollectEndsAt(liveRuntime, runtimeNow)
-      // The dealer burns and lays out the new cards by hand when they can (the
-      // gesture and each card's launch share one clock); otherwise the board
-      // deals from the deck point as before.
-      const newSlots: number[] = []
-      boardCards.slice(0, 5).forEach((card, slot) => {
-        if (liveRuntime.board.slots[slot]?.key !== `${card.rank}${card.suit}`) newSlots.push(slot)
-      })
-      const boardDealer = newSlots.length > 0
-        ? findDealingSeat(view.players, liveRuntime.seats, liveRuntime.reducedMotion, isDealerRigLoaded)
-        : null
-      const boardPlan = boardDealer ? planDealerBoard(newSlots) : null
-      const dealStartsAt = syncBoardRuntime(
-        liveRuntime.board,
-        boardCards,
-        highlightedCards,
-        runtimeNow,
-        sweepEndsAt > runtimeNow ? sweepEndsAt + 0.1 : Number.NEGATIVE_INFINITY,
-        boardPlan?.offsets
-      )
-      // Each new card is heard sliding out and slapping flat as it does so (lib/audio/tableSoundBus.ts).
-      for (const slot of newSlots) emitTableSound('card_board', (liveRuntime.board.slots[slot]?.dealtAt ?? runtimeNow) - runtimeNow, BOARD_XS[slot] ?? 0, BOARD_Z)
-      if (boardDealer && boardPlan && dealStartsAt !== null) {
-        liveRuntime.dealer = createBoardDeal(boardDealer, boardPlan.plan, dealStartsAt)
-        // Everyone looks at the board as the first card lands, not while it is still being burned.
-        liveRuntime.boardRevealAt = dealStartsAt + (boardPlan.offsets[0] ?? 0)
-      }
+      syncBoardFromView(liveRuntime, view, highlightedCards)
       // New seats, avatars and accessories arrive with every sync.
       for (const seat of liveRuntime.seats.values()) {
         mergeAccessoryMeshes(seat.fallbackAccessories)

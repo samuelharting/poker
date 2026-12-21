@@ -20,7 +20,20 @@ import {
   BOARD_Z,
   FELT_TOP_Y,
 } from './tableArt'
-import { createBoardTurnSample, sampleBoardCardTurn } from './dealerDeal'
+import {
+  BOARD_CARD_DEAL_SECONDS,
+  BURN_DEAL_SECONDS,
+  BURN_SPIN_SCALE,
+  createBoardTurnSample,
+  createDealtCardSample,
+  createFlopSpreadSample,
+  expApproach,
+  FLOP_SPREAD_SECONDS,
+  getWinnerLift,
+  sampleBoardCardTurn,
+  sampleDealtCard,
+  sampleFlopSpread,
+} from './dealerDeal'
 import { hashMotionSeed, motionUnit } from './tableWagerLayout'
 
 export interface CardFace {
@@ -737,6 +750,29 @@ interface BoardSlot {
   spinSeed: number
   /** +1 or -1: which way round the card is turned face up (every card of a street the same way). */
   flipSide: number
+  /** -1: dealt on its own (slide, turn, rock). 0..2: its place in a flop dealt as one pile (turned and spread, sampleFlopSpread). */
+  spreadIndex: number
+  /** The pile's seed (slot 0's spin seed), so all three flop cards fly as one. */
+  pileSeed: number
+  /** Seconds from leaving the hand to lying still (BOARD_DEAL_SECONDS, or FLOP_SPREAD_SECONDS in a pile). */
+  dealSeconds: number
+  /** Scene time this card was first lit as part of the winning hand (-inf while not lit). */
+  litAt: number
+}
+
+/** A burned card: pitched face down onto the burn pile beside the deck before its street. */
+export interface BurnCard {
+  card: CardMesh
+  /** Scene time it leaves the hand (-inf: not in play this hand). */
+  launchAt: number
+  launched: boolean
+  fromHand: boolean
+  origin: THREE.Vector3
+  /** Which burn of the schedule it is (asked of the dealer's hand as it launches). */
+  scheduleIndex: number
+  seed: number
+  /** Scene time it started being swept off with the board (-inf while lying there). */
+  leavingAt: number
 }
 
 export interface BoardRuntime {
@@ -751,6 +787,20 @@ export interface BoardRuntime {
    * hand (world) into `out` and return true, or return false to fly from the deck.
    */
   launch?: (slotIndex: number, out: THREE.Vector3) => boolean
+  /** The same for a burn card (`scheduleIndex` = which burn of the current deal). */
+  launchBurn?: (scheduleIndex: number, out: THREE.Vector3) => boolean
+  /** Burn cards (one per street), and how many are in play this hand. */
+  burns: BurnCard[]
+  burnCount: number
+  /** Scene time of the last animateBoardRuntime (frame-rate independent fades). */
+  lastAnimAt: number
+}
+
+export interface BoardSyncOptions {
+  /** A whole flop dealt in this sync goes out as one pile, turned and spread (main board only). */
+  flopSpread?: boolean
+  /** Burn cards to pitch before the new cards: seconds after the deal starts (same clock as dealOffsets). */
+  burnOffsets?: readonly number[]
 }
 
 /**
@@ -774,6 +824,17 @@ function proppedLift(angle: number, sink: number) {
 }
 /** Seconds the board takes to flip over and slide off to the muck. */
 export const BOARD_CLEAR_SECONDS = 0.34
+/**
+ * The burn pile: face down on the far felt just right of the deck, short of
+ * the far seat's cards and clear of the betting line. Each burn lies a little
+ * off the one under it.
+ */
+export const BURN_PILE_POINT = new THREE.Vector3(DEAL_DECK_POINT.x + 0.5, FELT_TOP_Y + 0.006, DEAL_DECK_POINT.z + 0.08)
+const BURN_PILE_YAW = 0.32
+/** Under reduced motion cards and burns are not flown in: they fade in (and out) over this long. */
+export const REDUCED_MOTION_FADE_SECONDS = 0.28
+/** The flop pile: gap between the cards (table units) while they lie on each other. */
+const FLOP_PILE_GAP = 0.007
 
 /** A rounded-rect frame (outer minus inner) lying flat on the XZ plane. */
 function roundedFrameGeometry(width: number, depth: number, radius: number, border: number) {
@@ -854,10 +915,50 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
       slop: { x: 0, z: 0, yaw: 0 },
       spinSeed: 0,
       flipSide: 1,
+      spreadIndex: -1,
+      pileSeed: 0,
+      dealSeconds: BOARD_DEAL_SECONDS,
+      litAt: Number.NEGATIVE_INFINITY,
     }
   })
 
-  return { group, slots, visibleCount: 0, clearedAt: Number.NEGATIVE_INFINITY, disposables }
+  const burns: BurnCard[] = [0, 1, 2].map(index => {
+    const card = createCardMesh(BOARD_CARD_WIDTH)
+    card.group.name = 'burn-card'
+    card.group.visible = false
+    setCardFace(card, null)
+    group.add(card.group)
+    return {
+      card,
+      launchAt: Number.NEGATIVE_INFINITY,
+      launched: false,
+      fromHand: false,
+      origin: new THREE.Vector3(),
+      scheduleIndex: index,
+      seed: 0,
+      leavingAt: Number.NEGATIVE_INFINITY,
+    }
+  })
+
+  return { group, slots, visibleCount: 0, clearedAt: Number.NEGATIVE_INFINITY, disposables, burns, burnCount: 0, lastAnimAt: Number.NEGATIVE_INFINITY }
+}
+
+/**
+ * Fades a whole card (0 = gone, 1 = solid). Its materials only go see-through
+ * while it is fading (the see-through programs are linked at load: the room's
+ * fade warm-up card), and its contact shadow follows the face's opacity.
+ */
+export function setCardOpacity(card: CardMesh, opacity: number) {
+  const fading = opacity < 0.999
+  const edge = card.edgeMesh.material as THREE.MeshStandardMaterial
+  for (const material of [card.faceMaterial, card.backMaterial, edge]) {
+    if (material.transparent !== fading) {
+      material.transparent = fading
+      material.depthWrite = !fading
+      material.needsUpdate = true
+    }
+    material.opacity = fading ? Math.max(0, opacity) : 1
+  }
 }
 
 /** Face brightness of rabbit cards: clearly not part of the hand, still easy to read. */
@@ -874,11 +975,17 @@ export function syncBoardRuntime(
    * Seconds after the deal starts that each newly dealt card launches, in deal
    * order (a dealer avatar pitching them); default is a quick 0.16s stagger.
    */
-  dealOffsets?: readonly number[]
+  dealOffsets?: readonly number[],
+  options: BoardSyncOptions = {}
 ): number | null {
   const count = Math.min(5, cards.length)
   let dealtThisSync = 0
   let startAt: number | null = null
+  // A whole flop arriving in this one sync goes out as one pile (when the caller wants it).
+  const pile = options.flopSpread === true && count >= 3 && [0, 1, 2].every(index => {
+    const card = cards[index]
+    return Boolean(card) && board.slots[index]!.key !== `${card!.rank}${card!.suit}`
+  })
   board.slots.forEach((slot, index) => {
     const card = cards[index]
     if (!card || index >= count) {
@@ -891,6 +998,7 @@ export function syncBoardRuntime(
       slot.key = ''
       slot.highlighted = false
       slot.rabbit = false
+      slot.litAt = Number.NEGATIVE_INFINITY
       return
     }
     const key = `${card.rank}${card.suit}`
@@ -901,11 +1009,20 @@ export function syncBoardRuntime(
       // A new deal waits for the previous board to finish clearing.
       const clearing = Math.max(0, board.clearedAt + BOARD_CLEAR_SECONDS + 0.12 - now)
       const base = Math.max(now + clearing, notBefore)
-      slot.dealtAt = base + (dealOffsets ? dealOffsets[Math.min(dealtThisSync, dealOffsets.length - 1)] ?? 0 : dealtThisSync * 0.16)
+      const inPile = pile && index <= 2
+      slot.dealtAt = base + (dealOffsets
+        ? dealOffsets[Math.min(dealtThisSync, dealOffsets.length - 1)] ?? 0
+        : inPile ? 0 : (pile ? dealtThisSync - 2 : dealtThisSync) * 0.16)
       slot.launched = false
       slot.fromHand = false
       slot.slop = getCardPlacementJitter(`board:${index}:${key}`)
       slot.spinSeed = motionUnit(hashMotionSeed(`board:${index}:${key}`), 1)
+      slot.spreadIndex = inPile ? index : -1
+      slot.dealSeconds = inPile ? FLOP_SPREAD_SECONDS : BOARD_DEAL_SECONDS
+      slot.litAt = Number.NEGATIVE_INFINITY
+      if (inPile && index === 0) {
+        slot.pileSeed = slot.spinSeed
+      }
       // Rabbit cards are dimmed from the moment they are dealt (the room only
       // draws while something moves, so a fade after landing might never run).
       slot.dim = card.rabbit === true ? BOARD_RABBIT_DIM : 1
@@ -918,6 +1035,41 @@ export function syncBoardRuntime(
     slot.rabbit = card.rabbit === true
     slot.highlighted = !slot.rabbit && highlighted.some(item => item.rank === card.rank && item.suit === card.suit)
   })
+  if (pile) {
+    // The pile flies on slot 0's seed and is turned the same way round.
+    const seed = board.slots[0]!.spinSeed
+    for (let index = 0; index < 3; index += 1) {
+      board.slots[index]!.pileSeed = seed
+      board.slots[index]!.flipSide = board.slots[0]!.flipSide
+    }
+  }
+  // Burn cards for the streets dealt now, on the same clock. A fresh flop starts a fresh pile.
+  if (startAt !== null && options.burnOffsets && options.burnOffsets.length > 0) {
+    if (board.slots[0]!.dealtAt >= startAt && board.burnCount > 0) {
+      for (const burn of board.burns) burn.card.group.visible = false
+      board.burnCount = 0
+    }
+    options.burnOffsets.forEach((offset, scheduleIndex) => {
+      if (board.burnCount >= board.burns.length) return
+      const burn = board.burns[board.burnCount]!
+      board.burnCount += 1
+      burn.launchAt = startAt! + offset
+      burn.launched = false
+      burn.fromHand = false
+      burn.scheduleIndex = scheduleIndex
+      burn.leavingAt = Number.NEGATIVE_INFINITY
+      burn.seed = motionUnit(hashMotionSeed(`burn:${board.burnCount}:${cards.map(card => `${card.rank}${card.suit}`).join('')}`), 1)
+      burn.card.group.visible = true
+    })
+  }
+  if (count === 0 && board.burnCount > 0) {
+    // The hand is over: the burn pile goes to the muck with the board.
+    board.burns.forEach((burn, index) => {
+      if (burn.card.group.visible && burn.leavingAt === Number.NEGATIVE_INFINITY) burn.leavingAt = now + 0.05 + index * 0.03
+    })
+    board.burnCount = 0
+    board.clearedAt = now
+  }
   board.visibleCount = count
   // When the new cards' deal begins (null when nothing new was dealt).
   return startAt
@@ -925,14 +1077,20 @@ export function syncBoardRuntime(
 
 const scratch = new THREE.Vector3()
 const slotTarget = new THREE.Vector3()
+const pileTarget = new THREE.Vector3()
+const cardNormal = new THREE.Vector3()
+const cardEuler = new THREE.Euler()
 const boardTurn = createBoardTurnSample()
+const flopSpread = createFlopSpreadSample()
+const burnSample = createDealtCardSample()
 
 /**
  * Seconds from a board card leaving the hand to lying at rest (slide, turn,
  * rock: see sampleBoardCardTurn for how that time is shared out). Reveal
  * timing elsewhere counts on this total; retune the shares, not the total.
+ * (A flop dealt as one pile takes FLOP_SPREAD_SECONDS instead: see BoardSlot.dealSeconds.)
  */
-export const BOARD_DEAL_SECONDS = 0.62
+export const BOARD_DEAL_SECONDS = BOARD_CARD_DEAL_SECONDS
 /** How far toward the seated player (of its resting spot) a board card lies face down before it is turned. */
 const BOARD_FACE_DOWN_FORWARD = 0.16
 /** Share of the turn's rock (BOARD_TURN_ROCK, sized for the old upright board) the low-lying card dips by. */
@@ -940,23 +1098,53 @@ const BOARD_ROCK_SHARE = 0.6
 
 /** Face brightness of board cards outside the winning hand once the winners are lit. */
 const BOARD_LOSER_DIM = 0.55
+/** How fast (per second) a board card's face eases to its new brightness (the old 0.12 a frame at 60 fps). */
+const BOARD_DIM_RATE = 7.7
+/**
+ * The winning hand's board cards wear a faint, steady warm rim (the owner found
+ * the old pulsing gold one too much): it fades in over WIN_RIM_FADE_SECONDS.
+ */
+export const WIN_RIM_OPACITY = 0.3
+const WIN_RIM_FADE_SECONDS = 0.45
+
+/** Where board slot `index` comes to rest (its spot plus the slop it was set down with), into `out`. */
+function getSlotRest(slot: BoardSlot, index: number, out: THREE.Vector3) {
+  // A dealt card never lands dead on its mark. The in-plane turn would dip
+  // one bottom corner of the propped card into the felt, so it rides up by that much.
+  const slop = slot.slop
+  const slopLift = Math.abs(slop.yaw) * (BOARD_CARD_WIDTH / 2) * Math.sin(BOARD_TILT)
+  return out.set(BOARD_XS[index]! + slop.x, FELT_TOP_Y + 0.008 + slopLift, BOARD_Z + slop.z)
+}
 
 export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMotion: boolean) {
+  const dt = Number.isFinite(board.lastAnimAt) ? Math.min(0.25, Math.max(0, time - board.lastAnimAt)) : 1
+  board.lastAnimAt = time
   const winnersLit = board.slots.some(slot => slot.highlighted && slot.card.group.visible && slot.leavingAt === Number.NEGATIVE_INFINITY)
+  let litOrder = 0
   board.slots.forEach((slot, index) => {
     const group = slot.card.group
     if (!group.visible) {
       slot.stand.visible = false
       return
     }
-    // A dealt card never lands dead on its mark. The in-plane turn would dip
-    // one bottom corner of the propped card into the felt, so it rides up by that much.
     const slop = slot.slop
-    const slopLift = Math.abs(slop.yaw) * (BOARD_CARD_WIDTH / 2) * Math.sin(BOARD_TILT)
-    slotTarget.set(BOARD_XS[index]! + slop.x, FELT_TOP_Y + 0.008 + slopLift, BOARD_Z + slop.z)
+    getSlotRest(slot, index, slotTarget)
 
     if (slot.leavingAt !== Number.NEGATIVE_INFINITY) {
-      const leave = reducedMotion ? 1 : THREE.MathUtils.clamp((time - slot.leavingAt) / BOARD_CLEAR_SECONDS, 0, 1)
+      if (reducedMotion) {
+        // No sweep: the board simply fades where it lies.
+        const fade = THREE.MathUtils.clamp((time - slot.leavingAt) / REDUCED_MOTION_FADE_SECONDS, 0, 1)
+        slot.highlightMesh.visible = false
+        if (fade >= 1) {
+          group.visible = false
+          slot.leavingAt = Number.NEGATIVE_INFINITY
+          setCardOpacity(slot.card, 1)
+          return
+        }
+        setCardOpacity(slot.card, 1 - THREE.MathUtils.smoothstep(fade, 0, 1))
+        return
+      }
+      const leave = THREE.MathUtils.clamp((time - slot.leavingAt) / BOARD_CLEAR_SECONDS, 0, 1)
       if (leave >= 1) {
         group.visible = false
         slot.stand.visible = false
@@ -988,56 +1176,171 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
       slot.stand.visible = false
       return
     }
-    const progress = reducedMotion ? 1 : THREE.MathUtils.clamp((time - slot.dealtAt) / BOARD_DEAL_SECONDS, 0, 1)
+    // Under reduced motion it is simply there, faded in on its beat.
+    setCardOpacity(slot.card, reducedMotion ? THREE.MathUtils.smoothstep((time - slot.dealtAt) / REDUCED_MOTION_FADE_SECONDS, 0, 1) : 1)
+    const progress = reducedMotion ? 1 : THREE.MathUtils.clamp((time - slot.dealtAt) / slot.dealSeconds, 0, 1)
     if (!slot.launched) {
       // First frame in the air: ask where the dealer's hand is right now.
       slot.launched = true
-      slot.fromHand = !reducedMotion && board.launch !== undefined && board.launch(index, slot.origin)
+      // (A flop pile leaves the hand as one: every card asks for the first card's release.)
+      slot.fromHand = !reducedMotion && board.launch !== undefined && board.launch(slot.spreadIndex > 0 ? 0 : index, slot.origin)
     }
     const origin = slot.fromHand ? slot.origin : DEAL_DECK_POINT
     const launch = reducedMotion ? 1 : THREE.MathUtils.clamp((time - slot.dealtAt) / DEAL_LAUNCH_SECONDS, 0, 1)
     group.scale.setScalar(BOARD_CARD_WIDTH * Math.max(0.001, launch))
-    // Pitched low and flat, face down, it lands short and slides to a stop just
-    // in front of its spot; then it is turned over sideways, about its own long
-    // axis like a dealer turns a card (it never stands up taller than half its
-    // width, so it does not loom over the table mid-turn), is set back onto its
-    // spot as it comes round, and settles onto its low lean toward the seated
-    // player. The last frame is the resting pose exactly.
-    const turn = sampleBoardCardTurn(progress, slot.spinSeed, boardTurn)
-    const flip = Math.PI * (1 - turn.turn)
-    // The lean comes in over the second half of the turn; the rock is a small dip of the raised edge.
-    const lean = Math.max(0, BOARD_TILT * THREE.MathUtils.smoothstep(turn.turn, 0.45, 1) - turn.rock * BOARD_ROCK_SHARE)
-    const restZ = slotTarget.z + BOARD_FACE_DOWN_FORWARD * (1 - THREE.MathUtils.smoothstep(turn.turn, 0.1, 0.9))
-    group.position.set(
-      origin.x + (slotTarget.x - origin.x) * turn.travel,
-      slotTarget.y + (origin.y - slotTarget.y) * turn.height + turn.lift
-        + (BOARD_CARD_DEPTH / 2) * Math.sin(lean)
-        + (BOARD_CARD_WIDTH / 2) * Math.abs(Math.sin(flip)),
-      origin.z + (restZ - origin.z) * turn.travel
-    )
-    // (Euler XYZ: the turn about the card's long axis first, then its yaw, then the lean.)
-    group.rotation.set(lean, slop.yaw + turn.spin, flip * slot.flipSide)
+    if (slot.spreadIndex >= 0 && !reducedMotion) {
+      // The flop as one pile (sampleFlopSpread): pitched face down onto the first spot,
+      // turned over as one, then run out left to right, each card falling back onto its lean.
+      const pileSlot = board.slots[0]!
+      getSlotRest(pileSlot, 0, pileTarget)
+      const sample = sampleFlopSpread(progress, slot.spreadIndex, slot.pileSeed, flopSpread)
+      const flip = Math.PI * (1 - sample.turn)
+      const lean = Math.max(0, BOARD_TILT * sample.lean)
+      const pileZ = pileTarget.z + BOARD_FACE_DOWN_FORWARD * (1 - THREE.MathUtils.smoothstep(sample.turn, 0.1, 0.9))
+      // Square on the pile, then its own little slop as it is spread out.
+      const yaw = pileSlot.slop.yaw + (slop.yaw - pileSlot.slop.yaw) * sample.spread + sample.spin
+      const spotX = pileTarget.x + (slotTarget.x - pileTarget.x) * sample.spread
+      const spotY = pileTarget.y + (slotTarget.y - pileTarget.y) * sample.spread
+      const spotZ = pileZ + (slotTarget.z - pileZ) * sample.spread
+      group.rotation.set(lean, yaw, flip * slot.flipSide)
+      // Stacked along the face normal, so the pile turns over as one block (never
+      // interpenetrating on edge) and the card that ends on top is the one spread furthest.
+      // Face down that order is upside down, so the whole pile rides up by its height.
+      cardEuler.set(lean, yaw, flip * slot.flipSide)
+      cardNormal.set(0, 1, 0).applyEuler(cardEuler)
+      const stack = slot.spreadIndex * FLOP_PILE_GAP * sample.stacked
+      const pileRaise = 2 * FLOP_PILE_GAP * Math.max(0, -cardNormal.y)
+      group.position.set(
+        origin.x + (spotX - origin.x) * sample.travel + cardNormal.x * stack,
+        spotY + (origin.y - spotY) * sample.height + sample.lift
+          + (BOARD_CARD_DEPTH / 2) * Math.sin(lean)
+          + (BOARD_CARD_WIDTH / 2) * Math.abs(Math.sin(flip))
+          + cardNormal.y * stack + pileRaise,
+        origin.z + (spotZ - origin.z) * sample.travel + cardNormal.z * stack
+      )
+    } else {
+      // Pitched low and flat, face down, it lands short and slides to a stop just
+      // in front of its spot; then it is turned over sideways, about its own long
+      // axis like a dealer turns a card (it never stands up taller than half its
+      // width, so it does not loom over the table mid-turn), is set back onto its
+      // spot as it comes round, and settles onto its low lean toward the seated
+      // player. The last frame is the resting pose exactly.
+      const turn = sampleBoardCardTurn(progress, slot.spinSeed, boardTurn)
+      const flip = Math.PI * (1 - turn.turn)
+      // The lean comes in over the second half of the turn; the rock is a small dip of the raised edge.
+      const lean = Math.max(0, BOARD_TILT * THREE.MathUtils.smoothstep(turn.turn, 0.45, 1) - turn.rock * BOARD_ROCK_SHARE)
+      const restZ = slotTarget.z + BOARD_FACE_DOWN_FORWARD * (1 - THREE.MathUtils.smoothstep(turn.turn, 0.1, 0.9))
+      group.position.set(
+        origin.x + (slotTarget.x - origin.x) * turn.travel,
+        slotTarget.y + (origin.y - slotTarget.y) * turn.height + turn.lift
+          + (BOARD_CARD_DEPTH / 2) * Math.sin(lean)
+          + (BOARD_CARD_WIDTH / 2) * Math.abs(Math.sin(flip)),
+        origin.z + (restZ - origin.z) * turn.travel
+      )
+      // (Euler XYZ: the turn about the card's long axis first, then its yaw, then the lean.)
+      group.rotation.set(lean, slop.yaw + turn.spin, flip * slot.flipSide)
+    }
     // The dark stands were removed: the card rests directly on the felt.
     slot.stand.visible = false
 
-    // Winning cards rise a touch and wear a steady gold rim; the face itself
-    // is never brightened so ranks and suits stay crisp.
-    const rim = slot.highlighted && progress >= 1
-      ? 0.82 + (reducedMotion ? 0 : Math.sin(time * 3.2 + index) * 0.12)
-      : 0
-    slot.highlightMesh.visible = rim > 0
+    // Winning cards rise a hair, one after another on a soft spring, and wear a faint
+    // steady warm rim; the face itself is never brightened so ranks and suits stay crisp.
+    if (slot.highlighted && progress >= 1) {
+      if (slot.litAt === Number.NEGATIVE_INFINITY) slot.litAt = time
+    } else {
+      slot.litAt = Number.NEGATIVE_INFINITY
+    }
+    const lit = slot.litAt !== Number.NEGATIVE_INFINITY
+    const litFor = lit ? time - slot.litAt : 0
+    const rim = lit ? WIN_RIM_OPACITY * THREE.MathUtils.smoothstep(litFor / WIN_RIM_FADE_SECONDS, 0, 1) : 0
+    slot.highlightMesh.visible = rim > 0.002
     slot.highlightMaterial.opacity = rim
-    group.position.y += rim > 0 ? 0.07 : 0
+    if (lit && !reducedMotion) group.position.y += getWinnerLift(litFor, litOrder)
+    if (lit) litOrder += 1
     // Once the winning five are lit, the board cards that are not part of the
     // winning hand step back a little (cheap: one albedo scalar, no new draw).
     const dimTarget = slot.rabbit
       ? BOARD_RABBIT_DIM
       : winnersLit && !slot.highlighted && progress >= 1 ? BOARD_LOSER_DIM : 1
-    const dim = reducedMotion || Math.abs(dimTarget - slot.dim) < 0.01 ? dimTarget : slot.dim + (dimTarget - slot.dim) * 0.12
+    const eased = expApproach(slot.dim, dimTarget, BOARD_DIM_RATE, dt)
+    const dim = reducedMotion || Math.abs(dimTarget - eased) < 0.005 ? dimTarget : eased
     if (dim !== slot.dim) {
       slot.dim = dim
       slot.card.faceMaterial.color.setScalar(dim)
     }
+  })
+  animateBurnCards(board, time, reducedMotion)
+}
+
+/** True while a board card or a burn card is still moving or fading (the table is not still). */
+export function isBoardMoving(board: BoardRuntime, time: number) {
+  for (const slot of board.slots) {
+    if (slot.card.group.visible && time < slot.dealtAt + slot.dealSeconds + 0.3) return true
+    if (slot.litAt !== Number.NEGATIVE_INFINITY && time < slot.litAt + 1) return true
+  }
+  for (const burn of board.burns) {
+    if (burn.card.group.visible && (time < burn.launchAt + BURN_DEAL_SECONDS + 0.2 || burn.leavingAt !== Number.NEGATIVE_INFINITY)) return true
+  }
+  return false
+}
+
+/**
+ * The burn pile: each burn card is pitched face down (a dealt card with less
+ * spin) from the dealer's hand, or the deck, onto the pile beside the deck,
+ * a little off the one under it, and goes to the muck with the board.
+ */
+function animateBurnCards(board: BoardRuntime, time: number, reducedMotion: boolean) {
+  board.burns.forEach((burn, index) => {
+    const group = burn.card.group
+    if (!group.visible) return
+    // Its place on the pile: a hair off the one under it, never quite square.
+    const jitterX = (motionUnit(hashMotionSeed(`burn-x:${index}`), 1) - 0.5) * 0.05
+    const jitterZ = (motionUnit(hashMotionSeed(`burn-z:${index}`), 1) - 0.5) * 0.04
+    const restYaw = BURN_PILE_YAW + (burn.seed - 0.5) * 0.3
+    pileTarget.set(BURN_PILE_POINT.x + jitterX, BURN_PILE_POINT.y + index * 0.004, BURN_PILE_POINT.z + jitterZ)
+    if (burn.leavingAt !== Number.NEGATIVE_INFINITY) {
+      const leave = THREE.MathUtils.clamp((time - burn.leavingAt) / (reducedMotion ? REDUCED_MOTION_FADE_SECONDS : BOARD_CLEAR_SECONDS), 0, 1)
+      if (leave >= 1) {
+        group.visible = false
+        burn.leavingAt = Number.NEGATIVE_INFINITY
+        burn.launchAt = Number.NEGATIVE_INFINITY
+        group.scale.setScalar(BOARD_CARD_WIDTH)
+        setCardOpacity(burn.card, 1)
+        return
+      }
+      if (reducedMotion) {
+        setCardOpacity(burn.card, 1 - THREE.MathUtils.smoothstep(leave, 0, 1))
+        return
+      }
+      // Swept into the muck with the board, squaring up as it goes.
+      const slide = THREE.MathUtils.smoothstep(leave, 0, 1)
+      group.position.lerpVectors(pileTarget, MUCK_ORIGIN, slide)
+      group.position.y += Math.sin(slide * Math.PI) * 0.03 + (index + 5) * 0.004 * slide
+      group.rotation.set(0, restYaw * (1 - slide), Math.PI)
+      group.scale.setScalar(BOARD_CARD_WIDTH * (1 - slide * 0.18))
+      return
+    }
+    if (time < burn.launchAt && !reducedMotion) {
+      group.position.set(DEAL_DECK_POINT.x, -10, DEAL_DECK_POINT.z)
+      return
+    }
+    setCardOpacity(burn.card, reducedMotion ? THREE.MathUtils.smoothstep((time - burn.launchAt) / REDUCED_MOTION_FADE_SECONDS, 0, 1) : 1)
+    if (!burn.launched) {
+      burn.launched = true
+      burn.fromHand = !reducedMotion && board.launchBurn !== undefined && board.launchBurn(burn.scheduleIndex, burn.origin)
+    }
+    const origin = burn.fromHand ? burn.origin : DEAL_DECK_POINT
+    const progress = reducedMotion ? 1 : THREE.MathUtils.clamp((time - burn.launchAt) / BURN_DEAL_SECONDS, 0, 1)
+    const launch = reducedMotion ? 1 : THREE.MathUtils.clamp((time - burn.launchAt) / DEAL_LAUNCH_SECONDS, 0, 1)
+    group.scale.setScalar(BOARD_CARD_WIDTH * Math.max(0.001, launch))
+    const dealt = sampleDealtCard(progress, burn.seed, BURN_SPIN_SCALE, burnSample)
+    group.position.set(
+      origin.x + (pileTarget.x - origin.x) * dealt.travel,
+      pileTarget.y + (origin.y - pileTarget.y) * dealt.height + dealt.lift,
+      origin.z + (pileTarget.z - origin.z) * dealt.travel
+    )
+    // Face down all the way: the burn is never seen.
+    group.rotation.set(0, restYaw + dealt.spin, Math.PI)
   })
 }
 

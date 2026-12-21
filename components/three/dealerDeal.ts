@@ -171,6 +171,12 @@ export function sampleDealtCard(progress: number, seed: number, spinScale: numbe
   return out
 }
 
+/**
+ * Seconds from a board card leaving the hand to lying at rest (slide, turn,
+ * rock: see sampleBoardCardTurn). cardMeshes re-exports it as BOARD_DEAL_SECONDS.
+ */
+export const BOARD_CARD_DEAL_SECONDS = 0.62
+
 /** A board card's time: slid out face down, turned up on its far edge, then rocking onto its prop. */
 export const BOARD_TURN_SLIDE_END = 0.42
 export const BOARD_TURN_FLIP_END = 0.88
@@ -217,6 +223,211 @@ export function sampleBoardCardTurn(progress: number, seed: number, out: BoardTu
   out.turn = 1
   out.rock = p >= 1 ? 0 : BOARD_TURN_ROCK * Math.sin(u * Math.PI) * (1 - u)
   return out
+}
+
+// ---------------------------------------------------------------------------
+// Settling curves shared by the board, the showdown flip and the burn pile.
+// Pure functions of time (frame-rate independent), exact at both ends.
+// ---------------------------------------------------------------------------
+
+/**
+ * A damped spring's step response, 0 -> 1 over `u` 0..1 of its time: a quick
+ * rise, one overshoot (about e^(-pi z / sqrt(1 - z^2)) for damping z: 0.6 is
+ * ~9%), a faint ring, and exactly 1 from u = 1 on (the last of the ring is
+ * blended out over the final quarter, so nothing pops when it stops).
+ */
+export function springStep(u: number, damping = 0.6, frequency = 11): number {
+  if (!(u > 0)) return 0
+  if (u >= 1) return 1
+  const z = clamp(damping, 0.05, 0.95)
+  const wd = frequency * Math.sqrt(1 - z * z)
+  const decay = Math.exp(-z * frequency * u)
+  const x = 1 - decay * (Math.cos(wd * u) + (z / Math.sqrt(1 - z * z)) * Math.sin(wd * u))
+  const w = smooth((u - 0.75) / 0.25)
+  return x + (1 - x) * w
+}
+
+/**
+ * Frame-rate independent chase: where `current` is after `dt` seconds of
+ * closing on `target` at `rate` per second (1 - e^(-rate dt) of the gap).
+ */
+export function expApproach(current: number, target: number, rate: number, dt: number): number {
+  if (!(dt > 0)) return current
+  return target + (current - target) * Math.exp(-rate * dt)
+}
+
+// ---------------------------------------------------------------------------
+// The flop: three cards pitched out together as one face-down pile, turned
+// over as one, then spread left to right with a finger (the bottom card stays
+// on the first spot, the top card runs furthest), each settling onto its lean.
+// ---------------------------------------------------------------------------
+
+/** Seconds from the pile leaving the hand to the third card lying still on its lean. */
+export const FLOP_SPREAD_SECONDS = 1.45
+/** Shares of that time: the pile stops, the pile is face up, the spread starts and ends, the lean begins. */
+export const FLOP_PILE_LAND = 0.22
+export const FLOP_FLIP_END = 0.46
+export const FLOP_SPREAD_START = 0.52
+export const FLOP_SPREAD_END = 0.78
+const FLOP_LEAN_START = 0.7
+/** Card 1 (the middle card) is dragged out this share of the spread after the top card starts. */
+const FLOP_MIDDLE_LAG = 0.14
+
+export interface FlopSpreadSample extends BoardTurnSample {
+  /** 0 = in the pile on the first card's spot, 1 = on its own spot. */
+  spread: number
+  /** 0..1 how much of its resting lean it has (a spring: briefly a little past 1). */
+  lean: number
+  /** 1 while it lies on the pile (above the cards under it), 0 once it is spread clear. */
+  stacked: number
+}
+
+export function createFlopSpreadSample(): FlopSpreadSample {
+  return { travel: 0, height: 1, lift: 0, spin: 0, turn: 0, rock: 0, spread: 0, lean: 0, stacked: 1 }
+}
+
+/** How far a flop card has been run out (0..1), as a felt-braked slide. */
+function flopSpreadTravel(s: number, index: number) {
+  // (The bottom card does not move: its pile spot is its own spot. It runs the same curve
+  // so nothing about it jumps.)
+  const start = index === 1 ? FLOP_MIDDLE_LAG : 0
+  const k = clamp01((s - start) / (1 - start))
+  return 1 - Math.pow(1 - k, 2.6)
+}
+
+/**
+ * Flop card `index` (0..2, its board slot) at `progress` of FLOP_SPREAD_SECONDS.
+ * `seed` is the PILE's seed (the same for all three, so they fly as one).
+ * At progress 1 every field is exactly at rest: travel 1, turn 1, spread 1,
+ * lean 1, everything else 0.
+ */
+export function sampleFlopSpread(progress: number, index: number, seed: number, out: FlopSpreadSample): FlopSpreadSample {
+  const p = clamp01(progress)
+  out.rock = 0
+  if (p >= 1) {
+    out.travel = 1
+    out.height = 0
+    out.lift = 0
+    out.spin = 0
+    out.turn = 1
+    out.spread = 1
+    out.lean = 1
+    out.stacked = 0
+    return out
+  }
+  if (p < FLOP_PILE_LAND) {
+    // Pitched low and flat as one squared pile, it lands short and slides to a stop.
+    sampleDealtCard(p / FLOP_PILE_LAND, seed, 0.22, out)
+    out.turn = 0
+    out.spread = 0
+    out.lean = 0
+    out.stacked = 1
+    return out
+  }
+  out.travel = 1
+  out.height = 0
+  out.spin = 0
+  if (p < FLOP_FLIP_END) {
+    // Turned over as one: picked up gently by the near edge, it falls face up still moving.
+    const f = (p - FLOP_PILE_LAND) / (FLOP_FLIP_END - FLOP_PILE_LAND)
+    out.turn = 0.45 * smooth(f) + 0.55 * Math.pow(f, 2.4)
+    out.lift = 0
+    out.spread = 0
+    out.lean = 0
+    out.stacked = 1
+    return out
+  }
+  out.turn = 1
+  // The face-up pile slaps down: one small hop that dies before the spread.
+  const h = clamp01((p - FLOP_FLIP_END) / (FLOP_SPREAD_START - FLOP_FLIP_END))
+  out.lift = h < 1 ? 0.012 * Math.sin(h * Math.PI) * (1 - h) : 0
+  const s = clamp01((p - FLOP_SPREAD_START) / (FLOP_SPREAD_END - FLOP_SPREAD_START))
+  out.spread = flopSpreadTravel(s, index)
+  // It drops off the card under it as it clears it.
+  out.stacked = 1 - smooth(out.spread)
+  // Once clear of its neighbours, each card falls back onto its lean (the bottom card first).
+  const leanStart = FLOP_LEAN_START + index * 0.03
+  out.lean = springStep((p - leanStart) / (1 - leanStart), 0.6, 8)
+  return out
+}
+
+/** When (seconds into the flop) the pile lands, is turned face up, and starts to spread: for the sounds. */
+export const FLOP_SPREAD_BEATS = {
+  land: FLOP_PILE_LAND * FLOP_SPREAD_SECONDS,
+  flip: FLOP_FLIP_END * FLOP_SPREAD_SECONDS,
+  spread: FLOP_SPREAD_START * FLOP_SPREAD_SECONDS,
+} as const
+
+// ---------------------------------------------------------------------------
+// A burn card: pitched face down onto the burn pile beside the deck. Seconds
+// from leaving the hand to lying still; it is a dealt card (sampleDealtCard)
+// with less spin.
+// ---------------------------------------------------------------------------
+
+export const BURN_DEAL_SECONDS = 0.46
+export const BURN_SPIN_SCALE = 0.4
+
+// ---------------------------------------------------------------------------
+// The showdown flip: a hole card is picked up by its near edge, turned over on
+// its long edge, and dropped face up with one small bounce.
+// ---------------------------------------------------------------------------
+
+/** Seconds one card takes to turn over at showdown, and the gap before the second card starts. */
+export const SHOWDOWN_FLIP_SECONDS = 0.52
+export const SHOWDOWN_FLIP_STAGGER_SECONDS = 0.09
+/** Peak height (table units) the card is lifted to while it turns, and its landing bounce. */
+export const SHOWDOWN_FLIP_LIFT = 0.075
+const SHOWDOWN_FLIP_BOUNCE = 0.012
+
+export interface ShowdownFlipSample {
+  /** 0 = as it was, 1 = fully turned over. */
+  turn: number
+  /** Height above its resting spot (table units). Never below 0. */
+  lift: number
+}
+
+export function createShowdownFlipSample(): ShowdownFlipSample {
+  return { turn: 0, lift: 0 }
+}
+
+/** The flip at `t` 0..1 of SHOWDOWN_FLIP_SECONDS. Exactly turned over and at rest from t = 1. */
+export function sampleShowdownFlip(t: number, out: ShowdownFlipSample): ShowdownFlipSample {
+  const p = clamp01(t)
+  if (p >= 1) {
+    out.turn = 1
+    out.lift = 0
+    return out
+  }
+  // Turned between 0.12 and 0.78: slow off the felt, quick over the top, eased onto its face.
+  const r = clamp01((p - 0.12) / 0.66)
+  out.turn = r < 0.5 ? 4 * r * r * r : 1 - Math.pow(-2 * r + 2, 3) / 2
+  if (p < 0.3) {
+    // Picked up: the near edge rises first.
+    out.lift = SHOWDOWN_FLIP_LIFT * smooth(p / 0.3)
+  } else if (p < 0.82) {
+    // Held up through the turn, then let fall (it accelerates onto the felt).
+    const d = (p - 0.3) / 0.52
+    out.lift = SHOWDOWN_FLIP_LIFT * (1 - d * d)
+  } else {
+    // One small bounce as it slaps down, dead by the end.
+    const b = (p - 0.82) / 0.18
+    out.lift = SHOWDOWN_FLIP_BOUNCE * Math.sin(b * Math.PI) * (1 - b)
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// Winning board cards: lifted a hair on a soft spring, one after another.
+// ---------------------------------------------------------------------------
+
+/** How high (table units) a board card in the winning hand rises, how long it takes, and the stagger along the board. */
+export const WINNER_LIFT = 0.035
+export const WINNER_LIFT_SECONDS = 0.5
+export const WINNER_LIFT_STAGGER_SECONDS = 0.07
+
+/** Lift of a winning board card `since` seconds after the winners were lit (`order` = its place among them). */
+export function getWinnerLift(since: number, order: number): number {
+  return WINNER_LIFT * springStep((since - order * WINNER_LIFT_STAGGER_SECONDS) / WINNER_LIFT_SECONDS, 0.5, 10)
 }
 
 /** A folded hand's toss, as fractions of the fold cue: let go, touch down, stopped. */
@@ -305,15 +516,29 @@ export interface BoardDealEntry {
   offset: number
 }
 
+export interface BoardDealOptions {
+  /** Seconds before the first burn card (the dealer's reach). Default DEAL_BOARD_LEAD_SECONDS; 0 when the deck deals itself. */
+  lead?: number
+  /** A whole flop (slots 0, 1 and 2 together) goes out as one pile at one moment, to be turned and spread (sampleFlopSpread). */
+  flopPile?: boolean
+}
+
+/** True when `slots` holds the whole flop, so it can go out as one pile. */
+export function isWholeFlop(slots: readonly number[]): boolean {
+  return slots.includes(0) && slots.includes(1) && slots.includes(2)
+}
+
 /**
  * Burn-then-deal plan for the board slots about to be dealt (ascending): a
- * burn before the flop, the turn and the river, the flop in a quick spread.
+ * burn before the flop, the turn and the river, the flop in a quick spread
+ * (or, with `flopPile`, as one pile released at one moment).
  */
-export function planBoardDeal(slots: readonly number[]): BoardDealEntry[] {
+export function planBoardDeal(slots: readonly number[], options: BoardDealOptions = {}): BoardDealEntry[] {
   const plan: BoardDealEntry[] = []
-  let at = DEAL_BOARD_LEAD_SECONDS
+  let at = options.lead ?? DEAL_BOARD_LEAD_SECONDS
   let lastStreet = -1
   let first = true
+  const pile = options.flopPile === true && isWholeFlop(slots)
   for (const slot of slots) {
     const street = slot < 3 ? 0 : slot - 2
     if (street !== lastStreet) {
@@ -321,13 +546,28 @@ export function planBoardDeal(slots: readonly number[]): BoardDealEntry[] {
       plan.push({ kind: 'burn', slot: -1, offset: at })
       at += BURN_TO_CARD_SECONDS
       lastStreet = street
-    } else {
+    } else if (!(pile && street === 0)) {
       at += FLOP_CARD_GAP_SECONDS
     }
     plan.push({ kind: street === 0 ? 'flop' : street === 1 ? 'turn' : 'river', slot, offset: at })
     first = false
   }
+  // A flop that goes out as one pile still takes its time on the felt (turn, spread) before the next street.
+  if (pile) {
+    const flopAt = plan.find(entry => entry.kind === 'flop')!.offset
+    // (The pile goes at the first flop card's moment, so the later streets already moved up by
+    // the two flop gaps; they wait as long after the spread as they used to after the third card.)
+    const extra = FLOP_SPREAD_SECONDS - BOARD_CARD_DEAL_SECONDS
+    for (const entry of plan) if (entry.offset > flopAt && extra > 0) entry.offset += extra
+  }
   return plan
+}
+
+/** Burn cards only, in deal order (their offsets). */
+export function getBurnOffsets(plan: readonly BoardDealEntry[]): number[] {
+  const offsets: number[] = []
+  for (const entry of plan) if (entry.kind === 'burn') offsets.push(entry.offset)
+  return offsets
 }
 
 /** Board cards only (no burn cards), in deal order, as the room's slots need them. */
@@ -339,9 +579,14 @@ export function getBoardCardOffsets(plan: readonly BoardDealEntry[]): number[] {
 
 /** `slotTargets[slot]` is where board slot `slot` lies, in the dealer's seat space. */
 export function buildBoardDealSchedule(startedAt: number, plan: readonly BoardDealEntry[], slotTargets: readonly Vec3[]): DealerSchedule {
-  const cards: DealerCard[] = plan.map(entry => {
+  const cards: DealerCard[] = []
+  plan.forEach((entry, index) => {
+    // Cards let go at the same moment (the flop as one pile) are one stroke of the hand, aimed
+    // at the first of them; the others leave with it (their launch asks for the first card's release).
+    const before = index > 0 ? plan[index - 1]! : null
+    if (before && entry.kind !== 'burn' && before.kind === entry.kind && before.offset === entry.offset) return
     const target = entry.slot >= 0 ? slotTargets[entry.slot] ?? [0, 0, 0] : [0, 0, 0]
-    return { kind: entry.kind, releaseAt: entry.offset, target: [target[0], target[1], target[2]], slot: entry.slot }
+    cards.push({ kind: entry.kind, releaseAt: entry.offset, target: [target[0], target[1], target[2]], slot: entry.slot })
   })
   return finishSchedule(startedAt, cards)
 }

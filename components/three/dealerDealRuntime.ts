@@ -6,6 +6,7 @@ import {
   canDealerDeal,
   findDealCard,
   getBoardCardOffsets,
+  getBurnOffsets,
   getDealCardRelease,
   getHoleDealTiming,
   planBoardDeal,
@@ -109,10 +110,14 @@ export function createHoleDeal(dealer: DealerSeatLike, recipients: readonly Deal
   }
 }
 
-/** The plan and card offsets for dealing the board slots in `slots` (ascending). */
-export function planDealerBoard(slots: readonly number[]) {
-  const plan = planBoardDeal(slots)
-  return { plan, offsets: getBoardCardOffsets(plan) }
+/**
+ * The plan, card offsets and burn offsets for dealing the board slots in `slots`
+ * (ascending). `byHand` false: nobody reaches for the deck (no lead before the burn).
+ * `flopPile`: a whole flop goes out as one pile to be turned and spread.
+ */
+export function planDealerBoard(slots: readonly number[], options: { byHand?: boolean; flopPile?: boolean } = {}) {
+  const plan = planBoardDeal(slots, { lead: options.byHand === false ? 0 : undefined, flopPile: options.flopPile })
+  return { plan, offsets: getBoardCardOffsets(plan), burnOffsets: getBurnOffsets(plan) }
 }
 
 /** Board deal (burn cards included) starting at scene time `startedAt`. */
@@ -174,4 +179,16 @@ export function findHoleCardIndex(deal: DealerRuntime, order: number, round: num
 
 export function findBoardCardIndex(deal: DealerRuntime, slot: number): number {
   return deal.kind === 'board' ? findDealCard(deal.schedule, 'board', slot, 0, 0) : -1
+}
+
+/** The schedule index of burn card `ordinal` (0 = the first burn of this deal), or -1. */
+export function findBurnCardIndex(deal: DealerRuntime, ordinal: number): number {
+  if (deal.kind !== 'board') return -1
+  let seen = 0
+  for (let index = 0; index < deal.schedule.cards.length; index += 1) {
+    if (deal.schedule.cards[index]!.kind !== 'burn') continue
+    if (seen === ordinal) return index
+    seen += 1
+  }
+  return -1
 }
