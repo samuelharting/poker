@@ -132,7 +132,7 @@ import {
   updateHeroHands,
   type FirstPersonHands,
 } from './firstPersonHands'
-import { getHeroPushStyle, getHeroRakePull, HERO_CHIP_TRICK_SECONDS, HERO_RAKE } from './firstPersonHandPose'
+import { FOLD_RELEASE_AT as HERO_FOLD_RELEASE_AT, getHeroPushStyle, getHeroRakePull, HERO_CHIP_TRICK_SECONDS, HERO_RAKE, WAGER_DEPART_SECONDS } from './firstPersonHandPose'
 import { CHILL_BLOOM_SCALE, applySceneMode, type SceneMode } from './sceneMode'
 import { createRoomTv } from './roomTv'
 import { createRoomLeaderboardBoard } from './roomLeaderboardBoard'
@@ -1847,8 +1847,17 @@ function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal:
     now * 1000
   )
   // Heard as it is seen: a fold's cards hit the felt, a check's knuckles knock (lib/audio/tableSoundBus.ts).
-  // (A rigged seat's fold is heard from animateSeat, once it has picked how it folds.)
-  if (player.actionKey && seat.actionKey !== player.actionKey && !(player.actionCue === 'fold' && !player.isHero && seat.avatar)) emitSeatActionSound(player.actionCue, seat.root.position.x, seat.root.position.z, getPokerActionMotionProfile(player.actionCue, { actionKey: player.actionKey, playerId: player.id, wagerIntensity: player.wagerIntensity }).checkStyle === 'double')
+  if (player.actionKey && seat.actionKey !== player.actionKey) {
+    const profile = getPokerActionMotionProfile(player.actionCue, { actionKey: player.actionKey, playerId: player.id, wagerIntensity: player.wagerIntensity })
+    if (player.actionCue === 'fold' && player.isHero) {
+      // The hero's fingers let go on their own gesture's clock (firstPersonHandPose poseFold's tempo).
+      const tempo = profile.foldStyle === 'snap' ? 1.25 : profile.foldStyle === 'toss' ? 1.05 : 0.9
+      emitFoldSound(seat.root.position.x, seat.root.position.z, HERO_FOLD_RELEASE_AT / tempo, 0.5 / tempo)
+    } else if (player.actionCue !== 'fold' || !seat.avatar) {
+      // (A rigged seat's fold is heard from animateSeat, once it has picked how it folds.)
+      emitSeatActionSound(player.actionCue, seat.root.position.x, seat.root.position.z, profile.checkStyle === 'double')
+    }
+  }
   seat.actionKey = player.actionKey
 
   // A fresh deal: first cards, or a new hand while last hand's cards are still
@@ -3047,7 +3056,7 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       }
       // Raked in once the closing call is on its way; the caller's own pile is taken as it arrives.
       wager.collectStartedAt = now + (closingChips > 0
-        ? WAGER_DEPART_SECONDS + getWagerTravelSeconds(wager, player) * CLOSING_SWEEP_AT
+        ? WAGER_DEPART_SECONDS + (wager.handPushed ? getWagerTravelSeconds(wager, player) + HERO_LET_GO_SECONDS : getWagerTravelSeconds(wager, player) * CLOSING_SWEEP_AT)
         : closing ? CLOSING_SWEEP_WAIT_SECONDS : foldWin ? FOLD_WIN_LEAD_SECONDS : 0)
       wager.collectCaptured = false
       wager.collectCount = getWagerChipCount(outAmount || wager.amount, view.bigBlind, wager.chipMeshes.length)
@@ -3150,11 +3159,11 @@ function resetChipTransforms(chips: THREE.Mesh[], basePositions: THREE.Vector3[]
 }
 
 const WAGER_COLLECT_SECONDS = 0.46
-/** From the server's action to the chips leaving the stack: the hand's reach (the hero's gesture shares it, see HeroActionClock). */
-const WAGER_DEPART_SECONDS = 0.25
 /** A call that closes the street: the bets already out are raked this long after it, and its own pile this far into its way. */
 const CLOSING_SWEEP_WAIT_SECONDS = 0.55
 const CLOSING_SWEEP_AT = 0.9
+/** The hero's fingers stay on their pile to the end of its way (firstPersonHandPose WAGER_LET_GO): the rake only takes it after that. */
+const HERO_LET_GO_SECONDS = 0.03
 /** Everyone folded: a beat to see the last fold before the pot moves. */
 const FOLD_WIN_LEAD_SECONDS = 0.4
 
