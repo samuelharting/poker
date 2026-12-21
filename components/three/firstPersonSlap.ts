@@ -11,7 +11,6 @@ import { slapSwing, type SlapCue } from './companionSlap'
 const point = new THREE.Vector3()
 const push = new THREE.Vector3()
 const along = new THREE.Vector3()
-const elbow = new THREE.Vector3()
 const backOfHand = new THREE.Vector3()
 const across = new THREE.Vector3()
 const toCamera = new THREE.Quaternion()
@@ -21,8 +20,8 @@ const palm = new THREE.Vector3()
 const from = new THREE.Vector3()
 const swing = { back: 0, up: 0 }
 
-/** Where the forearm comes in from (camera space, metres): low and to that hand's side. */
-const ELBOW = { x: 0.34, y: -0.62, z: -0.18 }
+/** The forearm from the hand down (camera space): steeply from below and that side, so the palm meets her and the whole hand is in view. */
+const ELBOW = { x: 0.2, y: -0.62, z: 0.42 }
 
 export function applyHeroSlap(hands: FirstPersonHands, cue: SlapCue | null, camera: THREE.PerspectiveCamera) {
   if (!cue || !cue.hero || cue.weight <= 0.001 || !hands.root.visible) return
@@ -35,9 +34,8 @@ export function applyHeroSlap(hands: FirstPersonHands, cue: SlapCue | null, came
   slapSwing(cue.since, swing)
   point.addScaledVector(push, -swing.back * 0.8)
   point.y += swing.up * 0.8
-  // The forearm runs from low at his side to the hand; the palm faces the way it swings.
-  elbow.set(ELBOW.x * side, ELBOW.y, ELBOW.z)
-  along.subVectors(point, elbow).normalize()
+  // The forearm comes up from low at his side to the hand; the palm faces the way it swings.
+  along.set(-ELBOW.x * side, -ELBOW.y, -ELBOW.z).normalize()
   backOfHand.copy(push).negate().addScaledVector(along, push.dot(along)).normalize()
   across.crossVectors(backOfHand, from.copy(along).negate()).normalize()
   turned.setFromRotationMatrix(basis.makeBasis(across, backOfHand, from))

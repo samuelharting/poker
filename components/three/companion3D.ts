@@ -152,7 +152,7 @@ export const COMPANION_SEAT_OFFSET = { x: 0.5, y: 0, z: 0.98 } as const
 /** Where she turns for him: beside his chair, a little behind his shoulder (seat-root space). */
 export const COMPANION_ARRIVAL_OFFSET = { x: 0.98, y: 0, z: 0.42 } as const
 /** How square his palm meets her: the angle (rad) between his arm and the way his hand swings, seated and first person. */
-const SLAP_TURN = { seat: 0.78, hero: 0.95 } as const
+const SLAP_TURN = { seat: 0.78, hero: 0.1 } as const
 
 /** Facing at the start of the turn so that half way round her back is square to a hand swung by that arm. */
 function arrivalYaw(shoulder: THREE.Vector3, spot: THREE.Vector3, side: 1 | -1, turn: number): number {
@@ -175,7 +175,7 @@ export const COMPANION_CHAIR_TOP = { x: 0.26, y: 1.5, z: 0.52 } as const
 export const HERO_COMPANION_SCREEN = { x: -0.6, distance: 2.3, minDistance: 1.3, maxDistance: 9, scale: 0.85, turn: 0.22 } as const
 export type HeroCompanionScreen = { readonly [K in keyof typeof HERO_COMPANION_SCREEN]: number }
 /** Where she turns for the hero: closer, within his arm's reach, still left of the cards. */
-export const HERO_ARRIVAL_SCREEN: HeroCompanionScreen = { ...HERO_COMPANION_SCREEN, x: -0.4, distance: 1.85, minDistance: 1.4 }
+export const HERO_ARRIVAL_SCREEN: HeroCompanionScreen = { ...HERO_COMPANION_SCREEN, x: -0.4, distance: 1.65, minDistance: 1.4 }
 /** Outer edge of the rail (felt + padded rail): she never steps inside it. */
 export const TABLE_KEEP_OUT = { x: TABLE_FELT_SEMI_AXIS_X + RAIL_WIDTH, z: TABLE_FELT_SEMI_AXIS_Z + RAIL_WIDTH } as const
 /** Model height in local units at scale 1. */
@@ -371,6 +371,7 @@ export function computeHeroCompanionPlacement(
     scale,
     shoulder: null,
     arrival: { position, yaw },
+    // (His left hand, the near one: up off the rail and onto her as her back is square to him.)
     slapSide: -1,
     slapShoulder: origin.clone().addScaledVector(right, -0.24).setY(origin.y - 0.35),
     // Into the picture from the left.

@@ -114,7 +114,7 @@ describe('the slap: on her real body', () => {
           // Her back is to the way the hand comes from, and the spot is an arm's length off.
           const facing = her.runtime.group.rotation.y
           expect(new THREE.Vector3(Math.sin(facing), 0, Math.cos(facing)).dot(cue.push)).toBeGreaterThan(0.95)
-          expect(cue.point.distanceTo(placement.slapShoulder)).toBeLessThan(options.hero ? 2.05 : 0.95)
+          expect(cue.point.distanceTo(placement.slapShoulder)).toBeLessThan(options.hero ? 2.15 : 0.95)
           expect(cue.weight).toBeGreaterThan(0.95)
           floor = hips.y
         }

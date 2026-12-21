@@ -75,6 +75,21 @@ texture('body_color').setImage(await sharp(path.join(work, 'body_color.png')).we
 texture('body_roughness').setImage(await sharp(path.join(work, 'body_roughness.png')).webp({ lossless: true }).toBuffer())
 texture('head_color').setImage(await sharp(path.join(work, 'head_color.png')).webp({ quality: 90, smartSubsample: true }).toBuffer())
 
+// Her face: the last likeness pass (shape and colour), over her face and the rim of the old head together.
+const facePrimitive = root.listNodes().find(entry => entry.getMesh()?.getName() === 'Face').getMesh().listPrimitives()[0]
+for (const [name, target] of [['face', facePrimitive], ['oldhead', head]]) {
+  dump(`${name}-pos.f32`, target.getAttribute('POSITION').getArray(), Float32Array)
+  dump(`${name}-nrm.f32`, target.getAttribute('NORMAL').getArray(), Float32Array)
+}
+writeFileSync(path.join(work, 'face_color.webp'), texture('face_color').getImage())
+execFileSync(flag('python', 'python'), [path.join(repo, 'scripts/blender/lady-luck-face-finish.py'), work], { stdio: ['ignore', 'pipe', 'inherit'] })
+  .toString().split('\n').filter(Boolean).forEach(line => console.log(line.trim()))
+for (const [name, target] of [['face', facePrimitive], ['oldhead', head]]) {
+  target.getAttribute('POSITION').setArray(load(`${name}-pos-out.f32`, Float32Array))
+  target.getAttribute('NORMAL').setArray(load(`${name}-nrm-out.f32`, Float32Array))
+}
+texture('face_color').setImage(await sharp(path.join(work, 'face_color.png')).webp({ quality: 90, smartSubsample: true }).toBuffer())
+
 // The bills: one small mesh, one tiny texture of made-up play money (no real note's design).
 const bill = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="80">
   <rect width="32" height="80" fill="#b9cba4"/><rect x="2" y="2" width="28" height="76" fill="none" stroke="#5f8258" stroke-width="2"/>

@@ -451,7 +451,7 @@ export function updateCompanionMotion(motion: CompanionMotion, input: CompanionM
     const forward = 0.02 + (swing > 0 ? 0.3 : 0.32) * swing * walk + 0.018 * Math.sin(t * 0.53 + index) * still * quiet
     // On the turn her hands float out and trail a little behind.
     const trail = -dir * side * 0.22 * spin
-    hangArm(pose, index, forward + trail * (1 - 0.7 * startled) + 0.1 * startled, 0.15 + 0.17 * spin * (1 - 0.6 * startled) + 0.02 * walk + 0.12 * startled, 0.2 + (0.15 * Math.max(0, swing) - 0.05) * walk + 0.22 * spin + 0.8 * startled)
+    hangArm(pose, index, forward + trail * (1 - 0.7 * startled) + 0.1 * startled, 0.15 + 0.17 * spin * (1 - 0.6 * startled) + 0.02 * walk + 0.12 * startled, 0.2 + (0.15 * Math.max(0, swing) - 0.05) * walk + 0.22 * spin + 0.45 * startled)
     const onHip = smooth(s.hipWeight[index]!)
     placeArm(pose, index, onHip, 'pelvis', HIP.wrist, HIP.elbow, HIP.fingers, HIP.palm)
     if (onHip > 0.4) pose.hands[index] = 'hip'
