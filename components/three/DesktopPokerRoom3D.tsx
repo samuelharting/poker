@@ -1817,6 +1817,8 @@ function syncSeatAppearance(
 /** Hole cards: each card's flight, the stagger between seats and the flip. */
 const DEAL_STEP_SECONDS = 0.05
 const DEAL_FLIGHT_SECONDS = 0.36
+/** The hero's own table cards turn on the old quick ease (the showdown flip is for opponents' reveals). */
+const HERO_CARD_FLIP_SECONDS = 0.35
 
 /** Seats in dealing order: clockwise, starting left of the button. */
 function getDealOrder(players: readonly ThreePlayerView[]) {
@@ -4604,16 +4606,23 @@ function animateSeat(
       const currentFlip = Number(card.userData.flip ?? Math.PI)
       const flips = seat.flipAnim ?? (seat.flipAnim = [])
       let anim = flips[index]
+      // (The hero's own cards keep the old quick turn: a peek must never pick up the showdown's beat.)
+      const showdownFlip = !seat.isHero
       if (!anim || anim.to !== flipTarget) {
-        anim = { from: currentFlip, to: flipTarget, startedAt: time + (faceUp && currentFlip > 1 ? index * SHOWDOWN_FLIP_STAGGER_SECONDS : 0) }
+        anim = { from: currentFlip, to: flipTarget, startedAt: time + (showdownFlip && faceUp && currentFlip > 1 ? index * SHOWDOWN_FLIP_STAGGER_SECONDS : 0) }
         flips[index] = anim
       }
-      const flipT = reducedMotion ? 1 : THREE.MathUtils.clamp((time - anim.startedAt) / SHOWDOWN_FLIP_SECONDS, 0, 1)
-      const flipSample = sampleShowdownFlip(flipT, showdownFlipSample)
+      const flipT = reducedMotion ? 1 : THREE.MathUtils.clamp((time - anim.startedAt) / (showdownFlip ? SHOWDOWN_FLIP_SECONDS : HERO_CARD_FLIP_SECONDS), 0, 1)
+      if (showdownFlip) {
+        sampleShowdownFlip(flipT, showdownFlipSample)
+      } else {
+        showdownFlipSample.turn = flipT < 0.5 ? 4 * flipT * flipT * flipT : 1 - Math.pow(-2 * flipT + 2, 3) / 2
+        showdownFlipSample.lift = Math.sin(flipT * Math.PI) * 0.08
+      }
       // (Until its own beat the second card lies as it was: face down.)
-      const flip = anim.from + (anim.to - anim.from) * flipSample.turn
+      const flip = anim.from + (anim.to - anim.from) * showdownFlipSample.turn
       card.userData.flip = flip
-      const flipArc = anim.from === anim.to ? 0 : flipSample.lift
+      const flipArc = anim.from === anim.to ? 0 : showdownFlipSample.lift
       const travel = 1 - cardEase
       // Launch: a quick grow out of the deck so nothing pops into being.
       const launch = reducedMotion ? 1 : THREE.MathUtils.clamp((time - seat.dealStartedAt - dealDelay) / DEAL_LAUNCH_SECONDS, 0, 1)
@@ -4650,8 +4659,35 @@ function animateSeat(
       // Spinning in flight, unwinding through the slide, flat and square at rest.
       card.rotation.set(0, baseYaw + dealt.spin + side * foldSpread * FOLD_CARD_TWIST, flip)
     })
+    // Mucked cards come to rest on the felt, never through it (a tilted card's low corner
+    // could dip under it as it lands and skids).
+    if (foldToss) keepCardsOnFelt(seat)
   } else {
     seat.cards.visible = false
+  }
+}
+
+const feltCorner = new THREE.Vector3()
+/** Lifts any of the seat's hole cards whose lowest corner is under the felt until it rests on it. */
+function keepCardsOnFelt(seat: SeatRuntime) {
+  const scale = Math.max(1e-3, seat.root.scale.y)
+  for (const card of seat.holeCards) {
+    if (!card.group.visible) continue
+    const geometry = card.edgeMesh.geometry
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    const box = geometry.boundingBox!
+    card.edgeMesh.updateWorldMatrix(true, false)
+    let lowest = Number.POSITIVE_INFINITY
+    for (let corner = 0; corner < 8; corner += 1) {
+      feltCorner.set(
+        corner & 1 ? box.max.x : box.min.x,
+        corner & 2 ? box.max.y : box.min.y,
+        corner & 4 ? box.max.z : box.min.z
+      ).applyMatrix4(card.edgeMesh.matrixWorld)
+      lowest = Math.min(lowest, feltCorner.y)
+    }
+    const floor = FELT_TOP_Y + 0.002
+    if (lowest < floor) card.group.position.y += (floor - lowest) / scale
   }
 }
 
