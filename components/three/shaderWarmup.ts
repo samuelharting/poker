@@ -344,6 +344,7 @@ export class LinkGuard {
   private readonly native: RenderBufferDirect
   private readonly lights: THREE.Object3D[] = []
   private readonly depthMaterials = new Map<number, THREE.MeshDepthMaterial>()
+  private readonly casterMaterials = new Map<string, THREE.MeshDepthMaterial>()
   private readonly bufferTarget = new THREE.WebGLRenderTarget(1, 1)
   private lightsFrame = -1
   private budgetFrame = -1
@@ -372,6 +373,8 @@ export class LinkGuard {
     this.renderer.renderBufferDirect = this.native
     this.depthMaterials.forEach(material => material.dispose())
     this.depthMaterials.clear()
+    this.casterMaterials.forEach(material => material.dispose())
+    this.casterMaterials.clear()
     this.bufferTarget.dispose()
   }
 
@@ -493,9 +496,23 @@ export class LinkGuard {
     root.traverse(object => {
       const mesh = object as THREE.Mesh
       if (!mesh.isMesh || !mesh.castShadow || !mesh.material) return
-      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-        jobs.push({ mesh, material: mesh.customDepthMaterial ?? this.depthMaterialFor(material) })
+      const own = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      // three casts everything with one shared depth material and looks its program up again every
+      // time the kind of mesh changes from one caster to the next. A material per kind keeps its
+      // program. (Not for alpha-cut casters: those need their own map, which three gives them.)
+      if (!mesh.customDepthMaterial && own.every(material => !(material.alphaTest > 0) && !material.alphaToCoverage)) {
+        const first = own[0] as THREE.MeshStandardMaterial
+        const side = first.shadowSide ?? SHADOW_SIDE[first.side]!
+        const kind = `${meshKind(mesh)}|${side}${first.map ? 'm' : ''}`
+        let shared = this.casterMaterials.get(kind)
+        if (!shared) {
+          // (three copies the side and the map over from the caster before each draw: start out the same.)
+          shared = new THREE.MeshDepthMaterial({ side, map: first.map ?? null })
+          this.casterMaterials.set(kind, shared)
+        }
+        mesh.customDepthMaterial = shared
       }
+      for (const material of own) jobs.push({ mesh, material: mesh.customDepthMaterial ?? this.depthMaterialFor(material) })
     })
     // One caster per kind of program (three keeps a depth program per kind of mesh, not per caster).
     const kinds = new Map<string, { mesh: THREE.Mesh; material: THREE.Material }>()

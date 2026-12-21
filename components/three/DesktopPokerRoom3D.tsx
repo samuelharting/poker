@@ -2711,7 +2711,7 @@ const hiddenChipGroups: THREE.Object3D[] = []
 
 /** Hides the groups that hold nothing but chip proxies while the scene is drawn (the walk through them finds nothing to draw). */
 function hideChipGroups() {
-  for (const parent of chipParents) {
+  for (const parent of chipParents.keys()) {
     if (parent.userData.chipGroup !== true || !parent.visible) continue
     parent.visible = false
     hiddenChipGroups.push(parent)
@@ -2725,7 +2725,10 @@ function showChipGroups() {
 
 /** Copies every visible chip proxy into its denomination's instanced mesh. */
 const chipInstanceCounts: number[] = []
-const chipParents = new Set<THREE.Object3D>()
+/** The groups holding the chips drawn this frame, and whether each has moved since the last one. */
+const chipParents = new Map<THREE.Object3D, boolean>()
+const chipParentMatrices = new WeakMap<THREE.Object3D, THREE.Matrix4>()
+const chipMeshMoved: boolean[] = []
 
 function updateChipInstances(instancer: ChipInstancer, scene: THREE.Scene) {
   const counts = chipInstanceCounts
@@ -2733,6 +2736,10 @@ function updateChipInstances(instancer: ChipInstancer, scene: THREE.Scene) {
   counts.fill(0)
   chipParents.clear()
   let contactCount = 0
+  // Most frames no chip moves at all: nothing is worked out again and nothing goes to the GPU.
+  chipMeshMoved.length = counts.length
+  chipMeshMoved.fill(false)
+  let contactMoved = false
   for (const chip of chipProxies) {
     const visibility = getChipVisibility(chip, scene)
     if (visibility < 0) {
@@ -2748,29 +2755,42 @@ function updateChipInstances(instancer: ChipInstancer, scene: THREE.Scene) {
     // (Chips are out of the scene's own matrix walk, and share their few groups' matrices:
     // each group's chain is brought up to date once.)
     const parent = chip.parent!
-    if (!chipParents.has(parent)) {
-      chipParents.add(parent)
+    let parentMoved = chipParents.get(parent)
+    if (parentMoved === undefined) {
       parent.updateWorldMatrix(true, false)
+      const last = chipParentMatrices.get(parent)
+      parentMoved = !last || !last.equals(parent.matrixWorld)
+      if (parentMoved) chipParentMatrices.set(parent, (last ?? new THREE.Matrix4()).copy(parent.matrixWorld))
+      chipParents.set(parent, parentMoved)
     }
+    const slot = counts[denomination]!
+    counts[denomination] = slot + 1
+    const grounded = chip.userData.level === 0 && contactCount < CHIP_INSTANCE_CAPACITY
+    // Glow (0..1) pushes the chip toward a bright gold that the bloom picks up.
+    const glow = Number(chip.userData.glow ?? 0)
+    if (!placeChanged(chip, denomination * CHIP_INSTANCE_CAPACITY + slot, grounded ? contactCount : -1, glow, instancer) && !parentMoved) {
+      if (grounded && (chip.userData.placed as Float64Array)[14] === 1) contactCount += 1
+      continue
+    }
+    chipMeshMoved[denomination] = true
     chip.updateMatrix()
     chip.matrixWorld.multiplyMatrices(parent.matrixWorld, chip.matrix)
-    const slot = counts[denomination]!
     mesh.setMatrixAt(slot, chip.matrixWorld)
     const tint = mesh.instanceColor?.array as Float32Array | undefined
     if (tint) {
-      // Glow (0..1) pushes the chip toward a bright gold that the bloom picks up.
-      const glow = Number(chip.userData.glow ?? 0)
       tint[slot * 3] = 1 + glow * 0.8
       tint[slot * 3 + 1] = 1 + glow * 0.58
       tint[slot * 3 + 2] = 1 + glow * 0.08
     }
-    counts[denomination]! += 1
     // The bottom chip of each column grounds it with a soft blob on the felt
     // (fades out as the chip lifts off during a toss).
-    if (chip.userData.level === 0 && contactCount < CHIP_INSTANCE_CAPACITY) {
+    if (grounded) {
+      contactMoved = true
       contactPosition.setFromMatrixPosition(chip.matrixWorld)
       const lift = contactPosition.y - FELT_TOP_Y - CHIP_HEIGHT / 2
-      if (lift < 0.35) {
+      const shown = lift < 0.35
+      ;(chip.userData.placed as Float64Array)[14] = shown ? 1 : 0
+      if (shown) {
         const scale = 1 + Math.max(0, lift) * 3
         contactMatrix.makeScale(scale, 1, scale)
         contactMatrix.setPosition(contactPosition.x, FELT_TOP_Y + 0.0025, contactPosition.z)
@@ -2784,14 +2804,45 @@ function updateChipInstances(instancer: ChipInstancer, scene: THREE.Scene) {
   // three still issues a draw (and a shadow and AO draw) for an instanced mesh with no
   // instances: a denomination with nothing on the table is simply not drawn.
   instancer.contact.visible = contactCount > 0
-  instancer.contact.instanceMatrix.needsUpdate = true
-  if (instancer.contact.instanceColor) instancer.contact.instanceColor.needsUpdate = true
+  if (contactMoved) {
+    instancer.contact.instanceMatrix.needsUpdate = true
+    if (instancer.contact.instanceColor) instancer.contact.instanceColor.needsUpdate = true
+  }
   instancer.meshes.forEach((mesh, index) => {
     mesh.count = counts[index]!
     mesh.visible = mesh.count > 0
+    if (!chipMeshMoved[index]) return
     mesh.instanceMatrix.needsUpdate = true
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
   })
+}
+
+/**
+ * Has this chip moved (or changed its instance slot, its contact slot, its glow, or the instancer it
+ * belongs to) since it was last written? Remembers the new place.
+ */
+function placeChanged(chip: THREE.Object3D, slot: number, contactSlot: number, glow: number, instancer: ChipInstancer) {
+  let placed = chip.userData.placed as Float64Array | undefined
+  if (!placed) placed = chip.userData.placed = new Float64Array(15).fill(Number.NaN)
+  const { position: p, quaternion: q, scale: s } = chip
+  const room = instancer.contact.id
+  if (placed[0] === p.x && placed[1] === p.y && placed[2] === p.z && placed[3] === q.x && placed[4] === q.y && placed[5] === q.z && placed[6] === q.w &&
+    placed[7] === s.x && placed[8] === s.y && placed[9] === s.z && placed[10] === slot && placed[11] === contactSlot && placed[12] === glow && placed[13] === room) return false
+  placed[0] = p.x
+  placed[1] = p.y
+  placed[2] = p.z
+  placed[3] = q.x
+  placed[4] = q.y
+  placed[5] = q.z
+  placed[6] = q.w
+  placed[7] = s.x
+  placed[8] = s.y
+  placed[9] = s.z
+  placed[10] = slot
+  placed[11] = contactSlot
+  placed[12] = glow
+  placed[13] = room
+  return true
 }
 
 /**
