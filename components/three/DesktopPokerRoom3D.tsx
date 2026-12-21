@@ -23,6 +23,7 @@ import {
 } from './pokerActionPose'
 import {
   createFallbackAvatarAccessories,
+  shapeStandIn,
   createRiggedAvatarAccessories,
   disposeAvatarAccessorySet,
   getAvatarAppearanceKey,
@@ -1328,7 +1329,7 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
   const hair = addMesh(head, new THREE.SphereGeometry(0.405, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMaterial, [0, 0.1, 0])
   hair.scale.set(1.02, profile.hairStyle === 'waves' ? 0.62 : 0.52, 1.02)
 
-  const fallbackAccessories = createFallbackAvatarAccessories(head, fallbackAvatar, profile)
+  const fallbackAccessories = createFallbackAvatarAccessories(head, fallbackAvatar, profile, Boolean(profile.realisticPerson))
 
   const leftArm = addMesh(fallbackAvatar, new THREE.CylinderGeometry(0.105, 0.12, 0.92, 18), sleeveMaterial, [-0.52, 0.5, -0.28])
   const rightArm = addMesh(fallbackAvatar, new THREE.CylinderGeometry(0.105, 0.12, 0.92, 18), sleeveMaterial, [0.52, 0.5, -0.28])
@@ -1336,6 +1337,7 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
   rightArm.rotation.set(1.08, 0, 0.22)
   addMesh(fallbackAvatar, new THREE.SphereGeometry(0.13, 18, 14), skinMaterial, [-0.57, 0.29, -0.68])
   addMesh(fallbackAvatar, new THREE.SphereGeometry(0.13, 18, 14), skinMaterial, [0.57, 0.29, -0.68])
+  if (profile.realisticPerson) materials.push(shapeStandIn({ figure: fallbackAvatar, head, headMesh, hair, neck, torso }))
 
   const cards = new THREE.Group()
   cards.position.set(0, 0.55, -1.02)
@@ -1817,7 +1819,8 @@ function syncSeatAppearance(
   seat.fallbackAccessories = createFallbackAvatarAccessories(
     seat.head,
     seat.fallbackAvatar,
-    profile
+    profile,
+    Boolean(profile.realisticPerson)
   )
 
   // A model swap loads asynchronously. Keep accessories calibrated to the

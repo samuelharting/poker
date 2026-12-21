@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { DEFAULT_PLAYER_AVATAR_CUSTOMIZATION } from '@/lib/profile'
 import { isRealisticAvatarRig } from './avatarRigAdapter'
-import { clothTrim, hairHighlights, hashString, pickHairColor, pickOutfitPalette, pickRealisticSuit } from './avatarWardrobe'
+import { clothTrim, hairHighlights, hashString, pickHairColor, pickOutfitPalette, pickRealisticSkinShift, pickRealisticSuit } from './avatarWardrobe'
 
 /**
  * Physically based look for the rigged avatars: every avatar surface is a
@@ -1828,6 +1828,18 @@ export function stylizeAvatar(
       else if (role === 'skin') setAvatarFinish(material, REALISTIC_FACE_FINISH)
     }
     applyRealisticSuit(suitMaterials, look)
+    // The same body in two seats is two people: a darker or lighter skin, face and hands together.
+    if (look.seed) {
+      const shift = pickRealisticSkinShift(hashString(look.seed))
+      for (const material of converted.values()) {
+        const role = roleOf(material)
+        if (role === 'skin' || role === 'lips') material.color.multiply(new THREE.Color(...shift))
+        else if (role === 'body') {
+          const tone = skinTone ?? [1, 1, 1]
+          setAvatarSkinTone(material, [tone[0] * shift[0], tone[1] * shift[1], tone[2] * shift[2]])
+        }
+      }
+    }
   }
 
   // Realistic hair: the alpha-tested core (writes depth, casts shadows) cut a little harder, and a

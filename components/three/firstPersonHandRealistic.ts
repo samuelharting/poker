@@ -625,7 +625,7 @@ function shapeOf(source: RealisticHandSource, spec: HandPoseSpec, relaxed: HandP
  * from the index finger and lifted so it lies beside the hand on the rail, not hanging under it.
  */
 export const REAL_REST = {
-  fan: [-0.035, -0.01, 0.02, 0.055] as [number, number, number, number],
+  fan: [-0.1, -0.03, 0.05, 0.12] as [number, number, number, number],
   curls: [
     [0.14, 0.22, 0.1],
     [0.2, 0.26, 0.12],
