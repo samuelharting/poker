@@ -40,10 +40,10 @@ import {
 const SLOW_MS = 18.3
 const VERY_SLOW_MS = 23
 /** A window at or under this (ms) is holding its rate. */
-const FAST_MS = 17.5
+const FAST_MS = 17.8
 /** What a frame may cost the GPU, and the main thread, to make every 60 Hz refresh. */
 const GPU_BUDGET_MS = 13.5
-const CPU_BUDGET_MS = 13.5
+const CPU_BUDGET_MS = 14.5
 /** The same at a steady 30. */
 const CAP_BUDGET_MS = 26
 /** Climb only to a rung predicted under this share of the budget. */
@@ -401,7 +401,8 @@ export class AdaptiveFrameBudget {
 
     this.fastWindows = 0
     this.slowScore += frame > VERY_SLOW_MS ? 2 : 1
-    if (this.slowScore < 2) return
+    // One busy second while a room is new (models arriving, another program) is not a slow machine.
+    if (this.slowScore < 2 || (this.changedAt === this.startedAt && this.slowScore < 3)) return
     // Straight after a climb: that rung does not hold here, the one before it did.
     if (time - this.climbedAt < 20) {
       this.blockFrom(from, time)
@@ -442,13 +443,25 @@ export class AdaptiveFrameBudget {
       gpuMs = frame
       gpuSlow = true
     }
+    // The main thread is the limit and the GPU waits for it: blur buys nothing, so give the tier its resolution back.
+    if (gpu !== null && !gpuBusy && this.fine > 0 && time >= this.holdUntil) {
+      let best = from
+      while (best > 0 && QUALITY_LADDER[best - 1]!.level === this.level && gpu * this.cost(best - 1) / this.cost(from) < this.gpuBudget && time >= (this.blockedUntil.get(best - 1) ?? 0)) best -= 1
+      if (best < from) {
+        this.go(best)
+        this.holdUntil = time + 10
+        return
+      }
+    }
     if (!gpuSlow && (!cpuSlow || !cpuCuts)) {
       this.considerCap(frame, time)
       return
     }
     if (!cpuCuts) cpuMs = 0
 
-    const target = this.pick(from, cpuMs, gpuMs, this.gpuBudget, this.cpuBudget)
+    let target = this.pick(from, cpuMs, gpuMs, this.gpuBudget, this.cpuBudget)
+    // One tier at a time unless it is a slide show: the next window says whether more is needed.
+    if (frame < 55 && QUALITY_LADDER[target]!.level > this.level + 1) target = findRung(this.level + 1, gpuSlow ? 9 : 0)
     if (target > from) {
       if (!gpuSlow) this.cpuCut = { index: from, frame, windows: 0 }
       this.go(target)

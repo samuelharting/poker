@@ -269,7 +269,7 @@ describe('the quality ladder', () => {
     for (const view of [laptop4k, monitor4k, between]) {
       expect(pixels(1, view)).toBeLessThanOrEqual(2560 * 1440 * 1.001)
       expect(pixels(0, view)).toBeLessThanOrEqual(3840 * 2160 * 1.001)
-      expect(pixels(findRung(3, 2), view)).toBeLessThanOrEqual(1920 * 1080)
+      expect(pixels(findRung(3, 3), view)).toBeLessThanOrEqual(1920 * 1080)
     }
     expect(rungPixelRatio(QUALITY_LADDER[1]!, HD)).toBe(1)
     expect(rungPixelRatio(QUALITY_LADDER[1]!, { width: 1280, height: 720, dpr: 3 })).toBe(1.5)

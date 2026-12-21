@@ -173,6 +173,63 @@ function fitBaked(material: THREE.MeshBasicMaterial, coefficients: number[] | un
   material.customProgramCacheKey = () => `${key}|baked-fit-v1`
 }
 
+/** Smooth normals from the positions alone (the asset carries none): corners in the same place share one, so UV seams never show. */
+function addSmoothNormals(geometry: THREE.BufferGeometry) {
+  const position = geometry.getAttribute('position')
+  const index = geometry.index
+  if (!index || geometry.getAttribute('normal')) return
+  const sums = new Map<string, THREE.Vector3>()
+  const keys = Array.from({ length: position.count }, (_, at) => `${Math.round(position.getX(at) * 500)},${Math.round(position.getY(at) * 500)},${Math.round(position.getZ(at) * 500)}`)
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]
+  for (let at = 0; at < index.count; at += 3) {
+    const corners = [index.getX(at), index.getX(at + 1), index.getX(at + 2)]
+    a.fromBufferAttribute(position, corners[0]!)
+    b.fromBufferAttribute(position, corners[1]!).sub(a)
+    c.fromBufferAttribute(position, corners[2]!).sub(a)
+    b.cross(c)
+    for (const corner of corners) {
+      const sum = sums.get(keys[corner]!)
+      if (sum) sum.add(b)
+      else sums.set(keys[corner]!, b.clone())
+    }
+  }
+  const normals = new Float32Array(position.count * 3)
+  keys.forEach((key, at) => sums.get(key)?.normalize().toArray(normals, at * 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+}
+
+/**
+ * Lamp sheen on the leather rail: the one highlight the eye misses in a baked
+ * room. Two fixed lamps (over the table, and the fill behind the player), broken
+ * up by the leather's own print so it reads as grain, not plastic.
+ */
+function polishBakedLeather(material: THREE.MeshBasicMaterial) {
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = `varying vec3 vRailAt;\nvarying vec3 vRailNormal;\n${shader.vertexShader}`.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\n  vRailAt = position;\n  vRailNormal = normal;'
+    )
+    shader.fragmentShader = `varying vec3 vRailAt;
+varying vec3 vRailNormal;
+float railSheen(vec3 lamp, vec3 n, vec3 v, float tightness) {
+  vec3 l = lamp - vRailAt;
+  float nl = max(dot(n, normalize(l)), 0.0);
+  return nl * pow(max(dot(n, normalize(normalize(l) + v)), 0.0), tightness);
+}
+${shader.fragmentShader}`.replace(
+      '#include <opaque_fragment>',
+      `{
+        float grain = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2));
+        vec3 n = normalize(vRailNormal + 7.0 * (dFdx(grain) * normalize(dFdx(vRailAt)) + dFdy(grain) * normalize(dFdy(vRailAt))));
+        vec3 v = normalize(cameraPosition - vRailAt);
+        outgoingLight += vec3(1.0, 0.8, 0.58) * (0.09 * railSheen(vec3(0.0, 3.4, 6.2), n, v, 22.0) + 0.12 * railSheen(vec3(0.6, 11.0, 2.4), n, v, 34.0));
+      }
+      #include <opaque_fragment>`
+    )
+  }
+  material.customProgramCacheKey = () => 'baked-leather-v1'
+}
+
 interface Loaded {
   manifest: BakedRoomManifest
   meshes: Map<string, THREE.BufferGeometry>
@@ -337,6 +394,10 @@ export function createBakedRoom(scene: THREE.Scene, links: BakedRoomLinks): Bake
       })
       material.name = `baked:${entry.name}`
       if (entry.rep.name === 'printed-felt') printBakedFelt(material, entry.lift)
+      if (entry.rep.name === 'padded-leather-rail') {
+        addSmoothNormals(loaded.meshes.get(entry.name)!)
+        polishBakedLeather(material)
+      }
       fitBaked(material, entry.fit)
       materials.push(material)
       const mesh = new THREE.Mesh(loaded.meshes.get(entry.name)!, material)
