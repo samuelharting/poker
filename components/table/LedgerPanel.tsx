@@ -204,7 +204,6 @@ export function SettleUpSummary({
       <div className="ledger-payments" aria-label="Payments to settle up">
         <div className="ledger-payments-head">
           <span className="ledger-subtitle">Who pays who</span>
-          {showMoney && <span className="ledger-rate">1 chip = ${chipValue}</span>}
         </div>
         {ledger.payments.length === 0 ? (
           <div className="ledger-even">Everyone is square. Nobody owes anybody.</div>

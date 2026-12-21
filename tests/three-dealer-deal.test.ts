@@ -71,13 +71,13 @@ describe('dealer hole-card schedule', () => {
     }
   })
 
-  it('pitches slower than the deck fan but never longer than a few seconds, heads-up to eight-handed', () => {
+  it('pitches slower than the deck fan, and everyone has their cards inside two seconds, heads-up to eight-handed', () => {
     for (const count of [2, 3, 4, 5, 6, 7, 8]) {
       const timing = getHoleDealTiming(count, true)
       expect(timing.lead).toBe(DEAL_HOLE_LEAD_SECONDS)
-      expect(timing.step).toBeGreaterThanOrEqual(0.15)
-      expect(timing.step).toBeLessThanOrEqual(0.26)
-      expect(timing.lead + count * 2 * timing.step).toBeLessThan(3.4)
+      expect(timing.step).toBeGreaterThan(DEAL_DEFAULT_STEP_SECONDS)
+      expect(timing.step).toBeLessThanOrEqual(0.16)
+      expect(timing.lead + count * 2 * timing.step).toBeLessThan(1.7)
     }
   })
 

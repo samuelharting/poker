@@ -316,6 +316,8 @@ const Z = new THREE.Vector3(0, 0, 1)
 const tmpQ = new THREE.Quaternion()
 const tmpQ2 = new THREE.Quaternion()
 const parentQ = new THREE.Quaternion()
+const unusedPosition = new THREE.Vector3()
+const unusedScale = new THREE.Vector3()
 const rootQ = new THREE.Quaternion()
 const rootQInverse = new THREE.Quaternion()
 const tmpV = new THREE.Vector3()
@@ -328,7 +330,8 @@ const toLocal = new THREE.Matrix4()
 function turn(model: RoomDogModel, bone: THREE.Bone, axis: THREE.Vector3, angle: number) {
   if (angle === 0) return
   axisWorld.copy(axis).applyQuaternion(rootQ)
-  bone.parent!.getWorldQuaternion(parentQ)
+  // (Every turn leaves the world matrices current: no need to walk the parents again.)
+  bone.parent!.matrixWorld.decompose(unusedPosition, parentQ, unusedScale)
   // local delta = parent^-1 * world rotation * parent
   tmpQ.setFromAxisAngle(axisWorld, angle)
   tmpQ2.copy(parentQ).invert().multiply(tmpQ).multiply(parentQ)
@@ -343,7 +346,8 @@ function aim(bone: THREE.Bone, target: THREE.Vector3) {
   const to = tmpV2.copy(target).sub(origin).normalize()
   if (from.lengthSq() === 0 || to.lengthSq() === 0) return
   tmpQ.setFromUnitVectors(from, to)
-  bone.parent!.getWorldQuaternion(parentQ)
+  // (Every turn leaves the world matrices current: no need to walk the parents again.)
+  bone.parent!.matrixWorld.decompose(unusedPosition, parentQ, unusedScale)
   tmpQ2.copy(parentQ).invert().multiply(tmpQ).multiply(parentQ)
   bone.quaternion.premultiply(tmpQ2)
   bone.updateMatrixWorld(true)

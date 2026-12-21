@@ -1,7 +1,7 @@
 import { enableDrinking } from './helpers/enableDrinking'
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import type { Connection, Room } from 'partykit/server'
-import PokerRoom, { AUTO_FOLD_DELAY, AUTO_FOLD_GRACE_MS, AUTO_START_DELAY, BOT_ACTION_DELAY, HOST_DISCONNECT_GRACE_MS, PEEK_MAX_DURATION_MS } from '@/partykit/room'
+import PokerRoom, { AUTO_FOLD_DELAY, AUTO_FOLD_GRACE_MS, AUTO_START_DELAY, BOT_ACTION_DELAY, BOT_ACTION_VARIATION_MS, BOT_STREET_OPEN_EXTRA_MS, HOST_DISCONNECT_GRACE_MS, PEEK_MAX_DURATION_MS } from '@/partykit/room'
 import { getShowdownMinimumDurationMs } from '@/lib/poker/showdown'
 import type { C2SMessage, S2CMessage } from '@/shared/protocol'
 
@@ -1348,10 +1348,38 @@ describe('PokerRoom protocol safety and host-only enforcement', () => {
     state.actingPlayerId = bot?.id ?? null
     ;(server as unknown as { syncActionTimer: (resetCurrentTimer?: boolean) => void }).syncActionTimer(true)
 
-    vi.advanceTimersByTime(BOT_ACTION_DELAY + 50)
+    vi.advanceTimersByTime(BOT_ACTION_DELAY + BOT_STREET_OPEN_EXTRA_MS + 50)
 
     const snapshot = lastMessage(host.connection, 'room_snapshot')
     expect(snapshot?.state.actingPlayerId).not.toBe(bot?.id)
+  })
+
+  it('gives the table time to see a new street before a bot opens it, and never paces bots like a clock', () => {
+    const { room, server } = createHarness()
+    const host = joinPlayer(server, room, 'host', 'Alice')
+    seatPlayer(server, host.connection, 0)
+    send(server, host.connection, { type: 'add_bots', count: 1 })
+    send(server, host.connection, { type: 'start_game' })
+    const internals = server as unknown as {
+      data: { gameState: { actingPlayerId: string | null; players: Array<{ id: string; isBot?: boolean; hasActedThisRound: boolean }> } }
+      syncActionTimer: (resetCurrentTimer?: boolean) => void
+      clearBotAction: () => void
+    }
+    const bot = internals.data.gameState.players.find(player => player.isBot)!
+    const waitFor = (pace: number, opening: boolean) => {
+      server.botPaceRandom = () => pace
+      internals.clearBotAction()
+      internals.data.gameState.actingPlayerId = bot.id
+      internals.data.gameState.players.forEach(player => { player.hasActedThisRound = !opening && player.id !== bot.id })
+      const timers = vi.spyOn(globalThis, 'setTimeout')
+      internals.syncActionTimer(true)
+      const longest = Math.max(...timers.mock.calls.map(call => Number(call[1] ?? 0)).filter(ms => ms < 5000))
+      timers.mockRestore()
+      return longest
+    }
+    expect(waitFor(0, true)).toBe(BOT_ACTION_DELAY + BOT_STREET_OPEN_EXTRA_MS)
+    expect(waitFor(0, false)).toBe(BOT_ACTION_DELAY)
+    expect(waitFor(1, false)).toBe(BOT_ACTION_DELAY - BOT_ACTION_VARIATION_MS)
   })
 
   it('rejects malformed set_auto_start payloads safely', () => {

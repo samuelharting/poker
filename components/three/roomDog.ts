@@ -678,6 +678,9 @@ export interface RoomDog {
   disposables: Array<{ dispose: () => void }>
   /** Set once the model failed to load: the bed stays, with no dog on it. */
   failed: boolean
+  /** When it was last posed, and how it held its head then (see updateRoomDog). */
+  posedAt?: number
+  posedStir?: number
   /** Fade-in after the reveal: room time it started (null = not started), done once past DOG_FADE_SECONDS. */
   fade: { start: number | null; done: boolean; base: DogMaterialBase[] } | null
 }
@@ -691,6 +694,8 @@ interface DogMaterialBase {
   envMapIntensity: number
 }
 
+/** How often a dog that is only breathing is posed. */
+const DOG_QUIET_SECONDS = 1 / 12
 /** The dog comes up out of the dark corner over this long once it is in. */
 const DOG_FADE_SECONDS = 0.8
 
@@ -832,7 +837,15 @@ export function updateRoomDog(dog: RoomDog, time: number, reducedMotion: boolean
     if (fade >= 1) dog.fade.done = true
   }
   dog.shadowMaterial.opacity = lerp(0.92, 0.35, stand) * fade
-  if (dog.model) placeModel(dog.model, pose, time, reducedMotion)
+  if (!dog.model) return
+  // Lying quietly it only breathes: a dozen poses a second look the same as every frame's.
+  const stir = Math.abs(pose.head) + Math.abs(pose.gaze ?? 0) + (pose.ears ?? 0)
+  const quiet = pose.front < 0.01 && pose.rear < 0.01 && fade >= 1 && Math.abs(stir - (dog.posedStir ?? Infinity)) < 0.01
+    && !(pose.gait > 0.01) && !((pose.thump ?? 0) > 0.01) && !((pose.flick ?? 0) > 0.01) && !((pose.paddle ?? 0) > 0.01) && !((pose.bow ?? 0) > 0.01)
+  if (quiet && time >= (dog.posedAt ?? Infinity) && time - dog.posedAt! < DOG_QUIET_SECONDS) return
+  dog.posedAt = time
+  dog.posedStir = stir
+  placeModel(dog.model, pose, time, reducedMotion)
 }
 
 function placeModel(model: RoomDogModel, pose: DogWorldPose, time: number, reducedMotion: boolean) {

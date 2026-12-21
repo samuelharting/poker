@@ -50,18 +50,21 @@ export interface DealerSchedule {
 /** Today's stagger when nobody physically deals (seconds between hole cards). */
 export const DEAL_DEFAULT_STEP_SECONDS = 0.05
 /** Seconds the dealer takes to reach for the deck before the first hole card. */
-export const DEAL_HOLE_LEAD_SECONDS = 0.5
-/** Hole cards take about this long in all, then the step is clamped. */
-const HOLE_DEAL_TARGET_SECONDS = 2.4
-const HOLE_STEP_MIN = 0.15
-const HOLE_STEP_MAX = 0.26
+export const DEAL_HOLE_LEAD_SECONDS = 0.26
+/**
+ * Hole cards take about this long in all, then the step is clamped. (Was 2.4: the first player was
+ * already acting while the last cards were still being pitched.)
+ */
+const HOLE_DEAL_TARGET_SECONDS = 1.3
+const HOLE_STEP_MIN = 0.085
+const HOLE_STEP_MAX = 0.16
 /** Seconds from reaching to the first burn card (board deals). */
-export const DEAL_BOARD_LEAD_SECONDS = 0.45
+export const DEAL_BOARD_LEAD_SECONDS = 0.3
 /** Burn card to the first card of its street, and the gap between flop cards. */
-const BURN_TO_CARD_SECONDS = 0.36
+const BURN_TO_CARD_SECONDS = 0.22
 const FLOP_CARD_GAP_SECONDS = 0.24
 /** Last card of a street to the next street's burn card (all-in runouts). */
-const STREET_GAP_SECONDS = 0.55
+const STREET_GAP_SECONDS = 0.66
 /** Hands stay out this long after the last release before heading back. */
 const FOLLOW_THROUGH_SECONDS = 0.14
 const RETURN_SECONDS = 0.42
@@ -263,12 +266,12 @@ export function expApproach(current: number, target: number, rate: number, dt: n
 // ---------------------------------------------------------------------------
 
 /** Seconds from the pile leaving the hand to the third card lying still on its lean. */
-export const FLOP_SPREAD_SECONDS = 1.45
+export const FLOP_SPREAD_SECONDS = 1.3
 /** Shares of that time: the pile stops, the pile is face up, the spread starts and ends, the lean begins. */
 export const FLOP_PILE_LAND = 0.22
 export const FLOP_FLIP_END = 0.46
 export const FLOP_SPREAD_START = 0.52
-export const FLOP_SPREAD_END = 0.78
+export const FLOP_SPREAD_END = 0.8
 const FLOP_LEAN_START = 0.7
 /** Card 1 (the middle card) is dragged out this share of the spread after the top card starts. */
 const FLOP_MIDDLE_LAG = 0.14
@@ -292,7 +295,7 @@ function flopSpreadTravel(s: number, index: number) {
   // so nothing about it jumps.)
   const start = index === 1 ? FLOP_MIDDLE_LAG : 0
   const k = clamp01((s - start) / (1 - start))
-  return 1 - Math.pow(1 - k, 2.6)
+  return 1 - Math.pow(1 - k, 2.4)
 }
 
 /**
@@ -347,7 +350,7 @@ export function sampleFlopSpread(progress: number, index: number, seed: number, 
   out.stacked = 1 - smooth(out.spread)
   // Once clear of its neighbours, each card falls back onto its lean (the bottom card first).
   const leanStart = FLOP_LEAN_START + index * 0.03
-  out.lean = springStep((p - leanStart) / (1 - leanStart), 0.6, 8)
+  out.lean = springStep((p - leanStart) / (1 - leanStart), 0.6, 7.4)
   return out
 }
 
@@ -374,6 +377,8 @@ export const BURN_SPIN_SCALE = 0.4
 
 /** Seconds one card takes to turn over at showdown, and the gap before the second card starts. */
 export const SHOWDOWN_FLIP_SECONDS = 0.52
+/** Share of the flip at which the card slaps down on the felt. */
+export const SHOWDOWN_FLIP_SLAP_AT = 0.82
 export const SHOWDOWN_FLIP_STAGGER_SECONDS = 0.09
 /** Peak height (table units) the card is lifted to while it turns, and its landing bounce. */
 export const SHOWDOWN_FLIP_LIFT = 0.075
@@ -822,7 +827,8 @@ export function getDealerPose(
   const u = done ? 1 : clamp01((t - intervalStart) / Math.max(0.05, intervalEnd - intervalStart))
 
   // Envelope: eased in over the reach, out after the last card.
-  const wIn = smooth(t / Math.max(0.2, first * 0.75))
+  // (On the real clock, not the led one: the hands set off from rest however short the reach.)
+  const wIn = smooth(elapsed / Math.max(0.12, first * 0.85))
   const wOut = 1 - smooth((t - last - FOLLOW_THROUGH_SECONDS) / RETURN_SECONDS)
   out.weight = Math.min(wIn, wOut)
   out.index = done ? count : index
@@ -869,8 +875,11 @@ export function getDealerPose(
 
   // Fingers: open after the flick, a relaxed pinch on the deck, cocked behind the thumb, then the snap.
   const cock = done ? 0 : smooth((u - 0.4) / 0.32)
-  const approach = done ? 0 : smooth((t - (intervalEnd - 0.07)) / 0.07)
-  const tail = prev || done ? 1 - smooth((t - (done ? last : prev!.releaseAt)) / 0.16) : 0
+  // (A quick deal has no room for the whole flick: both halves shrink with the gap between cards.)
+  const opening = Math.min(0.07, interval * 0.4)
+  const closing = Math.min(0.16, interval * 0.7)
+  const approach = done ? 0 : smooth((t - (intervalEnd - opening)) / opening)
+  const tail = prev || done ? 1 - smooth((t - (done ? last : prev!.releaseAt)) / closing) : 0
   const scale = snapScale(done ? target : tail > approach && prev ? prev : target)
   const snap = Math.max(approach, tail) * scale
   out.cock = cock

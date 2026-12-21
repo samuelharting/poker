@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { collectTextures, ProgramGate, uploadTextures } from '@/components/three/shaderWarmup'
+import { collectTextures, gpuCaughtUp, LinkGuard, primeSkinnedBounds, ProgramGate, uploadTextures } from '@/components/three/shaderWarmup'
 import {
   beginDeferredTexturePaint,
   endDeferredTexturePaint,
@@ -93,6 +93,95 @@ describe('ProgramGate (background shader links)', () => {
     const broken = { isReady: () => true, getUniforms: () => { throw new Error('link failed') } }
     const gate = new ProgramGate(fakeRenderer([broken]), 100)
     expect(gate.poll(0)).toBe(0)
+  })
+})
+
+describe('LinkGuard (nothing drawn blocks on a link)', () => {
+  function guarded() {
+    const drawn: THREE.Object3D[] = []
+    const programs = new Map<THREE.Material, ReturnType<typeof fakeProgram>>()
+    const properties = new Map<THREE.Material, { currentProgram?: unknown }>()
+    const renderer = {
+      info: { programs: [], render: { frame: 1 } },
+      properties: { get: (material: THREE.Material) => properties.get(material) ?? {} },
+      renderBufferDirect: (...args: unknown[]) => { drawn.push(args[4] as THREE.Object3D) },
+      compile: (root: THREE.Object3D) => {
+        root.traverse(object => {
+          const material = (object as THREE.Mesh).material as THREE.Material
+          if (!programs.has(material)) programs.set(material, fakeProgram(false))
+          properties.set(material, { currentProgram: programs.get(material) })
+        })
+      },
+    } as unknown as THREE.WebGLRenderer
+    const scene = new THREE.Scene()
+    scene.fog = new THREE.FogExp2('#000', 0.1)
+    const camera = new THREE.PerspectiveCamera()
+    const guard = new LinkGuard(renderer, scene, camera)
+    const draw = (mesh: THREE.Mesh, into: THREE.Scene | null = scene) => {
+      renderer.renderBufferDirect(camera, into as THREE.Scene, mesh.geometry, mesh.material as THREE.Material, mesh, null as unknown as THREE.GeometryGroup)
+    }
+    return { drawn, programs, renderer, scene, guard, draw }
+  }
+
+  it('leaves an object undrawn until its program is linked, then draws it every time', async () => {
+    const { drawn, programs, guard, draw, scene } = guarded()
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+    draw(mesh)
+    draw(mesh, null)
+    expect(drawn).toHaveLength(0)
+    expect(guard.skipped).toBe(2)
+    programs.get(mesh.material)!.linked = true
+    await new Promise(resolve => setTimeout(resolve, 80))
+    draw(mesh)
+    draw(mesh)
+    expect(drawn).toHaveLength(2)
+    // The scene is handed back as it was.
+    expect(scene.fog).not.toBeNull()
+    expect(Object.prototype.hasOwnProperty.call(scene, 'traverseVisible')).toBe(false)
+    guard.dispose()
+  })
+
+  it('never holds back full-screen passes and other little scenes', () => {
+    const { drawn, draw } = guarded()
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.ShaderMaterial())
+    draw(quad, quad as unknown as THREE.Scene)
+    expect(drawn).toEqual([quad])
+  })
+
+  it('asks the driver nothing until it has worked through the shaders already sent', () => {
+    let signaled = false
+    const gl = {
+      SYNC_GPU_COMMANDS_COMPLETE: 1, SYNC_STATUS: 2, UNSIGNALED: 3, SIGNALED: 4,
+      fenceSync: vi.fn(() => ({})), deleteSync: vi.fn(), flush: vi.fn(), isContextLost: () => false,
+      getSyncParameter: () => (signaled ? 4 : 3),
+    }
+    const renderer = { getContext: () => gl, info: { programs: [{ id: 7 }] } } as unknown as THREE.WebGLRenderer
+    expect(gpuCaughtUp(renderer)).toBe(false)
+    expect(gpuCaughtUp(renderer)).toBe(false)
+    signaled = true
+    expect(gpuCaughtUp(renderer)).toBe(true)
+    expect(gpuCaughtUp(renderer)).toBe(true)
+    expect(gl.fenceSync).toHaveBeenCalledTimes(1)
+    // More shaders sent: wait for those too.
+    ;(renderer.info.programs as unknown as Array<{ id: number }>).push({ id: 8 })
+    expect(gpuCaughtUp(renderer)).toBe(false)
+    expect(gl.fenceSync).toHaveBeenCalledTimes(2)
+  })
+
+  it('bounds skinned meshes from a few vertices, before three poses all of them', () => {
+    const geometry = new THREE.BoxGeometry(2, 2, 2)
+    const count = geometry.getAttribute('position').count
+    geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(count * 4), 4))
+    const weights = new Float32Array(count * 4)
+    for (let vertex = 0; vertex < count; vertex += 1) weights[vertex * 4] = 1
+    geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4))
+    const mesh = new THREE.SkinnedMesh(geometry, new THREE.MeshStandardMaterial())
+    const bone = new THREE.Bone()
+    mesh.add(bone)
+    mesh.bind(new THREE.Skeleton([bone]))
+    primeSkinnedBounds(mesh)
+    expect(mesh.boundingSphere!.center.length()).toBeLessThan(1e-6)
+    expect(mesh.boundingSphere!.radius).toBeGreaterThanOrEqual(Math.sqrt(3))
   })
 })
 
