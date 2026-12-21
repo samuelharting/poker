@@ -31,6 +31,33 @@ export const AVATAR_JACKET_COLOR_HEX: Record<PlayerAvatarJacketColor, string> = 
   violet: '#6a45a0',
 }
 
+/** What the stand-in mannequin is made of: a person in shadow. */
+const STAND_IN_COLOR = '#17110e'
+
+/**
+ * While a player's body loads, someone sits there in the dark: one dark figure of the real
+ * body's size, no clothes, no hat or glasses. (The old stand-in was a bald ball with a box jacket.)
+ * Returns its material; the caller owns it.
+ */
+export function shapeStandIn(parts: { figure: THREE.Object3D; head: THREE.Object3D; headMesh: THREE.Object3D; hair: THREE.Object3D; neck: THREE.Object3D; torso: THREE.Object3D }): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ color: STAND_IN_COLOR, roughness: 0.95, metalness: 0 })
+  parts.figure.traverse(object => {
+    const mesh = object as THREE.Mesh
+    if (mesh.isMesh) mesh.material = material
+  })
+  parts.head.position.set(0, 1.78, -0.03)
+  parts.headMesh.scale.set(0.5, 0.68, 0.6)
+  parts.neck.position.y = 1.5
+  parts.neck.scale.set(0.85, 1.1, 0.85)
+  // The hair's half dome, turned into the shoulders.
+  parts.figure.add(parts.hair)
+  parts.hair.position.set(0, 1.0, 0.02)
+  parts.hair.scale.set(1.5, 1.1, 0.75)
+  parts.torso.position.y = 0.66
+  parts.torso.scale.set(1.0, 1.08, 0.55)
+  return material
+}
+
 export interface AvatarAccessorySet {
   groups: THREE.Group[]
   materials: THREE.Material[]
@@ -114,9 +141,12 @@ export function getAvatarAppearanceKey(selection: CosmeticSelection): string {
 export function createFallbackAvatarAccessories(
   head: THREE.Object3D,
   avatarRoot: THREE.Object3D,
-  selection: CosmeticSelection
+  selection: CosmeticSelection,
+  /** The dark figure of `shapeStandIn` wears nothing. */
+  standIn = false
 ): AvatarAccessorySet {
   const materials: THREE.Material[] = []
+  if (standIn) return { groups: [], materials }
   const headGroup = createHeadAccessories(selection.hat, selection.glasses, FALLBACK_HEAD, FALLBACK_FIT, materials)
   head.add(headGroup)
 

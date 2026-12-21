@@ -9,10 +9,7 @@ export const AVATAR_MODEL_KEYS = [
   'adventurer',
 ] as const
 
-/**
- * The realistic people a player can sit as (Microsoft Rocketbox, see
- * components/three/avatarModelCatalog). Optional: no pick means the table chooses.
- */
+/** The realistic people the table can seat a player as (Microsoft Rocketbox, see components/three/avatarModelCatalog). */
 export const AVATAR_PERSON_OPTIONS = [
   'male-adult-04',
   'male-adult-12',
@@ -74,8 +71,9 @@ export type PlayerAvatarCelebration = (typeof AVATAR_CELEBRATION_OPTIONS)[number
 
 export interface PlayerAvatarCustomization {
   modelKey: PlayerAvatarModelKey
-  /** The realistic person picked to sit as (absent: the table picks one). */
+  /** The person and suit the server drew for them (lib/tableLook). Absent on a server from before that. */
   person?: PlayerAvatarPerson
+  outfit?: number
   hat: PlayerAvatarHatStyle
   glasses: PlayerAvatarGlassesStyle
   jacket: PlayerAvatarJacketStyle
@@ -98,7 +96,6 @@ export interface PlayerProfile {
   nickname: string
   email: string
   venmoUsername: string
-  avatar?: PlayerAvatarCustomization
 }
 
 export type PlayerProfileValidation =
@@ -141,50 +138,10 @@ export function normalizeVenmoUsername(value: string): string {
   return trimmed.startsWith('@') ? trimmed : `@${trimmed}`
 }
 
-export function normalizePlayerAvatarCustomization(input: unknown): PlayerAvatarCustomization {
-  const candidate = input && typeof input === 'object'
-    ? input as Partial<Record<keyof PlayerAvatarCustomization, unknown>>
-    : {}
-
-  return {
-    modelKey: includesOption(AVATAR_MODEL_KEYS, candidate.modelKey)
-      ? candidate.modelKey
-      : DEFAULT_PLAYER_AVATAR_CUSTOMIZATION.modelKey,
-    hat: includesOption(AVATAR_HAT_OPTIONS, candidate.hat)
-      ? candidate.hat
-      : DEFAULT_PLAYER_AVATAR_CUSTOMIZATION.hat,
-    glasses: includesOption(AVATAR_GLASSES_OPTIONS, candidate.glasses)
-      ? candidate.glasses
-      : DEFAULT_PLAYER_AVATAR_CUSTOMIZATION.glasses,
-    jacket: includesOption(AVATAR_JACKET_OPTIONS, candidate.jacket)
-      ? candidate.jacket
-      : DEFAULT_PLAYER_AVATAR_CUSTOMIZATION.jacket,
-    jacketColor: includesOption(AVATAR_JACKET_COLOR_OPTIONS, candidate.jacketColor)
-      ? candidate.jacketColor
-      : DEFAULT_PLAYER_AVATAR_CUSTOMIZATION.jacketColor,
-    idleTell: includesOption(AVATAR_IDLE_TELL_OPTIONS, candidate.idleTell)
-      ? candidate.idleTell
-      : DEFAULT_PLAYER_AVATAR_CUSTOMIZATION.idleTell,
-    celebration: includesOption(AVATAR_CELEBRATION_OPTIONS, candidate.celebration)
-      ? candidate.celebration
-      : DEFAULT_PLAYER_AVATAR_CUSTOMIZATION.celebration,
-    // Strict allowlist; anything else (or nothing) means no pick.
-    ...(includesOption(AVATAR_PERSON_OPTIONS, candidate.person) ? { person: candidate.person } : {}),
-  }
-}
-
-function includesOption<const T extends readonly string[]>(
-  options: T,
-  value: unknown
-): value is T[number] {
-  return typeof value === 'string' && (options as readonly string[]).includes(value)
-}
-
 export function validatePlayerProfile(input: {
   nickname: string
   email?: string
   venmoUsername?: string
-  avatar?: unknown
 }): PlayerProfileValidation {
   const nickname = input.nickname.trim().slice(0, 20)
   if (!nickname) {
@@ -207,9 +164,6 @@ export function validatePlayerProfile(input: {
       nickname,
       email,
       venmoUsername,
-      ...(input.avatar === undefined
-        ? {}
-        : { avatar: normalizePlayerAvatarCustomization(input.avatar) }),
     },
   }
 }
@@ -230,7 +184,6 @@ export function loadStoredPlayerProfile(storage = getBrowserStorage()): PlayerPr
       nickname: typeof parsed.nickname === 'string' ? parsed.nickname : '',
       email: typeof parsed.email === 'string' ? parsed.email : '',
       venmoUsername: typeof parsed.venmoUsername === 'string' ? parsed.venmoUsername : '',
-      avatar: parsed.avatar,
     })
 
     return result.ok ? result.profile : null

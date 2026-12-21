@@ -396,7 +396,10 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     shoulderWorld.setFromMatrixPosition(sideRig.chain.upper.matrixWorld)
     const reachFraction = shoulderWorld.distanceTo(ikTarget) / Math.max(1e-4, st.length)
     const reachGoal = smoothstep(0.55, 0.95, reachFraction)
-    const above = (hand[1] - anchors.shoulderR[1]) / Math.max(0.1, root.scale.x)
+    // (Arms round: against the shoulder where it is now. Read off the seated height, anyone on their
+    // feet hunched the shoulder up round the ear.)
+    const shoulderY = pose.stand > 0.01 ? tmpA.copy(shoulderWorld).applyMatrix4(rootInverse).y : anchors.shoulderR[1]
+    const above = (hand[1] - shoulderY) / Math.max(0.1, root.scale.x)
     const liftGoal = smoothstep(-0.05, 0.5, above)
     smoothScalar(st.reach, st.reachVel, reachGoal, 9, dt)
     st.reach = scalarOut.v
@@ -477,18 +480,26 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
         const above = 1 - smoothstep(anchors.stack[1] + 0.25, anchors.stack[1] + 0.4, ikTarget.y)
         const w = stackFree * above
         if (w > 0.001) {
-          const k = (STACK_CLEAR_RADIUS / dist - 1) * w
+          // Out to the side near the edge, up and over near the middle. (Arms round: pushed only
+          // sideways, a hand crossing the stack was thrown from one side of it to the other as it
+          // passed the middle.)
+          const k = (STACK_CLEAR_RADIUS / dist - 1) * w * smoothstep(0.02, 0.14, dist)
           ikTarget.x += dx * k
           ikTarget.z += dz * k
+          const over = anchors.stack[1] + 0.24
+          if (ikTarget.y < over) ikTarget.y += (over - ikTarget.y) * w * (1 - smoothstep(0.04, 0.17, dist))
         }
       }
     }
     // Never into the padded rail: over its cushion a wrist stays at least a
-    // forearm's thickness above the crown (the rail anchor sits there).
+    // forearm's thickness above it (the rail anchor sits on the crown).
+    // (Arms round: this was a box with an edge. A hand crossing it on the way to or from the cards
+    // or the chips jumped five centimetres in one frame: the twitch in nearly every move. The guard
+    // now follows the cushion's round shape down to the felt, and fades in on the player's side.)
     const railAnchor = out > 0 ? anchors.railR : anchors.railL
-    if (ikTarget.z < railAnchor[2] + 0.05 && ikTarget.z > railAnchor[2] - 0.4) {
-      ikTarget.y = Math.max(ikTarget.y, railAnchor[1] - 0.03)
-    }
+    const past = railAnchor[2] - ikTarget.z
+    const floor = railAnchor[1] - 0.03 - (railAnchor[1] - anchors.cards[1] - 0.12) * smoothstep(0.12, 0.42, past)
+    if (ikTarget.y < floor) ikTarget.y += (floor - ikTarget.y) * smoothstep(-0.12, 0, past) * (1 - smoothstep(0.42, 0.55, past))
     if (guardRadius > 0) {
       faceGuardOffset.subVectors(ikTarget, faceGuardCenter)
       const across = guardRadius * guardRadius - faceGuardOffset.y * faceGuardOffset.y - faceGuardOffset.z * faceGuardOffset.z
@@ -509,17 +520,25 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     let shX = shoulder[0]
     let shY = shoulder[1]
     let shZ = shoulder[2]
+    // (Arms round) Standing and turned to someone, "out" and "back" are the body's, not the chair's:
+    // read off the chair the elbow bent the wrong way and the forearm dangled from it.
+    let bodyYaw = 0
     if (pose.stand > 0.01) {
+      bodyYaw = (pose.bodyRotation[1] + pose.bones.Torso[1] + pose.bones.Chest[1]) * clamp(pose.stand, 0, 1)
       liveShoulderLocal.setFromMatrixPosition(chain.upper.matrixWorld).applyMatrix4(rootInverse)
       shX = liveShoulderLocal.x
       shY = liveShoulderLocal.y
       shZ = liveShoulderLocal.z
     }
     const handHigh = smoothstep(shY - 0.5, shY - 0.15, hand[1]) * (1 - raise)
-    const poleOut = (0.95 + 0.25 * splay + 0.1 * raise) * (1 - handHigh) + 0.5 * handHigh
-    const poleDown = ((0.5 * (1 - splay) + 0.12 * splay) * (1 - raise) - 0.5 * raise) * (1 - handHigh) + 1.0 * handHigh
+    // (Arms round: a little less out and more down at rest. Everyone sat with their elbows spread
+    // in a wide diamond; now they hang just outside the ribs with the forearms coming up onto the rail.)
+    const poleOut = (0.7 + 0.5 * splay + 0.1 * raise) * (1 - handHigh) + 0.5 * handHigh
+    const poleDown = ((0.78 * (1 - splay) + 0.12 * splay) * (1 - raise) - 0.5 * raise) * (1 - handHigh) + 1.0 * handHigh
     const poleBack = ((0.25 * (1 - splay) + 0.05 * splay) * (1 - raise) + 0.15 * raise) * (1 - handHigh) - 0.1 * handHigh
-    poleLocal.set(shX + out * poleOut, shY - poleDown, shZ + poleBack)
+    const poleC = Math.cos(bodyYaw)
+    const poleS = Math.sin(bodyYaw)
+    poleLocal.set(shX + out * poleOut * poleC + poleBack * poleS, shY - poleDown, shZ - out * poleOut * poleS + poleBack * poleC)
     // Keep the elbow out of the body, rail and chair: a smoothed push on the pole.
     ikPole.copy(poleLocal).add(st.push).applyMatrix4(root.matrixWorld)
     // The idle clip rolls the forearm about its own axis (about 50 degrees,
@@ -531,7 +550,7 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     solveArmIK(chain, ikTarget, ikPole, 1, true)
     profileAdd('a.ik', mark)
     mark = profileNow()
-    if (updateElbowClearance(ctx, rig, chain, out, st, dt)) {
+    if (updateElbowClearance(ctx, rig, chain, out, st, dt, pose.stand)) {
       ikPole.copy(poleLocal).add(st.push).applyMatrix4(root.matrixWorld)
       solveArmIK(chain, ikTarget, ikPole, 1, true)
     }
@@ -708,7 +727,7 @@ function measureArmLength(chain: ArmChain, st: SideState, scale: number) {
  * so an elbow hovers along the boundary and never pops. Returns whether the
  * arm needs to be re-solved.
  */
-function updateElbowClearance(ctx: ArmSolveContext, rig: ArmRig, chain: ArmChain, out: 1 | -1, st: SideState, dt: number): boolean {
+function updateElbowClearance(ctx: ArmSolveContext, rig: ArmRig, chain: ArmChain, out: 1 | -1, st: SideState, dt: number, stand = 0): boolean {
   const { anchors } = ctx
   elbowLocal.setFromMatrixPosition(chain.lower.matrixWorld).applyMatrix4(rootInverse)
   escape.set(0, 0, 0)
@@ -732,7 +751,9 @@ function updateElbowClearance(ctx: ArmSolveContext, rig: ArmRig, chain: ArmChain
   const railTop = anchors.railR[1] - 0.05 + RAIL_ELBOW_MARGIN
   const railBack = anchors.railR[2] + 0.1 + RAIL_ELBOW_MARGIN
   const railFront = anchors.railR[2] - 0.5
-  if (elbowLocal.z < railBack && elbowLocal.z > railFront && elbowLocal.y < railTop) {
+  // (On their feet there is no chair round them, and the arms are over the rail anyway.)
+  const seated = stand < 0.4
+  if (seated && elbowLocal.z < railBack && elbowLocal.z > railFront && elbowLocal.y < railTop) {
     const up = railTop - elbowLocal.y
     const back = railBack - elbowLocal.z
     // Up is cheaper than back for an elbow that is beside the rail.
@@ -742,7 +763,7 @@ function updateElbowClearance(ctx: ArmSolveContext, rig: ArmRig, chain: ArmChain
 
   // Chair shell: elbows stay inside the wraparound arms.
   const outward = elbowLocal.x * out
-  if (outward > CHAIR_ELBOW_LIMIT && elbowLocal.z > -0.35) escape.x -= (outward - CHAIR_ELBOW_LIMIT) * out
+  if (seated && outward > CHAIR_ELBOW_LIMIT && elbowLocal.z > -0.35) escape.x -= (outward - CHAIR_ELBOW_LIMIT) * out
 
   if (escape.lengthSq() > 4e-6) {
     // A pole displacement of ~2.5x moves the elbow by about the displacement.

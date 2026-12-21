@@ -67,17 +67,19 @@ export const SMOKE_TUNE = {
   mouthUp: -0.03,
   mouthOut: 0,
   /** Left hand at rest with the cigarette (relative to the left rail rest). */
-  restX: -0.07,
+  restX: -0.12,
   restY: 0.04,
-  restZ: 0.05,
+  restZ: -0.05,
   restFrame: [1, 0.2, 0.22, 0.8],
-  mouthFrame: [1, 0.3, 0.72, 2.2],
+  // (Arms round: fitted on the real bodies, so the elbow hangs under the shoulder, the wrist bends
+  // less and the cigarette points out of the face instead of up at the lamp.)
+  mouthFrame: [1, 0.33, 0.06, 2.76],
   cupFrame: [1, 0.48, 0.35, 1.85],
   reachFrame: [1, 0.25, -0.15, 0.3],
   lighterFrame: [1, 0.55, 0.14, 1.55],
   lighterReachFrame: [1, 0.05, -0.12, 0.35],
   /** Wrist starting guesses (the closed loop makes the contact exact). */
-  mouthWrist: [-0.18, -0.24, -0.06],
+  mouthWrist: [-0.1, -0.23, 0.06],
   cupWrist: [-0.26, -0.16, -0.28],
   lighterWrist: [0.22, -0.28, -0.16],
   /** How far below the cigarette's tip the top of the lighter is held. */
@@ -759,6 +761,10 @@ export function applySmokePose(state: SeatSmokeState, pose: AvatarPose, anchors:
     pose.elbowUp *= 1 - ownR
   }
 
+  // The hand comes to the mouth, so the mouth waits for it: no looking about mid-drag.
+  const still = 1 - 0.8 * own * clamp01(v.mouth + v.cup)
+  pose.bones.Head[1] *= still
+  pose.bones.Neck[1] *= still
   // The head: down to the flame, back a little to blow the smoke up and away.
   const nod = 0.13 * v.dip - 0.17 * v.tilt
   pose.bones.Head[0] += nod
@@ -1635,10 +1641,9 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
     // Outward, natural hanging elbow pole from the live shoulder (matches avatarBodyArms),
     // keeping the elbow outside the torso instead of collapsing inward across the chest.
     boneLocal(chainL.upper, vA)
-    const poleLx = vA.x - 0.62
-    const poleLy = vA.y - 1.35
-    const poleLz = vA.z + 0.12
-    ikPole.set(poleLx, poleLy, poleLz).applyMatrix4(root.matrixWorld)
+    // (Arms round: one pole, always. There were two, picked by where the elbow had just landed, and
+    // the elbow jumped between them every few frames in front of the chest.)
+    ikPole.set(vA.x - 0.85, vA.y - 1.35, vA.z - 0.15).applyMatrix4(root.matrixWorld)
     // Solve all the way (the cigarette's offset from the wrist turns with the forearm, so a few
     // passes), then blend the arm from where the pose left it to the solved arm, once.
     saveArm(chainL)
@@ -1660,12 +1665,6 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
       desired.transformDirection(root.matrixWorld).multiplyScalar(miss * scale)
       ikTarget.add(desired)
       solveArmIK(chainL, ikTarget, ikPole, 1)
-      // Keep the elbow outside the torso.
-      boneLocal(chainL.lower, vA)
-      if (vA.x > -0.46) {
-        ikPole.set(poleLx - 0.65, poleLy + 0.1, poleLz + 0.15).applyMatrix4(root.matrixWorld)
-        solveArmIK(chainL, ikTarget, ikPole, 1)
-      }
       haveFingers = measureFingerSocket(bones, fingerPos, fingerAxis)
     }
     // Remember the miss for next time (only once the hand has all but arrived).
@@ -1743,10 +1742,7 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
   if (bones && haveHand && chainR && lightReach > 0.002 && !ctx.reducedMotion) {
     // Outward, natural hanging elbow pole from the live right shoulder (matches avatarBodyArms).
     boneLocal(chainR.upper, vA)
-    const poleRx = vA.x + 0.55
-    const poleRy = vA.y - 1.35
-    const poleRz = vA.z + 0.12
-    ikPole.set(poleRx, poleRy, poleRz).applyMatrix4(root.matrixWorld)
+    ikPole.set(vA.x + 0.85, vA.y - 1.35, vA.z - 0.15).applyMatrix4(root.matrixWorld)
     saveArm(chainR)
     boneLocal(chainR.hand, wristBefore)
     for (let pass = 0; pass < 3; pass += 1) {
@@ -1759,12 +1755,6 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
       desired.transformDirection(root.matrixWorld).multiplyScalar(miss * scale)
       ikTarget.add(desired)
       solveArmIK(chainR, ikTarget, ikPole, 1)
-      // Keep the right elbow outside the torso so the upper arm never clips through the chest.
-      boneLocal(chainR.lower, vA)
-      if (vA.x < 0.42) {
-        ikPole.set(poleRx + 0.6, poleRy + 0.15, poleRz + 0.15).applyMatrix4(root.matrixWorld)
-        solveArmIK(chainR, ikTarget, ikPole, 1)
-      }
       measureLighterSocket(bones, handPos, handQuat)
     }
     if (v.rUp > 0.96 && ownR > 0.98) {

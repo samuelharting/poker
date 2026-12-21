@@ -29,11 +29,7 @@ import {
   applyRenderProfile,
   createPostFx,
   createStageLights,
-  FrameBudget,
-  FINE_QUALITY_MAX,
-  FINE_QUALITY_STEPS,
   setKeyShadowQuality,
-  startEnvironmentLinks,
   type EnvironmentLibrary,
   type PostFx,
   type RenderQuality,
@@ -55,7 +51,11 @@ import { createNeonSign, prepareChipMaps } from '../props'
 import { createLandingTv } from './landingTv'
 import { getShot, type Shot } from './landingShot'
 import { createRoomLeaderboardBoard } from '@/components/three/roomLeaderboardBoard'
-import { getDeviceTier } from '@/components/three/deviceTier'
+import { AdaptiveFrameBudget } from '@/components/three/adaptiveFrameBudget'
+import { getDeviceTier, getStartRung, gpuName } from '@/components/three/deviceTier'
+import { GpuFrameTimer } from '@/components/three/gpuFrameTimer'
+import { applyLowTierPolish } from '@/components/three/lowTierPolish'
+import { QUALITY_LADDER, findRung, rungPixelRatio, type QualityView } from '@/components/three/qualityLadder'
 import { FAR_DETAIL_LAYER } from '@/components/three/drawBudget'
 
 export interface LandingRuntimeOptions {
@@ -348,15 +348,23 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   await gpuCaughtUp(renderer, options.pause)
   if (await stopped()) return null
   const deferLinks = renderer.extensions.has('KHR_parallel_shader_compile')
-  const startTier = guessStartTier(renderer)
   const maxAnisotropy = renderer.capabilities.getMaxAnisotropy()
-  const pixelRatioFor = (tier: RenderQuality, w: number, h: number, scale: number) => {
-    const dpr = Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1
-    // Cap near 2, and keep the drawn pixel count sane on big screens.
-    const tierCap = tier === 0 ? 2 : tier === 1 ? 1.35 : 1
-    const areaCap = Math.sqrt(6_000_000 / (w * h))
-    return Math.max(0.75, Math.min(dpr, tierCap, areaCap) * scale)
-  }
+  const readView = (): QualityView => ({
+    width: Math.max(1, Math.round(host.clientWidth || window.innerWidth)),
+    height: Math.max(1, Math.round(host.clientHeight || window.innerHeight)),
+    dpr: window.devicePixelRatio,
+  })
+  // The same controller as the table's room, remembering its own rung (this scene costs less).
+  const guessedTier = guessStartTier(renderer)
+  const frameBudget = new AdaptiveFrameBudget(0, {
+    startLevel: guessedTier,
+    startFine: guessedTier === 0 ? getStartRung(renderer.getContext()).fine : 0,
+    view: readView(),
+    device: gpuName(renderer.getContext()),
+    storageKey: 'poker-night:landing-render-step',
+  })
+  const gpuTimer = new GpuFrameTimer(renderer.getContext())
+  const startTier = frameBudget.level
   /** Sizes the canvas, only when that changes it: every call makes the browser build a new one, even at the same size. */
   const sizeCanvas = (w: number, h: number, pixelRatio: number) => {
     if (renderer.getPixelRatio() === pixelRatio && canvas.width === Math.floor(w * pixelRatio) && canvas.height === Math.floor(h * pixelRatio)) return
@@ -364,11 +372,7 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
     renderer.setSize(w, h, false)
   }
   // Now, while the GPU is idle.
-  {
-    const w = Math.max(1, Math.round(host.clientWidth || window.innerWidth))
-    const h = Math.max(1, Math.round(host.clientHeight || window.innerHeight))
-    sizeCanvas(w, h, pixelRatioFor(startTier, w, h, FINE_QUALITY_STEPS[0]!.pixelRatio))
-  }
+  sizeCanvas(readView().width, readView().height, rungPixelRatio(frameBudget.rung, readView()))
   markLoad('renderer')
 
   const scene = new THREE.Scene()
@@ -388,14 +392,8 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   // after the room's own links had started, it waited for all of them (0.8 s).
   let environment: EnvironmentLibrary | null = null
   try {
-    const finishLinks = startEnvironmentLinks(renderer, 'basement')
-    try {
-      const envGate = new ProgramGate(renderer, 30)
-      while (deferLinks && envGate.poll(performance.now()) > 0 && !options.signal.aborted) await options.pause()
-      if (!options.signal.aborted) environment = applyEnvironmentLighting(renderer, scene, 'basement')
-    } finally {
-      finishLinks()
-    }
+    environment = applyEnvironmentLighting(renderer, scene, 'basement', true)
+    while (!environment.poll(performance.now(), !deferLinks) && !options.signal.aborted) await options.pause()
   } catch (error) {
     console.warn('Landing reflections unavailable.', error)
   }
@@ -486,11 +484,11 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   // with the buffers the first frame will use: a composer target first bound
   // at another size keeps a stale depth attachment (incomplete framebuffer, black frame).
   {
-    const w = Math.max(1, Math.round(host.clientWidth || window.innerWidth))
-    const h = Math.max(1, Math.round(host.clientHeight || window.innerHeight))
-    const pr = pixelRatioFor(startTier, w, h, FINE_QUALITY_STEPS[0]!.pixelRatio)
+    const { width: w, height: h } = readView()
+    const pr = rungPixelRatio(frameBudget.rung, readView())
     sizeCanvas(w, h, pr)
-    postFx?.setMultisample(startTier === 0 ? FINE_QUALITY_STEPS[0]!.msaa : 0)
+    postFx?.setMultisample(frameBudget.rung.msaa)
+    postFx?.setAmbientOcclusionDetail(frameBudget.rung.ao)
     postFx?.setReducedBloom(startTier >= 1)
     postFx?.setEffectsEnabled(startTier < 2)
     postFx?.setAmbientOcclusion(startTier === 0)
@@ -583,30 +581,28 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   // Quality
 
   let quality: RenderQuality = startTier
-  const frameBudget = new FrameBudget(0, 3)
-  // The ladder starts where the picture does (and a futile walk comes back there, not to tier 0).
-  frameBudget.level = startTier
-  frameBudget.restLevel = startTier
-  if (startTier > 0) frameBudget.fine = FINE_QUALITY_MAX
   let fine = frameBudget.fine
   let width = 1
   let height = 1
   const resize = () => {
-    const w = Math.max(1, Math.round(host.clientWidth || window.innerWidth))
-    const h = Math.max(1, Math.round(host.clientHeight || window.innerHeight))
+    const view = readView()
+    const w = view.width
+    const h = view.height
     width = w
     height = h
-    const step = FINE_QUALITY_STEPS[quality === 0 ? fine : 0]!
-    const pixelRatio = pixelRatioFor(quality, w, h, step.pixelRatio)
+    frameBudget.setView(view)
+    const step = QUALITY_LADDER[findRung(quality, fine)]!
+    const pixelRatio = rungPixelRatio(step, view)
     sizeCanvas(w, h, pixelRatio)
     // Every buffer switch first, then one setSize, so all attachments come out the same size.
-    postFx?.setMultisample(quality === 0 ? step.msaa : 0)
+    postFx?.setMultisample(step.msaa)
     postFx?.setAmbientOcclusionDetail(step.ao)
     postFx?.setReducedBloom(quality >= 1)
     postFx?.setEffectsEnabled(quality < 2)
     postFx?.setAmbientOcclusion(quality === 0)
     postFx?.setLensEnabled(quality === 0)
     postFx?.setSize(w, h, pixelRatio)
+    applyLowTierPolish(postFx, quality)
     if (setKeyShadowQuality(lights.key, quality)) renderer.shadowMap.needsUpdate = true
     setThemeQuality(themeHost, quality)
 
@@ -615,7 +611,8 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
     camera.aspect = w / shot.fullHeight
     camera.setViewOffset(w, shot.fullHeight, 0, shot.offsetY, w, h)
     camera.updateProjectionMatrix()
-    frameBudget.settle(clock(), 2)
+    gpuTimer.drop()
+    frameBudget.settle(clock(), 0.5)
     dirty = true
   }
 
@@ -876,26 +873,38 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
     }
   }
 
+  let lastDrawnAt = Number.NEGATIVE_INFINITY
+  let lastCpuMs: number | undefined
   const tick = () => {
     if (disposed || !running) return
     frame = requestAnimationFrame(tick)
     const now = performance.now()
     const time = clock()
-    const frameSeconds = time - lastTime
-    lastTime = time
-    if (!warmUp(now)) return
+    if (!warmUp(now)) {
+      lastTime = time
+      return
+    }
     if (pendingTexturePaints() > 0) flushTexturePaints()
 
     // Reduced motion: nothing moves, so draw only when something changed.
     if (reducedMotion && !dirty && readyCalled) return
     dirty = false
+    // A machine that cannot hold about 45 fps on the last rung draws an even 30.
+    if (frameBudget.capFps && now - lastDrawnAt < 1000 / 30 - 4) return
+    lastDrawnAt = now
+    const frameSeconds = time - lastTime
+    lastTime = time
 
     const delta = Math.min(0.05, Math.max(0.001, frameSeconds))
+    gpuTimer.begin()
     try {
       renderFrame(time, delta)
     } catch (error) {
       console.error('Landing scene frame failed.', error)
+    } finally {
+      gpuTimer.end()
     }
+    const cpuMs = performance.now() - now
     if (readyFrames === 0 && !readyCalled) markLoad('first-frame')
 
     if (!readyCalled) {
@@ -917,7 +926,8 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
     }
 
     if (!reducedMotion) {
-      const next = frameBudget.push(frameSeconds, time)
+      const next = frameBudget.push(frameSeconds, time, { cpuMs: lastCpuMs, gpu: gpuTimer.take() })
+      lastCpuMs = cpuMs
       if (next !== null || frameBudget.fine !== fine) {
         if (next !== null) quality = next
         fine = frameBudget.fine
@@ -925,6 +935,8 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
       }
     }
     host.dataset.quality = `${quality}.${fine}`
+    // Under about 15 fps with nothing left to cut: the drawn room looks better than a slide show.
+    if (frameBudget.hopeless) host.dataset.sceneFailed = 'true'
   }
 
   const updateRunning = () => {
@@ -960,6 +972,8 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
     event.preventDefault()
     running = false
     cancelAnimationFrame(frame)
+    // The page swaps in its drawn room (LandingD), never a black box.
+    host.dataset.sceneFailed = 'true'
   }
   canvas.addEventListener('webglcontextlost', handleContextLost)
 

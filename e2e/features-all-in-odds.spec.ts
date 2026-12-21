@@ -3,11 +3,10 @@ import {
   actionButton,
   clickStartGame,
   closeAll,
-  closeSettings,
   goAllIn,
   joinTable,
   newPlayer,
-  openSettingsTab,
+  openSettings,
   recordAttribute,
   recordedAttribute,
   snap,
@@ -71,12 +70,12 @@ test('heads-up all-in: every seat and the rail watch TV odds street by street, e
   try {
     const { roomUrl } = { roomUrl: host.page.url() }
     await joinTable(rail, roomUrl)
-    const dialog = await openSettingsTab(host.page, 'Players')
-    await dialog.getByRole('button', { name: `Move ${rail.name} to spectator mode` }).click()
+    const dialog = await openSettings(rail.page)
+    await dialog.getByRole('button', { name: 'Leave game' }).click()
+    await rail.page.getByRole('button', { name: 'Stand up and watch' }).click()
     await waitForSnapshot(host, state => state.lobbyPlayers.some((player: { nickname: string; isSpectator: boolean }) => (
       player.nickname === rail.name && player.isSpectator
     )), 'rail moved to spectators')
-    await closeSettings(host.page)
 
     for (const player of everyone) await recordOdds(player.page)
     await clickStartGame(host.page)

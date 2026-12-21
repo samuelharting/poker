@@ -11,6 +11,7 @@ import {
   applyAvatarSurfaceLook,
   setAvatarSurfaceRole,
 } from './avatarStyle'
+import type { ArmLayer, CompanionPose, FootPose, HandShape } from './companionMotion'
 // Head / body: applyAvatarLightingPatch with a per-pixel skin mask; hair: the
 // players' shared program (setAvatarSurfaceRole 'hair' + applyAvatarSurfaceLook).
 
@@ -21,19 +22,17 @@ import {
  * targets on the Head and Hair meshes (the Hair mesh also carries the lashes
  * and brows, so every face morph is written to both).
  *
- * The procedural rig in companion3D.ts stays the animation brain. Each frame
- * it hands this module a CompanionBodyFrame (its hips / torso / head rotations,
- * arm IK targets in world space, face channels) and this module poses the real
- * bones in world space:
- *  - spine / neck / head: the brain's rotations are model-axis deltas on the
- *    bind pose (never Euler on Biped bone axes), spread over Spine..Spine2 and
- *    Neck/Head, plus a look-at layer (camera, owner, owner's cards) with limits;
+ * companionPerformance.ts decides how she moves. Each frame it hands this module
+ * a CompanionPose and this module poses the real bones in world space:
+ *  - spine / neck / head: model-axis deltas on the bind pose (never Euler on
+ *    Biped bone axes), spread over Spine..Spine2 and Neck/Head;
  *  - Biped quirks handled: the thighs hang off Bip01_Spine and the clavicles off
  *    Bip01_Neck, so both are re-pinned to the pelvis / Spine2 frame every frame;
  *  - arms and legs: analytic two-bone IK with full bases (bone +X along the
  *    limb, hinge = bone Z, flexion = child toward bone -Y; verified on the file);
- *  - feet: planted in world space with small re-steps when she turns or moves;
- *  - hands: wrist from the brain, palm up under the tray, finger curl (+Z).
+ *  - feet: placed in world space by their ball, rolling over ball or heel, toes flat;
+ *  - arms: blended round the shoulder, elbow kept on its natural side and off her body,
+ *    hands by where the palm and fingers point, within what a wrist and forearm can do.
  *
  * Verified against female-party-01.glb (see tests/companion-rig.test.ts):
  * unit bone scales, bind pose = rest, feet on y = 0, +Y up, +Z forward,
@@ -60,40 +59,20 @@ export const COMPANION_BODY_MODELS = {
 export const COMPANION_BODY_TUNING = {
   /** Crown height in companion model units (the old toon model's space; matches seated players). */
   height: 2.55,
-  /** Metres the pelvis sits below rest: her legs are ~99.6% extended in the bind pose, this gives the knees slack. */
-  pelvisDrop: 0.03,
   /** Cumulative share of the brain's torso rotation on Bip01_Spine, Spine1, Spine2. */
   spine: [0.3, 0.65, 1] as const,
   /** Share of the head rotation taken by the neck (the rest goes on Bip01_Head). */
   neckShare: 0.35,
-  /** Shoulder shrug (rad) when a hand goes above the shoulder, plus breathing lift. */
-  shrug: 0.22,
-  breath: 0.018,
-  /** Extra forward bend (rad, max) when a contact target is out of reach; lever = metres hips -> shoulders. */
-  reachBendMax: 0.4,
-  reachLever: 0.5,
-  /** Elbow pole (model frame) for the tray arm while it carries the tray. */
-  trayElbowPole: [0.25, -1, -0.35] as const,
-  /** Stance in skeleton metres (model frame, her left = +X). Her left leg takes the weight. */
-  stance: {
-    // yaw is added to the bind feet (already ~14 degrees toe-out); + turns a foot toward her left.
-    support: { x: 0.085, z: -0.015, yaw: 0.08, pitch: 0 },
-    relaxed: { x: -0.055, z: 0.085, yaw: 0.12, pitch: 0.2 },
-  },
-  /** Knee pole directions (model frame). */
-  kneePole: { support: [0.15, 0, 1] as const, relaxed: [0.45, 0, 1] as const },
-  /** Re-step when a planted foot is this far (metres / rad) from its stance spot. */
-  step: { distance: 0.07, yaw: 0.35, duration: 0.3, lift: 0.05, snap: 0.6 },
+  /** Clavicle lift (rad) as a hand goes from her side to above her shoulder. */
+  shrug: 0.3,
+  /** Heel behind the ankle (metres): the point a foot lands on. */
+  heel: 0.045,
   /**
-   * Turning on the spot (her entrance twirl): steps get quicker with the turn rate (never under
-   * `minDuration` s, about `arc` rad of turn per step) and each one lands `lead` of a step ahead
-   * of her hips, so her feet pivot round under her in small steps instead of trailing behind.
+   * What her arms may do: nearest / farthest hand (share of the arm's length; never quite straight),
+   * how fast the elbow may swing round (rad / s), how far a wrist bends and a forearm turns over from
+   * its natural hang (rad), and how thick the forearm is (metres) when it keeps off her body.
    */
-  turnStep: { arc: 0.55, minDuration: 0.13, lead: 0.6, from: 0.6 },
-  /** Wrist response to the brain's hand angles (gain and limit, rad). */
-  wrist: { flexGain: 0.7, flexLimit: 1.0, deviationGain: 0.3, deviationLimit: 0.35 },
-  /** Head look-at: limits (rad), glance spacing and hold (s). */
-  look: { yawLimit: 0.85, pitchUp: 0.3, pitchDown: 0.5, every: [3.5, 7] as const, hold: [1.1, 2.4] as const, weight: 0.75 },
+  arm: { nearest: 0.34, farthest: 0.985, elbowRate: 7, wristBend: 1.05, forearmTurn: 1.45, radius: 0.03 },
   /** Hair: alpha-tested core (casts shadows, writes depth) plus a blended fringe pass for the soft strand ends. */
   hairCutoff: 0.5,
   hairFringeCutoff: 0.04,
@@ -155,36 +134,12 @@ export function getCompanionRequiredBones(): string[] {
 // Brain -> body frame
 // ---------------------------------------------------------------------------
 
-export interface CompanionBodyArm {
-  /** Brain's hand target (world). */
-  target: THREE.Vector3
-  /** Brain's shoulder (world) and arm reach (world units): targets are retargeted shoulder-relative. */
-  shoulder: THREE.Vector3
-  reach: number
-  /** Elbow pole direction (world). */
-  pole: THREE.Vector3
-  /** 1 = the target is a real contact point in the world (player's shoulder, the glass): hit it exactly. */
-  contact: number
-  handX: number
-  handZ: number
-}
-
 export interface CompanionBodyFrame {
   time: number
   dt: number
-  reducedMotion: boolean
-  /** The brain's posed groups (model axes; the body reads their local rotations). */
-  hips: THREE.Object3D
-  torso: THREE.Object3D
-  head: THREE.Object3D
-  /** Brain hip slide (x) and bob (y) in companion model units. */
-  hipX: number
-  bob: number
-  /** Brain head Euler channels (for the look-at blend). */
-  headRx: number
-  headRy: number
-  headRz: number
-  /** Face channels from the brain (0..1 unless noted). */
+  /** Everything from the neck down, and the head's turn (companionPerformance.ts). */
+  pose: CompanionPose
+  /** Face channels (0..1 unless noted); only the stock heads can show them (see GENERATED_FACE_MESH). */
   face: {
     smile: number
     pout: number
@@ -199,25 +154,11 @@ export interface CompanionBodyFrame {
     gazeY: number
     blink: readonly [number, number]
   }
-  arms: readonly [CompanionBodyArm, CompanionBodyArm]
   gesture: string | null
-  gestureU: number
-  /** 0..1: her left palm is under the tray. */
-  trayHold: number
-  cocktailInHand: boolean
   /** Line currently shown (visemes), or null. */
   talking: string | null
-  /** Feet stay planted in the world (she is standing, not twirling in or out). */
-  planted: boolean
   /** x sign (her frame) of the side her player is on. */
   playerSide: 1 | -1
-  look: {
-    camera: THREE.Vector3
-    player: THREE.Vector3 | null
-    cards: THREE.Vector3 | null
-    /** 0..1 how much the look-at layer may override the brain's head (gestures lower it). */
-    weight: number
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -317,12 +258,7 @@ interface Rest {
   modelPosition: THREE.Vector3
 }
 
-interface FootPlant {
-  ready: boolean
-  position: THREE.Vector3
-  yaw: number
-  step: { from: THREE.Vector3; to: THREE.Vector3; fromYaw: number; toYaw: number; t: number } | null
-}
+interface SoftPart { last: THREE.Vector3; speed: THREE.Vector3; offset: THREE.Vector3; velocity: THREE.Vector3 }
 
 interface MorphBinding {
   mesh: THREE.Mesh
@@ -360,31 +296,39 @@ export interface CompanionBody {
   /** Local-space anchor offsets (metres) on their bones. */
   anchors: {
     palm: [THREE.Vector3, THREE.Vector3]
+    /** The back of each hip (where the slap lands), on the pelvis. */
+    seat: [THREE.Vector3, THREE.Vector3]
     mouth: THREE.Vector3
     crown: THREE.Vector3
     headCenter: THREE.Vector3
     eye: [THREE.Vector3, THREE.Vector3]
   }
+  toes: [THREE.Bone, THREE.Bone]
+  /** Bind foot: ankle behind and above the ball (metres), and how far each foot turns out (rad). */
+  foot: { back: number; up: number; yaw: number }
+  /** Fading (setCompanionPresence): the shared dissolve uniform, the hair materials, and what casts or shows whole. */
+  fade: { value: number }
+  /** Soft follow-through of her chest (xyz, metres, chest frame) and seat, for the body shader; and the tucked bills. */
+  sway: { chest: { value: THREE.Vector3 }; seat: { value: THREE.Vector3 } }
+  bills: { mesh: THREE.SkinnedMesh; bind: THREE.Matrix4 } | null
+  faded: Array<{ material: THREE.MeshStandardMaterial; kind: 'hair' | 'fringe' }>
+  casters: THREE.Mesh[]
+  gold: THREE.Mesh[]
   state: {
-    plants: [FootPlant, FootPlant]
     curls: [number[], number[]]
     morph: Partial<Record<MorphName, number>>
-    glance: { target: 'none' | 'camera' | 'player' | 'cards'; until: number; next: number; weight: number }
-    seed: number
-    yaw: number
-    pitch: number
-    /** Extra bend (rad, about reachAxis in the torso frame) from the reach assist. */
-    reachBend: number
-    reachAxis: THREE.Vector3
-    /** Diagnostics (metres): ankle miss vs its plant, per leg, last frame. */
-    footGap: [number, number]
-    /** Body yaw last frame (null before the first) and its smoothed rate (rad/s), for turning steps. */
-    bodyYaw: number | null
-    yawRate: number
-    /** frame.time of the last drive: after a gap (she was hidden) her feet start fresh under her. */
+    /** Side each elbow bent to last frame (bind-frame direction). */
+    elbow: [THREE.Vector3, THREE.Vector3]
+    presence: number
+    /** Follow-through springs: where each soft part's anchor was, its speed, and the offset and its speed (metres, body frame). */
+    soft: [SoftPart, SoftPart]
+    /** frame.time of the last drive: after a gap (she was hidden) her arms start fresh. */
     lastTime: number
-    /** Diagnostics (rad): how far each planted foot is turned from her hips, last frame. */
-    footTwist: [number, number]
+    /** Diagnostics, last frame: ankle miss (metres), hand target out of reach (metres), wrist bend and forearm turn (rad). */
+    footGap: [number, number]
+    armGap: [number, number]
+    wrist: [number, number]
+    forearm: [number, number]
     disposed: boolean
   }
 }
@@ -439,6 +383,11 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
 
   // Materials (per instance clones) and render flags, like the seated players.
   const materials: THREE.Material[] = []
+  const fade = { value: 1 }
+  const sway = { chest: { value: new THREE.Vector3() }, seat: { value: new THREE.Vector3() } }
+  let bills: CompanionBody['bills'] = null
+  const faded: CompanionBody['faded'] = []
+  const casters: THREE.Mesh[] = []
   const morphs: MorphBinding[] = []
   const skeletons = new Set<THREE.Skeleton>()
   const fringes: THREE.SkinnedMesh[] = []
@@ -450,20 +399,24 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
     if (!mesh.isMesh || Array.isArray(mesh.material)) return
     if (mesh.name === GENERATED_FACE_MESH) generatedFace = true
     mesh.castShadow = true
+    casters.push(mesh)
     mesh.receiveShadow = AVATAR_RECEIVE_SHADOWS
     mesh.frustumCulled = false
     mesh.renderOrder = 2
     if (mesh.isSkinnedMesh) skeletons.add(mesh.skeleton)
     const source = mesh.material as THREE.MeshStandardMaterial
     const role = surfaceRoleFor(mesh.name, source)
-    const material = createSurfaceMaterial(source, role)
+    const material = createSurfaceMaterial(source, role, fade, sway)
+    if (mesh.name === 'Bills' && mesh.isSkinnedMesh) bills = { mesh, bind: mesh.bindMatrix.clone() }
+    if (role === 'hair') faded.push({ material, kind: 'hair' })
     mesh.material = material
     materials.push(material)
     if (role === 'hair') {
       crown = topVertex(mesh.geometry) ?? crown
       hairGeometry = mesh.geometry
       if (mesh.isSkinnedMesh) {
-        const fringeMaterial = createSurfaceMaterial(source, 'fringe')
+        const fringeMaterial = createSurfaceMaterial(source, 'fringe', fade, sway)
+        faded.push({ material: fringeMaterial, kind: 'fringe' })
         materials.push(fringeMaterial)
         const fringe = new THREE.SkinnedMesh(mesh.geometry, fringeMaterial)
         fringe.name = `${mesh.name}-fringe`
@@ -503,6 +456,7 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
   const anchors = {
     // Hand-local: +X along the fingers, +Y out of the palm (verified for both hands).
     palm: [new THREE.Vector3(0.05, 0.014, 0), new THREE.Vector3(0.05, 0.014, 0)] as [THREE.Vector3, THREE.Vector3],
+    seat: [1, -1].map(side => toLocal(BONE.pelvis, backOfHip(scene, side as 1 | -1))) as [THREE.Vector3, THREE.Vector3],
     mouth: toLocal(BONE.head, new THREE.Vector3(0, eyeRest[0]!.y - 0.057, (eyeRest[0]!.z + 0.045))),
     crown: toLocal(BONE.head, crown.clone().add(new THREE.Vector3(0, -0.012, 0))),
     headCenter: toLocal(BONE.head, headCenter),
@@ -514,6 +468,8 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
   const gold = new THREE.MeshStandardMaterial({ name: 'lady-luck-gold', color: '#e8b84e', metalness: 1, roughness: 0.24 })
   materials.push(gold)
   const accessoryGeometries: THREE.BufferGeometry[] = []
+  let bangle: THREE.Mesh
+  let barrette: THREE.Mesh
   const accessory = (geometry: THREE.BufferGeometry, boneName: string, modelPoint: THREE.Vector3, modelRotation: THREE.Euler) => {
     accessoryGeometries.push(geometry)
     const mesh = new THREE.Mesh(geometry, gold)
@@ -532,7 +488,7 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
     const fore = rest.get(bone(limbBone('R', 'Forearm')))!.modelPosition
     const axis = hand.clone().sub(fore).normalize()
     const ring = new THREE.TorusGeometry(0.0275, 0.004, 8, 28)
-    const mesh = accessory(ring, limbBone('R', 'Forearm'), hand.clone().addScaledVector(axis, -0.03), new THREE.Euler())
+    const mesh = bangle = accessory(ring, limbBone('R', 'Forearm'), hand.clone().addScaledVector(axis, -0.03), new THREE.Euler())
     // Torus axis (+Z) onto the forearm axis, in the forearm's frame.
     const local = axis.clone().applyQuaternion(rest.get(bone(limbBone('R', 'Forearm')))!.modelQuaternion.clone().invert())
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), local)
@@ -553,7 +509,7 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
         }
       }
     }
-    accessory(clip, BONE.head, new THREE.Vector3(clipX + 0.001, clipY, clipZ), new THREE.Euler(-0.25, 0.08, 0.35))
+    barrette = accessory(clip, BONE.head, new THREE.Vector3(clipX + 0.001, clipY, clipZ), new THREE.Euler(-0.25, 0.08, 0.35))
   }
 
   const modelScale = COMPANION_BODY_TUNING.height / template.sourceHeight
@@ -562,7 +518,14 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
   root.scale.setScalar(modelScale)
   root.add(scene)
 
-  const plant = (): FootPlant => ({ ready: false, position: new THREE.Vector3(), yaw: 0, step: null })
+  const toes = SIDES.map(side => bone(limbBone(side, 'Toe0'))) as [THREE.Bone, THREE.Bone]
+  const ankleRest = rest.get(legs[0].end)!.modelPosition
+  const toeRest = rest.get(toes[0])!.modelPosition
+  const foot = {
+    back: Math.hypot(toeRest.x - ankleRest.x, toeRest.z - ankleRest.z),
+    up: ankleRest.y - toeRest.y,
+    yaw: Math.atan2(toeRest.x - ankleRest.x, toeRest.z - ankleRest.z),
+  }
   return {
     root,
     scene,
@@ -578,21 +541,25 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
     geometries: accessoryGeometries,
     skeletons: [...skeletons],
     anchors,
+    toes,
+    foot,
+    fade,
+    sway,
+    bills,
+    faded,
+    casters,
+    gold: [bangle, barrette],
     state: {
-      plants: [plant(), plant()],
       curls: [[0.2, 0.25, 0.3, 0.35, 0.4], [0.2, 0.25, 0.3, 0.35, 0.4]],
       morph: {},
-      glance: { target: 'none', until: 0, next: 2.5, weight: 0 },
-      seed: 0x2f6b1d,
-      yaw: 0,
-      pitch: 0,
-      reachBend: 0,
-      reachAxis: new THREE.Vector3(1, 0, 0),
-      footGap: [0, 0],
-      bodyYaw: null,
-      yawRate: 0,
+      elbow: [new THREE.Vector3(), new THREE.Vector3()],
+      presence: 1,
+      soft: [makeSoftPart(), makeSoftPart()],
       lastTime: -Infinity,
-      footTwist: [0, 0],
+      footGap: [0, 0],
+      armGap: [0, 0],
+      wrist: [0, 0],
+      forearm: [0, 0],
       disposed: false,
     },
   }
@@ -637,7 +604,24 @@ const BODY_SURFACE = /* glsl */ `
   }
 `
 
-function createSurfaceMaterial(source: THREE.MeshStandardMaterial, kind: SurfaceKind): THREE.MeshStandardMaterial {
+/**
+ * Bind-pose falloff of the two soft parts (metres): strongest where they stand out, nothing at the ribs,
+ * the band of her top, her back or the waist. The offsets are millimetres.
+ */
+const SOFT_SURFACE = /* glsl */ `
+  {
+    vec3 llChest = vec3(abs(position.x) - 0.072, position.y - 1.225, position.z - 0.135) / vec3(0.055, 0.05, 0.055);
+    vec3 llSeat = vec3(abs(position.x) - 0.082, position.y - 0.88, position.z + 0.17) / vec3(0.065, 0.06, 0.06);
+    transformed += ladyLuckChest * exp(-dot(llChest, llChest)) + ladyLuckSeat * exp(-dot(llSeat, llSeat));
+  }
+`
+
+/** Dissolves her in and out (setCompanionPresence) by a fine even noise. */
+const FADE_SURFACE = /* glsl */ `
+  if (ladyLuckFade < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= ladyLuckFade) discard;
+`
+
+function createSurfaceMaterial(source: THREE.MeshStandardMaterial, kind: SurfaceKind, fade: { value: number }, sway: CompanionBody['sway']): THREE.MeshStandardMaterial {
   const material = source.clone()
   const avatar = COMPANION_BODY_TUNING.shading === 'avatar' && material.isMeshStandardMaterial
   if (kind === 'hair' || kind === 'fringe') {
@@ -659,12 +643,19 @@ function createSurfaceMaterial(source: THREE.MeshStandardMaterial, kind: Surface
     if (avatar) {
       const fill = `mix(${AVATAR_INDIRECT_FILL.cloth.toFixed(2)}, ${AVATAR_INDIRECT_FILL.skin.toFixed(2)}, ladyLuckSkin)`
       material.onBeforeCompile = shader => {
+        shader.uniforms.ladyLuckFade = fade
+        shader.uniforms.ladyLuckChest = sway.chest
+        shader.uniforms.ladyLuckSeat = sway.seat
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nuniform vec3 ladyLuckChest;\nuniform vec3 ladyLuckSeat;')
+          .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SOFT_SURFACE}`)
         shader.fragmentShader = applyAvatarLightingPatch(
-          shader.fragmentShader.replace('#include <common>', '#include <common>\nfloat ladyLuckSkin = 0.0;'),
+          shader.fragmentShader.replace('#include <common>', '#include <common>\nfloat ladyLuckSkin = 0.0;\nuniform float ladyLuckFade;'),
           fill
         ).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${BODY_SURFACE}`)
+          .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${FADE_SURFACE}`)
       }
-      material.customProgramCacheKey = () => 'lady-luck-body-pbr-v2'
+      material.customProgramCacheKey = () => 'lady-luck-body-pbr-v4'
     }
   }
   material.needsUpdate = true
@@ -681,23 +672,41 @@ function topVertex(geometry: THREE.BufferGeometry): THREE.Vector3 | null {
   return best < 0 ? null : new THREE.Vector3(position.getX(best), position.getY(best), position.getZ(best))
 }
 
+/** The surface at the back of one hip in the bind pose, read off her body mesh. */
+function backOfHip(scene: THREE.Object3D, side: 1 | -1): THREE.Vector3 {
+  const point = new THREE.Vector3(side * 0.08, 0.88, -0.16)
+  let nearest = Infinity
+  scene.traverse(object => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh || mesh.name !== 'Body') return
+    const position = mesh.geometry.getAttribute('position')
+    for (let index = 0; index < position.count; index += 1) {
+      const z = position.getZ(index)
+      if (z > -0.08) continue
+      const off = Math.hypot(position.getX(index) - side * 0.08, position.getY(index) - 0.88)
+      if (off < nearest) {
+        nearest = off
+        point.z = z
+      }
+    }
+  })
+  return point
+}
+
 // ---------------------------------------------------------------------------
 // Anchors (world space)
 // ---------------------------------------------------------------------------
 
 export type CompanionBodyAnchor =
-  | 'palmLeft' | 'palmRight' | 'palmLeftOut' | 'palmRightOut' | 'mouth' | 'crown' | 'headCenter' | 'eyeLeft' | 'eyeRight'
-
-/** Hand-local metres from the palm surface to the middle of something held in it (a glass). */
-const PALM_HOLD = 0.035
+  | 'palmLeft' | 'palmRight' | 'seatLeft' | 'seatRight' | 'mouth' | 'crown' | 'headCenter' | 'eyeLeft' | 'eyeRight'
 
 export function getCompanionBodyAnchor(body: CompanionBody, anchor: CompanionBodyAnchor, out: THREE.Vector3): THREE.Vector3 {
   const { anchors } = body
   switch (anchor) {
     case 'palmLeft': return out.copy(anchors.palm[0]).applyMatrix4(body.arms[0].end.matrixWorld)
     case 'palmRight': return out.copy(anchors.palm[1]).applyMatrix4(body.arms[1].end.matrixWorld)
-    case 'palmLeftOut': return out.copy(anchors.palm[0]).setY(anchors.palm[0].y + PALM_HOLD).applyMatrix4(body.arms[0].end.matrixWorld)
-    case 'palmRightOut': return out.copy(anchors.palm[1]).setY(anchors.palm[1].y + PALM_HOLD).applyMatrix4(body.arms[1].end.matrixWorld)
+    case 'seatLeft': return out.copy(anchors.seat[0]).applyMatrix4(body.bones.get(BONE.pelvis)!.matrixWorld)
+    case 'seatRight': return out.copy(anchors.seat[1]).applyMatrix4(body.bones.get(BONE.pelvis)!.matrixWorld)
     case 'eyeLeft': return out.copy(anchors.eye[0]).applyMatrix4(body.bones.get(BONE.eyes[0])!.matrixWorld)
     case 'eyeRight': return out.copy(anchors.eye[1]).applyMatrix4(body.bones.get(BONE.eyes[1])!.matrixWorld)
     case 'mouth': return out.copy(anchors.mouth).applyMatrix4(body.bones.get(BONE.head)!.matrixWorld)
@@ -816,11 +825,249 @@ function orientChain(limb: Limb, root: THREE.Vector3, joint: THREE.Vector3, end:
   setWorldQuaternion(limb.lower, _q1.setFromRotationMatrix(_m1))
 }
 
-function seeded(body: CompanionBody) {
-  let t = (body.state.seed = (body.state.seed + 0x6d2b79f5) >>> 0)
-  t = Math.imul(t ^ (t >>> 15), t | 1)
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+/** World point / direction of something fixed to a bone, given in bind-pose coordinates. */
+function carryPoint(body: CompanionBody, bone: THREE.Bone, bind: THREE.Vector3, out: THREE.Vector3) {
+  return out.copy(bind).applyMatrix4(body.rest.get(bone)!.modelInverse).applyMatrix4(bone.matrixWorld)
+}
+function carryTurn(body: CompanionBody, bone: THREE.Bone, out: THREE.Quaternion) {
+  return worldQuaternion(bone, out).multiply(_q3.copy(body.rest.get(bone)!.modelQuaternion).invert())
+}
+
+/** Shortest-arc turn of unit vector `from` toward `to` by share `t` (in place). */
+function slerpDirection(from: THREE.Vector3, to: THREE.Vector3, t: number) {
+  const dot = THREE.MathUtils.clamp(from.dot(to), -1, 1)
+  const angle = Math.acos(dot)
+  if (angle < 1e-4) return from.lerp(to, t).normalize()
+  const s = Math.sin(angle)
+  if (s < 1e-3) return from.lerp(to, t).normalize()
+  const a = Math.sin((1 - t) * angle) / s
+  const b = Math.sin(t * angle) / s
+  return from.multiplyScalar(a).addScaledVector(to, b).normalize()
+}
+
+/**
+ * Where the hand goes, once the layers are blended: from the shoulder (metres), the elbow's side, and
+ * how the hand sits on its forearm (wrist bend, forearm turn: relative, so a blend can never wring it).
+ */
+interface ArmGoal {
+  direction: THREE.Vector3
+  length: number
+  elbow: THREE.Vector3
+  bend: THREE.Quaternion
+  twist: number
+}
+const armGoal: ArmGoal = { direction: new THREE.Vector3(), length: 0, elbow: new THREE.Vector3(), bend: new THREE.Quaternion(), twist: 0 }
+const layerWrist: { bend: THREE.Quaternion; twist: number } = { bend: new THREE.Quaternion(), twist: 0 }
+const wristRoot = new THREE.Vector3()
+const wristSide = new THREE.Vector3()
+const wristX = new THREE.Vector3()
+const wristY = new THREE.Vector3()
+const wristZ = new THREE.Vector3()
+const wristJoint = new THREE.Vector3()
+const wristEnd = new THREE.Vector3()
+const wristTurn = new THREE.Quaternion()
+
+/** How a hand turned like `hand` sits on the forearm of an arm that reaches `direction` * `length` with its elbow to `elbow`: within a wrist's range. */
+function wristFor(body: CompanionBody, limb: Limb, direction: THREE.Vector3, length: number, elbow: THREE.Vector3, hand: THREE.Quaternion) {
+  const { arm: limits } = COMPANION_BODY_TUNING
+  const reach = limb.upperLength + limb.lowerLength
+  wristSide.copy(elbow).addScaledVector(direction, -elbow.dot(direction)).normalize()
+  wristRoot.set(0, 0, 0)
+  const target = wristEnd.copy(direction).multiplyScalar(THREE.MathUtils.clamp(length, reach * limits.nearest, reach * limits.farthest)).clone()
+  solveCompanionJoint(wristRoot, target, limb.upperLength, limb.lowerLength, wristSide, wristJoint, wristEnd)
+  // The hinge is square to the plane of the arm; the forearm bone runs along the forearm.
+  wristX.copy(wristJoint).normalize()
+  wristY.copy(wristSide).addScaledVector(wristX, -wristSide.dot(wristX)).normalize()
+  wristZ.crossVectors(wristX, wristY)
+  wristX.subVectors(wristEnd, wristJoint).normalize()
+  wristY.crossVectors(wristZ, wristX)
+  const relative = wristTurn.setFromRotationMatrix(_m1.makeBasis(wristX, wristY, wristZ)).multiply(body.rest.get(limb.end)!.localQuaternion).invert().multiply(hand)
+  // Forearm turn (about the fingers' axis) and what is left for the wrist to bend.
+  let twist = 2 * Math.atan2(relative.x, relative.w)
+  twist = angleDelta(0, twist)
+  const bend = layerWrist.bend.copy(relative).multiply(_q3.setFromAxisAngle(X_AXIS, -twist))
+  if (bend.w < 0) bend.set(-bend.x, -bend.y, -bend.z, -bend.w)
+  const angle = 2 * Math.acos(THREE.MathUtils.clamp(bend.w, -1, 1))
+  if (angle > limits.wristBend) bend.slerp(IDENTITY, 1 - limits.wristBend / angle)
+  layerWrist.twist = THREE.MathUtils.clamp(twist, -limits.forearmTurn, limits.forearmTurn)
+  return layerWrist
+}
+
+const layerPoint = new THREE.Vector3()
+const layerElbow = new THREE.Vector3()
+const layerFingers = new THREE.Vector3()
+const layerPalm = new THREE.Vector3()
+const layerSide = new THREE.Vector3()
+const layerHand = new THREE.Quaternion()
+const frameTurn = new THREE.Quaternion()
+const chestTurn = new THREE.Quaternion()
+const shoulderAt = new THREE.Vector3()
+
+/**
+ * Blends an arm's layers. Positions blend round the shoulder (direction and distance), so a hand on
+ * its way from her hip to her hair goes round the front of her, never through her.
+ */
+function blendArmLayers(body: CompanionBody, limb: Limb, layers: readonly ArmLayer[], count: number, shoulder: THREE.Vector3, worldScale: number, side: 1 | -1): ArmGoal {
+  const chest = body.bones.get(BONE.spine[2])!
+  carryTurn(body, chest, chestTurn)
+  for (let index = 0; index < count; index += 1) {
+    const layer = layers[index]!
+    if (layer.frame === 'world') {
+      layerPoint.copy(layer.wrist)
+      frameTurn.copy(chestTurn)
+    } else {
+      const bone = layer.frame === 'chest' ? chest : body.bones.get(layer.frame === 'pelvis' ? BONE.pelvis : BONE.head)!
+      carryPoint(body, bone, layer.wrist, layerPoint)
+      if (layer.frame === 'chest') frameTurn.copy(chestTurn)
+      else carryTurn(body, bone, frameTurn)
+    }
+    layerPoint.sub(shoulder).multiplyScalar(1 / worldScale)
+    const length = layerPoint.length()
+    layerPoint.multiplyScalar(1 / Math.max(length, 1e-6))
+    layerElbow.copy(layer.elbow).normalize().applyQuaternion(chestTurn)
+    // Hand bone: +X along the fingers, +Y out of the palm.
+    layerFingers.copy(layer.fingers).normalize()
+    layerPalm.copy(layer.palm).addScaledVector(layerFingers, -layer.palm.dot(layerFingers)).normalize()
+    layerSide.crossVectors(layerFingers, layerPalm)
+    layerHand.setFromRotationMatrix(_m1.makeBasis(layerFingers, layerPalm, layerSide)).premultiply(frameTurn)
+    const wrist = wristFor(body, limb, layerPoint, length, layerElbow, layerHand)
+    if (index === 0) {
+      armGoal.direction.copy(layerPoint)
+      armGoal.length = length
+      armGoal.elbow.copy(layerElbow)
+      armGoal.bend.copy(wrist.bend)
+      armGoal.twist = wrist.twist
+      continue
+    }
+    const w = THREE.MathUtils.clamp(layer.weight, 0, 1)
+    const swung = armGoal.direction.angleTo(layerPoint)
+    slerpDirection(armGoal.direction, layerPoint, w)
+    // On a long way up or down the hand goes out to her side and round, not up her front.
+    const wide = Math.sin(Math.PI * w) * THREE.MathUtils.smoothstep(swung, 0.9, 2.2) * 0.75
+    if (wide > 1e-3) armGoal.direction.addScaledVector(layerSide.set(side, 0, 0.25).applyQuaternion(chestTurn), wide).normalize()
+    armGoal.length += (length - armGoal.length) * w
+    armGoal.elbow.lerp(layerElbow, w)
+    armGoal.bend.slerp(wrist.bend, w)
+    armGoal.twist += (wrist.twist - armGoal.twist) * w
+  }
+  return armGoal
+}
+
+/** Her outline at a height (bind pose, metres): half width, front, back. Arms keep off it. */
+const BODY_OUTLINE: ReadonlyArray<readonly [number, number, number, number]> = [
+  [0.8, 0.2, 0.088, -0.16], [0.88, 0.19, 0.086, -0.188], [0.94, 0.15, 0.08, -0.165], [1.0, 0.124, 0.07, -0.116], [1.08, 0.1, 0.074, -0.09],
+  [1.16, 0.108, 0.1, -0.093], [1.22, 0.13, 0.16, -0.11], [1.28, 0.14, 0.146, -0.137], [1.34, 0.142, 0.07, -0.147],
+]
+
+/** How far (metres) a bind-frame point is inside her outline plus `margin`, or 0. */
+export function insideCompanionOutline(point: THREE.Vector3, margin: number): number {
+  const rows = BODY_OUTLINE
+  if (point.y < rows[0]![0] || point.y > rows[rows.length - 1]![0]) return 0
+  let index = 0
+  while (index < rows.length - 2 && rows[index + 1]![0] < point.y) index += 1
+  const a = rows[index]!
+  const b = rows[index + 1]!
+  const t = (point.y - a[0]) / (b[0] - a[0])
+  const at = (k: 1 | 2 | 3) => a[k] + (b[k] - a[k]) * t
+  const half = at(1) + margin
+  const front = at(2) + margin
+  const back = at(3) - margin
+  const middle = (front + back) / 2
+  const r = Math.hypot(point.x / half, (point.z - middle) / ((front - back) / 2))
+  return r >= 1 ? 0 : (1 - r) * half
+}
+
+const elbowSide = new THREE.Vector3()
+const elbowTry = new THREE.Vector3()
+const forearmPoint = new THREE.Vector3()
+const ELBOW_TRIES = [0, 0.2, -0.2, 0.4, -0.4, 0.65, -0.65, 0.95, -0.95, 1.3, -1.3] as const
+
+/** Solves one arm to its goal: elbow on its natural side and off her body, wrist and forearm within what a wrist does. */
+function solveArm(body: CompanionBody, limb: Limb, index: 0 | 1, goal: ArmGoal, shoulder: THREE.Vector3, worldScale: number, dt: number, fresh: boolean) {
+  const { arm: limits } = COMPANION_BODY_TUNING
+  const reach = limb.upperLength + limb.lowerLength
+  const distance = THREE.MathUtils.clamp(goal.length, reach * limits.nearest, reach * limits.farthest)
+  const target = new THREE.Vector3().copy(goal.direction).multiplyScalar(distance * worldScale).add(shoulder)
+  body.state.armGap[index] = Math.abs(goal.length - distance)
+  const chest = body.bones.get(BONE.spine[2])!
+  const chestRest = body.rest.get(chest)!
+  const toChest = _m1.copy(chest.matrixWorld).invert().premultiply(chestRest.model).clone()
+
+  // The elbow's side: the wanted one, swung clear of her body if the arm would cut into it.
+  elbowSide.copy(goal.elbow).addScaledVector(goal.direction, -goal.elbow.dot(goal.direction))
+  if (elbowSide.lengthSq() < 1e-6) elbowSide.set(0, -1, 0).addScaledVector(goal.direction, goal.direction.y)
+  elbowSide.normalize()
+  const joint = new THREE.Vector3()
+  const end = new THREE.Vector3()
+  let best = elbowSide
+  let bestDepth = Infinity
+  for (const swing of ELBOW_TRIES) {
+    const candidate = elbowTry.copy(elbowSide).applyAxisAngle(goal.direction, swing).clone()
+    solveCompanionJoint(shoulder, target, limb.upperLength * worldScale, limb.lowerLength * worldScale, candidate, joint, end)
+    let depth = 0
+    for (const share of [0, 0.35, 0.7] as const) {
+      forearmPoint.copy(joint).lerp(end, share).applyMatrix4(toChest)
+      depth = Math.max(depth, insideCompanionOutline(forearmPoint, limits.radius))
+    }
+    if (depth < bestDepth - 0.004) {
+      bestDepth = depth
+      best = candidate
+    }
+    if (depth <= 0) break
+  }
+  // Swung round at a human pace: the side it bends to can never flip in a frame.
+  const memory = body.state.elbow[index]
+  carryTurn(body, chest, chestTurn)
+  if (fresh || memory.lengthSq() < 0.5) memory.copy(best).applyQuaternion(_q3.copy(chestTurn).invert())
+  else {
+    const last = _v5.copy(memory).applyQuaternion(chestTurn)
+    last.addScaledVector(goal.direction, -last.dot(goal.direction))
+    if (last.lengthSq() > 1e-4) {
+      last.normalize()
+      const angle = last.angleTo(best)
+      const most = limits.elbowRate * dt
+      if (angle > most) best = slerpDirection(last.clone(), best, most / angle)
+    }
+    memory.copy(best).applyQuaternion(_q3.copy(chestTurn).invert())
+  }
+  solveCompanionJoint(shoulder, target, limb.upperLength * worldScale, limb.lowerLength * worldScale, best, joint, end)
+  // Straight arms keep the bend plane of the elbow's side, so the upper arm never spins on its axis.
+  orientChain(limb, shoulder, joint, end, best)
+
+  // Turning the palm over is the forearm's work: the bone takes half of the turn, so neither the
+  // elbow nor the wrist wrings.
+  const lower = worldQuaternion(limb.lower, new THREE.Quaternion())
+  const hand = lower.clone().multiply(body.rest.get(limb.end)!.localQuaternion).multiply(goal.bend).multiply(_q3.setFromAxisAngle(X_AXIS, goal.twist))
+  body.state.wrist[index] = 2 * Math.acos(THREE.MathUtils.clamp(Math.abs(goal.bend.w), -1, 1))
+  body.state.forearm[index] = goal.twist
+  setWorldQuaternion(limb.lower, lower.multiply(_q3.setFromAxisAngle(X_AXIS, goal.twist * 0.5)))
+  setWorldQuaternion(limb.end, hand)
+}
+
+const ankleAt = new THREE.Vector3()
+
+/**
+ * Ankle (world) for a foot rolling on its ball (heel up) or its heel (toes up). `ball` is the toe
+ * joint on the floor; the bind foot's ankle sits behind and above it.
+ */
+function footAnkle(foot: FootPose, pitch: number, back: number, up: number, heel: number, worldScale: number, out: THREE.Vector3) {
+  const c = Math.cos(pitch)
+  const s = Math.sin(pitch)
+  let along: number
+  let height: number
+  if (pitch >= 0) {
+    along = -(back * c - up * s)
+    height = up * c + back * s
+  } else {
+    // Toes up: turning on the heel, which stays where the flat foot has it.
+    along = -(back + heel) + heel * c + up * s
+    height = up * c - heel * s
+  }
+  out.copy(foot.ball)
+  out.x += Math.sin(foot.yaw) * along * worldScale
+  out.z += Math.cos(foot.yaw) * along * worldScale
+  out.y += (height + foot.lift) * worldScale
+  return out
 }
 
 /** Poses every driven bone and face morph for one frame. */
@@ -828,170 +1075,97 @@ export function driveCompanionBody(body: CompanionBody, frame: CompanionBodyFram
   if (body.state.disposed) return
   const tuning = COMPANION_BODY_TUNING
   const { scene } = body
+  const { pose } = frame
   body.root.updateMatrixWorld(true)
   const sceneQuaternion = worldQuaternion(scene, _qs).clone()
   const worldScale = scene.matrixWorld.getMaxScaleOnAxis()
-  const metres = 1 / body.modelScale
   const bone = (name: string) => body.bones.get(name)!
+  const fresh = frame.time - body.state.lastTime > 0.25 || frame.time < body.state.lastTime
+  body.state.lastTime = frame.time
 
-  // --- Root: brain hip slide and bob, minus the knee slack.
+  // --- Pelvis: its place over the feet and its turn.
   const root = bone(BONE.root)
   const rootRest = body.rest.get(root)!
-  root.position.copy(rootRest.localPosition)
-  root.position.x += frame.hipX * metres
-  root.position.y += frame.bob * metres - tuning.pelvisDrop
+  root.position.copy(rootRest.localPosition).add(pose.pelvisOffset)
   root.quaternion.copy(rootRest.localQuaternion)
   refresh(root)
-
-  // --- Spine, neck and head: brain deltas in model axes, plus a forward bend
-  // when a contact target (his shoulders) sits past her reach.
-  const hips = frame.hips.quaternion
-  const torso = new THREE.Quaternion().setFromAxisAngle(body.state.reachAxis, body.state.reachBend).premultiply(frame.torso.quaternion)
-  const hipsTorso = _q2.copy(hips).multiply(torso).clone()
+  const hips = pose.pelvis
+  const torso = pose.chest
+  const hipsTorso = new THREE.Quaternion().copy(hips).multiply(torso)
   setWorldQuaternion(bone(BONE.pelvis), modelDelta(body, bone(BONE.pelvis), hips, sceneQuaternion, _q1))
+
+  // --- Spine, neck and head: turns in model axes, spread over the bones.
   BONE.spine.forEach((name, index) => {
     const share = _q2.copy(IDENTITY).slerp(torso, tuning.spine[index]!)
     const delta = share.premultiply(hips)
     setWorldQuaternion(bone(name), modelDelta(body, bone(name), delta, sceneQuaternion, _q1))
   })
-
-  const headDelta = lookDelta(body, frame, hipsTorso, sceneQuaternion)
-  const neckDelta = _q2.copy(IDENTITY).slerp(headDelta, tuning.neckShare).premultiply(hipsTorso)
+  const neckDelta = _q2.copy(IDENTITY).slerp(pose.head, tuning.neckShare).premultiply(hipsTorso)
   setWorldQuaternion(bone(BONE.neck), modelDelta(body, bone(BONE.neck), neckDelta, sceneQuaternion, _q1))
-  const fullHead = _q2.copy(hipsTorso).multiply(headDelta)
+  const fullHead = _q2.copy(hipsTorso).multiply(pose.head)
   setWorldQuaternion(bone(BONE.head), modelDelta(body, bone(BONE.head), fullHead, sceneQuaternion, _q1))
-
-  // --- Clavicles hang off the neck in a Biped: pin them to the Spine2 frame (+ shrug, breath).
-  const spine2 = bone(BONE.spine[2])
-  const spine2Inverse = body.rest.get(spine2)!.modelInverse
-  body.arms.forEach((arm, index) => {
-    const clavicleRest = body.rest.get(arm.clavicle)!
-    const position = _v4.copy(clavicleRest.modelPosition).applyMatrix4(spine2Inverse).applyMatrix4(spine2.matrixWorld)
-    setWorldPosition(arm.clavicle, position)
-    const brainArm = frame.arms[index]!
-    const raise = THREE.MathUtils.clamp((brainArm.target.y - brainArm.shoulder.y) / Math.max(brainArm.reach, 1e-3), 0, 1)
-    const breath = Math.sin(frame.time * 2.1) * tuning.breath * (frame.reducedMotion ? 0.3 : 1)
-    const side = index === 0 ? 1 : -1
-    const shrug = _q2.setFromAxisAngle(Z_AXIS, side * (raise * tuning.shrug + breath)).premultiply(hipsTorso)
-    setWorldQuaternion(arm.clavicle, modelDelta(body, arm.clavicle, shrug, sceneQuaternion, _q1))
-    refresh(arm.upper)
-  })
 
   // --- Thighs hang off Bip01_Spine: pin the hip joints to the pelvis.
   const pelvis = bone(BONE.pelvis)
-  const pelvisInverse = body.rest.get(pelvis)!.modelInverse
-  for (const leg of body.legs) {
-    const position = _v4.copy(body.rest.get(leg.upper)!.modelPosition).applyMatrix4(pelvisInverse).applyMatrix4(pelvis.matrixWorld)
-    setWorldPosition(leg.upper, position)
-  }
+  for (const leg of body.legs) setWorldPosition(leg.upper, carryPoint(body, pelvis, body.rest.get(leg.upper)!.modelPosition, _v4))
 
-  // --- Legs: planted feet, two-bone IK, feet flat (or heel up) in the world.
-  const bodyYaw = yawOf(sceneQuaternion)
-  if (frame.time - body.state.lastTime > 0.25) {
-    for (const plant of body.state.plants) { plant.ready = false; plant.step = null }
-    body.state.bodyYaw = null
-    body.state.yawRate = 0
-  }
-  body.state.lastTime = frame.time
-  const rawRate = body.state.bodyYaw === null || !frame.planted || frame.dt <= 0 ? 0 : angleDelta(body.state.bodyYaw, bodyYaw) / frame.dt
-  body.state.yawRate = frame.planted ? body.state.yawRate + (rawRate - body.state.yawRate) * Math.min(1, frame.dt * 18) : 0
-  body.state.bodyYaw = bodyYaw
-  const turn = turnStepFor(body.state.yawRate)
-  const sceneOrigin = new THREE.Vector3().setFromMatrixPosition(scene.matrixWorld)
-  const lift = Math.max(0, frame.bob * metres - 0.012) * worldScale
+  // --- Legs: from the hip joints to feet that are really on the floor.
+  const pelvisYaw = yawOf(_q2.copy(sceneQuaternion).multiply(hips))
   body.legs.forEach((leg, index) => {
-    const stance = index === 0 ? tuning.stance.support : tuning.stance.relaxed
-    const desired = stanceAnkle(body, leg, stance, _v4).applyMatrix4(scene.matrixWorld)
-    // While she turns, a foot aims a little ahead of her hips (round her own axis).
-    if (turn.lead !== 0) desired.sub(sceneOrigin).applyAxisAngle(Y_AXIS, turn.lead).add(sceneOrigin)
-    const plant = body.state.plants[index]!
+    const foot = pose.feet[index]!
+    const { back, up, yaw: bindYaw } = body.foot
+    const side = index === 0 ? 1 : -1
     const hip = new THREE.Vector3().setFromMatrixPosition(leg.upper.matrixWorld)
-    const legReach = (leg.upperLength + leg.lowerLength) * worldScale
-    const ankle = updatePlant(body, plant, index, desired, bodyYaw + stance.yaw + turn.lead, frame, worldScale, hip, legReach, turn.duration)
-    body.state.footTwist[index] = angleDelta(bodyYaw + stance.yaw, plant.yaw)
-    ankle.y += lift
-    const poleModel = index === 0 ? tuning.kneePole.support : tuning.kneePole.relaxed
-    const pole = new THREE.Vector3(poleModel[0], poleModel[1], poleModel[2]).applyQuaternion(_q2.copy(sceneQuaternion).multiply(hips)).normalize()
+    // A leg at full stretch rolls up onto the ball of the foot; it never pulls the foot off its place.
+    const legLength = (leg.upperLength + leg.lowerLength) * 0.9995 * worldScale
+    let pitch = foot.pitch
+    const ankle = footAnkle(foot, pitch, back, up, tuning.heel, worldScale, ankleAt)
+    for (let tries = 0; tries < 12 && ankle.distanceTo(hip) > legLength; tries += 1) {
+      pitch += 0.06
+      footAnkle(foot, pitch, back, up, tuning.heel, worldScale, ankle)
+    }
+    // The knee points between her hips and her toes, a touch outward.
+    const kneeYaw = pelvisYaw + angleDelta(pelvisYaw, foot.yaw) * 0.55 + side * 0.04
+    const pole = new THREE.Vector3(Math.sin(kneeYaw), 0, Math.cos(kneeYaw))
     const joint = new THREE.Vector3()
     const end = new THREE.Vector3()
     solveCompanionJoint(hip, ankle, leg.upperLength * worldScale, leg.lowerLength * worldScale, pole, joint, end)
-    // Twist for a nearly straight leg: the bind thigh carried by the pelvis (not the bent spine).
-    const fallback = Y_AXIS.clone().applyQuaternion(modelDelta(body, leg.upper, hips, sceneQuaternion, _q2))
-    orientChain(leg, hip, joint, end, fallback)
-    const footDelta = _q2.setFromEuler(_euler.set(stance.pitch, angleDelta(bodyYaw, plant.yaw), 0, 'YXZ'))
+    // Bone -Y is the way the shin bends (back), so +Y is the kneecap.
+    orientChain(leg, hip, joint, end, pole)
+    const footYaw = angleDelta(yawOf(sceneQuaternion), foot.yaw) - side * bindYaw
+    // Heel up / toes up about the foot's own side axis, then its yaw.
+    const across = new THREE.Vector3(Math.cos(side * bindYaw), 0, -Math.sin(side * bindYaw))
+    const footDelta = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, footYaw).multiply(_q3.setFromAxisAngle(across, pitch))
     setWorldQuaternion(leg.end, modelDelta(body, leg.end, footDelta, sceneQuaternion, _q1))
+    // The toes stay flat while the heel comes up, and trail when the foot is off the floor.
+    const toes = Math.min(pitch, 0) + Math.max(pitch, 0) * THREE.MathUtils.clamp(foot.lift / 0.03, 0, 1) * 0.7
+    const toeDelta = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, footYaw).multiply(_q3.setFromAxisAngle(across, toes))
+    const toe = body.toes[index]!
+    setWorldQuaternion(toe, modelDelta(body, toe, toeDelta, sceneQuaternion, _q1))
     body.state.footGap[index] = _v1.setFromMatrixPosition(leg.end.matrixWorld).distanceTo(ankle) / worldScale
   })
 
-  // --- Arms: shoulder-relative retarget (contacts hit exactly), IK, wrists, tray palm.
-  let overshoot = 0
-  const overshootAxis = new THREE.Vector3()
-  body.arms.forEach((arm, index) => {
-    const brainArm = frame.arms[index]!
-    const shoulder = new THREE.Vector3().setFromMatrixPosition(arm.upper.matrixWorld)
-    const reach = (arm.upperLength + arm.lowerLength) * worldScale
-    const target = _v4.subVectors(brainArm.target, brainArm.shoulder).multiplyScalar(reach / Math.max(brainArm.reach, 1e-4)).add(shoulder)
-    target.lerp(brainArm.target, THREE.MathUtils.clamp(brainArm.contact, 0, 1))
-    if (brainArm.contact > 0.5) {
-      const gap = (target.distanceTo(shoulder) - reach * 0.96) / worldScale
-      if (gap > overshoot) {
-        overshoot = gap
-        // Bend toward the target's azimuth in the torso frame (axis = up x direction).
-        const toward = _v1.subVectors(target, shoulder).applyQuaternion(_q2.copy(sceneQuaternion).multiply(hipsTorso).invert())
-        overshootAxis.set(toward.z, 0, -toward.x)
-      }
-    }
-    const joint = new THREE.Vector3()
-    const end = new THREE.Vector3()
-    const pole = brainArm.pole.clone().normalize()
-    if (index === 0 && frame.trayHold > 1e-3) {
-      // Waiter's carry: tray elbow tucked down by her side (the toon's pole flares it out on her longer arm).
-      const tucked = new THREE.Vector3(...tuning.trayElbowPole).applyQuaternion(_q2.copy(sceneQuaternion).multiply(hipsTorso)).normalize()
-      pole.lerp(tucked, THREE.MathUtils.clamp(frame.trayHold, 0, 1) * 0.85).normalize()
-    }
-    solveCompanionJoint(shoulder, target.clone(), arm.upperLength * worldScale, arm.lowerLength * worldScale, pole, joint, end)
-    const fallback = Y_AXIS.clone().applyQuaternion(worldQuaternion(arm.clavicle, _q2).multiply(body.rest.get(arm.upper)!.localQuaternion))
-    orientChain(arm, shoulder, joint, end, fallback)
-
-    const { wrist } = tuning
+  // --- Arms. Clavicles hang off the neck in a Biped: they ride the Spine2 frame, lifting with the hand.
+  const spine2 = bone(BONE.spine[2])
+  body.arms.forEach((limb, at) => {
+    const index = at as 0 | 1
     const side = index === 0 ? 1 : -1
-    const flex = THREE.MathUtils.clamp(brainArm.handX * wrist.flexGain, -wrist.flexLimit, wrist.flexLimit)
-    const deviation = THREE.MathUtils.clamp(brainArm.handZ * wrist.deviationGain * side, -wrist.deviationLimit, wrist.deviationLimit)
-    const hand = worldQuaternion(arm.lower, _q1)
-      .multiply(body.rest.get(arm.end)!.localQuaternion)
-      .multiply(_q2.setFromAxisAngle(Z_AXIS, flex))
-      .multiply(_q3.setFromAxisAngle(Y_AXIS, deviation))
-      .clone()
-    if (index === 0 && frame.trayHold > 1e-3) {
-      // Waiter's palm: fingers carry on along the forearm (levelled), palm (+Y) to the sky.
-      const up = Y_AXIS.clone().applyQuaternion(sceneQuaternion)
-      const along = _v1.subVectors(end, joint)
-      along.addScaledVector(up, -along.dot(up))
-      if (along.lengthSq() < 1e-8) along.copy(Z_AXIS).applyQuaternion(sceneQuaternion)
-      along.normalize()
-      const across = _v2.crossVectors(along, up).normalize()
-      _m1.makeBasis(along, up, across)
-      hand.slerp(_q2.setFromRotationMatrix(_m1), THREE.MathUtils.clamp(frame.trayHold, 0, 1))
-    }
-    setWorldQuaternion(arm.end, hand)
+    setWorldPosition(limb.clavicle, carryPoint(body, spine2, body.rest.get(limb.clavicle)!.modelPosition, _v4))
+    carryPoint(body, spine2, body.rest.get(limb.upper)!.modelPosition, shoulderAt)
+    const rough = blendArmLayers(body, limb, pose.arms[index], pose.armCount[index], shoulderAt, worldScale, side)
+    const raised = THREE.MathUtils.clamp((rough.direction.y * rough.length) / 0.45 + 0.25, 0, 1)
+    const forward = THREE.MathUtils.clamp(rough.length / 0.49 - 0.9, 0, 0.1) * 1.5
+    const lift = _q2.setFromEuler(_euler.set(0, -side * forward, side * (raised * tuning.shrug + pose.shrug[index]), 'YXZ')).premultiply(hipsTorso)
+    setWorldQuaternion(limb.clavicle, modelDelta(body, limb.clavicle, lift, sceneQuaternion, _q1))
+    refresh(limb.upper)
+    const shoulder = new THREE.Vector3().setFromMatrixPosition(limb.upper.matrixWorld)
+    const goal = blendArmLayers(body, limb, pose.arms[index], pose.armCount[index], shoulder, worldScale, side)
+    solveArm(body, limb, index, goal, shoulder, worldScale, frame.dt, fresh)
   })
 
-  // Reach assist for next frame: bend further while a contact is out of reach, ease back after.
-  const bend = body.state.reachBend
-  const goalBend = overshoot > 0 ? bend + overshoot / tuning.reachLever : overshoot > -0.04 ? bend : 0
-  body.state.reachBend = bend + (THREE.MathUtils.clamp(goalBend, 0, tuning.reachBendMax) - bend) * Math.min(1, frame.dt * 5)
-  if (overshoot > 0 && overshootAxis.lengthSq() > 1e-8) {
-    body.state.reachAxis.lerp(overshootAxis.normalize(), Math.min(1, frame.dt * 6)).normalize()
-  } else if (body.state.reachBend < 0.02) {
-    body.state.reachAxis.copy(X_AXIS)
-  }
-
-  // --- Fingers.
-  poseFingers(body, frame)
-
+  followThrough(body, frame.dt, worldScale, fresh)
+  poseFingers(body, frame, fresh)
   body.root.updateMatrixWorld(true)
-
-  // --- Face.
   driveFace(body, frame)
 }
 
@@ -1007,157 +1181,101 @@ function angleDelta(a: number, b: number) {
   return delta
 }
 
-/**
- * Step timing for a turn on the spot at `yawRate` rad/s: the step duration (s) and how far ahead
- * of her hips (rad, signed like the turn) a stepping foot lands. Slow turns keep the normal step.
- */
-export function turnStepFor(yawRate: number): { duration: number; lead: number } {
-  const { step, turnStep } = COMPANION_BODY_TUNING
-  const speed = Math.abs(yawRate)
-  if (!(speed > turnStep.from)) return { duration: step.duration, lead: 0 }
-  const duration = THREE.MathUtils.clamp(turnStep.arc / speed, turnStep.minDuration, step.duration)
-  // Eased in from `from`, so a slow glance round does not make her feet jump ahead.
-  const ease = THREE.MathUtils.smoothstep(speed, turnStep.from, turnStep.from * 2.5)
-  return { duration, lead: yawRate * duration * turnStep.lead * ease }
+/** The slap lands: a small ripple through her seat (it rings out in a third of a second). */
+export function rippleSeat(body: CompanionBody) {
+  body.state.soft[1].velocity.add(softPush.set(0, 0.07, 0.24))
 }
 
-/** Stance ankle in skeleton-model metres (heel lifted so the toe stays on the floor). */
-function stanceAnkle(body: CompanionBody, leg: Limb, stance: { x: number; z: number; yaw: number; pitch: number }, out: THREE.Vector3) {
-  const ankle = body.rest.get(leg.end)!.modelPosition
-  const toe = body.rest.get(body.bones.get(limbBone(leg.side, 'Toe0'))!)!.modelPosition
-  const toeOffset = _v2.subVectors(toe, ankle).applyQuaternion(_q2.setFromEuler(_euler.set(stance.pitch, stance.yaw, 0, 'YXZ')))
-  const lift = Math.max(0, toe.y - (ankle.y + toeOffset.y))
-  return out.set(stance.x, ankle.y + lift, stance.z)
+const makeSoftPart = (): SoftPart => ({ last: new THREE.Vector3(), speed: new THREE.Vector3(), offset: new THREE.Vector3(), velocity: new THREE.Vector3() })
+const SOFT_PARTS = [
+  { point: new THREE.Vector3(0, 1.22, 0.1), bone: () => BONE.spine[2], stiffness: 260, damping: 15, give: 0.45, most: 0.009 },
+  { point: new THREE.Vector3(0, 0.88, -0.12), bone: () => BONE.pelvis, stiffness: 420, damping: 17, give: 0.2, most: 0.009 },
+] as const
+const softAt = new THREE.Vector3()
+const softSpeed = new THREE.Vector3()
+const softPush = new THREE.Vector3()
+const softTurn = new THREE.Quaternion()
+const billTilt = new THREE.Matrix4()
+const billPivot = new THREE.Vector3(0.128, 0.915, 0.058)
+
+/** A very small, soft lag of her chest and seat behind the body that carries them (a few millimetres at most), and a flutter of the bills. */
+function followThrough(body: CompanionBody, dt: number, worldScale: number, fresh: boolean) {
+  SOFT_PARTS.forEach((part, index) => {
+    const soft = body.state.soft[index as 0 | 1]
+    const bone = body.bones.get(part.bone())!
+    carryPoint(body, bone, part.point, softAt).multiplyScalar(1 / worldScale)
+    if (fresh || dt <= 0) {
+      soft.last.copy(softAt)
+      soft.speed.set(0, 0, 0)
+      soft.offset.set(0, 0, 0)
+      soft.velocity.set(0, 0, 0)
+    } else {
+      // What her body does to it (its acceleration), as a push the other way, in her own axes.
+      softSpeed.subVectors(softAt, soft.last).multiplyScalar(1 / dt)
+      softPush.subVectors(softSpeed, soft.speed).multiplyScalar(-part.give / dt).clampLength(0, 5)
+      soft.last.copy(softAt)
+      soft.speed.lerp(softSpeed, Math.min(1, dt * 25))
+      softPush.applyQuaternion(carryTurn(body, bone, softTurn).invert())
+      const steps = Math.max(1, Math.ceil(dt * 120))
+      for (let step = 0; step < steps; step += 1) {
+        soft.velocity.addScaledVector(softPush, dt / steps).addScaledVector(soft.offset, (-part.stiffness * dt) / steps).multiplyScalar(Math.exp((-part.damping * dt) / steps))
+        soft.offset.addScaledVector(soft.velocity, dt / steps)
+      }
+      soft.offset.clampLength(0, part.most)
+    }
+    ;(index === 0 ? body.sway.chest : body.sway.seat).value.copy(soft.offset)
+  })
+  if (body.bills) {
+    // Tipped about the band they are tucked under by how fast her hips move and turn.
+    const seat = body.state.soft[1]
+    const tip = THREE.MathUtils.clamp(seat.velocity.z * -1.1 + seat.velocity.x * 0.7, -0.05, 0.12)
+    billTilt.makeRotationAxis(X_AXIS, tip)
+    softAt.copy(billPivot).applyMatrix4(billTilt)
+    billTilt.setPosition(billPivot.x - softAt.x, billPivot.y - softAt.y, billPivot.z - softAt.z)
+    body.bills.mesh.bindMatrix.multiplyMatrices(billTilt, body.bills.bind)
+  }
 }
 
-function updatePlant(
-  body: CompanionBody,
-  plant: FootPlant,
-  index: number,
-  desired: THREE.Vector3,
-  desiredYaw: number,
-  frame: CompanionBodyFrame,
-  worldScale: number,
-  hip: THREE.Vector3,
-  legReach: number,
-  stepDuration: number = COMPANION_BODY_TUNING.step.duration
-): THREE.Vector3 {
-  const { step } = COMPANION_BODY_TUNING
-  const other = body.state.plants[index === 0 ? 1 : 0]!
-  if (!frame.planted || !plant.ready || plant.position.distanceTo(desired) > step.snap * worldScale) {
-    plant.position.copy(desired)
-    plant.yaw = desiredYaw
-    plant.step = null
-    plant.ready = frame.planted
-    return desired.clone()
-  }
-  if (plant.step) {
-    plant.step.to.copy(desired)
-    plant.step.toYaw = desiredYaw
-    // An overstretched leg hurries its step.
-    const hurry = plant.position.distanceTo(hip) > legReach ? 1.8 : 1
-    plant.step.t = Math.min(1, plant.step.t + (frame.dt * hurry) / stepDuration)
-    const t = THREE.MathUtils.smoothstep(plant.step.t, 0, 1)
-    plant.position.copy(plant.step.from).lerp(plant.step.to, t)
-    plant.yaw = plant.step.fromYaw + angleDelta(plant.step.fromYaw, plant.step.toYaw) * t
-    const lifted = plant.position.clone()
-    lifted.y += Math.sin(plant.step.t * Math.PI) * step.lift * worldScale
-    if (plant.step.t >= 1) plant.step = null
-    return lifted
-  }
-  const off = plant.position.distanceTo(desired) / worldScale
-  const turned = Math.abs(angleDelta(plant.yaw, desiredYaw))
-  // One foot at a time, unless this leg can no longer reach its plant (fast glides).
-  const stretched = plant.position.distanceTo(hip) > legReach && off > 0.025
-  if (stretched || (!other.step && (off > step.distance || turned > step.yaw))) {
-    plant.step = { from: plant.position.clone(), to: desired.clone(), fromYaw: plant.yaw, toYaw: desiredYaw, t: 0 }
-  }
-  return plant.position.clone()
-}
-
-/** Head delta in the torso frame: the brain's head turn blended toward a glance target, within limits. */
-function lookDelta(body: CompanionBody, frame: CompanionBodyFrame, hipsTorso: THREE.Quaternion, sceneQuaternion: THREE.Quaternion) {
-  const tuning = COMPANION_BODY_TUNING.look
-  const state = body.state
-  const glance = state.glance
-  const time = frame.time
-  const brain = new THREE.Quaternion().setFromEuler(_euler.set(frame.headRx, frame.headRy, frame.headRz, 'XYZ'))
-
-  // Glance scheduler: camera, her player, his cards; hold, then back to the brain's pose.
-  if (time >= glance.next) {
-    const roll = seeded(body)
-    const options: Array<'camera' | 'player' | 'cards'> = ['camera']
-    if (frame.look.player) options.push('player')
-    if (frame.look.cards) options.push('cards', 'cards')
-    glance.target = frame.reducedMotion ? 'camera' : options[Math.floor(roll * options.length) % options.length]!
-    glance.until = time + tuning.hold[0] + seeded(body) * (tuning.hold[1] - tuning.hold[0])
-    glance.next = glance.until + tuning.every[0] + seeded(body) * (tuning.every[1] - tuning.every[0])
-  }
-  const active = time < glance.until && glance.target !== 'none'
-  const goal = active ? frame.look.weight * tuning.weight : 0
-  glance.weight += (goal - glance.weight) * Math.min(1, frame.dt * 4)
-
-  const target = glance.target === 'player' ? frame.look.player : glance.target === 'cards' ? frame.look.cards : frame.look.camera
-  let yaw = 0
-  let pitch = 0
-  if (target) {
-    const head = body.bones.get(BONE.head)!
-    const from = _v1.setFromMatrixPosition(head.matrixWorld)
-    const direction = _v2.subVectors(target, from).applyQuaternion(_q3.copy(sceneQuaternion).multiply(hipsTorso).invert())
-    yaw = THREE.MathUtils.clamp(Math.atan2(direction.x, direction.z), -tuning.yawLimit, tuning.yawLimit)
-    pitch = THREE.MathUtils.clamp(Math.atan2(-direction.y, Math.hypot(direction.x, direction.z)), -tuning.pitchUp, tuning.pitchDown)
-  }
-  state.yaw = yaw
-  state.pitch = pitch
-  const look = new THREE.Quaternion().setFromEuler(_euler.set(pitch, yaw, frame.headRz, 'YXZ'))
-  return brain.slerp(look, THREE.MathUtils.clamp(glance.weight, 0, 1))
-}
-
+/** Curl (rad) of thumb, index .. little finger. */
 type FingerPose = readonly [number, number, number, number, number]
-const FINGER_POSES: Record<string, FingerPose> = {
-  relaxed: [0.2, 0.22, 0.3, 0.38, 0.46],
-  tray: [0.1, 0.08, 0.1, 0.14, 0.2],
-  gun: [0.05, 0.02, 1.45, 1.5, 1.5],
-  fist: [0.65, 1.5, 1.55, 1.55, 1.5],
-  grip: [0.45, 0.85, 0.9, 0.95, 1.0],
-  open: [0.05, 0.04, 0.05, 0.07, 0.1],
-  pinch: [0.4, 0.55, 0.65, 0.75, 0.85],
-  cup: [0.3, 0.42, 0.48, 0.52, 0.58],
+const FINGER_POSES: Record<HandShape, FingerPose> = {
+  relaxed: [0.18, 0.24, 0.32, 0.38, 0.44],
+  open: [0.02, 0.05, 0.06, 0.09, 0.14],
+  hip: [-0.12, 0.2, 0.24, 0.28, 0.34],
+  comb: [0.1, 0.26, 0.3, 0.32, 0.36],
+  cup: [0.15, 0.4, 0.44, 0.48, 0.54],
+  kiss: [0.3, 0.12, 0.16, 0.26, 0.4],
 }
 
-function fingerPoseFor(frame: CompanionBodyFrame, index: 0 | 1): FingerPose {
-  const gesture = frame.gesture
-  if (index === 0) {
-    if (frame.trayHold > 0.5) return FINGER_POSES.tray!
-    if (gesture === 'chaChing') return FINGER_POSES.pinch!
-    if (gesture === 'shoulderRub') return FINGER_POSES.cup!
-    return FINGER_POSES.relaxed!
-  }
-  if (frame.cocktailInHand) return FINGER_POSES.grip!
-  switch (gesture) {
-    case 'cheer': return FINGER_POSES.fist!
-    case 'blowKiss': return FINGER_POSES.pinch!
-    case 'fan': case 'hairFlip': case 'wave': return FINGER_POSES.open!
-    case 'lean': case 'cheekKiss': case 'shoulderRub': case 'peekCards': return FINGER_POSES.cup!
-    default: return FINGER_POSES.relaxed!
-  }
-}
-
-function poseFingers(body: CompanionBody, frame: CompanionBodyFrame) {
-  const rate = Math.min(1, frame.dt * 14)
-  const rub = frame.gesture === 'chaChing' && !frame.reducedMotion ? Math.sin(frame.time * 22) * 0.25 : 0
+function poseFingers(body: CompanionBody, frame: CompanionBodyFrame, fresh: boolean) {
+  const rate = fresh ? 1 : 1 - Math.exp(-frame.dt * 7)
   for (const index of [0, 1] as const) {
-    const pose = fingerPoseFor(frame, index)
+    const pose = FINGER_POSES[frame.pose.hands[index]]
     const curls = body.state.curls[index]!
     body.fingers[index]!.forEach((chain, finger) => {
-      const goal = pose[finger]! + (finger <= 1 ? rub : 0)
-      curls[finger] = curls[finger]! + (goal - curls[finger]!) * rate
+      curls[finger] = curls[finger]! + (pose[finger]! - curls[finger]!) * rate
       chain.forEach((phalanx, joint) => {
         // Every digit curls toward the palm about its local +Z (measured on the file).
         phalanx.quaternion.copy(body.rest.get(phalanx)!.localQuaternion).multiply(_q1.setFromAxisAngle(Z_AXIS, curls[finger]! * PHALANX[joint]!))
       })
     })
   }
+}
+
+/** Fades her in and out (0..1): her skin and clothes dissolve per pixel, her hair with them. No program ever changes. */
+export function setCompanionPresence(body: CompanionBody, presence: number) {
+  const value = THREE.MathUtils.clamp(presence, 0, 1)
+  if (body.state.presence === value) return
+  body.state.presence = value
+  body.fade.value = value
+  const { hairCutoff } = COMPANION_BODY_TUNING
+  for (const { material, kind } of body.faded) {
+    if (kind === 'hair') material.alphaTest = hairCutoff + (1.01 - hairCutoff) * (1 - value) ** 2
+    else material.opacity = value
+  }
+  const solid = value > 0.6
+  for (const mesh of body.casters) mesh.castShadow = solid
+  for (const mesh of body.gold) mesh.visible = solid
 }
 
 // ---------------------------------------------------------------------------
@@ -1200,7 +1318,7 @@ function driveFace(body: CompanionBody, frame: CompanionBodyFrame) {
   add('AK_28_MouthDimpleLeft', smile * 0.15)
   add('AK_29_MouthDimpleRight', smile * 0.15)
   // Excited: lips part on the cheer and when flustered.
-  const open = frame.gesture === 'cheer' ? 0.22 : frame.gesture === 'fan' ? 0.16 : frame.gesture === 'chaChing' ? 0.12 : 0
+  const open = frame.gesture === 'cheer' ? 0.22 : 0
   add('AK_25_JawOpen', open * smile + surprise * 0.2)
   add('AK_32_MouthFunnel', surprise * 0.12)
   // Kiss and pout.
@@ -1216,9 +1334,8 @@ function driveFace(body: CompanionBody, frame: CompanionBodyFrame) {
   add('AK_01_BrowDownLeft', browAngry * 0.75)
   add('AK_02_BrowDownRight', browAngry * 0.75)
   // Eyes: blink (index 0 = her left), squint, lids follow a downward look, wide on the cheer.
-  const glanceEyes = body.state.glance.weight
-  const gazeX = THREE.MathUtils.clamp(face.gazeX + (body.state.yaw / 0.6) * glanceEyes * 0.5, -1, 1)
-  const gazeY = THREE.MathUtils.clamp(face.gazeY - (body.state.pitch / 0.4) * glanceEyes * 0.5, -1, 1)
+  const gazeX = THREE.MathUtils.clamp(face.gazeX, -1, 1)
+  const gazeY = THREE.MathUtils.clamp(face.gazeY, -1, 1)
   // A closing lid takes the squint and the wide-eye off with it: on her own face those are lid
   // moves too, and stacked on a full blink or wink they would push the lid past shut.
   const wide = Math.max(frame.gesture === 'cheer' ? 0.3 : 0, surprise * 0.6)

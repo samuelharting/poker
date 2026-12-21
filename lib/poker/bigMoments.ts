@@ -38,7 +38,7 @@ export function getBoardCountBefore(boardCount: number): number {
  * names and the 2D board are released on it.
  */
 export const RUNOUT_REVEAL_MS: Readonly<Record<RunoutStreet, number>> = {
-  flop: 1_500,
+  flop: 1_120,
   turn: 1_650,
   river: 2_150,
 }

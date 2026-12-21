@@ -2,6 +2,7 @@
 
 import { memo, useState } from 'react'
 import type { Pot } from '@/lib/poker/types'
+import { groupDigits } from '@/lib/formatChips'
 import { MOTION_MS } from '@/lib/motion'
 import { CountUpAmount } from './CountUpAmount'
 
@@ -20,7 +21,7 @@ export const BIG_POT_BLINDS = 40
 function formatAmount(amount: number): string {
   if (amount >= 1000000) return `$${(amount / 1000000).toFixed(2)}M`
   if (amount >= 10000) return `$${(amount / 1000).toFixed(1)}K`
-  return `$${amount.toLocaleString()}`
+  return `$${groupDigits(amount)}`
 }
 
 /**

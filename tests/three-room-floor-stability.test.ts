@@ -8,8 +8,8 @@ const roomArtSource = readFileSync(join(process.cwd(), 'components', 'three', 'r
 describe('desktop room rendering stability', () => {
   it('uses a bounded native WebGL renderer and disposes its resources', () => {
     expect(sceneSource).toContain('new THREE.WebGLRenderer')
-    // Capped (and NaN-safe) through cameraSafety.getSafePixelRatio, covered in three-black-screen-guards.
-    expect(sceneSource).toContain('renderer.setPixelRatio(getSafePixelRatio(')
+    // Capped by pixels (and NaN-safe) in qualityLadder.ts, covered in three-adaptive-frame-budget.
+    expect(sceneSource).toContain('renderer.setPixelRatio(rungPixelRatio(')
     expect(sceneSource).toContain("canvas.addEventListener('webglcontextlost'")
     expect(sceneSource).toContain("canvas.addEventListener('webglcontextrestored'")
     expect(sceneSource).toContain("document.addEventListener('visibilitychange'")
@@ -59,7 +59,9 @@ describe('desktop room rendering stability', () => {
     expect(sceneSource).toContain('seat.cardMeshes.forEach')
     expect(sceneSource).toContain('wager.chipMeshes.forEach')
     expect(sceneSource).toContain('animatePot(runtime, time, reducedMotion, host)')
-    expect(sceneSource).toContain('seat.winnerHalo.visible = seat.winner')
+    // (Owner: no gold halo or sparkles round the winner.)
+    expect(sceneSource).not.toContain('winnerHalo')
+    expect(sceneSource).not.toContain('winnerSparkles')
     // One always-on accent light follows the winner; toggling per-seat lights
     // changed the light count and recompiled every shader at showdown.
     expect(sceneSource).not.toContain('winnerLight')

@@ -238,6 +238,20 @@ export const REALISTIC_SUIT_EXTRA_DYES: Record<string, string> = {
   rust: '#62281a',
 }
 
+/**
+ * Skin of a realistic player against their body's own textures (linear multiplier for face, neck
+ * and hands alike). There are four bodies for eight seats: the same man twice is a brother, not a clone.
+ */
+export const REALISTIC_SKIN_SHIFTS: ReadonlyArray<readonly [number, number, number]> = [
+  [0.78, 0.75, 0.73],
+  [1, 1, 1],
+  [1.2, 1.17, 1.14],
+]
+
+export function pickRealisticSkinShift(seed: number): readonly [number, number, number] {
+  return REALISTIC_SKIN_SHIFTS[mixSeed(seed, 79) % REALISTIC_SKIN_SHIFTS.length]!
+}
+
 /** Cloth finish of a realistic player's suit: roughness scale, grazing sheen and lamp rim strength. */
 export interface RealisticSuitFinish {
   name: 'velvet' | 'wool' | 'sateen'

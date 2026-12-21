@@ -142,7 +142,7 @@ interface DevReaction {
 
 const devReactions = new Map<number, DevReaction>()
 /** Idle names for __react(seat, 'idle-...'): the animator's big idle kinds. */
-const IDLE_NAMES: Record<string, number> = { riffle: 4, cards: 5, look: 6, scratch: 7, restack: 8, shift: 9, glance: 10, chin: 11, knuckles: 12, watch: 13, lean: 15, drum: 16, square: 17, tv: 18, stretch: 19 }
+const IDLE_NAMES: Record<string, number> = { riffle: 4, cards: 5, look: 6, shift: 9, glance: 10, watch: 13, lean: 15, drum: 16, tv: 18, stretch: 19 }
 
 const devFlags = { winner: false, loser: false, acting: false, cue: null as string | null }
 /** The flags a dev reaction gives this seat (the face director plays along), or null when none plays. */

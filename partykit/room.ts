@@ -13,7 +13,8 @@ import type {
 import type { BettingRound, HandExitReason, ShowCardsMode, TableState } from '../lib/poker/types'
 import type { CardRevealRequest, HandHistoryEntry, InternalGameState, InternalPlayer, LobbyPlayer, PlayerStats, SeatPlayer } from '../lib/poker/types'
 import { buildHandHistoryEntry, upsertHandHistory, type HandForensics } from '../lib/poker/handHistory'
-import { normalizePlayerUsername, type PlayerAvatarCustomization } from '../lib/profile'
+import { normalizePlayerUsername } from '../lib/profile'
+import { drawTableLook, sameLook, type TableLook } from '../lib/tableLook'
 import {
   advanceAllInRunout,
   canPlayerRaise,
@@ -120,9 +121,7 @@ import { getBlindLevelMs, getBlindSchedule, getRaisedSmallBlind, type BlindSched
 import {
   DEFAULT_BUY_IN_DOLLARS,
   DEFAULT_LEDGER_SETTINGS,
-  MAX_CHIP_VALUE,
   MAX_REBUYS_LIMIT,
-  MIN_CHIP_VALUE,
   buildLedgerPayments,
   createLedger,
   describeRebuyBlock,
@@ -179,7 +178,6 @@ interface TableSettings {
 interface PlayerProfileRecord {
   email: string
   venmoUsername: string
-  avatar?: PlayerAvatarCustomization
 }
 
 interface TrackedPlayerStats {
@@ -199,6 +197,8 @@ interface RoomData {
   reconnectTokens: Record<string, string>
   playerNicknames: Record<string, string>
   playerProfiles: Record<string, PlayerProfileRecord>
+  /** The look drawn for each player this session, by name (bots by id). Optional so older saves load. */
+  looks?: Record<string, TableLook>
   statsByUsername: Record<string, TrackedPlayerStats>
   countedHandPlayers: Record<string, true>
   countedFolds: Record<string, true>
@@ -244,6 +244,7 @@ interface RoomData {
   hyperDefaultApplied?: boolean
   /** Rabbit hunting became on by default: a saved table switches it on once; the host can turn it off after. */
   rabbitDefaultOnApplied?: boolean
+  fixedBuyInApplied?: boolean
 }
 
 /**
@@ -337,6 +338,13 @@ export const AUTO_FOLD_DELAY = DEFAULT_SETTINGS.actionTimerDuration
  */
 export const AUTO_FOLD_GRACE_MS = 1_500
 export const BOT_ACTION_DELAY = 1200
+/**
+ * The first bot to act on a street (or in a hand) waits this much longer: every client is still raking
+ * the bets in and turning the new cards, and a bot used to act before the flop was face up.
+ */
+export const BOT_STREET_OPEN_EXTRA_MS = 800
+/** Bots do not act on a metronome: each turn is up to this much quicker than the longest wait. */
+export const BOT_ACTION_VARIATION_MS = 350
 /** A peek the client never lowers (tab closed mid-hold) is dropped after this. */
 export const PEEK_MAX_DURATION_MS = 12_000
 const PEEK_RATE_WINDOW_MS = 2_000
@@ -516,6 +524,8 @@ export default class PokerRoom implements PartyServer {
   private botPeekTimers = new Set<ReturnType<typeof setTimeout>>()
   /** Injectable so tests can make bot peeking deterministic. */
   botPeekRandom: () => number = Math.random
+  /** How long a bot takes over its turn (tests may fix it). */
+  botPaceRandom: () => number = Math.random
   /** Fires when the table has been without any live human for the idle window. */
   private idleResetTimer: ReturnType<typeof setTimeout> | null = null
   private idleResetDueAt = 0
@@ -613,6 +623,7 @@ export default class PokerRoom implements PartyServer {
       drinkDefaultOffApplied: true,
       hyperDefaultApplied: true,
       rabbitDefaultOnApplied: true,
+      fixedBuyInApplied: true,
     }
   }
 
@@ -676,6 +687,12 @@ export default class PokerRoom implements PartyServer {
       if (!restored.hyperDefaultApplied) {
         this.data.tableSettings = { ...this.data.tableSettings, blindSchedule: 'hyper', blindsLevelStartedAt: undefined }
         this.data.hyperDefaultApplied = true
+      }
+      // A buy-in is always $5: forget a chip price a host typed in before (only once, so a price
+      // locked in later by a new starting stack stays, see applyTableSettings).
+      if (!restored.fixedBuyInApplied) {
+        this.data.tableSettings = { ...this.data.tableSettings, chipValue: undefined }
+        this.data.fixedBuyInApplied = true
       }
       // Rabbit hunting is now on by default (shown on the board, no prompt): switch a saved table on once.
       if (!restored.rabbitDefaultOnApplied) {
@@ -1140,7 +1157,6 @@ export default class PokerRoom implements PartyServer {
       this.data.playerProfiles[playerId] = {
         email: entry.profile?.email ?? '',
         venmoUsername: entry.profile?.venmoUsername ?? '',
-        avatar: entry.profile?.avatar,
       }
       this.data.membership.joinedAt[playerId] = Date.now()
       this.ensurePlayerStats(playerId)
@@ -1278,12 +1294,12 @@ export default class PokerRoom implements PartyServer {
             msg.nickname,
             msg.email,
             msg.venmoUsername,
-            msg.avatar,
             msg.reconnectToken
           )
           break
         case 'update_avatar':
-          this.handleUpdateAvatar(sender, msg.avatar)
+          // Older clients still have a picker. Looks are drawn by the table now.
+          this.sendActionResult(sender)
           break
         case 'seat_me':
           this.handleSeatMe(sender, msg.seatIndex)
@@ -1509,7 +1525,6 @@ export default class PokerRoom implements PartyServer {
     nickname: string,
     email = '',
     venmoUsername = '',
-    avatar?: PlayerAvatarCustomization,
     reconnectToken?: string
   ) {
     const trimmed = nickname.trim().slice(0, 20)
@@ -1532,7 +1547,7 @@ export default class PokerRoom implements PartyServer {
       : undefined
 
     if (reconnectPlayerId) {
-      this.resumePlayer(conn, reconnectPlayerId, email, venmoUsername, avatar)
+      this.resumePlayer(conn, reconnectPlayerId, email, venmoUsername)
       return
     }
 
@@ -1549,7 +1564,7 @@ export default class PokerRoom implements PartyServer {
         )
         return
       }
-      this.resumePlayer(conn, namedPlayerId, email, venmoUsername, avatar)
+      this.resumePlayer(conn, namedPlayerId, email, venmoUsername)
       return
     }
 
@@ -1572,7 +1587,7 @@ export default class PokerRoom implements PartyServer {
       }
       this.data.playerNicknames[leavingSeat.id] = leavingSeat.nickname
       this.data.reconnectTokens[leavingSeat.id] = generateReconnectToken()
-      this.resumePlayer(conn, leavingSeat.id, email, venmoUsername, avatar)
+      this.resumePlayer(conn, leavingSeat.id, email, venmoUsername)
       return
     }
 
@@ -1581,7 +1596,7 @@ export default class PokerRoom implements PartyServer {
     this.bindConnection(conn, playerId)
     this.data.reconnectTokens[playerId] = generateReconnectToken()
     this.data.playerNicknames[playerId] = trimmed
-    this.data.playerProfiles[playerId] = { email, venmoUsername, avatar }
+    this.data.playerProfiles[playerId] = { email, venmoUsername }
     this.data.membership.joinedAt[playerId] = Date.now()
     this.ensureStats(normalizePlayerUsername(trimmed))
     if (previousPlayerId) this.forgetIfNeverPlayed(previousPlayerId)
@@ -1631,8 +1646,7 @@ export default class PokerRoom implements PartyServer {
     conn: Connection,
     playerId: string,
     email: string,
-    venmoUsername: string,
-    avatar?: PlayerAvatarCustomization
+    venmoUsername: string
   ) {
     const previousConnId = this.data.playerToConnection[playerId]
     if (previousConnId && previousConnId !== conn.id) {
@@ -1653,11 +1667,8 @@ export default class PokerRoom implements PartyServer {
       this.data.hostId = playerId
     }
     if (!this.data.playerProfiles[playerId]) {
-      this.data.playerProfiles[playerId] = { email, venmoUsername, avatar }
+      this.data.playerProfiles[playerId] = { email, venmoUsername }
     } else {
-      if (avatar) {
-        this.data.playerProfiles[playerId].avatar = avatar
-      }
       if (venmoUsername) {
         this.data.playerProfiles[playerId].venmoUsername = venmoUsername
       }
@@ -1743,22 +1754,22 @@ export default class PokerRoom implements PartyServer {
     this.broadcastState()
   }
 
-  private handleUpdateAvatar(conn: Connection, avatar: PlayerAvatarCustomization) {
-    const playerId = this.data.connectionToPlayer[conn.id]
-    if (!playerId) {
-      this.sendActionFailed(conn, 'Join the room before updating your avatar')
-      return
-    }
-
-    const profile = this.data.playerProfiles[playerId]
-    if (!profile) {
-      this.sendActionFailed(conn, 'Player profile not found')
-      return
-    }
-
-    profile.avatar = avatar
-    this.sendActionResult(conn, 'Avatar updated')
-    this.broadcastState()
+  /**
+   * This player's look for the session. Drawn once, kept by name, so a refresh,
+   * a reconnect or leaving and coming back changes nothing. `seating`: they are
+   * taking a seat now, so if someone took the same look meanwhile they get a new one.
+   */
+  private lookFor(playerId: string, seating = false): TableLook {
+    const looks = this.data.looks ??= {}
+    const key = this.ledgerKeyFor(playerId) ?? playerId
+    const mine = looks[key]
+    if (mine && !seating) return mine
+    const others = this.data.gameState.players
+      .filter(player => player.id !== playerId)
+      .map(player => looks[this.ledgerKeyFor(player.id) ?? player.id])
+      .filter((look): look is TableLook => Boolean(look))
+    if (mine && !others.some(look => sameLook(look, mine))) return mine
+    return looks[key] = drawTableLook(`${this.data.sessionId}:${key}`, others)
   }
 
   private findAvailableSeat(preferredSeat?: number): number {
@@ -1811,6 +1822,7 @@ export default class PokerRoom implements PartyServer {
     }
 
     this.data.gameState.players.push(newPlayer)
+    this.lookFor(playerId, true)
     this.data.gameState.players.sort((a, b) => a.seatIndex - b.seatIndex)
     this.syncActingPlayerIndex()
     delete this.data.spectatorIds[playerId]
@@ -1934,6 +1946,7 @@ export default class PokerRoom implements PartyServer {
       }
 
       this.data.gameState.players.push(botPlayer)
+      this.lookFor(botId, true)
     }
 
     this.data.gameState.players.sort((a, b) => a.seatIndex - b.seatIndex)
@@ -2007,16 +2020,13 @@ export default class PokerRoom implements PartyServer {
       const maxRebuysValid = msg.maxRebuys === undefined || (
         Number.isSafeInteger(msg.maxRebuys) && msg.maxRebuys >= 0 && msg.maxRebuys <= MAX_REBUYS_LIMIT
       )
-      const chipValueValid = msg.chipValue === undefined || (
-        Number.isFinite(msg.chipValue) && msg.chipValue >= MIN_CHIP_VALUE && msg.chipValue <= MAX_CHIP_VALUE
-      )
-      if (!maxRebuysValid || !chipValueValid) {
-        this.sendActionFailed(conn, `Use 0-${MAX_REBUYS_LIMIT} max rebuys (0 = unlimited) and a chip value above $0.`)
+      if (!maxRebuysValid) {
+        this.sendActionFailed(conn, `Use 0-${MAX_REBUYS_LIMIT} max rebuys (0 = unlimited).`)
         return
       }
       if (msg.allowRebuys !== undefined) this.data.tableSettings.allowRebuys = msg.allowRebuys
       if (msg.maxRebuys !== undefined) this.data.tableSettings.maxRebuys = msg.maxRebuys
-      if (msg.chipValue !== undefined) this.data.tableSettings.chipValue = msg.chipValue
+      // (chipValue from an old client is ignored: one buy-in is always $5.)
       if (Object.keys(msg).every(key => key === 'type' || ledgerSettingKeys.includes(key))) {
         this.sendActionResult(conn, 'Rebuy and settle-up settings saved.')
         this.broadcastState()
@@ -5075,7 +5085,8 @@ export default class PokerRoom implements PartyServer {
         return {
           id,
           nickname: seatedPlayer?.nickname ?? this.data.playerNicknames[id] ?? 'Player',
-          avatar: this.data.playerProfiles[id]?.avatar,
+          // Only once seated: watchers have no body at the table.
+          avatar: this.data.looks?.[this.ledgerKeyFor(id) ?? id],
           venmoUsername: this.data.playerProfiles[id]?.venmoUsername,
           stats: this.getPublicStats(id),
           stack: seatedPlayer?.stack ?? this.data.spectatorStacks[id] ?? 0,
@@ -5120,7 +5131,7 @@ export default class PokerRoom implements PartyServer {
     return {
       ...player,
       ...(seatedAt !== undefined ? { seatedAt } : {}),
-      avatar: this.data.playerProfiles[player.id]?.avatar,
+      avatar: this.lookFor(player.id),
       venmoUsername: this.data.playerProfiles[player.id]?.venmoUsername,
       stats: this.getPublicStats(player.id),
       drinkCapable: this.isDrinkCapable(player),
@@ -5694,10 +5705,12 @@ export default class PokerRoom implements PartyServer {
 
     this.clearBotAction()
     this.botActionPlayerId = playerId
+    const opensStreet = this.data.gameState.players.every(player => !player.hasActedThisRound)
+    const delay = BOT_ACTION_DELAY + (opensStreet ? BOT_STREET_OPEN_EXTRA_MS : 0) - Math.round(this.botPaceRandom() * BOT_ACTION_VARIATION_MS)
     this.data.gameState.actionTimerStart = Date.now()
     // Now and then a bot re-checks its cards while "thinking".
     if (this.botPeekRandom() < 0.3 && !this.isPlayerPeeking(playerId)) {
-      this.scheduleBotPeek(playerId, 80, BOT_ACTION_DELAY - 250)
+      this.scheduleBotPeek(playerId, 80, delay - 250)
     }
 
     this.botActionTimeout = setTimeout(() => {
@@ -5739,7 +5752,7 @@ export default class PokerRoom implements PartyServer {
           this.finalizeState()
         }
       }
-    }, BOT_ACTION_DELAY)
+    }, delay)
   }
 
   private clearBotAction() {

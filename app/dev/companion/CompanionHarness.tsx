@@ -47,7 +47,7 @@ declare global {
   }
 }
 
-const GESTURES: CompanionGesture[] = ['wink', 'fingerGuns', 'blowKiss', 'hairFlip', 'serve', 'shoulderRub', 'lean', 'fan', 'chaChing', 'cheekKiss', 'cheer', 'eyeRoll', 'wave', 'hipSway', 'peekCards']
+const GESTURES: CompanionGesture[] = ['wink', 'blowKiss', 'hairFlip', 'lean', 'wave', 'hipSway', 'cheer', 'eyeRoll']
 
 function toonMaterial(color: string) {
   const ramp = new THREE.DataTexture(new Uint8Array([80, 150, 210, 255]), 4, 1, THREE.RedFormat)

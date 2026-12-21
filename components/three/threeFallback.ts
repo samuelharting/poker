@@ -85,6 +85,57 @@ export function subscribeThreeFallback(listener: () => void) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// The offer: the 3D room still draws, but badly. The player decides.
+
+/** 'slow': under about 15 fps with nothing left to cut. 'loading': still not up after a long wait. */
+export type FlatTableOffer = 'slow' | 'loading'
+
+const KEEP_KEY = 'poker-night:3d-keep'
+let offer: FlatTableOffer | null = null
+const offerListeners = new Set<() => void>()
+
+function setOffer(next: FlatTableOffer | null) {
+  if (offer === next) return
+  offer = next
+  offerListeners.forEach(listener => listener())
+}
+
+/** Offers the 2D table once per tab ("Keep 3D" is remembered for it). */
+export function offerFlatTable(reason: FlatTableOffer) {
+  if (offer === reason) return
+  try {
+    if (window.sessionStorage.getItem(KEEP_KEY) === '1') return
+  } catch {
+    // Blocked storage: ask.
+  }
+  setOffer(reason)
+}
+
+/** Takes the offer down; `keep3d` also stops it coming back in this tab. */
+export function clearFlatTableOffer(keep3d = false) {
+  if (keep3d) {
+    try {
+      window.sessionStorage.setItem(KEEP_KEY, '1')
+    } catch {
+      // The choice still holds until the next offer.
+    }
+  }
+  setOffer(null)
+}
+
+/** The room is up after all: only the "still loading" offer goes away. */
+export function clearLoadingOffer() {
+  if (offer === 'loading') setOffer(null)
+}
+
+export function useFlatTableOffer(): FlatTableOffer | null {
+  return useSyncExternalStore(listener => {
+    offerListeners.add(listener)
+    return () => { offerListeners.delete(listener) }
+  }, () => offer, getServerSnapshot)
+}
+
 const getServerSnapshot = () => null
 
 /** The active 2D fallback (or null while the 3D room is allowed). */

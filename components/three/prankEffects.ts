@@ -94,8 +94,11 @@ export interface SeatPrankInput {
   bonkElapsed: number | null
   chipFlick: { elapsed: number; target: Vec3 } | null
   /** elapsed: real seconds; beat: the PUNCH_* clock (paused while a far-seat puncher walks). */
-  punch: { elapsed: number; beat: number; target: Vec3; targetId: string; walk: PunchWalk | null } | null
+  /** `toHero`: thrown at the viewer (first person: its own choreography). */
+  punch: { elapsed: number; beat: number; target: Vec3; targetId: string; walk: PunchWalk | null; toHero?: boolean } | null
   punchedElapsed: number | null
+  /** The viewer threw it (seen in first person). */
+  punchedByHero?: boolean
   punchedSide: number
   /** Where the puncher's head is, in the punched seat's space (for the glare back). */
   punchedFrom: [number, number, number] | null
@@ -1197,7 +1200,7 @@ export function getSeatPrankInput(runtime: PrankRuntime, seat: PrankSeat, time: 
       }
       const local = seat.root.worldToLocal(scratch.clone())
       const entry = ensure()
-      entry.punch = { elapsed, beat: getPunchBeatTime(elapsed, walkSeconds), target: [local.x, local.y, local.z], targetId: punch.targetId, walk }
+      entry.punch = { elapsed, beat: getPunchBeatTime(elapsed, walkSeconds), target: [local.x, local.y, local.z], targetId: punch.targetId, walk, toHero: Boolean(targetSeat?.isHero) }
       entry.chairBack = Math.max(entry.chairBack, getPunchChairBack(elapsed, walkSeconds))
     }
     if (punch.targetId === seat.playerId) {
@@ -1206,6 +1209,7 @@ export function getSeatPrankInput(runtime: PrankRuntime, seat: PrankSeat, time: 
       if (sinceImpact >= 0 && sinceImpact <= PUNCH_TARGET_REACT_SECONDS) {
         const entry = ensure()
         entry.punchedElapsed = sinceImpact
+        entry.punchedByHero = Boolean(punch.fromHero || seats.get(punch.fromId)?.isHero)
         const sender = seats.get(punch.fromId)
         if (sender) {
           headWorld(sender, scratch)

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   IDLE_LEAN_BACK,
   IDLE_SIP,
-  IDLE_SQUARE_CHIPS,
   LIFE_IDLES,
   computeAvatarTargetPose,
   createAvatarAnimatorState,
@@ -14,7 +13,7 @@ import {
 // Arms round. Two things are pinned here.
 // 1. The arm fixes: the fold toss stays inside arm's reach (the trunk used to dive after it), the
 //    all-in hands ride over the felt instead of in it, the bet hand comes home unhurried.
-// 2. The life idles (chin rub, knuckles, watch, sip, lean back, drumming, squaring the chips):
+// 2. The life idles (watch, sip, lean back, drumming, the TV, a stretch):
 //    sparse, different per player, never over the hole cards, never up at the name plate.
 
 type V = [number, number, number]
@@ -180,7 +179,7 @@ describe('life idles (arms round)', () => {
       for (const kind of watch(seedName, 600, { canSip: true }).kinds) if (kind >= 11) seen.add(kind)
     }
     expect(favourites.size).toBeGreaterThanOrEqual(3)
-    expect(seen.size).toBeGreaterThanOrEqual(6)
+    expect(seen.size).toBeGreaterThanOrEqual(5)
   }, 60_000)
 
   it('only sips when the room can show a glass, and asks for it exactly once per sip', () => {
@@ -194,12 +193,6 @@ describe('life idles (arms round)', () => {
       withGlass += wet.sips
     }
     expect(withGlass).toBeGreaterThan(0)
-  }, 60_000)
-
-  it('never squares up chips that are not there', () => {
-    for (const seedName of ['p1', 'p2', 'p3', 'p4']) {
-      expect(watch(seedName, 500, { stackHeight: 0 }).kinds).not.toContain(IDLE_SQUARE_CHIPS)
-    }
   }, 60_000)
 
   it('starts nothing while the hands are busy (smoke break) and nothing new under reduced motion', () => {

@@ -9,7 +9,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js'
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
-import { startCompile } from './shaderWarmup'
+import { DeferredPmrem } from './deferredPmrem'
+import { startCompile, type CompileQueue } from './shaderWarmup'
 
 // ---------------------------------------------------------------------------
 // Environment (image-based lighting)
@@ -125,53 +126,12 @@ function disposeEnvironmentScene(scene: THREE.Scene) {
   })
 }
 
-const ENV_PROBE_CAMERA = new THREE.PerspectiveCamera()
-
-/**
- * Starts the links applyEnvironmentLighting's bake needs, without baking: the
- * landing page waits for them (no blocking) and only then bakes, in a few
- * milliseconds instead of most of a second. Call the result once baked.
- */
-export function startEnvironmentLinks(renderer: THREE.WebGLRenderer, kind: EnvironmentKind): () => void {
-  const source = kind === 'basement' ? createBasementEnvironment() : new RoomEnvironment()
-  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType })
-  // The bake's own filter shaders. Not public in three.js: if they ever move, the bake links them itself.
-  const pmrem = new THREE.PMREMGenerator(renderer)
-  const inside = pmrem as unknown as {
-    _setSize?: (size: number) => void
-    _allocateTargets?: () => THREE.WebGLRenderTarget
-    _blurMaterial?: THREE.Material | null
-    _ggxMaterial?: THREE.Material | null
-    _lodMeshes?: THREE.Mesh[]
-  }
-  const box = new THREE.BoxGeometry()
-  const background = new THREE.MeshBasicMaterial({ name: 'PMREM.Background', side: THREE.BackSide, depthWrite: false, depthTest: false })
-  const own: Array<{ dispose(): void }> = [target, box, background]
-  try {
-    inside._setSize?.(256)
-    const allocated = inside._allocateTargets?.()
-    if (allocated) own.push(allocated)
-    source.add(new THREE.Mesh(box, background))
-    // Its own meshes: a program also depends on which attributes the mesh has.
-    const filterMesh = inside._lodMeshes?.[0]?.geometry
-    for (const material of [inside._blurMaterial, inside._ggxMaterial]) {
-      if (material && filterMesh) source.add(new THREE.Mesh(filterMesh, material))
-    }
-    startCompile(renderer, source, ENV_PROBE_CAMERA, source, target)
-  } catch {
-    // The bake links them itself.
-  }
-  return () => {
-    disposeEnvironmentScene(source)
-    own.forEach(item => item.dispose())
-    pmrem.dispose()
-  }
-}
-
 export interface EnvironmentLibrary {
   kind: EnvironmentKind
   /** Points scene.environment at `kind`, baking its PMREM on first use (a few ms, cached). */
   use: (kind: EnvironmentKind) => void
+  /** Bakes the maps whose shaders are linked (`force`: all of them, now). True when none is outstanding. */
+  poll: (now: number, force?: boolean) => boolean
   dispose: () => void
 }
 
@@ -183,55 +143,50 @@ export interface EnvironmentLibrary {
  *
  * `initial` is the map baked up front (a bake is a few hundred blocking
  * milliseconds): pass the one the room will open with, so the other is only
- * baked if the player switches to a theme that uses it.
+ * baked if the player switches to a theme that uses it. `deferred`: the maps are
+ * baked by `poll` once their shaders have linked in the background (the caller
+ * polls every frame and draws nothing before the first is in).
  */
 export function applyEnvironmentLighting(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
-  initial: EnvironmentKind = 'room'
+  initial: EnvironmentKind = 'room',
+  deferred = false
 ): EnvironmentLibrary {
-  const targets = new Map<EnvironmentKind, THREE.WebGLRenderTarget>()
-  const bake = (kind: EnvironmentKind) => {
-    const pmrem = new THREE.PMREMGenerator(renderer)
+  const maps = new Map<EnvironmentKind, DeferredPmrem>()
+  const begin = (kind: EnvironmentKind) => {
     const source = kind === 'basement' ? createBasementEnvironment() : new RoomEnvironment()
-    // The bake draws the little environment scene at once, and every program
-    // it needs would link one after the other as it is first drawn. Start all
-    // of those links together first (the bake draws into a linear buffer, so
-    // compile against one): the driver then links them side by side.
-    const probeTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType })
-    try {
-      startCompile(renderer, source, ENV_PROBE_CAMERA, source, probeTarget)
-    } catch {
-      // The bake links them itself.
-    } finally {
-      probeTarget.dispose()
-    }
-    try {
-      return pmrem.fromScene(source, ENV_SIGMA)
-    } finally {
-      disposeEnvironmentScene(source)
-      pmrem.dispose()
-    }
+    return new DeferredPmrem(renderer, { scene: source, sigma: ENV_SIGMA, done: () => disposeEnvironmentScene(source) })
   }
   const library: EnvironmentLibrary = {
     kind: 'room',
     use(kind) {
-      let target = targets.get(kind)
-      if (!target) {
+      let map = maps.get(kind)
+      if (!map) {
         try {
-          target = bake(kind)
+          map = begin(kind)
         } catch (error) {
           console.warn(`Environment '${kind}' could not be baked; keeping the current one.`, error)
           return
         }
-        targets.set(kind, target)
+        maps.set(kind, map)
+        if (!deferred) map.poll(0, true)
       }
       library.kind = kind
-      scene.environment = target.texture
+      // A map still linking takes over once it is in (the first one is only waited for: see `poll`).
+      if (map.baked || !scene.environment) scene.environment = map.target.texture
+    },
+    poll(now, force = false) {
+      let ready = true
+      for (const [kind, map] of maps) {
+        if (!map.poll(now, force)) ready = false
+        else if (kind === library.kind && scene.environment !== map.target.texture) scene.environment = map.target.texture
+      }
+      return ready
     },
     dispose() {
-      targets.forEach(target => target.dispose())
-      targets.clear()
+      maps.forEach(map => map.dispose())
+      maps.clear()
     },
   }
   library.use(initial)
@@ -1150,7 +1105,7 @@ export interface PostFx {
    * chain: its materials' composer-target variants and the AO pass's normal
    * programs. Pair with ProgramGate (shaderWarmup.ts) to know when they are done.
    */
-  startCompile: (root: THREE.Object3D) => void
+  startCompile: (root: THREE.Object3D, queue?: CompileQueue) => void
   /** Retunes the display grade (see GradeSettings); omitted fields keep their value. */
   setGrade: (grade: Partial<GradeSettings>) => void
   /** Live grade uniforms, for tests and debugging. */
@@ -1359,8 +1314,8 @@ export function createPostFx(
       setDepthResolve(focusPull.enabled)
       if (!enabled) ambientOcclusion.releaseTargets()
     },
-    startCompile(root) {
-      startCompile(renderer, root, camera, scene, composer.readBuffer)
+    startCompile(root, queue) {
+      startCompile(renderer, root, camera, scene, composer.readBuffer, queue)
       if (root !== scene) return
       // The passes' own full-screen programs, in every form a quality tier
       // draws them (into a buffer, or onto the canvas when last in the chain).
@@ -1408,9 +1363,12 @@ export function createPostFx(
           ambientOcclusion.blendMaterial
         )
       }
-      for (const material of toBuffer) link(material, composer.readBuffer)
-      link(outputPass.material, null)
-      link(fxaa.material, null)
+      const links: Array<() => void> = toBuffer.map(material => () => link(material, composer.readBuffer))
+      links.push(() => link(outputPass.material, null), () => link(fxaa.material, null))
+      for (const start of links) {
+        if (queue) queue.add(start)
+        else start()
+      }
     },
     precompile(drawAmbientOcclusion = true) {
       const previous = renderer.getRenderTarget()
@@ -1525,169 +1483,10 @@ export function createPostFx(
  * 3 = potato (weak laptops, Chromebooks): tier 2 plus a much lower render
  * scale, a 512 key shadow refreshed a few times a second, a 30 fps cap and
  * half-rate idle avatars (see DesktopPokerRoom3D). Still the same programs:
- * changing tier never links a shader.
+ * changing tier never links a shader. The steps inside each tier are in
+ * qualityLadder.ts, and adaptiveFrameBudget.ts picks among them.
  */
 export type RenderQuality = 0 | 1 | 2 | 3
-/** The bottom of the ladder. */
-export const LOWEST_RENDER_QUALITY: RenderQuality = 3
-
-/**
- * Small steps inside the top tier (RenderQuality 0), taken one at a time before the room gives up a
- * whole tier: fewer MSAA samples first (least visible), then a slightly coarser contact-shadow buffer
- * and pixel ratio. None of them changes a shader program, only render target sizes.
- */
-export interface FineQualityStep {
-  /** MSAA samples on the composer targets. */
-  msaa: number
-  /** Scale on the contact-shadow (AO) buffer, on top of getAmbientOcclusionScale. */
-  ao: number
-  /** Scale on the canvas pixel ratio. */
-  pixelRatio: number
-}
-export const FINE_QUALITY_STEPS: readonly FineQualityStep[] = [
-  { msaa: 4, ao: 1, pixelRatio: 1 },
-  { msaa: 2, ao: 1, pixelRatio: 1 },
-  { msaa: 2, ao: 0.8, pixelRatio: 0.94 },
-  { msaa: 2, ao: 0.65, pixelRatio: 0.88 },
-]
-export const FINE_QUALITY_MAX = FINE_QUALITY_STEPS.length - 1
-
-/** Median frame time (ms) above which a window counts as slow: about 45 fps. */
-export const FRAME_BUDGET_SLOW_MS = 22
-/** Median frame time (ms) below which a window counts as having headroom (with p80 under 18.5). */
-export const FRAME_BUDGET_FAST_MS = 17.5
-/** Seconds no step down is tried again after the whole ladder bought nothing (see FrameBudget). */
-export const FRAME_BUDGET_FUTILE_SECONDS = 1800
-
-/**
- * Adaptive quality: watches steady-state frame times and steps render quality
- * down when the device can't hold about 45fps, and back up when it has headroom.
- *
- * - It walks a ladder: the fine steps of the top tier (`fine`, see FINE_QUALITY_STEPS),
- *   then tier 1, then tier 2. One rung at a time, never two.
- * - The first seconds after start (and after any avatar load, resume or
- *   resize, see `settle`) are ignored: shader compiles and model uploads are
- *   one-off stalls, not the device's steady cost.
- * - Single hitches (>250ms: GC, tab switch, a React commit) never count.
- * - It uses the window median, and needs two slow windows in a row to step down
- *   and five fast ones to step up: a few slow frames can't trigger a change.
- * - Hysteresis: between the slow and the fast mark nothing moves; after any step
- *   down no step up is tried for 45s, and for 3 minutes when an upgrade had to be undone
- *   (doubling each time it happens again).
- * - If the bottom of the ladder is no faster than the top was (the frame time is the
- *   CPU's or the display's, not the pixels'), it goes back to full quality and stays.
- */
-export class FrameBudget {
-  level: RenderQuality = 0
-  /**
-   * Where the picture goes back to when the whole ladder bought nothing (the
-   * frame time is the CPU's or the display's): tier 0, or the tier a device
-   * detected as weak started on (see deviceTier.ts), so a slow CPU never
-   * lands on the most expensive picture.
-   */
-  restLevel: RenderQuality = 0
-  /** Rung inside the top tier (index into FINE_QUALITY_STEPS); stays at the last rung in tiers 1 and 2. */
-  fine = 0
-  /** Median of the last full window (ms), for the debug readout; 0 before the first. */
-  lastMedian = 0
-  private samples: number[] = []
-  private settleUntil: number
-  private cooldownUntil = 0
-  private upgradeBlockedUntil = 0
-  private downBlockedUntil = 0
-  private lastUpgradeAt = Number.NEGATIVE_INFINITY
-  private fastWindows = 0
-  private failedUpgrades = 0
-  private slowWindows = 0
-  /** Median frame time at full quality when the current descent began (0 when not descending). */
-  private descentFrom = 0
-  private readonly window: number
-
-  constructor(startTime = 0, private readonly warmupSeconds = 5, window = 120) {
-    this.window = window
-    this.settleUntil = startTime + warmupSeconds
-  }
-
-  /** Ignore frame times until `time + seconds` (loads, resumes, resizes). */
-  settle(time: number, seconds = 2.5) {
-    this.settleUntil = Math.max(this.settleUntil, time + seconds)
-    this.samples.length = 0
-  }
-
-  /**
-   * Feed one real (unclamped) frame time.
-   * @returns the new quality tier when the tier changes, otherwise null. A fine step changes `fine` only.
-   */
-  push(deltaSeconds: number, time: number): RenderQuality | null {
-    if (time < this.settleUntil || time < this.cooldownUntil) return null
-    const ms = deltaSeconds * 1000
-    if (ms > 250) return null
-    this.samples.push(ms)
-    if (this.samples.length < this.window) return null
-    const sorted = this.samples.slice().sort((a, b) => a - b)
-    this.samples.length = 0
-    const median = sorted[sorted.length >> 1]!
-    const p80 = sorted[Math.floor(sorted.length * 0.8)]!
-    this.lastMedian = median
-    // One slow window (a GC, a model load, a busy tab) is not a slow machine.
-    this.slowWindows = median > FRAME_BUDGET_SLOW_MS ? this.slowWindows + 1 : 0
-    if (this.slowWindows >= 2 && time >= this.downBlockedUntil) {
-      this.slowWindows = 0
-      this.fastWindows = 0
-      if (this.level >= LOWEST_RENDER_QUALITY) {
-        // The whole ladder is spent. If it bought nothing, the pixels were never the cost:
-        // give the picture back and leave it alone.
-        if (this.descentFrom > 0 && median > this.descentFrom * 0.9) {
-          this.descentFrom = 0
-          this.downBlockedUntil = time + FRAME_BUDGET_FUTILE_SECONDS
-          this.cooldownUntil = time + 1.5
-          this.level = this.restLevel
-          this.fine = this.restLevel === 0 ? 0 : FINE_QUALITY_MAX
-          return this.level
-        }
-        this.descentFrom = 0
-        return null
-      }
-      if (this.descentFrom === 0 && this.level === this.restLevel && (this.level > 0 || this.fine === 0)) this.descentFrom = median
-      // Every quality change reallocates the render targets (a hitch of its own),
-      // so settle on a rung: after any step down, stay there for a while, and
-      // much longer if the last step up did not hold.
-      // An upgrade that is undone again and again backs off further each time (3, 6, 12... minutes).
-      const undone = time - this.lastUpgradeAt < 20
-      this.failedUpgrades = undone ? this.failedUpgrades + 1 : time - this.lastUpgradeAt > 120 ? 0 : this.failedUpgrades
-      this.upgradeBlockedUntil = Math.max(
-        this.upgradeBlockedUntil,
-        time + (undone ? Math.min(FRAME_BUDGET_FUTILE_SECONDS, 180 * 2 ** (this.failedUpgrades - 1)) : 45)
-      )
-      this.cooldownUntil = time + 1.5
-      if (this.level === 0 && this.fine < FINE_QUALITY_MAX) {
-        this.fine += 1
-        return null
-      }
-      this.fine = FINE_QUALITY_MAX
-      this.level = (this.level + 1) as RenderQuality
-      return this.level
-    }
-    const lowered = this.level > 0 || this.fine > 0
-    if (lowered && median < FRAME_BUDGET_FAST_MS && p80 < 18.5 && time >= this.upgradeBlockedUntil) {
-      this.fastWindows += 1
-      if (this.fastWindows >= 5) {
-        this.fastWindows = 0
-        this.descentFrom = 0
-        this.cooldownUntil = time + 1.5
-        this.lastUpgradeAt = time
-        if (this.level > 0) {
-          this.level = (this.level - 1) as RenderQuality
-          return this.level
-        }
-        this.fine -= 1
-      }
-    } else {
-      this.fastWindows = 0
-    }
-    return null
-  }
-}
 
 /**
  * Holds a decided quality change until the table is still, so the picture never changes under a

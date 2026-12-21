@@ -57,7 +57,8 @@ export interface ThreeAvatarProfile {
   jacketColor: PlayerAvatarJacketColor
   idleTell: PlayerAvatarIdleTell
   celebration: PlayerAvatarCelebration
-  isCustomized: boolean
+  /** Suit number the server drew: the same on every screen (absent: the suit follows the visual seat). */
+  outfit?: number
 }
 
 export interface ThreePlayerView {
@@ -227,6 +228,10 @@ export interface ThreeTableViewModel {
   companion: ThreeCompanionView | null
   /** An accepted run it twice: both boards on the felt, dealt on the shared showdown clock. */
   runItTwice: ThreeRunItTwiceView | null
+  /** The winning hand is lit but the showdown has not reached the payout yet: the pot stays put. */
+  payoutHeld?: boolean
+  /** An agreed split: nobody won, but the pot still goes to these players. */
+  payoutIds?: string[]
 }
 
 /** Both runs of an accepted run it twice, for the 3D felt (timing: lib/poker/showdown). */
@@ -388,13 +393,12 @@ export function createThreeTableViewModel(state: TableState, yourId: string): Th
   const visualSeatByRelative = spreadVisualSeats(
     state.players.map(player => getVisualSeat(player.seatIndex, heroSeatIndex))
   )
-  // Who sits as which realistic person: one pure function of the seated players (picks,
-  // seat order, server sit-down time), so every client agrees.
+  // Who sits as which realistic person: the server's draw, else a pure function of the
+  // seats, so every client agrees.
   const people = assignRealisticPeople(state.players.map(player => ({
     id: player.id,
     seatIndex: player.seatIndex,
-    seatedAt: player.seatedAt,
-    person: player.avatar?.person,
+    person: getDrawnLook(player)?.person,
   })))
   const players = state.players
     .map((player): ThreePlayerView => {
@@ -601,14 +605,19 @@ export function createThreeChatMessages(
   }, [])
 }
 
+/** The look the server drew (lib/tableLook). A look without an outfit is an old saved pick: ignored. */
+function getDrawnLook(player: Pick<SeatPlayer, 'avatar'>) {
+  return player.avatar?.outfit === undefined ? undefined : player.avatar
+}
+
 function createAvatarProfile(player: SeatPlayer, person?: RocketboxAvatarModelId): ThreeAvatarProfile {
   const seed = hashPlayerIdentity(`${player.id}:${player.nickname}`)
   const shirt = pickSeeded(AVATAR_SHIRT_COLORS, seed + 11)
-  const customization = player.avatar
+  const drawn = getDrawnLook(player)
   const legacyAccessory = pickSeeded(AVATAR_ACCESSORIES, seed + 31)
 
   return {
-    modelKey: customization?.modelKey ?? pickSeeded(REALISTIC_AVATAR_MODEL_KEYS, seed + 43),
+    modelKey: drawn?.modelKey ?? pickSeeded(REALISTIC_AVATAR_MODEL_KEYS, seed + 43),
     realisticPerson: person ?? rocketboxPersonForSeat(player.seatIndex),
     accentColor: pickSeeded(AVATAR_ACCENT_COLORS, seed),
     skinColor: pickSeeded(AVATAR_SKIN_COLORS, seed + 3),
@@ -624,17 +633,17 @@ function createAvatarProfile(player: SeatPlayer, person?: RocketboxAvatarModelId
     accessory: legacyAccessory,
     faceShape: pickSeeded(AVATAR_FACE_SHAPES, seed + 37),
     browWeight: pickSeeded(AVATAR_BROW_WEIGHTS, seed + 41),
-    hat: customization?.hat ?? pickSeeded(AUTO_AVATAR_HATS, seed + 47),
-    glasses: customization?.glasses ?? (
+    hat: drawn?.hat ?? pickSeeded(AUTO_AVATAR_HATS, seed + 47),
+    glasses: drawn?.glasses ?? (
       legacyAccessory === 'glasses'
         ? 'round'
         : pickSeeded(AUTO_AVATAR_GLASSES, seed + 53)
     ),
-    jacket: customization?.jacket ?? pickSeeded(AUTO_AVATAR_JACKETS, seed + 59),
-    jacketColor: customization?.jacketColor ?? pickSeeded(AUTO_AVATAR_JACKET_COLORS, seed + 61),
-    idleTell: customization?.idleTell ?? pickSeeded(AUTO_AVATAR_IDLE_TELLS, seed + 67),
-    celebration: customization?.celebration ?? pickSeeded(AUTO_AVATAR_CELEBRATIONS, seed + 71),
-    isCustomized: Boolean(customization),
+    jacket: drawn?.jacket ?? pickSeeded(AUTO_AVATAR_JACKETS, seed + 59),
+    jacketColor: drawn?.jacketColor ?? pickSeeded(AUTO_AVATAR_JACKET_COLORS, seed + 61),
+    idleTell: drawn?.idleTell ?? pickSeeded(AUTO_AVATAR_IDLE_TELLS, seed + 67),
+    celebration: drawn?.celebration ?? pickSeeded(AUTO_AVATAR_CELEBRATIONS, seed + 71),
+    outfit: drawn?.outfit,
   }
 }
 

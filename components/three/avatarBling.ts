@@ -71,7 +71,12 @@ export function getBlingPersonIdFromPath(path: string | null | undefined): Bling
 
 export type BlingMetalTone = 'gold' | 'ice' | 'rose'
 export type BlingPendantKind = 'spade' | 'crownChip' | 'dollar' | 'diamondSuit'
-export type BlingChainLayout = 'doubleCuban' | 'cubanTennis' | 'tripleStack'
+/**
+ * `single`: one Cuban with the pendant. `cubanTennis`: a collar Cuban and the pendant on a row of
+ * stones. `doubleCuban`: a collar Cuban and a longer one with the pendant. All polished metal: at
+ * the table a link is three pixels wide, so stones on the links only ever read as flicker.
+ */
+export type BlingChainLayout = 'single' | 'doubleCuban' | 'cubanTennis'
 
 /** What one player wears. */
 export interface BlingLook {
@@ -88,13 +93,19 @@ export interface BlingLook {
   icedGrill: boolean
   /** A Cuban link bracelet, or one row of stones. */
   bracelet: 'cuban' | 'tennis'
+  /** Shades. Fewer than half wear them: the eyes and brows do the acting. */
+  shades: boolean
+  /** A grill on the teeth: a few players only (on everyone it was a white speck in each mouth). */
+  grill: boolean
+  /** Signet rings worn, 0 to 2. */
+  rings: 0 | 1 | 2
   /** Start phase of this player's sparkle, so the table never flashes in step. */
   sparklePhase: number
 }
 
 const TONE_CYCLE: readonly BlingMetalTone[] = ['gold', 'ice', 'gold', 'gold', 'rose', 'gold']
 const PENDANT_CYCLE: readonly BlingPendantKind[] = ['spade', 'crownChip', 'dollar', 'diamondSuit']
-const CHAIN_CYCLE: readonly BlingChainLayout[] = ['doubleCuban', 'cubanTennis', 'tripleStack']
+const CHAIN_CYCLE: readonly BlingChainLayout[] = ['single', 'cubanTennis', 'single', 'doubleCuban']
 /** Black, emerald, navy, oxblood. */
 const DIAL_CYCLE: readonly string[] = ['#090c12', '#0b3a29', '#0e2750', '#3b0f16']
 
@@ -109,6 +120,9 @@ const PERSON_DEFAULT_LOOKS: Record<BlingPersonId, BlingLook> = {
     studHalo: false,
     icedGrill: false,
     bracelet: 'cuban',
+    shades: true,
+    grill: true,
+    rings: 2,
     sparklePhase: 0.7,
   },
   'male-adult-04': {
@@ -120,18 +134,24 @@ const PERSON_DEFAULT_LOOKS: Record<BlingPersonId, BlingLook> = {
     studHalo: true,
     icedGrill: true,
     bracelet: 'tennis',
+    shades: true,
+    grill: false,
+    rings: 1,
     sparklePhase: 2.4,
   },
-  // Hood up, all ice: diamond pendant on a triple stack.
+  // Hood up, all ice: a diamond pendant on one chain.
   'male-adult-18': {
     tone: 'ice',
     pendant: 'diamondSuit',
-    chains: 'tripleStack',
+    chains: 'single',
     watchDial: DIAL_CYCLE[0]!,
     icedDial: true,
     studHalo: false,
     icedGrill: true,
     bracelet: 'cuban',
+    shades: true,
+    grill: true,
+    rings: 1,
     sparklePhase: 4.1,
   },
   // Black jacket, white tee, rose gold.
@@ -144,6 +164,9 @@ const PERSON_DEFAULT_LOOKS: Record<BlingPersonId, BlingLook> = {
     studHalo: true,
     icedGrill: false,
     bracelet: 'tennis',
+    shades: false,
+    grill: false,
+    rings: 1,
     sparklePhase: 5.3,
   },
 }
@@ -171,6 +194,8 @@ export function getBlingLook(personId: BlingPersonId, variant?: string | number 
   if (variant === null || variant === undefined || variant === '') return PERSON_DEFAULT_LOOKS[personId]
   const n = hashVariant(`${personId}:${variant}`)
   const tone = TONE_CYCLE[n % TONE_CYCLE.length]!
+  // (A second roll for the later fields: the first one's bits are spent.)
+  const m = hashVariant(`${variant}:${personId}:wear`)
   return {
     tone,
     pendant: PENDANT_CYCLE[(n >>> 5) % PENDANT_CYCLE.length]!,
@@ -180,6 +205,9 @@ export function getBlingLook(personId: BlingPersonId, variant?: string | number 
     studHalo: ((n >>> 19) & 1) === 1,
     icedGrill: tone === 'ice' || ((n >>> 20) & 1) === 1,
     bracelet: ((n >>> 22) % 3) === 0 ? 'tennis' : 'cuban',
+    shades: m % 100 < 42,
+    grill: (m >>> 8) % 100 < 25,
+    rings: ((m >>> 16) % 3) as 0 | 1 | 2,
     sparklePhase: ((n >>> 8) % 628) / 100,
   }
 }
@@ -296,10 +324,14 @@ interface BlingPalette {
 
 /** Polished yellow gold: bright and saturated, not the brown of a dim reflection. */
 export const BLING_YELLOW_GOLD = '#ffc640'
-export const BLING_WHITE_GOLD = '#eef2f8'
+/** Platinum: a real grey metal, so its highlights stand out instead of the whole chain going white. */
+export const BLING_WHITE_GOLD = '#c4cad3'
 export const BLING_ROSE_GOLD = '#f2a983'
-/** Polished, but not a mirror: the studio's strip lights stay soft bands, not hard lines. */
-export const BLING_METAL_ROUGHNESS = 0.17
+/**
+ * Polished, but not a mirror. Across the table a link is a few pixels: a sharper reflection puts a
+ * white pixel next to a black one and the chain crawls; this keeps a soft band along the curve.
+ */
+export const BLING_METAL_ROUGHNESS = 0.28
 
 const TONE_METALS: Record<BlingMetalTone, { primary: string; accent: string }> = {
   gold: { primary: BLING_YELLOW_GOLD, accent: BLING_WHITE_GOLD },
@@ -1160,6 +1192,41 @@ function measureRocketboxChest(
   const b = new THREE.Vector3()
   const c = new THREE.Vector3()
 
+  // Every ray below runs level (at one height up the body), so only the triangles that cross that
+  // height can be hit: they are sorted into thin slices once. Testing the whole body for each of the
+  // few hundred rays of a chain set was a third of a second per player.
+  const triangleCount = tris.length / 9
+  const spans = new Float64Array(triangleCount * 4)
+  let lowest = Infinity
+  let highest = -Infinity
+  for (let t = 0; t < triangleCount; t += 1) {
+    let hLo = Infinity, hHi = -Infinity, rLo = Infinity, rHi = -Infinity
+    for (let corner = 0; corner < 9; corner += 3) {
+      a.set(tris[t * 9 + corner]!, tris[t * 9 + corner + 1]!, tris[t * 9 + corner + 2]!).sub(neckOrigin)
+      const h = a.dot(up)
+      const r = a.dot(right)
+      hLo = Math.min(hLo, h)
+      hHi = Math.max(hHi, h)
+      rLo = Math.min(rLo, r)
+      rHi = Math.max(rHi, r)
+    }
+    // (A hair of slack: the dot products round differently from the ray test.)
+    const slack = unit * 1e-4
+    spans[t * 4] = hLo - slack
+    spans[t * 4 + 1] = hHi + slack
+    spans[t * 4 + 2] = rLo - slack
+    spans[t * 4 + 3] = rHi + slack
+    lowest = Math.min(lowest, hLo - slack)
+    highest = Math.max(highest, hHi + slack)
+  }
+  const SLICES = 160
+  const sliceOf = (h: number) => Math.min(SLICES - 1, Math.max(0, Math.floor(((h - lowest) / (highest - lowest)) * SLICES)))
+  const slices: number[][] = Array.from({ length: SLICES }, () => [])
+  for (let t = 0; t < triangleCount; t += 1) {
+    const last = sliceOf(spans[t * 4 + 1]!)
+    for (let slice = sliceOf(spans[t * 4]!); slice <= last; slice += 1) slices[slice]!.push(t)
+  }
+
   const frontAt = (r: number, h: number): number => {
     rayOrigin.copy(neckOrigin)
       .addScaledVector(right, r)
@@ -1167,7 +1234,9 @@ function measureRocketboxChest(
       .addScaledVector(forward, unit * 1.4)
     ray.set(rayOrigin, rayDir)
     let best = -Infinity
-    for (let i = 0; i < tris.length; i += 9) {
+    for (const t of slices[sliceOf(h)]!) {
+      if (h < spans[t * 4]! || h > spans[t * 4 + 1]! || r < spans[t * 4 + 2]! || r > spans[t * 4 + 3]!) continue
+      const i = t * 9
       a.set(tris[i]!, tris[i + 1]!, tris[i + 2]!)
       b.set(tris[i + 3]!, tris[i + 4]!, tris[i + 5]!)
       c.set(tris[i + 6]!, tris[i + 7]!, tris[i + 8]!)
@@ -1184,7 +1253,9 @@ function measureRocketboxChest(
     radDir.copy(out).negate()
     ray.set(rayOrigin, radDir)
     let best = -Infinity
-    for (let i = 0; i < tris.length; i += 9) {
+    for (const t of slices[sliceOf(h)]!) {
+      if (h < spans[t * 4]! || h > spans[t * 4 + 1]!) continue
+      const i = t * 9
       a.set(tris[i]!, tris[i + 1]!, tris[i + 2]!)
       b.set(tris[i + 3]!, tris[i + 4]!, tris[i + 5]!)
       c.set(tris[i + 6]!, tris[i + 7]!, tris[i + 8]!)
@@ -1243,6 +1314,9 @@ function smoothClosedLoop(pts: THREE.Vector3[], passes: number): THREE.Vector3[]
   return cur
 }
 
+/** How far past its own loop a chain may be pushed out by a collar before it goes under the cloth. */
+const COLLAR_REACH = 1.12
+
 function addCubanChain(
   fit: ChestFit,
   spec: CubanChainSpec,
@@ -1285,7 +1359,9 @@ function addCubanChain(
         const curRad = Math.hypot(r, f - fit.neckCenterF)
         const wantRad = rad + spec.clearance * 0.85
         if (wantRad > curRad && curRad > 1e-9) {
-          const boost = wantRad / curRad
+          // Only so far: past that the chain goes under the collar, as a real one does. (Following
+          // the cloth all the way out laid it over the shoulders like a harness.)
+          const boost = Math.min(wantRad / curRad, COLLAR_REACH)
           radR = r * boost
           radF = fit.neckCenterF + (f - fit.neckCenterF) * boost
         }
@@ -1393,8 +1469,8 @@ function addCubanChain(
     }
 
     const tiltSign = (i & 1) === 0 ? 1 : -1
-    pitchQuat.setFromAxisAngle(binormal, 0.34)
-    rollQuat.setFromAxisAngle(tangent, tiltSign * 0.22)
+    pitchQuat.setFromAxisAngle(binormal, 0.24)
+    rollQuat.setFromAxisAngle(tangent, tiltSign * 0.13)
     baseQuat.premultiply(pitchQuat).premultiply(rollQuat)
 
     scaleVec.set(spec.linkScale, spec.linkScale, spec.linkScale)
@@ -1446,7 +1522,7 @@ function buildChestChains(
   // ---- The chain stack (thick: it has to read from across the table) ----
   // (Secondary motion) Each chain is modelled into its own batches and hung from its own hinge at
   // the back of the neck, so it can lag the torso on its own beat (see ChainBuild below).
-  const fatLink = u * 0.056 // ~17 mm wide heavy Miami Cuban (was ~11.5 mm)
+  const collarLink = u * 0.046 // ~13 mm (was 17 mm: a harness, not a chain)
   const midLink = u * 0.041 // ~12 mm
   const tennisStone = u * 0.03 // ~8 mm stones in a row
   const layout = palette.look.chains
@@ -1475,18 +1551,16 @@ function buildChestChains(
 
   let pendantChain: { lowestPoint: THREE.Vector3; lowestH: number }
   if (layout === 'doubleCuban') {
-    // A fat collar Cuban and a second Cuban carrying the pendant.
-    chain({ baseH: -u * 0.03, drop: u * 0.25, widthScale: 0.98, vPinch: 0.06, dropPower: 1.5, linkScale: fatLink, diamondsPerLink: 2 })
-    pendantChain = chain({ baseH: -u * 0.06, drop: u * 0.45, widthScale: 1.12, vPinch: 0.3, dropPower: 1.24, linkScale: midLink, diamondsPerLink: 2 })
+    // A slim collar Cuban and a second Cuban carrying the pendant.
+    chain({ baseH: u * 0.05, drop: u * 0.25, widthScale: 0.86, vPinch: 0.06, dropPower: 1.5, linkScale: midLink * 0.92, diamondsPerLink: 0 })
+    pendantChain = chain({ baseH: u * 0.03, drop: u * 0.5, widthScale: 0.92, vPinch: 0.3, dropPower: 1.24, linkScale: midLink, diamondsPerLink: 0 })
   } else if (layout === 'cubanTennis') {
-    // A fat collar Cuban, and the pendant on a row of stones.
-    chain({ baseH: -u * 0.03, drop: u * 0.25, widthScale: 0.98, vPinch: 0.06, dropPower: 1.5, linkScale: fatLink, diamondsPerLink: 2 })
-    pendantChain = chain({ baseH: -u * 0.06, drop: u * 0.45, widthScale: 1.12, vPinch: 0.3, dropPower: 1.24, linkScale: tennisStone, diamondsPerLink: 1, style: 'tennis' })
+    // A collar Cuban, and the pendant on a row of stones.
+    chain({ baseH: u * 0.05, drop: u * 0.25, widthScale: 0.86, vPinch: 0.06, dropPower: 1.5, linkScale: collarLink, diamondsPerLink: 0 })
+    pendantChain = chain({ baseH: u * 0.03, drop: u * 0.5, widthScale: 0.92, vPinch: 0.3, dropPower: 1.24, linkScale: tennisStone, diamondsPerLink: 1, style: 'tennis' })
   } else {
-    // Three deep: a tennis choker, a fat Cuban, a long Cuban with the pendant.
-    chain({ baseH: -u * 0.02, drop: u * 0.15, widthScale: 1.0, vPinch: 0.02, dropPower: 1.6, linkScale: tennisStone * 0.9, diamondsPerLink: 1, style: 'tennis' })
-    chain({ baseH: -u * 0.045, drop: u * 0.3, widthScale: 1.08, vPinch: 0.08, dropPower: 1.45, linkScale: fatLink * 0.94, diamondsPerLink: 2 })
-    pendantChain = chain({ baseH: -u * 0.07, drop: u * 0.47, widthScale: 1.2, vPinch: 0.32, dropPower: 1.22, linkScale: midLink * 0.9, diamondsPerLink: 2 })
+    // One good chain with the pendant.
+    pendantChain = chain({ baseH: u * 0.04, drop: u * 0.46, widthScale: 0.9, vPinch: 0.26, dropPower: 1.26, linkScale: midLink * 1.08, diamondsPerLink: 0 })
   }
 
   // ---- A big iced pendant (~8.5 cm, was ~5.4) on the upper-mid chest ----
@@ -2482,7 +2556,7 @@ function buildHeadBling(
   disposables: Array<{ dispose(): void }>
 ): {
   headGroup: THREE.Group
-  lowerGrill: THREE.Group
+  lowerGrill: THREE.Group | null
   lowerGrillBaseY: number
   lowerGrillJawDrop: number
 } | null {
@@ -2502,9 +2576,9 @@ function buildHeadBling(
   const lensBatch = new GeomBatch()
 
   const headGlints = new GlintBatch(rand)
-  buildGrillArch(fit, true, primaryBatch, diamondBatch, diamondTemplate, palette.look.icedGrill, headGlints)
+  if (palette.look.grill) buildGrillArch(fit, true, primaryBatch, diamondBatch, diamondTemplate, palette.look.icedGrill, headGlints)
   if (!palette.hoodUp) addEarStuds(fit, primaryBatch, diamondBatch, diamondTemplate, palette.look.studHalo, headGlints)
-  addDesignerShades(fit, palette, frameBatch, templeBatch, lensBatch, diamondBatch, diamondTemplate)
+  if (palette.look.shades) addDesignerShades(fit, palette, frameBatch, templeBatch, lensBatch, diamondBatch, diamondTemplate)
 
   const addFixedMesh = (batch: GeomBatch, mat: THREE.MeshStandardMaterial, name: string, renderOrder = 3) => {
     const geom = batch.build()
@@ -2535,7 +2609,7 @@ function buildHeadBling(
 
   const lowerMetalBatch = new GeomBatch()
   const lowerDiamondBatch = new GeomBatch()
-  buildGrillArch(fit, false, lowerMetalBatch, lowerDiamondBatch, diamondTemplate, palette.look.icedGrill, null)
+  if (palette.look.grill) buildGrillArch(fit, false, lowerMetalBatch, lowerDiamondBatch, diamondTemplate, palette.look.icedGrill, null)
 
   const lMetalGeom = lowerMetalBatch.build()
   if (lMetalGeom) {
@@ -2563,7 +2637,7 @@ function buildHeadBling(
 
   return {
     headGroup,
-    lowerGrill,
+    lowerGrill: palette.look.grill ? lowerGrill : null,
     lowerGrillBaseY,
     lowerGrillJawDrop: fit.jawMaxDrop * 0.92,
   }
@@ -2985,6 +3059,7 @@ function buildWristWatchAndBracelet(
 function buildFingerRings(
   avatarRoot: THREE.Object3D,
   bones: ReadonlyMap<string, THREE.Bone>,
+  count: number,
   materials: {
     primaryMetal: THREE.MeshStandardMaterial
     accentMetal: THREE.MeshStandardMaterial
@@ -2997,20 +3072,17 @@ function buildFingerRings(
   glintPoints: THREE.Points[],
   disposables: Array<{ dispose(): void }>
 ): THREE.Group[] {
-  const paveTemplate = getBlingTemplates().pave
   const bodyMesh = findSkinnedMeshByName(avatarRoot, /^body$/i)
   if (!bodyMesh) return []
 
   const skeleton = bodyMesh.skeleton
   const created: THREE.Group[] = []
 
-  // Tasteful balanced luxury signet rings (Ring & Pinky left, Index & Pinky right)
+  // At most one signet a hand: four stones on two hands were four white specks.
   const ringSpecs: Array<{ boneName: string; childName: string; accent: boolean }> = [
+    { boneName: 'Pinky2R', childName: 'Pinky3R', accent: false },
     { boneName: 'Ring2L', childName: 'Ring3L', accent: false },
-    { boneName: 'Pinky2L', childName: 'Pinky3L', accent: true },
-    { boneName: 'Index2R', childName: 'Index3R', accent: false },
-    { boneName: 'Pinky2R', childName: 'Pinky3R', accent: true },
-  ]
+  ].slice(0, count)
 
   for (const spec of ringSpecs) {
     const fBone = bones.get(spec.boneName)
@@ -3083,16 +3155,9 @@ function buildFingerRings(
     onyxGeo.translate(topPos.x, topPos.y, topPos.z + signetDepth * 0.80)
     onyxBatch.add(onyxGeo)
 
-    // A big solitaire in the onyx face with a halo of small stones round it (Players round 2).
+    // One small stone in the onyx face.
     const dCenter = topPos.clone().add(new THREE.Vector3(0, 0, signetDepth * 0.96))
-    const q = new THREE.Quaternion()
-    diamondBatch.addClone(diamondTemplate, makeTRS(dCenter, q, new THREE.Vector3().setScalar(signetW * 0.27)))
-    const haloStones = 10
-    for (let h = 0; h < haloStones; h += 1) {
-      const ang = (h / haloStones) * Math.PI * 2
-      const hp = dCenter.clone().add(new THREE.Vector3(Math.cos(ang) * signetW * 0.43, Math.sin(ang) * signetH * 0.4, -signetDepth * 0.08))
-      diamondBatch.addClone(paveTemplate, makeTRS(hp, q, new THREE.Vector3().setScalar(signetW * 0.08)))
-    }
+    diamondBatch.addClone(diamondTemplate, makeTRS(dCenter, new THREE.Quaternion(), new THREE.Vector3().setScalar(signetW * 0.17)))
     const ringGlints = new GlintBatch(rand)
     ringGlints.add(dCenter.clone().add(new THREE.Vector3(0, 0, signetW * 0.12)), new THREE.Vector3(0, 0, 1), signetW * 3.4)
 
@@ -3144,7 +3209,7 @@ function buildFingerRings(
 
 /** envMapIntensity of the polished metals and of the stones in the jewelry's own environment. */
 export const JEWELRY_METAL_ENV = 1.0
-export const JEWELRY_DIAMOND_ENV = 1.5
+export const JEWELRY_DIAMOND_ENV = 1.0
 /** Radians per second the stones' reflections turn. */
 export const DIAMOND_SPARKLE_TURN = 0.55
 
@@ -3254,6 +3319,18 @@ export function getJewelryEnvMap(): THREE.DataTexture {
   return texture
 }
 
+/**
+ * The studio already filtered for one renderer (deferredPmrem.ts). Without it three filters the
+ * equirectangular map itself on the first draw: a second-long freeze as the first player sits down.
+ */
+let bakedJewelryEnv: THREE.Texture | null = null
+export function setBakedJewelryEnv(texture: THREE.Texture | null) {
+  bakedJewelryEnv = texture
+}
+export function clearBakedJewelryEnv(texture: THREE.Texture) {
+  if (bakedJewelryEnv === texture) bakedJewelryEnv = null
+}
+
 /** Light levels of the painted studio (1 = paper white). */
 export const JEWELRY_ENV_TOP_LIGHT = 1.1
 export const JEWELRY_ENV_STRIP_LIGHT = 1.7
@@ -3273,7 +3350,7 @@ export const GLINT_RATE_MAX = 1.6
 /** How much one radian of turning the stone moves its phase. */
 export const GLINT_ORIENT_GAIN = 22
 /** Peak light of a glint's core (1 = paper white; over it, so the very centre goes white and blooms a little). */
-export const GLINT_PEAK = 3
+export const GLINT_PEAK = 2.2
 /** Star size limits on screen, in pixels. */
 export const GLINT_MIN_PX = 6
 export const GLINT_MAX_PX = 34
@@ -3702,21 +3779,50 @@ export function createAvatarBling(
   options: { detail?: BlingDetail } = {}
 ): AvatarBling | null {
   if (!isBlingPersonId(personId)) return null
+  const steps = buildAvatarBling(avatarRoot, bones, personId, variant)
+  for (;;) {
+    const step = runBlingStep(steps, options.detail)
+    if (step.done) return step.value
+  }
+}
+
+/**
+ * The same set, one piece per `pause` (the chains, the head, the wrists...): a full table's worth
+ * built in one go held the page for a second and a half. `pause` resolves false to give up.
+ */
+export async function createAvatarBlingInSteps(
+  avatarRoot: THREE.Object3D,
+  bones: ReadonlyMap<string, THREE.Bone>,
+  personId: string | null | undefined,
+  variant: string | number | null | undefined,
+  pause: () => Promise<boolean>
+): Promise<AvatarBling | null> {
+  if (!isBlingPersonId(personId)) return null
+  const steps = buildAvatarBling(avatarRoot, bones, personId, variant)
+  for (;;) {
+    const step = runBlingStep(steps)
+    if (step.done) return step.value
+    if (!await pause()) return null
+  }
+}
+
+/** One step of a build, at its own level of detail (several builds may be under way). */
+function runBlingStep(steps: Generator<void, AvatarBling>, detail: BlingDetail = 'seated') {
   const before = buildDetail
-  buildDetail = options.detail ?? 'seated'
+  buildDetail = detail
   try {
-    return buildAvatarBling(avatarRoot, bones, personId, variant)
+    return steps.next()
   } finally {
     buildDetail = before
   }
 }
 
-function buildAvatarBling(
+function* buildAvatarBling(
   avatarRoot: THREE.Object3D,
   bones: ReadonlyMap<string, THREE.Bone>,
   personId: BlingPersonId,
   variant?: string | number | null
-): AvatarBling {
+): Generator<void, AvatarBling> {
 
   const look = getBlingLook(personId, variant)
   const palette = resolvePalette(personId, look)
@@ -3727,7 +3833,7 @@ function buildAvatarBling(
 
   // Polished metal (full metalness) and icy faceted stones, reflecting the jewelry's own small
   // studio. No emissive anywhere: nothing glows, it only reflects.
-  const jewelryEnv = getJewelryEnvMap()
+  const jewelryEnv = bakedJewelryEnv ?? getJewelryEnvMap()
 
   // What each piece is made of. The builders hand these to the pieces they model; they are
   // never drawn themselves: `consolidateBling` folds the pieces into the four drawn materials below.
@@ -3826,6 +3932,7 @@ function buildAvatarBling(
     disposables
   )
   if (chestGroup) groups.push(chestGroup)
+  yield
 
   const headBuilt = buildHeadBling(
     avatarRoot,
@@ -3845,6 +3952,7 @@ function buildAvatarBling(
     disposables
   )
   if (headBuilt) groups.push(headBuilt.headGroup)
+  yield
 
   const wristGroups = buildWristWatchAndBracelet(
     avatarRoot,
@@ -3858,10 +3966,12 @@ function buildAvatarBling(
     disposables
   )
   groups.push(...wristGroups)
+  yield
 
   const ringGroups = buildFingerRings(
     avatarRoot,
     bones,
+    look.rings,
     { primaryMetal, accentMetal, diamond, onyx, glint },
     diamondTemplate,
     rand,
@@ -3869,6 +3979,7 @@ function buildAvatarBling(
     disposables
   )
   groups.push(...ringGroups)
+  yield
 
   const primaryGroup = chestGroup ?? headBuilt?.headGroup ?? groups[0] ?? new THREE.Group()
   const consolidated = consolidateBling(

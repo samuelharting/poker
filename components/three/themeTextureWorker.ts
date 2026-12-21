@@ -11,7 +11,8 @@
  * theme draws. Those are not cached: a fresh compute here is cheaper than
  * reading 20 MB back out of IndexedDB.
  */
-import { computeNamedPbrPixels, namedPbrPixelCount, namedPbrRecipeSignature, type BakedPbrPixels } from './themeTexturePbr'
+import { bakeHandOcclusion } from './handOcclusion'
+import { computeNamedPbrPixels, heightToNormal, namedPbrPixelCount, namedPbrRecipeSignature, type BakedPbrPixels } from './themeTexturePbr'
 import { pbrCacheVersion, readCachedBake, writeCachedBake } from './themeTextureWorkerCache'
 import { computeScenePixels } from './sceneTexturePixels'
 
@@ -19,7 +20,10 @@ interface BakeRequest {
   id: number
   key: string
   /** 'scene': a map of sceneTexturePixels.ts (one RGBA buffer back). Default: a theme PBR recipe. */
-  kind?: 'pbr' | 'scene'
+  kind?: 'pbr' | 'scene' | 'hand-ao' | 'relief-normal'
+  job?:
+    | { kind: 'hand-ao'; position: Float32Array; normal: Float32Array; index: ArrayLike<number> }
+    | { kind: 'relief-normal'; relief: Float32Array; width: number; height: number; strength: number }
 }
 
 /** The slice of the worker global this file uses (the project compiles against the DOM lib, not the worker one). */
@@ -43,7 +47,19 @@ async function bake(key: string): Promise<BakedPbrPixels | null> {
 }
 
 scope.onmessage = (event: MessageEvent<BakeRequest>) => {
-  const { id, key, kind } = event.data
+  const { id, key, kind, job } = event.data
+  if (job) {
+    try {
+      const out = job.kind === 'hand-ao'
+        ? bakeHandOcclusion(job.position, job.normal, job.index)
+        : heightToNormal(job.relief, job.width, job.height, job.strength)
+      const buffer = out.buffer as ArrayBuffer
+      scope.postMessage({ id, pixels: buffer }, [buffer])
+    } catch (error) {
+      scope.postMessage({ id, error: String(error) })
+    }
+    return
+  }
   if (kind === 'scene') {
     try {
       const pixels = computeScenePixels(key)

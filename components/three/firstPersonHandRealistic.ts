@@ -1,6 +1,10 @@
 import * as THREE from 'three'
 import { applyAvatarSurfaceLook, setAvatarSurfaceRole } from './avatarStyle'
 import type { HandPoseSpec } from './firstPersonHandMesh'
+import { bakeHandOcclusion, weldByPosition } from './handOcclusion'
+import { bakeHandOcclusionInWorker } from './themeTextureWorkerClient'
+
+export { bakeHandOcclusion }
 
 /**
  * The hero's own realistic hands and forearms, cut from their Rocketbox body:
@@ -146,23 +150,6 @@ interface ArmArrays {
   skinIndex: Uint16Array
   skinWeight: Float32Array
   index: Uint32Array
-}
-
-/** Vertices that share a position (the texture seams split them): one id per place. */
-function weldByPosition(position: ArrayLike<number>): Uint32Array {
-  const count = position.length / 3
-  const weld = new Uint32Array(count)
-  const seen = new Map<string, number>()
-  for (let vertex = 0; vertex < count; vertex += 1) {
-    const key = `${Math.round(position[vertex * 3]! * 2e4)},${Math.round(position[vertex * 3 + 1]! * 2e4)},${Math.round(position[vertex * 3 + 2]! * 2e4)}`
-    let id = seen.get(key)
-    if (id === undefined) {
-      id = seen.size
-      seen.set(key, id)
-    }
-    weld[vertex] = id
-  }
-  return weld
 }
 
 /** How far a new edge midpoint moves from the flat triangle onto the curved surface its normals describe (0 = flat). */
@@ -351,158 +338,6 @@ function bakeHandDetail(arm: ArmArrays, bind: THREE.Matrix4[], boneIndex: Map<st
   return detail
 }
 
-/** Rays per vertex and how far (metres) a neighbouring surface still shades it. */
-const OCCLUSION_RAYS = 20
-const OCCLUSION_REACH = 0.034
-
-/**
- * Baked ambient occlusion per vertex (1 = open, lower = shut in) for a posed
- * arm: a hemisphere of short rays against the arm's own triangles. It is what
- * separates the fingers (their touching flanks and the webs between them go
- * dark), seats the thumb against the palm and puts the wrist in the shadow of
- * the sleeve's opening. A hundred milliseconds or so, once per person.
- */
-export function bakeHandOcclusion(position: ArrayLike<number>, normal: ArrayLike<number>, index: ArrayLike<number>): Float32Array {
-  const count = position.length / 3
-  const triangles = index.length / 3
-  const occlusion = new Float32Array(count).fill(1)
-  // Triangle bounding spheres, for a cheap reject.
-  const centre = new Float32Array(triangles * 3)
-  const radius = new Float32Array(triangles)
-  for (let triangle = 0; triangle < triangles; triangle += 1) {
-    const a = index[triangle * 3]! * 3
-    const b = index[triangle * 3 + 1]! * 3
-    const c = index[triangle * 3 + 2]! * 3
-    const cx = (position[a]! + position[b]! + position[c]!) / 3
-    const cy = (position[a + 1]! + position[b + 1]! + position[c + 1]!) / 3
-    const cz = (position[a + 2]! + position[b + 2]! + position[c + 2]!) / 3
-    centre[triangle * 3] = cx
-    centre[triangle * 3 + 1] = cy
-    centre[triangle * 3 + 2] = cz
-    radius[triangle] = Math.max(
-      Math.hypot(position[a]! - cx, position[a + 1]! - cy, position[a + 2]! - cz),
-      Math.hypot(position[b]! - cx, position[b + 1]! - cy, position[b + 2]! - cz),
-      Math.hypot(position[c]! - cx, position[c + 1]! - cy, position[c + 2]! - cz)
-    )
-  }
-  // A fixed cosine-weighted hemisphere (a golden-angle spiral), the same for every vertex.
-  const rays: Array<[number, number, number]> = []
-  for (let ray = 0; ray < OCCLUSION_RAYS; ray += 1) {
-    const u = (ray + 0.5) / OCCLUSION_RAYS
-    const r = Math.sqrt(u)
-    const phi = ray * 2.399963
-    rays.push([r * Math.cos(phi), r * Math.sin(phi), Math.sqrt(1 - u)])
-  }
-  const near: number[] = []
-  for (let vertex = 0; vertex < count; vertex += 1) {
-    const px = position[vertex * 3]!
-    const py = position[vertex * 3 + 1]!
-    const pz = position[vertex * 3 + 2]!
-    // Only the hand, the wrist and the mouth of the sleeve are seen up close; the rest of the arm runs out of view.
-    if (pz > 0.09) continue
-    let nx = normal[vertex * 3]!
-    let ny = normal[vertex * 3 + 1]!
-    let nz = normal[vertex * 3 + 2]!
-    const nl = Math.hypot(nx, ny, nz) || 1
-    nx /= nl
-    ny /= nl
-    nz /= nl
-    const ox = px + nx * 0.0016
-    const oy = py + ny * 0.0016
-    const oz = pz + nz * 0.0016
-    near.length = 0
-    for (let triangle = 0; triangle < triangles; triangle += 1) {
-      const dx = centre[triangle * 3]! - ox
-      const dy = centre[triangle * 3 + 1]! - oy
-      const dz = centre[triangle * 3 + 2]! - oz
-      const reach = OCCLUSION_REACH + radius[triangle]!
-      if (dx * dx + dy * dy + dz * dz < reach * reach) near.push(triangle)
-    }
-    // Tangent frame about the normal.
-    let tx = Math.abs(nx) < 0.8 ? 1 : 0
-    let ty = tx ? 0 : 1
-    let tz = 0
-    const along = tx * nx + ty * ny
-    tx -= nx * along
-    ty -= ny * along
-    tz -= nz * along
-    const tl = Math.hypot(tx, ty, tz) || 1
-    tx /= tl
-    ty /= tl
-    tz /= tl
-    const bx = ny * tz - nz * ty
-    const by = nz * tx - nx * tz
-    const bz = nx * ty - ny * tx
-    let shut = 0
-    for (const [rx, ry, rz] of rays) {
-      const dx = tx * rx + bx * ry + nx * rz
-      const dy = ty * rx + by * ry + ny * rz
-      const dz = tz * rx + bz * ry + nz * rz
-      let nearest = OCCLUSION_REACH
-      for (const triangle of near) {
-        const ia = index[triangle * 3]!
-        const ib = index[triangle * 3 + 1]!
-        const ic = index[triangle * 3 + 2]!
-        if (ia === vertex || ib === vertex || ic === vertex) continue
-        // Moeller-Trumbore, both faces.
-        const ax = position[ia * 3]!
-        const ay = position[ia * 3 + 1]!
-        const az = position[ia * 3 + 2]!
-        const e1x = position[ib * 3]! - ax
-        const e1y = position[ib * 3 + 1]! - ay
-        const e1z = position[ib * 3 + 2]! - az
-        const e2x = position[ic * 3]! - ax
-        const e2y = position[ic * 3 + 1]! - ay
-        const e2z = position[ic * 3 + 2]! - az
-        const hx = dy * e2z - dz * e2y
-        const hy = dz * e2x - dx * e2z
-        const hz = dx * e2y - dy * e2x
-        const det = e1x * hx + e1y * hy + e1z * hz
-        if (det > -1e-12 && det < 1e-12) continue
-        const inv = 1 / det
-        const sx = ox - ax
-        const sy = oy - ay
-        const sz = oz - az
-        const u = (sx * hx + sy * hy + sz * hz) * inv
-        if (u < 0 || u > 1) continue
-        const qx = sy * e1z - sz * e1y
-        const qy = sz * e1x - sx * e1z
-        const qz = sx * e1y - sy * e1x
-        const w = (dx * qx + dy * qy + dz * qz) * inv
-        if (w < 0 || u + w > 1) continue
-        const t = (e2x * qx + e2y * qy + e2z * qz) * inv
-        if (t > 1e-5 && t < nearest) nearest = t
-      }
-      shut += 1 - nearest / OCCLUSION_REACH
-    }
-    occlusion[vertex] = 1 - shut / OCCLUSION_RAYS
-  }
-  // One smoothing pass over the triangle mesh (welded, so texture seams agree).
-  const weld = weldByPosition(position)
-  const sum = new Map<number, [number, number]>()
-  const add = (id: number, value: number, weight: number) => {
-    const at = sum.get(id) ?? [0, 0]
-    at[0] += value * weight
-    at[1] += weight
-    sum.set(id, at)
-  }
-  for (let vertex = 0; vertex < count; vertex += 1) add(weld[vertex]!, occlusion[vertex]!, 2)
-  for (let corner = 0; corner < index.length; corner += 3) {
-    for (let edge = 0; edge < 3; edge += 1) {
-      const a = index[corner + edge]!
-      const b = index[corner + ((edge + 1) % 3)]!
-      add(weld[a]!, occlusion[b]!, 0.5)
-      add(weld[b]!, occlusion[a]!, 0.5)
-    }
-  }
-  const out = new Float32Array(count)
-  for (let vertex = 0; vertex < count; vertex += 1) {
-    const at = sum.get(weld[vertex]!)!
-    out[vertex] = at[0] / at[1]
-  }
-  return out
-}
-
 /** Rotates `m` (a world transform) about a world pivot. */
 function rotateAbout(m: THREE.Matrix4, pivot: THREE.Vector3, q: THREE.Quaternion) {
   const r = new THREE.Matrix4().makeRotationFromQuaternion(q)
@@ -625,16 +460,16 @@ function shapeOf(source: RealisticHandSource, spec: HandPoseSpec, relaxed: HandP
  * from the index finger and lifted so it lies beside the hand on the rail, not hanging under it.
  */
 export const REAL_REST = {
-  fan: [-0.035, -0.01, 0.02, 0.055] as [number, number, number, number],
+  fan: [-0.03, -0.02, 0.02, 0.05] as [number, number, number, number],
   curls: [
-    [0.14, 0.22, 0.1],
-    [0.2, 0.26, 0.12],
-    [0.26, 0.3, 0.15],
-    [0.34, 0.34, 0.18],
+    [0.12, 0.35, 0.18],
+    [0.17, 0.41, 0.22],
+    [0.23, 0.47, 0.26],
+    [0.31, 0.53, 0.3],
   ] as Array<[number, number, number]>,
-  thumbOut: 0.1,
+  thumbOut: -0.02,
   thumbYaw: [0, 0, 0] as [number, number, number],
-  thumbCurl: [-0.45, 0, 0] as [number, number, number],
+  thumbCurl: [-0.36, 0.08, 0.1] as [number, number, number],
 }
 
 /** A thumb's angles for one shape (as HandPoseSpec.thumb, against the relaxed thumb). */
@@ -720,6 +555,8 @@ export function realisticHandShapes(allShapes: readonly HandPoseSpec[], person?:
 
 /** Morph target of the card-hold shape on a realistic hand (after the four of HAND_MORPH). */
 export const HAND_HOLD_MORPH = 4
+/** Morph targets on every realistic hand geometry (the resting hands use them all: hold, two flips, two props). */
+export const HAND_MORPH_SLOTS = HAND_HOLD_MORPH + 5
 
 /**
  * Gripping the hole cards to look at them: the fingers lie nearly straight on the card backs,
@@ -780,13 +617,13 @@ export function realisticFlipShapes(shapes: readonly HandPoseSpec[], person?: st
 
 /**
  * Holding things for the first-person smoke (components/three/firstPersonSmoke.ts): the cigarette
- * between the index and middle fingers (both nearly straight and a little apart at their middle
- * joints, ring and little finger curled in, the thumb at rest), and the lighter in a loose fist with
+ * between the index and middle fingers (both easily bent, a cigarette's width apart, ring and little
+ * finger hanging loose below them, the thumb at rest), and the lighter in a loose fist with
  * the thumb along the top of the index finger, on the wheel. Angles as in HandPoseSpec.
  */
 export const REAL_SMOKE = {
-  curls: [[0.3, 0.32, 0.16], [0.34, 0.36, 0.18], [1.25, 1.5, 0.9], [1.3, 1.5, 0.9]] as Array<[number, number, number]>,
-  spreads: [0.12, -0.05, -0.07, -0.11] as [number, number, number, number],
+  curls: [[0.35, 0.5, 0.25], [0.42, 0.56, 0.28], [0.75, 0.95, 0.5], [0.85, 1.0, 0.55]] as Array<[number, number, number]>,
+  spreads: [0.07, -0.02, -0.03, -0.02] as [number, number, number, number],
 }
 export const REAL_LIGHTER = {
   curls: [[1.15, 1.35, 0.8], [1.3, 1.45, 0.9], [1.35, 1.5, 0.9], [1.4, 1.5, 0.9]] as Array<[number, number, number]>,
@@ -809,8 +646,48 @@ export function realisticPropShapes(shapes: readonly HandPoseSpec[], person?: st
   ]
 }
 
+/**
+ * The hands that touch things on the table (angles as in HandPoseSpec):
+ *  - `chip`: over a column of chips, the fingers bent down round its far side, the thumb round the near
+ *    one, the gap between them a chip's width;
+ *  - `card`: the cards pinched, the thumb under their near edge and the first two fingers flat on top;
+ *  - `rake`: a loose cup on its edge, the fingers bent together, for pushing or drawing a heap.
+ */
+export const REAL_TOUCH = {
+  chip: {
+    curls: [[0.62, 0.62, 0.3], [0.7, 0.66, 0.32], [0.78, 0.74, 0.36], [0.86, 0.82, 0.4]] as Array<[number, number, number]>,
+    spreads: [0.04, 0, 0.0, 0.0] as [number, number, number, number],
+    thumbYaw: [-0.1, 0.05, 0.1] as [number, number, number],
+    thumbCurl: [0.35, 0.1, 0.15] as [number, number, number],
+  },
+  card: {
+    curls: [[0.5, 0.42, 0.12], [0.55, 0.46, 0.14], [0.72, 0.7, 0.34], [0.86, 0.86, 0.44]] as Array<[number, number, number]>,
+    spreads: [-0.03, -0.01, 0.02, 0.06] as [number, number, number, number],
+    thumbYaw: [-0.35, -0.1, 0] as [number, number, number],
+    thumbCurl: [0.3, 0.1, 0.05] as [number, number, number],
+  },
+  rake: {
+    curls: [[0.42, 0.5, 0.24], [0.46, 0.54, 0.26], [0.52, 0.6, 0.3], [0.6, 0.66, 0.34]] as Array<[number, number, number]>,
+    spreads: [-0.06, -0.02, 0.03, 0.08] as [number, number, number, number],
+    thumbYaw: [0.05, 0, 0] as [number, number, number],
+    thumbCurl: [0.05, 0.1, 0.1] as [number, number, number],
+  },
+}
+
+/** [chip, card, rake] (see REAL_TOUCH). */
+export function realisticTouchShapes(shapes: readonly HandPoseSpec[], person?: string | null): [HandPoseSpec, HandPoseSpec, HandPoseSpec] {
+  const relaxed = realisticHandShapes(shapes, person)[0]!
+  const make = (tune: (typeof REAL_TOUCH)[keyof typeof REAL_TOUCH]): HandPoseSpec => ({
+    ...relaxed,
+    curls: tune.curls.map(curl => [curl[0], curl[1], curl[2]] as const),
+    spreads: tune.spreads.slice(),
+    thumb: { yaw: [...tune.thumbYaw], curl: [...tune.thumbCurl] },
+  })
+  return [make(REAL_TOUCH.chip), make(REAL_TOUCH.card), make(REAL_TOUCH.rake)]
+}
+
 /** Points on a real hand that props are seated on (see getHeroHandSite in firstPersonHands.ts). */
-export type HandSite = 'palm' | 'indexMid' | 'middleMid' | 'between' | 'indexTip' | 'thumbTip'
+export type HandSite = 'palm' | 'indexMid' | 'middleMid' | 'between' | 'indexTip' | 'thumbTip' | 'middleTip' | 'ringTip' | 'littleTip'
 
 /** Which bone's skin each site is the middle of ('between' is the mean of indexMid and middleMid). */
 const SITE_BONES: Record<Exclude<HandSite, 'between'>, RegExp> = {
@@ -819,6 +696,9 @@ const SITE_BONES: Record<Exclude<HandSite, 'between'>, RegExp> = {
   middleMid: /Finger21$/,
   indexTip: /Finger12$/,
   thumbTip: /Finger02$/,
+  middleTip: /Finger22$/,
+  ringTip: /Finger32$/,
+  littleTip: /Finger42$/,
 }
 
 /**
@@ -866,6 +746,12 @@ export function realisticShapeReference(shapes: readonly HandPoseSpec[]): HandPo
   return { ...shapes[0]!, spreads: [0, 0, 0, 0] }
 }
 
+/** The resting hand's baked occlusion from the texture worker, for buildRiggedHandGeometry. Undefined: no worker, bake it there. */
+export async function bakeRestingHandOcclusion(source: RealisticHandSource, rest: HandPoseSpec, relaxed: HandPoseSpec) {
+  const shape = shapeOf(source, rest, relaxed)
+  return (await bakeHandOcclusionInWorker(shape.position, shape.normal, source.index)) ?? undefined
+}
+
 /**
  * A hand geometry with `shapes[0]` as the base and the rest as relative morph
  * targets (same layout as the procedural hand and grip geometries). `handFx`
@@ -899,6 +785,15 @@ export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: 
   }
   geometry.morphAttributes.position = built.slice(1).map(shape => deltas(shape.position, base.position))
   geometry.morphAttributes.normal = built.slice(1).map(shape => deltas(shape.normal, base.normal))
+  // The number of morphs is part of the shader: a fist or a glass grip with fewer shapes than the
+  // resting hands would link a second copy of the heaviest program in the room (seconds). Pad them.
+  if (built.length - 1 < HAND_MORPH_SLOTS) {
+    const still = new THREE.BufferAttribute(new Float32Array(count * 3), 3)
+    while (geometry.morphAttributes.position.length < HAND_MORPH_SLOTS) {
+      geometry.morphAttributes.position.push(still)
+      geometry.morphAttributes.normal.push(still)
+    }
+  }
   geometry.morphTargetsRelative = true
   // The sleeve's hem is a real edge, not paint: its rolled cloth stands out from the wrist and the
   // wrist tucks in just under it (every shape moves with the base: the morphs are relative).
@@ -921,8 +816,68 @@ export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: 
   return geometry
 }
 
-const HAND_DETAIL_VERTEX_PARS = 'attribute vec3 handFx;\nattribute vec2 handCrease;\nvarying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec3 vHandN;\nvarying vec2 vHandCrease;'
-const HAND_DETAIL_VERTEX = 'vHandFx = handFx;\nvHandP = position;\nvHandN = normal;\nvHandCrease = handCrease;'
+/**
+ * The same arm for the jointed hand (firstPersonHandRig.ts): the body's own bind shape with its skin
+ * weights on the rig's joints, the masks the hand material reads, and where each vertex is in the
+ * resting shape (`handRest`, `handRestN`: the material's patterns, the hem and the cast shadow's fade
+ * are laid out on the resting hand, so they stay put as the joints move).
+ */
+export function buildRiggedHandGeometry(source: RealisticHandSource, rest: HandPoseSpec, relaxed: HandPoseSpec, jointNames: readonly string[], occlusion?: Float32Array) {
+  const count = source.position.length / 3
+  const base = shapeOf(source, rest, relaxed)
+  const shade = occlusion && occlusion.length === count ? occlusion : bakeHandOcclusion(base.position, base.normal, source.index)
+  const position = new Float32Array(count * 3)
+  const normal = new Float32Array(count * 3)
+  const fx = new Float32Array(count * 3)
+  const joints = new Uint8Array(count * 4)
+  const turn = new THREE.Matrix3().setFromMatrix4(source.toHand)
+  const v = new THREE.Vector3()
+  const jointOf = new Map(jointNames.map((name, joint) => [source.boneIndex.get(name)!, joint]))
+  const upperArm = jointNames.indexOf(`${ARM}UpperArm`)
+  const sleeve = measureSleeve(source)
+  const lip = SLEEVE_LIP
+  for (let vertex = 0; vertex < count; vertex += 1) {
+    v.fromArray(source.normal, vertex * 3).applyMatrix3(turn).normalize().toArray(normal, vertex * 3)
+    v.fromArray(source.position, vertex * 3).applyMatrix4(source.toHand)
+    // The sleeve's hem is a real edge (see buildRealisticHandGeometry).
+    if (sleeve && sleeve.cloth.length === count) {
+      const d = v.z - sleeve.hemZ
+      let push = 0
+      if (sleeve.cloth[vertex]! > 0.5 && d > -0.003 && d < lip.width) push = lip.out * (1 - Math.max(0, d) / lip.width)
+      else if (sleeve.cloth[vertex]! <= 0.5 && d <= 0 && d > -lip.tuckWidth) push = -lip.tuck * (1 + d / lip.tuckWidth)
+      if (push !== 0) {
+        for (let axis = 0; axis < 3; axis += 1) base.position[vertex * 3 + axis]! += base.normal[vertex * 3 + axis]! * push
+        v.x += normal[vertex * 3]! * push
+        v.y += normal[vertex * 3 + 1]! * push
+        v.z += normal[vertex * 3 + 2]! * push
+      }
+    }
+    v.toArray(position, vertex * 3)
+    fx[vertex * 3] = shade[vertex]!
+    fx[vertex * 3 + 1] = source.detail[vertex * 2]!
+    fx[vertex * 3 + 2] = source.detail[vertex * 2 + 1]!
+    // (A shoulder bone's small share of the sleeve's far end goes with the upper arm: it is out of view.)
+    for (let slot = 0; slot < 4; slot += 1) joints[vertex * 4 + slot] = jointOf.get(source.skinIndex[vertex * 4 + slot]!) ?? upperArm
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3))
+  if (source.uv) geometry.setAttribute('uv', new THREE.BufferAttribute(source.uv.slice(), 2))
+  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(joints, 4))
+  geometry.setAttribute('skinWeight', new THREE.BufferAttribute(source.skinWeight.slice(), 4))
+  geometry.setAttribute('handFx', new THREE.BufferAttribute(fx, 3))
+  geometry.setAttribute('handCrease', new THREE.BufferAttribute(source.crease.slice(), 2))
+  geometry.setAttribute('handRest', new THREE.BufferAttribute(base.position, 3))
+  geometry.setAttribute('handRestN', new THREE.BufferAttribute(base.normal, 3))
+  geometry.setIndex(new THREE.BufferAttribute(source.index.slice(), 1))
+  geometry.userData.occlusion = shade
+  if (sleeve) geometry.userData.hemZ = sleeve.hemZ
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+const HAND_DETAIL_VERTEX_PARS = '#ifdef USE_SKINNING\nattribute vec3 handRest;\nattribute vec3 handRestN;\n#endif\nattribute vec3 handFx;\nattribute vec2 handCrease;\nvarying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec3 vHandN;\nvarying vec2 vHandCrease;'
+const HAND_DETAIL_VERTEX = 'vHandFx = handFx;\n#ifdef USE_SKINNING\nvHandP = handRest;\nvHandN = handRestN;\n#else\nvHandP = position;\nvHandN = normal;\n#endif\nvHandCrease = handCrease;'
 const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec3 vHandN;\nvarying vec2 vHandCrease;\nuniform vec3 uHandSkinRef;\nuniform vec3 uHandBackRef;\nuniform float uPaleFix;\nuniform float uHemZ;\nuniform vec3 uShirtCuff;'
 
 /**
@@ -1280,7 +1235,7 @@ function applyHandDetail(material: THREE.MeshStandardMaterial, source: Realistic
       // Light bleeding through thin skin: a warm red edge where the hand turns away from the eye.
       .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.62, 0.19, 0.08) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2) * handSkin * handOpen * 0.7;\n#include <opaque_fragment>')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-realistic-v22'
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v23'
   material.needsUpdate = true
 }
 
