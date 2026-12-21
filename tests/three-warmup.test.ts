@@ -109,6 +109,19 @@ describe('texture warm-up uploads', () => {
     expect([...textures].sort((a, b) => a.id - b.id)).toEqual([map, normal, noise].sort((a, b) => a.id - b.id))
   })
 
+  it('leaves out decor the theme never shows', () => {
+    const shown = new THREE.Texture()
+    const hidden = new THREE.Texture()
+    const scene = new THREE.Scene()
+    const poster = new THREE.Group()
+    poster.userData.themeHidden = true
+    poster.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ map: hidden })))
+    scene.add(poster, new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ map: shown })))
+    const textures = new Set<THREE.Texture>()
+    collectTextures(scene, textures)
+    expect([...textures]).toEqual([shown])
+  })
+
   it('uploads within the budget and skips what cannot be uploaded yet', () => {
     const ready = new THREE.Texture({ width: 4, height: 4 } as unknown as HTMLImageElement)
     const loading = new THREE.Texture({ width: 4, height: 4, complete: false } as unknown as HTMLImageElement)
@@ -218,6 +231,14 @@ describe('named PBR bakes (what the texture worker runs)', () => {
     expect(pixels!.albedo[3]).toBe(255)
     expect(pixels!.normal[2]).toBeGreaterThan(127)
   })
+
+  it('hands back half-size maps where a recipe asks for them', () => {
+    const floor = computeNamedPbrPixels('basement-floor')!
+    expect(floor.albedo.length).toBe(512 * 512 * 4)
+    expect(floor.normal.length).toBe(512 * 512 * 4)
+    expect(floor.roughness?.length).toBe(512 * 512 * 4)
+    expect(floor.albedo[3]).toBe(255)
+  }, 30_000)
 
   it('is deterministic: the worker and the main thread paint the same pixels', () => {
     const first = computeNamedPbrPixels('basement-trim')!

@@ -341,7 +341,7 @@ const MOTE_VERTEX = /* glsl */ `
     // Tumbling flecks catch the light now and then.
     float glint = pow(0.5 + 0.5 * sin(time * (0.7 + phase.w * 1.6) + phase.x * 9.0), 6.0);
     vLight = lit * (0.35 + 0.65 * glint) * smoothstep(floorY + span, floorY + span - 0.3, p.y);
-    gl_PointSize = clamp(30.0 / max(0.5, -mv.z), 1.0, 3.2) * pointScale;
+    gl_PointSize = clamp(30.0 / max(0.5, -mv.z), 1.0, 2.2) * pointScale;
   }
 `
 
@@ -507,8 +507,8 @@ export function createBasementAir(scene: THREE.Scene): BasementAir {
   const moteMaterial = airMaterial({
     uniforms: {
       color: { value: new THREE.Color('#ffe0b0') },
-      // Softer flecks: at 1.4 the motes read as glitter, not dust.
-      strength: { value: 1.05 },
+      // Softer flecks: any stronger (or over ~2 px) and they read as glitter, not dust.
+      strength: { value: 0.7 },
       time: { value: 0 },
       apex: hazeMaterial.uniforms.apex!,
       axis: hazeMaterial.uniforms.axis!,
