@@ -1,6 +1,9 @@
 import * as THREE from 'three'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { createHeroRig, stubLoaders, type HeroRig } from './support/heroHandsRig'
+import { createDirectSkeleton, createHandRig, createHandRigShape, HAND_JOINTS, mixHandAngles, poseHandRig, skinVertex } from '@/components/three/firstPersonHandRig'
+import { buildRealisticHandGeometry, buildRiggedHandGeometry, realisticFlipShapes, realisticHandShapes, realisticHoldShape, realisticShapeReference } from '@/components/three/firstPersonHandRealistic'
+import { getHandShapePoses } from '@/components/three/firstPersonHandMesh'
+import { createHeroRig, loadHandSource, stubLoaders, type HeroRig } from './support/heroHandsRig'
 import { getRailClearance, getRailFrame } from '@/components/three/firstPersonHands'
 import { CHECK_RAPS, FOLD_GRIP_AT, FOLD_RELEASE_AT, getHeroGestureSeconds, getHeroRakePull, getPilePush, HERO_CHIP_TRICK_SECONDS, getWagerTravelSeconds, HERO_RAKE, WAGER_DEPART_SECONDS } from '@/components/three/firstPersonHandPose'
 import { CHIP_TRICK_HOLD_AT, CHIP_TRICK_LIFT, getChipTrickCarry, getChipTrickLift } from '@/components/three/avatarAnimator'
@@ -218,4 +221,35 @@ describe('hero hands: one action cutting into another', () => {
       expect(motion.kick, JSON.stringify(motion)).toBeLessThan(0.055)
     })
   }
+})
+
+describe('the jointed hand', () => {
+  it('at a full weight is exactly the shape it was built from (fist, raised finger, card hold: the punch and the flip-off look as they did)', async () => {
+    const source = await loadHandSource('male-adult-12')
+    const drawn = getHandShapePoses()
+    const relaxed = realisticShapeReference(drawn)
+    const shapes = [...realisticHandShapes(drawn, 'male-adult-12'), realisticHoldShape(drawn), ...realisticFlipShapes(drawn, 'male-adult-12')]
+    const shade = new Float32Array(source.position.length / 3).fill(1)
+    const whole = buildRealisticHandGeometry(source, shapes, relaxed, shade)
+    const jointed = buildRiggedHandGeometry(source, shapes[0]!, relaxed, HAND_JOINTS, shade)
+    const rig = createHandRig(createHandRigShape(source, shapes, relaxed))
+    const skeleton = createDirectSkeleton()
+    const at = new THREE.Vector3()
+    const base = whole.getAttribute('position')
+    for (let shape = 0; shape < shapes.length; shape += 1) {
+      rig.weights.fill(0)
+      if (shape > 0) rig.weights[shape - 1] = 1
+      mixHandAngles(rig, DT, true)
+      poseHandRig(rig, skeleton)
+      const morph = shape > 0 ? whole.morphAttributes.position![shape - 1]! : null
+      let worst = 0
+      for (let vertex = 0; vertex < base.count; vertex += 3) {
+        // The hand and wrist (the far end of the sleeve hangs on a shoulder bone the joints leave out).
+        if (base.getZ(vertex) > 0.1) continue
+        skinVertex(jointed, skeleton.boneMatrices!, vertex, at)
+        worst = Math.max(worst, Math.hypot(at.x - base.getX(vertex) - (morph?.getX(vertex) ?? 0), at.y - base.getY(vertex) - (morph?.getY(vertex) ?? 0), at.z - base.getZ(vertex) - (morph?.getZ(vertex) ?? 0)))
+      }
+      expect(worst, `shape ${shape}`).toBeLessThan(2e-4)
+    }
+  })
 })
