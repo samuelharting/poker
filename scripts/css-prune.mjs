@@ -1,6 +1,7 @@
 // Removes CSS selectors whose class names never appear in application source.
 //
 // Usage: node scripts/css-prune.mjs [--write] app/globals.css app/poker-polish.css
+//        node scripts/css-dedupe.mjs [--write]   (then: overridden repeats, table sheets only)
 //
 // A selector survives when every class it references is either a literal token
 // in app/components/hooks/lib source or matches a dynamic template prefix such
@@ -53,6 +54,17 @@ function isSelectorLive(selector) {
   return live
 }
 
+// A keyframe set is often redefined or used in another sheet: look for its name in all of them.
+const allAnimationNames = new Set()
+for (const dir of ['app', 'components']) {
+  const entries = await readdir(dir, { recursive: true })
+  for (const entry of entries.filter(name => name.endsWith('.css'))) {
+    postcss.parse(await readFile(path.join(dir, entry), 'utf8')).walkDecls(/^(-webkit-)?animation(-name)?$|^--/, decl => {
+      for (const word of decl.value.split(/[\s,()]+/)) allAnimationNames.add(word)
+    })
+  }
+}
+
 let totalRemovedRules = 0
 let totalRemovedSelectors = 0
 for (const file of cssFiles) {
@@ -75,13 +87,8 @@ for (const file of cssFiles) {
     }
   })
 
-  const cssText = root.toString()
-  const animationNames = new Set()
-  root.walkDecls(/^animation(-name)?$/, decl => {
-    for (const word of decl.value.split(/[\s,]+/)) animationNames.add(word)
-  })
   root.walkAtRules(/keyframes$/i, atRule => {
-    if (!animationNames.has(atRule.params) && !source.includes(atRule.params)) {
+    if (!allAnimationNames.has(atRule.params) && !source.includes(atRule.params)) {
       atRule.remove()
       removedRules += 1
     }
@@ -102,7 +109,6 @@ for (const file of cssFiles) {
   const output = root.toString().replace(/\n{3,}/g, '\n\n')
   const after = output.split('\n').length
   console.log(`${file}: removed ${removedRules} rules / ${removedSelectors} selectors, ${before} -> ${after} lines`)
-  void cssText
   totalRemovedRules += removedRules
   totalRemovedSelectors += removedSelectors
   if (write) await writeFile(file, output)

@@ -603,7 +603,7 @@ export function SettingsModal({
         <TurnStrip clock={turnClock} onClick={onClose} timeoutToCall={turnToCall} />
         <div className="sm-header">
           <div className="sm-heading">
-            <div id="table-settings-dialog-title" className="sm-title">Table menu</div>
+            <div id="table-settings-dialog-title" className="sm-title"><span className="sm-title-table">Table </span><span>menu</span></div>
             <div className="sm-subtitle">{isHost ? 'You are the host of this table' : 'Your settings for this table'}</div>
           </div>
           <div className="sm-header-actions">

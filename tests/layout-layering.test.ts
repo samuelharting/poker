@@ -441,10 +441,6 @@ describe('room UI layering', () => {
     expectRule('.mobile-seat-ring', [
       'conic-gradient(var(--ring) calc(var(--turn-pct) * 1%)',
     ], table2dCss)
-    expectRule('.room-hud-mobile-topline', [
-      // Chat slot, centred game info, sound + settings: one menu button only.
-      'grid-template-columns: 94px minmax(0, 1fr) 94px;',
-    ], table2dCss)
     expectRule('.mobile-betting-panel', [
       'border-radius: 22px 22px 0 0;',
       'env(safe-area-inset-bottom)',

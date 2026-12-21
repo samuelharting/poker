@@ -92,9 +92,13 @@
     display: none;
   }
 
+  /* The status line stays exactly where it is on your turn; only the dead controls go. */
   .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area[data-mode='idle'] {
-    height: auto;
-    min-height: 0;
+    --idle-tray-h: 62px;
+    grid-template-rows: 38px;
+    bottom: calc(var(--hud-tray-bottom, 20px) + var(--hud-tray-h, 196px) - var(--idle-tray-h));
+    height: var(--idle-tray-h) !important;
+    min-height: 0 !important;
     opacity: 1;
   }
 

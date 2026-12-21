@@ -403,6 +403,20 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
     white-space: nowrap;
   }
 
+  /* "Menu": the word Table is kept for screen readers, the buttons need the room. */
+  .sm-dialog .sm-title-table {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .sm-dialog .sm-title-table + span {
+    display: inline-block;
+    text-transform: capitalize;
+  }
+
   .sm-dialog .sm-header .sm-header-actions .btn-subtle {
     padding-inline: 10px;
     font-size: 13px;
@@ -433,4 +447,14 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.7);
   font: 700 20px / 1 var(--font-ui);
+}
+
+/* You won: the result card and the action band say it already, so no third tag on your cards. */
+html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])[data-run-it-twice='none'] .mobile-hero-seat.is-winner .mobile-hero-seat-status:not([data-quiet='true']) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }

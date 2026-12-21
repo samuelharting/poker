@@ -8,15 +8,10 @@ import { openLeaderboard } from '@/components/ui/LeaderboardLayer'
  * The 3D room's controls: a small cluster of round icon buttons in the top
  * right corner (sound, leaders, settings), each with a tooltip on hover and
  * keyboard focus. The neon sign in the room is the title, so there is none here.
- * The mobile bar below only shows if the 3D room ever renders on a narrow
- * screen (phones normally get TwoDToolbar instead).
+ * Phones and the 2D table get TwoDToolbar instead.
  */
 interface RoomHudProps {
   isConnected: boolean
-  isHost: boolean
-  playerCount: number
-  smallBlind: number
-  bigBlind: number
   phase: GamePhase | null
   settingsOpen: boolean
   onToggleSettings: () => void
@@ -71,10 +66,6 @@ function TrophyGlyph({ className }: { className?: string }) {
   )
 }
 
-function formatHudAmount(amount: number): string {
-  return `$${amount.toLocaleString()}`
-}
-
 interface DockButtonProps {
   label: string
   tip: string
@@ -104,8 +95,6 @@ function DockButton({ label, tip, className = '', pressed, expanded, onClick, ch
 
 export const RoomHud = memo(function RoomHud({
   isConnected,
-  smallBlind,
-  bigBlind,
   phase,
   settingsOpen,
   onToggleSettings,
@@ -114,44 +103,6 @@ export const RoomHud = memo(function RoomHud({
 }: RoomHudProps) {
   return (
     <div className="room-hud" data-phase={phase ?? 'waiting'}>
-      <div className="room-hud-mobile-bar">
-        <div className="room-hud-mobile-topline">
-          {/* The first slot holds the table chat button (rendered by PokerTable). */}
-          <span className="room-hud-mobile-chat-slot" aria-hidden="true" />
-
-          <div className="room-hud-mobile-identity">
-            <div className="room-hud-mobile-game-pill">
-              <span>NL Hold&apos;em</span>
-            </div>
-            <div className="room-hud-mobile-stakes">
-              {formatHudAmount(smallBlind)} / {formatHudAmount(bigBlind)}
-            </div>
-          </div>
-
-          <div className="room-hud-mobile-actions">
-            <button
-              type="button"
-              className={`room-hud-mobile-sound ${soundMuted ? 'is-muted' : 'is-on'}`}
-              aria-label={soundMuted ? 'Unmute table sounds' : 'Mute table sounds'}
-              aria-pressed={soundMuted}
-              onClick={onToggleSound}
-            >
-              <SoundGlyph muted={soundMuted} className="room-hud-mobile-sound-icon" />
-            </button>
-            <button
-              type="button"
-              className={`room-hud-mobile-settings ${settingsOpen ? 'is-open' : ''} ${isConnected ? 'is-live' : 'is-reconnecting'}`}
-              aria-label={settingsOpen ? 'Close settings' : 'Open settings'}
-              onClick={onToggleSettings}
-            >
-              <span className="room-hud-mobile-settings-icon-wrap" aria-hidden="true">
-                <SettingsGlyph className="room-hud-mobile-settings-icon" />
-              </span>
-            </button>
-          </div>
-        </div>
-      </div>
-
       <nav
         className="hud-dock"
         aria-label="Game menu"

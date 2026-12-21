@@ -398,10 +398,6 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
       ) : (
       <RoomHud
         isConnected={isConnected}
-        isHost={isHost}
-        playerCount={tableState?.players.length ?? 0}
-        smallBlind={tableState?.smallBlind ?? 10}
-        bigBlind={tableState?.bigBlind ?? 20}
         phase={tableState?.phase ?? null}
         settingsOpen={settingsOpen}
         onToggleSettings={handleToggleSettings}
