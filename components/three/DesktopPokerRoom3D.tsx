@@ -330,6 +330,8 @@ import {
   type ChipPose,
   type FeltRect,
   type PotPileChip,
+  getPotShare,
+  TABLE_POT_MAX_CHIPS,
   TABLE_POT_POSITION,
   TABLE_POT_RADIUS_X,
   TABLE_POT_RADIUS_Z,
@@ -2547,7 +2549,7 @@ function getContactShadowTexture() {
 }
 
 /** Room for every chip the table can show in one colour: a chip past the end of the batch would simply not be drawn. */
-const CHIP_INSTANCE_CAPACITY = 8 * PERSONAL_STACK_MAX_CHIPS + 9 * MAX_WAGER_CHIPS
+const CHIP_INSTANCE_CAPACITY = 8 * PERSONAL_STACK_MAX_CHIPS + 8 * MAX_WAGER_CHIPS + TABLE_POT_MAX_CHIPS
 /** Only the chips in use are sent to the GPU, however large the batch. */
 function uploadInstances(mesh: THREE.InstancedMesh) {
   mesh.instanceMatrix.clearUpdateRanges()
@@ -3007,6 +3009,7 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
   }
   const foldWin = isFoldWinSync(runtime, view)
   const lastSwept: WagerRuntime[] = []
+  const firstStreet = runtime.pot.claimed === 0
 
   for (const player of view.players) {
     let wager = runtime.wagers.get(player.id)
@@ -3093,7 +3096,7 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       wager.undelivered = true
       // (The caller's own pile arrives last, so it takes its places last: nothing rests on a chip still to come.)
       if (closingChips > 0) lastSwept.push(wager)
-      else claimPotSlots(runtime.pot, wager)
+      else claimPotSlots(runtime.pot, wager, firstStreet)
       wager.collectSeed = hashMotionSeed(`sweep:${player.id}:${view.handNumber ?? 0}:${view.communityCards.length}`)
     }
     wager.amount = bet
@@ -3145,7 +3148,7 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     })
   }
 
-  for (const wager of lastSwept) claimPotSlots(runtime.pot, wager)
+  for (const wager of lastSwept) claimPotSlots(runtime.pot, wager, firstStreet)
 
   const host = runtime.renderer.domElement.parentElement
   if (host) {
@@ -3204,10 +3207,13 @@ const POT_SLOT_FULL = -1
 const POT_SLOT_RETURNED = -2
 
 /** Gives a pile about to be raked in its places in the pot. Its last chips leave first, so they get the lowest places. */
-function claimPotSlots(pot: PotRuntime, wager: WagerRuntime) {
+function claimPotSlots(pot: PotRuntime, wager: WagerRuntime, firstStreet: boolean) {
+  let share = firstStreet ? pot.chipMeshes.length : getPotShare(wager.collectCount, pot.claimed, pot.chipMeshes.length)
   for (let index = wager.collectCount - 1; index >= 0; index -= 1) {
     if (wager.potSlots[index] === POT_SLOT_RETURNED) continue
-    wager.potSlots[index] = pot.claimed < pot.chipMeshes.length ? pot.claimed++ : POT_SLOT_FULL
+    const taken = share > 0 && pot.claimed < pot.chipMeshes.length
+    wager.potSlots[index] = taken ? pot.claimed++ : POT_SLOT_FULL
+    if (taken) share -= 1
   }
 }
 
@@ -3678,7 +3684,7 @@ const POT_PILE_SEED = 0x706f7421
 const POT_SETTLE_SECONDS = 0.4
 
 function createPotRuntime(scene: THREE.Scene): PotRuntime {
-  const pot = createChipSet(MAX_WAGER_CHIPS)
+  const pot = createChipSet(TABLE_POT_MAX_CHIPS)
   pot.group.name = 'table-pot-chip-mound'
   pot.group.position.set(...TABLE_POT_POSITION)
   pot.group.position.y = FELT_TOP_Y

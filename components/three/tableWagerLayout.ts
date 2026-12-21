@@ -54,8 +54,20 @@ export const WAGER_CHIPS_PER_COLUMN = 6
  * the first-person camera looks over it at the cards.
  */
 export const TABLE_POT_POSITION: TableVec3 = [0, TABLE_WAGER_Y, 0.86]
-export const TABLE_POT_RADIUS_X = 0.9
+export const TABLE_POT_RADIUS_X = 1.15
 export const TABLE_POT_RADIUS_Z = 0.2
+/** As many chips as the pile holds and still lets the board be read over it (how it looks, not a bet's size). */
+export const TABLE_POT_MAX_CHIPS = 60
+
+/**
+ * How many of a raked bet's `chips` become part of a pile that already has `lying`. The first street's
+ * all do. After that the pile takes a share, smaller the fuller it is, so every street visibly adds to
+ * it; the others slide in under the chips already there.
+ */
+export function getPotShare(chips: number, lying: number, max = TABLE_POT_MAX_CHIPS): number {
+  const room = Math.max(0, max - lying)
+  return Math.min(room, chips <= 0 ? 0 : Math.ceil(chips * room / max))
+}
 
 const SEAT_EDGE_INSET = 0.88
 const DEFAULT_WAGER_ARC_HEIGHT = 0.34

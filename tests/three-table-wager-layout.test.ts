@@ -7,12 +7,14 @@ import {
   TABLE_SEAT_SCALES,
   TABLE_VISUAL_SEATS,
   getClosingChips,
+  getPotShare,
   getTableWagerAnchor,
   getTableWagerStartPoint,
   getWagerChipCount,
   getWagerChipLayout,
   getWagerSplashBounds,
   interpolateWagerArc,
+  TABLE_POT_MAX_CHIPS,
   TABLE_POT_POSITION,
   TABLE_POT_RADIUS_Z,
   WAGER_CHIPS_PER_COLUMN,
@@ -40,6 +42,21 @@ describe('the call that closes a street', () => {
     expect(getClosingChips(before, { actionKey: 'a:2', bet: 0, committed: 20 }, false)).toBe(0)
     // A new hand: nothing done yet, less in than last time.
     expect(getClosingChips(before, { actionKey: '', bet: 0, committed: 0 }, false)).toBe(0)
+  })
+})
+
+describe('the pot pile', () => {
+  it('grows with every street, however many there are, and never past what it holds', () => {
+    let lying = 40
+    for (let bet = 0; bet < 12; bet += 1) {
+      const share = getPotShare(6, lying)
+      expect(share).toBeGreaterThan(0)
+      expect(share).toBeLessThanOrEqual(6)
+      lying += share
+      expect(lying).toBeLessThanOrEqual(TABLE_POT_MAX_CHIPS)
+    }
+    expect(getPotShare(10, TABLE_POT_MAX_CHIPS)).toBe(0)
+    expect(getPotShare(0, 0)).toBe(0)
   })
 })
 
