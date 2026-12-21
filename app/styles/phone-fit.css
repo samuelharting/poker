@@ -1,0 +1,436 @@
+/*
+ * Phone fit (2026-12-21): nothing on the 2D phone table covers a card, a name
+ * or a stack, and phones held sideways get a table that fits. Loaded last.
+ * PHONE = .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
+ */
+
+/* ---- Seats ---- */
+
+/* Long names: one line, cut with dots. The box never grows over the stack. */
+html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat-name {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat-name .mobile-edge-seat-name-text {
+  display: block;
+  overflow: hidden;
+  -webkit-line-clamp: unset;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: normal;
+}
+
+/* ALL-IN hangs under the box like every other action tag (it covered the stack). */
+html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat > .mobile-seat-status.is-all-in > .mobile-seat-action {
+  position: absolute;
+  top: auto;
+  right: auto;
+  bottom: -14px;
+  left: 50%;
+  padding: 1px 6px 0;
+  background: var(--calm-danger);
+  box-shadow: 0 0 0 1.5px #17191b;
+  font-size: var(--calm-fs-s);
+  font-weight: 800;
+  line-height: 15px;
+  letter-spacing: 0.03em;
+  translate: -50% 0;
+}
+
+/* Dealer button: clear of "You". */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-hero-seat .mobile-seat-dealer {
+  translate: -7px 0;
+}
+
+/* The peek eye: smaller, so the card backs stay visible. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-seat-puck .mobile-peek-eye {
+  scale: 0.76;
+}
+
+/* Table talk pops over the seat's card backs, never over the name or stack. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-social {
+  top: auto;
+  right: auto;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  width: max-content;
+  max-width: min(170px, 44vw);
+  transform: translateX(-50%);
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) :is([data-vseat='1'], [data-vseat='2'], [data-vseat='3']) .mobile-edge-social {
+  left: 0;
+  transform: none;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) :is([data-vseat='5'], [data-vseat='6'], [data-vseat='7']) .mobile-edge-social {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+/* A tag above your box (your hand, All in) takes the coach mark's place. */
+.room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .mobile-hero-lane:has(.mobile-hero-seat-status:not([data-quiet='true'])) .own-hand-peek-hint {
+  display: none;
+}
+
+/* ---- Action band ---- */
+
+/* Not your turn: no grey slab where the amount goes, and quieter ghosts. */
+.room-shell[data-skin='pn'] .mobile-betting-panel.action-area[data-raise-enabled='false'] .mobile-bet-amount {
+  border-color: rgba(255, 255, 255, 0.07);
+  background: transparent;
+  box-shadow: none;
+}
+
+.room-shell[data-skin='pn'] .mobile-betting-panel.action-area[data-raise-enabled='false'] .mobile-bet-amount > * {
+  visibility: hidden;
+}
+
+/* Folded, all in or between hands: nothing here can be pressed, so nothing shows. */
+.room-shell[data-skin='pn'] .mobile-betting-panel.action-area[data-mode='idle'] > :is(.action-area-raise, .action-area-slots) {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.room-shell[data-skin='pn'] .mobile-betting-panel.action-area > :is(.action-area-raise, .action-area-slots) {
+  transition: opacity var(--motion-exit, 140ms) ease-out;
+}
+
+/* One-line buttons (Check, Fold, Raise before your turn) sit in the middle. */
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot > strong[data-empty] {
+  display: none;
+}
+
+/* Show cards: in the band's top right corner, off your cards. */
+.room-shell[data-skin='pn'] .table-scene .pn-band-show-cards {
+  position: absolute;
+  z-index: calc(var(--room-layer-action-tray, 300) + 1);
+  right: max(8px, env(safe-area-inset-right));
+  bottom: calc(var(--action-band-h) + env(safe-area-inset-bottom) - 48px);
+}
+
+.room-shell[data-skin='pn'] .pn-band-show-cards .mobile-show-cards-toggle {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid #4a4e53;
+  border-radius: 10px;
+  background: #2c2f33;
+  box-shadow: none;
+  color: #f4f5f6;
+  font: 700 14px / 1 var(--font-ui);
+}
+
+.room-shell[data-skin='pn'] .pn-band-show-cards .mobile-show-cards-toggle.is-shown {
+  border-color: var(--calm-accent);
+}
+
+/* Three buttons: Rebuy gets its own full row (it wrapped onto two lines). */
+.mobile-between-hands-actions[data-count='3'] > .mobile-rebuy-cta {
+  grid-column: 1 / -1;
+}
+
+.mobile-between-hands-actions[data-count='3']:has(> .mobile-rebuy-cta) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* ---- Prompts and notices ---- */
+
+/* Someone asks to see your cards: a small card in the top right corner. */
+.room-shell .table-scene[data-layout='2d'] > .card-reveal-consent.card-reveal-consent {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + var(--hud-h, 56px) + 6px);
+  right: max(8px, env(safe-area-inset-right));
+  bottom: auto;
+  left: auto;
+  display: grid;
+  gap: 8px;
+  width: 212px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: rgba(20, 21, 24, 0.96);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  transform: none;
+}
+
+.room-shell .table-scene[data-layout='2d'] > .card-reveal-consent > :is(.card-reveal-consent-kicker, p) {
+  display: none;
+}
+
+.room-shell .table-scene[data-layout='2d'] > .card-reveal-consent > strong {
+  font: 700 13px / 1.3 var(--font-ui);
+}
+
+.room-shell .table-scene[data-layout='2d'] > .card-reveal-consent > .card-reveal-consent-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 0;
+}
+
+.room-shell .table-scene[data-layout='2d'] > .card-reveal-consent button {
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 6px;
+  font-size: 13px;
+}
+
+/* Notices: wide and short (they were a tall narrow column). */
+.room-shell[data-skin='pn']:has(.table-scene[data-layout='2d']:not([data-chill-wide='true'])) > .membership-notice {
+  max-width: min(300px, calc(100vw - 16px));
+}
+
+.membership-notice > .membership-notice-icon {
+  flex: 0 0 auto;
+}
+
+/* GIF toggle: quiet when open, like the other reactions. */
+.room-shell[data-skin='pn'] .social-dock-gif-toggle[aria-pressed='true'] {
+  border-color: rgba(255, 255, 255, 0.4);
+  background: rgba(255, 255, 255, 0.12);
+  color: #f4f5f6;
+}
+
+/* ==========================================================================
+   Phones held sideways: the table on the left, the action band on the right.
+   Top to bottom: top seats, pot, board, your bet, your cards.
+   ========================================================================== */
+
+@container arena (min-aspect-ratio: 6 / 5) and (max-height: 440px) {
+  html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena > :is(.pn-felt, .mobile-seat-grid, .mobile-board-zone, .mobile-hero-lane, .pn-flight-layer) {
+    --hero-card-w: 46px;
+    --hero-card-h: 64px;
+    --pn-seat-w: 92px;
+  }
+
+  html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena > .mobile-seat-grid > [data-vseat] {
+    left: var(--fit-x);
+    top: var(--fit-y);
+  }
+
+  .mobile-arena > .mobile-seat-grid > [data-vseat='0'] { --fit-x: 50%; --fit-y: calc(100% - 24px); }
+  .mobile-arena > .mobile-seat-grid > [data-vseat='1'] { --fit-x: 60px; --fit-y: calc(100% - 34px); }
+  .mobile-arena > .mobile-seat-grid > [data-vseat='2'] { --fit-x: 50px; --fit-y: 52%; }
+  .mobile-arena > .mobile-seat-grid > [data-vseat='3'] { --fit-x: 23%; --fit-y: 40px; }
+  .mobile-arena > .mobile-seat-grid > [data-vseat='4'] { --fit-x: 50%; --fit-y: 40px; }
+  .mobile-arena > .mobile-seat-grid > [data-vseat='5'] { --fit-x: 77%; --fit-y: 40px; }
+  .mobile-arena > .mobile-seat-grid > [data-vseat='6'] { --fit-x: calc(100% - 50px); --fit-y: 52%; }
+  .mobile-arena > .mobile-seat-grid > [data-vseat='7'] { --fit-x: calc(100% - 60px); --fit-y: calc(100% - 34px); }
+
+  /* The board hangs from a fixed line: a taller result card never moves it. */
+  html body .room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) .mobile-arena > .mobile-board-zone {
+    --board-card-w: 42px;
+    --board-gap: 5px;
+    top: 112px;
+    right: 100px;
+    bottom: auto;
+    left: 100px;
+    height: 59px;
+    translate: none;
+  }
+
+  .mobile-arena > .mobile-board-zone > .mobile-board-header {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 6px);
+    left: 0;
+  }
+
+  .mobile-arena > .mobile-board-zone > .mobile-board-footer {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    left: 0;
+  }
+
+  /* The pot and Split share one line. */
+  .mobile-arena .mobile-pot-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-arena .mobile-pot-wrap > :is(.pot-display, .split-pot-dock) {
+    position: static;
+    margin: 0;
+    translate: none;
+    transform: none;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-arena .mobile-pot-wrap > .split-pot-dock[data-state='incoming'] {
+    flex-flow: row nowrap;
+  }
+
+  .room-shell[data-skin='pn'] .table-scene .mobile-arena .mobile-board-zone .mobile-edge-winners {
+    width: max-content;
+    max-width: 100%;
+    margin: 0 auto;
+    padding: 4px 12px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-arena .mobile-edge-winners .mobile-edge-winner-line {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .room-shell[data-skin='pn'] .mobile-arena .mobile-edge-winners .mobile-edge-winner-line > span {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-hero-lane {
+    top: auto;
+    bottom: 4px;
+    height: auto;
+    grid-template-rows: auto auto;
+    grid-template-areas: 'strength strength' 'cards seat';
+  }
+
+  /* Run it twice: small cards, winners beside their run, no second summary. */
+  .room-shell .mobile-arena > .mobile-board-zone[data-board-count='twice'] {
+    top: 62px;
+    height: auto;
+  }
+
+  .room-shell .table-scene[data-layout='2d'] .mobile-arena > .mobile-board-zone .rit {
+    --rit-card-w: 36px;
+    --rit-gap: 4px;
+    gap: 4px;
+  }
+
+  .room-shell .mobile-arena > .mobile-board-zone .rit-grid {
+    row-gap: 0;
+  }
+
+  .room-shell .mobile-arena > .mobile-board-zone .rit-run {
+    grid-template-columns: auto auto minmax(0, auto);
+    grid-template-areas: 'label cards side';
+    padding: 3px 4px;
+  }
+
+  .room-shell .mobile-arena > .mobile-board-zone .rit-run-side {
+    min-width: 62px;
+    max-width: 92px;
+  }
+
+  .room-shell .mobile-arena > .mobile-board-zone :is(.rit-run-odds, .rit-run-result) {
+    display: grid;
+    gap: 1px;
+  }
+
+  .room-shell .mobile-arena > .mobile-board-zone .rit-summary {
+    display: none;
+  }
+
+  .room-shell .mobile-arena > .mobile-board-zone[data-board-count='twice'] :is(.mobile-board-header, .rit-caption) {
+    display: none;
+  }
+}
+
+@media (max-width: 1023px) and (orientation: landscape) and (max-height: 480px), (hover: none) and (pointer: coarse) and (orientation: landscape) and (max-height: 480px) {
+  /* Room for a real slider: its own row under the stepper. */
+  .room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) {
+    --action-band-h: 242px;
+  }
+
+  .room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) > .mobile-betting-panel.action-area {
+    grid-template-rows: 30px 132px 52px;
+  }
+
+  .room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) .mobile-betting-panel.action-area > .mobile-raise-sizing.action-area-raise {
+    grid-template-rows: 80px 44px;
+  }
+
+  .room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) .mobile-betting-panel.action-area .mobile-raise-control {
+    grid-template-columns: 52px minmax(0, 1fr) 52px;
+    grid-template-rows: 44px 32px;
+    row-gap: 4px;
+    height: 80px;
+  }
+
+  .room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) .mobile-betting-panel.action-area .mobile-raise-slider {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+  }
+
+  /* No Call any to make room for: the headline takes its column too. */
+  .room-shell .table-scene[data-layout='2d'] .action-area > .action-area-head:has(> .action-call-any[data-visible='false']) > .turn-prompt-copy {
+    grid-column: 1 / 3;
+  }
+
+  /* "Pre-action" is in the header already: the slots keep one short line. */
+  .room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.is-pre > strong[data-when] {
+    display: none;
+  }
+
+  /* Votes and requests sit over the idle band and never push the table. */
+  .room-shell .table-scene[data-layout='2d'] > .run-it-twice-prompt.rit-offer {
+    position: absolute;
+    top: auto;
+    right: max(8px, env(safe-area-inset-right));
+    bottom: calc(env(safe-area-inset-bottom) + 8px);
+    left: auto;
+    width: calc(var(--side-w) - 16px);
+    margin: 0;
+    transform: none;
+  }
+
+  .room-shell .table-scene[data-layout='2d'] > .card-reveal-consent.card-reveal-consent {
+    grid-area: auto;
+  }
+}
+
+/* ---- Table menu on phones ---- */
+
+@media (max-width: 640px) {
+  /* The panel text already says what is for the host. */
+  .sm-dialog .sm-tab[data-host='true']::after {
+    display: none;
+  }
+
+  .sm-dialog .sm-header .sm-title {
+    font-size: 17px;
+    white-space: nowrap;
+  }
+
+  .sm-dialog .sm-header .sm-header-actions .btn-subtle {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+
+  /* Host tools: amount, add, remove on one line; spectate under them. */
+  .settings-modal .settings-player-row .settings-player-actions {
+    grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .settings-modal .settings-player-row .settings-player-actions > .btn-subtle:nth-of-type(3) {
+    grid-column: 1 / -1;
+  }
+
+  .settings-modal .settings-stats-section {
+    overflow: visible;
+    padding-bottom: 10px;
+  }
+}
+
+/* A person without a portrait file: their initials, never a broken image. */
+.avatar-portrait-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.7);
+  font: 700 20px / 1 var(--font-ui);
+}

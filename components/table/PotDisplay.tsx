@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import type { Pot } from '@/lib/poker/types'
 import { MOTION_MS } from '@/lib/motion'
 import { CountUpAmount } from './CountUpAmount'
@@ -35,7 +35,7 @@ function usePotTick(totalPot: number) {
   return state.ticks
 }
 
-export function PotDisplay({ totalPot, pots, currentBet, toCall, bigBlind = 0 }: PotDisplayProps) {
+export const PotDisplay = memo(function PotDisplay({ totalPot, pots, currentBet, toCall, bigBlind = 0 }: PotDisplayProps) {
   const ticks = usePotTick(totalPot)
   if (totalPot === 0 && currentBet === 0) return null
 
@@ -79,4 +79,4 @@ export function PotDisplay({ totalPot, pots, currentBet, toCall, bigBlind = 0 }:
       )}
     </div>
   )
-}
+})

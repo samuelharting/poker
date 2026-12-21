@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   DRINK_COOLDOWN_MS,
   getDrunkEffectProfile,
@@ -30,6 +30,9 @@ export interface DrinkContextValue {
   /** Take a shot yourself (+3), as many as you like. */
   takeShot: () => void
 }
+
+/** Smaller clock differences than this are network jitter, not a changed clock. */
+const SERVER_OFFSET_SLACK_MS = 400
 
 const DrinkContext = createContext<DrinkContextValue | null>(null)
 
@@ -74,10 +77,19 @@ export function DrinkProvider({
     () => new Map(JSON.parse(nicknameKey) as Array<[string, string]>),
     [nicknameKey]
   )
-  const serverOffsetMs = useMemo(
-    () => (typeof serverNow === 'number' && serverNow > 0 ? serverNow - Date.now() : 0),
-    [serverNow]
-  )
+  // Each snapshot measures the server clock a few ms differently: only a real
+  // shift is news, or every snapshot would re-render everything that reads drinks.
+  const offsetRef = useRef({ serverNow: 0, offset: 0 })
+  if (typeof serverNow === 'number' && serverNow > 0 && offsetRef.current.serverNow !== serverNow) {
+    const measured = serverNow - Date.now()
+    offsetRef.current = {
+      serverNow,
+      offset: offsetRef.current.serverNow > 0 && Math.abs(measured - offsetRef.current.offset) < SERVER_OFFSET_SLACK_MS
+        ? offsetRef.current.offset
+        : measured,
+    }
+  }
+  const serverOffsetMs = offsetRef.current.offset
   const isSeated = Boolean(me)
   const canOrder = isSeated && isConnected && drinkingEnabled && !myDrinks.passedOut
 

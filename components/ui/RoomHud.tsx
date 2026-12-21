@@ -1,6 +1,6 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import type { GamePhase } from '@/lib/poker/types'
 import { openLeaderboard } from '@/components/ui/LeaderboardLayer'
 
@@ -102,7 +102,7 @@ function DockButton({ label, tip, className = '', pressed, expanded, onClick, ch
   )
 }
 
-export function RoomHud({
+export const RoomHud = memo(function RoomHud({
   isConnected,
   smallBlind,
   bigBlind,
@@ -181,4 +181,4 @@ export function RoomHud({
       </nav>
     </div>
   )
-}
+})

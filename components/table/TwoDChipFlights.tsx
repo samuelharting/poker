@@ -1,6 +1,6 @@
 'use client'
 
-import { useLayoutEffect, useRef } from 'react'
+import { memo, useLayoutEffect, useRef } from 'react'
 
 /**
  * 2D table motion, all of it transform and opacity (Web Animations, nothing
@@ -55,7 +55,7 @@ export function getDealOrder(players: ReadonlyArray<ChipFlightPlayer>): string[]
   return [...dealt.slice(button + 1), ...dealt.slice(0, button + 1)].map(player => player.id)
 }
 
-export function TwoDChipFlights({
+export const TwoDChipFlights = memo(function TwoDChipFlights({
   players,
   winnerIds,
   big = false,
@@ -186,4 +186,4 @@ export function TwoDChipFlights({
   }, [betsKey, winnersKey, dealKey])
 
   return <div ref={layerRef} className="pn-flight-layer" aria-hidden="true" />
-}
+})

@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { shareUnchanged } from '@/lib/shareUnchanged'
 import type { TableState } from '@/lib/poker/types'
 import type { DevRunoutOptions as DevRunoutOptionsLike } from '@/lib/poker/devMoments'
 import { LADY_LUCK_MUTE_EVENT } from '@/lib/ladyLuckLines'
@@ -616,7 +617,9 @@ export function useRoom(
             case 'room_snapshot': {
               // Merge before the hold and dedupe below: a held or skipped
               // snapshot is still the base the next kept one builds on.
-              const state = mergeRoomSnapshot(wireStateRef.current, msg.state, msg.kept)
+              // Unchanged players, cards and lists keep their old objects, so
+              // only the parts of the table that changed render again.
+              const state = shareUnchanged(wireStateRef.current, mergeRoomSnapshot(wireStateRef.current, msg.state, msg.kept))
               wireStateRef.current = state
               if (state.viewerId === '' && rejoinUntilRef.current > Date.now()) {
                 heldSnapshotRef.current = state

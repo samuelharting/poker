@@ -567,7 +567,7 @@ describe('PokerTable desktop 3D gate', () => {
     expect(markup).toContain('Villain wants to see your cards')
     expect(markup).toContain('permission expires after this hand')
     expect(markup).toContain('>Keep hidden</button>')
-    expect(markup).toContain('>Allow this hand</button>')
+    expect(markup).toContain('aria-label="Allow this hand"')
   })
 
   it('keeps accidental opponent card data concealed from an active viewer', () => {

@@ -1,0 +1,167 @@
+/*
+ * Desktop calm (2026-12-21): the HUD over the 3D table. Fewer, smaller,
+ * quieter: one green and one gold button, no glows, no frame round the screen,
+ * and nothing on screen that cannot be used right now.
+ */
+
+@media (min-width: 1024px) {
+  /* ---- Action area ---- */
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area {
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot {
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    box-shadow: none;
+    color: #e9ecea;
+    text-shadow: none;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot::before,
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot::after {
+    display: none;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot:not(:disabled):hover {
+    background: rgba(255, 255, 255, 0.11);
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot.is-live[data-action-slot='call'] {
+    border-color: transparent;
+    background: #23875f;
+    color: #fff;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot.is-live[data-action-slot='call']:not(:disabled):hover {
+    background: #2a9b6e;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot.is-live[data-action-slot='raise'] {
+    border-color: transparent;
+    background: #d3a94f;
+    color: #1d1606;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot.is-live[data-action-slot='raise']:not(:disabled):hover {
+    background: #e2ba62;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot.is-live[data-action-slot='all_in'] {
+    color: #f0a07c;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot.is-off {
+    opacity: 0.35;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot.is-armed {
+    border-color: #4fc493;
+    background: rgba(79, 196, 147, 0.16);
+  }
+
+  /* Pre-actions: normal case, so "Check/Fold" always fits. */
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot.is-pre > .btn-action-main {
+    font: 700 11.5px / 1.2 var(--font-ui);
+    letter-spacing: 0;
+    text-transform: none;
+    text-overflow: clip;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action.action-slot.is-pre > .btn-action-sub {
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  /* Shortcut letters: a hint, not another box. */
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .btn-action-key {
+    border: 0;
+    background: none;
+    box-shadow: none;
+    font-size: 10px;
+    opacity: 0.5;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area .raise-slider {
+    accent-color: #d3a94f;
+  }
+
+  /* Folded, all in or between hands: one small status bar, no dead buttons. */
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area[data-mode='idle'] > :is(.action-area-raise, .action-area-slots) {
+    display: none;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area[data-mode='idle'] {
+    height: auto;
+    min-height: 0;
+    opacity: 1;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area[data-mode='idle'] .action-area-timer[data-empty='true'] {
+    visibility: hidden;
+  }
+
+  /* The beginner tip takes the headline's place, so it covers nothing. */
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area > .action-area-head > .action-area-tip {
+    position: static;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .betting-tray.action-area > .action-area-head > .action-area-tip p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.3;
+  }
+
+  /* ---- Turn cues ---- */
+
+  /* The tray lights up and the clock runs: no glowing frame round the screen. */
+  .turn-edge-glow {
+    display: none;
+  }
+
+  /* Whose turn: a gold line round the plate, no light behind it. */
+  .room-shell .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat.is-acting:not(.is-local-player) .cinematic-seat-panel {
+    box-shadow: 0 0 0 1px rgba(242, 199, 102, 0.75), 0 4px 12px rgba(0, 0, 0, 0.35);
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat.is-acting:not(.is-local-player) .cinematic-seat-panel::before {
+    display: none;
+  }
+
+  /* ---- Corner buttons ---- */
+
+  /* Sound is off by default, so off looks normal (the slash says it). */
+  .room-shell .room-hud .hud-dock-btn.is-muted,
+  .room-shell .room-hud .hud-dock-btn.is-muted:hover {
+    background: transparent;
+    color: rgba(235, 240, 238, 0.62);
+  }
+
+  /* ---- Waiting panel ---- */
+
+  .room-shell .table-scene[data-desktop-three='true'] .status-panel {
+    gap: 10px;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .status-panel .table-panel-title {
+    margin: 0;
+    font-size: 17px;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .status-panel .btn-gold {
+    box-shadow: none;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .status-panel .status-panel-pips i.is-filled {
+    box-shadow: none;
+  }
+}
