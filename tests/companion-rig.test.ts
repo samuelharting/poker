@@ -15,8 +15,8 @@ import {
   getEntranceDuration,
   GESTURE_DURATIONS,
 } from '@/components/three/companion3D'
-/** Walk-in plus the slow entrance twirl, and a moment to settle. */
-const ENTERED = getEntranceDuration(false) + 0.5
+/** Walk-in, the turn, and the steps across to her spot. */
+const ENTERED = getEntranceDuration(false) + 4
 import {
   COMPANION_BODY_TUNING,
   COMPANION_MORPHS,
@@ -181,6 +181,7 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
     let first: THREE.Vector3[] | null = null
     let drift = 0
     runtime.anim.nextGestureAt = Infinity
+    runtime.motion.s.nextShift = Infinity
     run(4, frame => {
       if (frame % 5 !== 0) return
       const now = feet.map(worldOf)

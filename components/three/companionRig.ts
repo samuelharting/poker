@@ -258,6 +258,8 @@ interface Rest {
   modelPosition: THREE.Vector3
 }
 
+interface SoftPart { last: THREE.Vector3; speed: THREE.Vector3; offset: THREE.Vector3; velocity: THREE.Vector3 }
+
 interface MorphBinding {
   mesh: THREE.Mesh
   indices: Partial<Record<MorphName, number>>
@@ -294,6 +296,8 @@ export interface CompanionBody {
   /** Local-space anchor offsets (metres) on their bones. */
   anchors: {
     palm: [THREE.Vector3, THREE.Vector3]
+    /** The back of each hip (where the slap lands), on the pelvis. */
+    seat: [THREE.Vector3, THREE.Vector3]
     mouth: THREE.Vector3
     crown: THREE.Vector3
     headCenter: THREE.Vector3
@@ -304,6 +308,9 @@ export interface CompanionBody {
   foot: { back: number; up: number; yaw: number }
   /** Fading (setCompanionPresence): the shared dissolve uniform, the hair materials, and what casts or shows whole. */
   fade: { value: number }
+  /** Soft follow-through of her chest (xyz, metres, chest frame) and seat, for the body shader; and the tucked bills. */
+  sway: { chest: { value: THREE.Vector3 }; seat: { value: THREE.Vector3 } }
+  bills: { mesh: THREE.SkinnedMesh; bind: THREE.Matrix4 } | null
   faded: Array<{ material: THREE.MeshStandardMaterial; kind: 'hair' | 'fringe' }>
   casters: THREE.Mesh[]
   gold: THREE.Mesh[]
@@ -313,6 +320,8 @@ export interface CompanionBody {
     /** Side each elbow bent to last frame (bind-frame direction). */
     elbow: [THREE.Vector3, THREE.Vector3]
     presence: number
+    /** Follow-through springs: where each soft part's anchor was, its speed, and the offset and its speed (metres, body frame). */
+    soft: [SoftPart, SoftPart]
     /** frame.time of the last drive: after a gap (she was hidden) her arms start fresh. */
     lastTime: number
     /** Diagnostics, last frame: ankle miss (metres), hand target out of reach (metres), wrist bend and forearm turn (rad). */
@@ -375,6 +384,8 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
   // Materials (per instance clones) and render flags, like the seated players.
   const materials: THREE.Material[] = []
   const fade = { value: 1 }
+  const sway = { chest: { value: new THREE.Vector3() }, seat: { value: new THREE.Vector3() } }
+  let bills: CompanionBody['bills'] = null
   const faded: CompanionBody['faded'] = []
   const casters: THREE.Mesh[] = []
   const morphs: MorphBinding[] = []
@@ -395,7 +406,8 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
     if (mesh.isSkinnedMesh) skeletons.add(mesh.skeleton)
     const source = mesh.material as THREE.MeshStandardMaterial
     const role = surfaceRoleFor(mesh.name, source)
-    const material = createSurfaceMaterial(source, role, fade)
+    const material = createSurfaceMaterial(source, role, fade, sway)
+    if (mesh.name === 'Bills' && mesh.isSkinnedMesh) bills = { mesh, bind: mesh.bindMatrix.clone() }
     if (role === 'hair') faded.push({ material, kind: 'hair' })
     mesh.material = material
     materials.push(material)
@@ -403,7 +415,7 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
       crown = topVertex(mesh.geometry) ?? crown
       hairGeometry = mesh.geometry
       if (mesh.isSkinnedMesh) {
-        const fringeMaterial = createSurfaceMaterial(source, 'fringe', fade)
+        const fringeMaterial = createSurfaceMaterial(source, 'fringe', fade, sway)
         faded.push({ material: fringeMaterial, kind: 'fringe' })
         materials.push(fringeMaterial)
         const fringe = new THREE.SkinnedMesh(mesh.geometry, fringeMaterial)
@@ -444,6 +456,7 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
   const anchors = {
     // Hand-local: +X along the fingers, +Y out of the palm (verified for both hands).
     palm: [new THREE.Vector3(0.05, 0.014, 0), new THREE.Vector3(0.05, 0.014, 0)] as [THREE.Vector3, THREE.Vector3],
+    seat: [1, -1].map(side => toLocal(BONE.pelvis, backOfHip(scene, side as 1 | -1))) as [THREE.Vector3, THREE.Vector3],
     mouth: toLocal(BONE.head, new THREE.Vector3(0, eyeRest[0]!.y - 0.057, (eyeRest[0]!.z + 0.045))),
     crown: toLocal(BONE.head, crown.clone().add(new THREE.Vector3(0, -0.012, 0))),
     headCenter: toLocal(BONE.head, headCenter),
@@ -531,6 +544,8 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
     toes,
     foot,
     fade,
+    sway,
+    bills,
     faded,
     casters,
     gold: [bangle, barrette],
@@ -539,6 +554,7 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
       morph: {},
       elbow: [new THREE.Vector3(), new THREE.Vector3()],
       presence: 1,
+      soft: [makeSoftPart(), makeSoftPart()],
       lastTime: -Infinity,
       footGap: [0, 0],
       armGap: [0, 0],
@@ -588,12 +604,24 @@ const BODY_SURFACE = /* glsl */ `
   }
 `
 
+/**
+ * Bind-pose falloff of the two soft parts (metres): strongest where they stand out, nothing at the ribs,
+ * the band of her top, her back or the waist. The offsets are millimetres.
+ */
+const SOFT_SURFACE = /* glsl */ `
+  {
+    vec3 llChest = vec3(abs(position.x) - 0.072, position.y - 1.225, position.z - 0.135) / vec3(0.055, 0.05, 0.055);
+    vec3 llSeat = vec3(abs(position.x) - 0.082, position.y - 0.88, position.z + 0.17) / vec3(0.065, 0.06, 0.06);
+    transformed += ladyLuckChest * exp(-dot(llChest, llChest)) + ladyLuckSeat * exp(-dot(llSeat, llSeat));
+  }
+`
+
 /** Dissolves her in and out (setCompanionPresence) by a fine even noise. */
 const FADE_SURFACE = /* glsl */ `
   if (ladyLuckFade < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= ladyLuckFade) discard;
 `
 
-function createSurfaceMaterial(source: THREE.MeshStandardMaterial, kind: SurfaceKind, fade: { value: number }): THREE.MeshStandardMaterial {
+function createSurfaceMaterial(source: THREE.MeshStandardMaterial, kind: SurfaceKind, fade: { value: number }, sway: CompanionBody['sway']): THREE.MeshStandardMaterial {
   const material = source.clone()
   const avatar = COMPANION_BODY_TUNING.shading === 'avatar' && material.isMeshStandardMaterial
   if (kind === 'hair' || kind === 'fringe') {
@@ -616,13 +644,18 @@ function createSurfaceMaterial(source: THREE.MeshStandardMaterial, kind: Surface
       const fill = `mix(${AVATAR_INDIRECT_FILL.cloth.toFixed(2)}, ${AVATAR_INDIRECT_FILL.skin.toFixed(2)}, ladyLuckSkin)`
       material.onBeforeCompile = shader => {
         shader.uniforms.ladyLuckFade = fade
+        shader.uniforms.ladyLuckChest = sway.chest
+        shader.uniforms.ladyLuckSeat = sway.seat
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nuniform vec3 ladyLuckChest;\nuniform vec3 ladyLuckSeat;')
+          .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SOFT_SURFACE}`)
         shader.fragmentShader = applyAvatarLightingPatch(
           shader.fragmentShader.replace('#include <common>', '#include <common>\nfloat ladyLuckSkin = 0.0;\nuniform float ladyLuckFade;'),
           fill
         ).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${BODY_SURFACE}`)
           .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${FADE_SURFACE}`)
       }
-      material.customProgramCacheKey = () => 'lady-luck-body-pbr-v3'
+      material.customProgramCacheKey = () => 'lady-luck-body-pbr-v4'
     }
   }
   material.needsUpdate = true
@@ -639,18 +672,41 @@ function topVertex(geometry: THREE.BufferGeometry): THREE.Vector3 | null {
   return best < 0 ? null : new THREE.Vector3(position.getX(best), position.getY(best), position.getZ(best))
 }
 
+/** The surface at the back of one hip in the bind pose, read off her body mesh. */
+function backOfHip(scene: THREE.Object3D, side: 1 | -1): THREE.Vector3 {
+  const point = new THREE.Vector3(side * 0.08, 0.88, -0.16)
+  let nearest = Infinity
+  scene.traverse(object => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh || mesh.name !== 'Body') return
+    const position = mesh.geometry.getAttribute('position')
+    for (let index = 0; index < position.count; index += 1) {
+      const z = position.getZ(index)
+      if (z > -0.08) continue
+      const off = Math.hypot(position.getX(index) - side * 0.08, position.getY(index) - 0.88)
+      if (off < nearest) {
+        nearest = off
+        point.z = z
+      }
+    }
+  })
+  return point
+}
+
 // ---------------------------------------------------------------------------
 // Anchors (world space)
 // ---------------------------------------------------------------------------
 
 export type CompanionBodyAnchor =
-  | 'palmLeft' | 'palmRight' | 'mouth' | 'crown' | 'headCenter' | 'eyeLeft' | 'eyeRight'
+  | 'palmLeft' | 'palmRight' | 'seatLeft' | 'seatRight' | 'mouth' | 'crown' | 'headCenter' | 'eyeLeft' | 'eyeRight'
 
 export function getCompanionBodyAnchor(body: CompanionBody, anchor: CompanionBodyAnchor, out: THREE.Vector3): THREE.Vector3 {
   const { anchors } = body
   switch (anchor) {
     case 'palmLeft': return out.copy(anchors.palm[0]).applyMatrix4(body.arms[0].end.matrixWorld)
     case 'palmRight': return out.copy(anchors.palm[1]).applyMatrix4(body.arms[1].end.matrixWorld)
+    case 'seatLeft': return out.copy(anchors.seat[0]).applyMatrix4(body.bones.get(BONE.pelvis)!.matrixWorld)
+    case 'seatRight': return out.copy(anchors.seat[1]).applyMatrix4(body.bones.get(BONE.pelvis)!.matrixWorld)
     case 'eyeLeft': return out.copy(anchors.eye[0]).applyMatrix4(body.bones.get(BONE.eyes[0])!.matrixWorld)
     case 'eyeRight': return out.copy(anchors.eye[1]).applyMatrix4(body.bones.get(BONE.eyes[1])!.matrixWorld)
     case 'mouth': return out.copy(anchors.mouth).applyMatrix4(body.bones.get(BONE.head)!.matrixWorld)
@@ -994,12 +1050,12 @@ const ankleAt = new THREE.Vector3()
  * Ankle (world) for a foot rolling on its ball (heel up) or its heel (toes up). `ball` is the toe
  * joint on the floor; the bind foot's ankle sits behind and above it.
  */
-function footAnkle(foot: FootPose, back: number, up: number, heel: number, worldScale: number, out: THREE.Vector3) {
-  const c = Math.cos(foot.pitch)
-  const s = Math.sin(foot.pitch)
+function footAnkle(foot: FootPose, pitch: number, back: number, up: number, heel: number, worldScale: number, out: THREE.Vector3) {
+  const c = Math.cos(pitch)
+  const s = Math.sin(pitch)
   let along: number
   let height: number
-  if (foot.pitch >= 0) {
+  if (pitch >= 0) {
     along = -(back * c - up * s)
     height = up * c + back * s
   } else {
@@ -1060,7 +1116,14 @@ export function driveCompanionBody(body: CompanionBody, frame: CompanionBodyFram
     const { back, up, yaw: bindYaw } = body.foot
     const side = index === 0 ? 1 : -1
     const hip = new THREE.Vector3().setFromMatrixPosition(leg.upper.matrixWorld)
-    const ankle = footAnkle(foot, back, up, tuning.heel, worldScale, ankleAt)
+    // A leg at full stretch rolls up onto the ball of the foot; it never pulls the foot off its place.
+    const legLength = (leg.upperLength + leg.lowerLength) * 0.9995 * worldScale
+    let pitch = foot.pitch
+    const ankle = footAnkle(foot, pitch, back, up, tuning.heel, worldScale, ankleAt)
+    for (let tries = 0; tries < 12 && ankle.distanceTo(hip) > legLength; tries += 1) {
+      pitch += 0.06
+      footAnkle(foot, pitch, back, up, tuning.heel, worldScale, ankle)
+    }
     // The knee points between her hips and her toes, a touch outward.
     const kneeYaw = pelvisYaw + angleDelta(pelvisYaw, foot.yaw) * 0.55 + side * 0.04
     const pole = new THREE.Vector3(Math.sin(kneeYaw), 0, Math.cos(kneeYaw))
@@ -1072,10 +1135,10 @@ export function driveCompanionBody(body: CompanionBody, frame: CompanionBodyFram
     const footYaw = angleDelta(yawOf(sceneQuaternion), foot.yaw) - side * bindYaw
     // Heel up / toes up about the foot's own side axis, then its yaw.
     const across = new THREE.Vector3(Math.cos(side * bindYaw), 0, -Math.sin(side * bindYaw))
-    const footDelta = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, footYaw).multiply(_q3.setFromAxisAngle(across, foot.pitch))
+    const footDelta = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, footYaw).multiply(_q3.setFromAxisAngle(across, pitch))
     setWorldQuaternion(leg.end, modelDelta(body, leg.end, footDelta, sceneQuaternion, _q1))
     // The toes stay flat while the heel comes up, and trail when the foot is off the floor.
-    const toes = Math.min(foot.pitch, 0) + Math.max(foot.pitch, 0) * THREE.MathUtils.clamp(foot.lift / 0.03, 0, 1) * 0.7
+    const toes = Math.min(pitch, 0) + Math.max(pitch, 0) * THREE.MathUtils.clamp(foot.lift / 0.03, 0, 1) * 0.7
     const toeDelta = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, footYaw).multiply(_q3.setFromAxisAngle(across, toes))
     const toe = body.toes[index]!
     setWorldQuaternion(toe, modelDelta(body, toe, toeDelta, sceneQuaternion, _q1))
@@ -1100,6 +1163,7 @@ export function driveCompanionBody(body: CompanionBody, frame: CompanionBodyFram
     solveArm(body, limb, index, goal, shoulder, worldScale, frame.dt, fresh)
   })
 
+  followThrough(body, frame.dt, worldScale, fresh)
   poseFingers(body, frame, fresh)
   body.root.updateMatrixWorld(true)
   driveFace(body, frame)
@@ -1115,6 +1179,56 @@ function angleDelta(a: number, b: number) {
   if (delta > Math.PI) delta -= Math.PI * 2
   if (delta < -Math.PI) delta += Math.PI * 2
   return delta
+}
+
+const makeSoftPart = (): SoftPart => ({ last: new THREE.Vector3(), speed: new THREE.Vector3(), offset: new THREE.Vector3(), velocity: new THREE.Vector3() })
+const SOFT_PARTS = [
+  { point: new THREE.Vector3(0, 1.22, 0.1), bone: () => BONE.spine[2], stiffness: 260, damping: 15, give: 0.45, most: 0.009 },
+  { point: new THREE.Vector3(0, 0.88, -0.12), bone: () => BONE.pelvis, stiffness: 420, damping: 22, give: 0.32, most: 0.005 },
+] as const
+const softAt = new THREE.Vector3()
+const softSpeed = new THREE.Vector3()
+const softPush = new THREE.Vector3()
+const softTurn = new THREE.Quaternion()
+const billTilt = new THREE.Matrix4()
+const billPivot = new THREE.Vector3(0.128, 0.915, 0.058)
+
+/** A very small, soft lag of her chest and seat behind the body that carries them (a few millimetres at most), and a flutter of the bills. */
+function followThrough(body: CompanionBody, dt: number, worldScale: number, fresh: boolean) {
+  SOFT_PARTS.forEach((part, index) => {
+    const soft = body.state.soft[index as 0 | 1]
+    const bone = body.bones.get(part.bone())!
+    carryPoint(body, bone, part.point, softAt).multiplyScalar(1 / worldScale)
+    if (fresh || dt <= 0) {
+      soft.last.copy(softAt)
+      soft.speed.set(0, 0, 0)
+      soft.offset.set(0, 0, 0)
+      soft.velocity.set(0, 0, 0)
+    } else {
+      // What her body does to it (its acceleration), as a push the other way, in her own axes.
+      softSpeed.subVectors(softAt, soft.last).multiplyScalar(1 / dt)
+      softPush.subVectors(softSpeed, soft.speed).multiplyScalar(-part.give / dt).clampLength(0, 5)
+      soft.last.copy(softAt)
+      soft.speed.lerp(softSpeed, Math.min(1, dt * 25))
+      softPush.applyQuaternion(carryTurn(body, bone, softTurn).invert())
+      const steps = Math.max(1, Math.ceil(dt * 120))
+      for (let step = 0; step < steps; step += 1) {
+        soft.velocity.addScaledVector(softPush, dt / steps).addScaledVector(soft.offset, (-part.stiffness * dt) / steps).multiplyScalar(Math.exp((-part.damping * dt) / steps))
+        soft.offset.addScaledVector(soft.velocity, dt / steps)
+      }
+      soft.offset.clampLength(0, part.most)
+    }
+    ;(index === 0 ? body.sway.chest : body.sway.seat).value.copy(soft.offset)
+  })
+  if (body.bills) {
+    // Tipped about the band they are tucked under by how fast her hips move and turn.
+    const seat = body.state.soft[1]
+    const tip = THREE.MathUtils.clamp(seat.velocity.z * -1.1 + seat.velocity.x * 0.7, -0.05, 0.12)
+    billTilt.makeRotationAxis(X_AXIS, tip)
+    softAt.copy(billPivot).applyMatrix4(billTilt)
+    billTilt.setPosition(billPivot.x - softAt.x, billPivot.y - softAt.y, billPivot.z - softAt.z)
+    body.bills.mesh.bindMatrix.multiplyMatrices(billTilt, body.bills.bind)
+  }
 }
 
 /** Curl (rad) of thumb, index .. little finger. */

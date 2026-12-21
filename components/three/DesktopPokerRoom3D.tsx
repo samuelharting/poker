@@ -185,6 +185,7 @@ import {
   disposeCompanion,
   getCompanionBubbleAnchor,
   getCompanionLine,
+  getCompanionSlap,
   resolveCompanionDevState,
   sparkleTextureData,
   updateCompanion,
@@ -207,6 +208,9 @@ import type { PrankEvent } from '@/lib/pranks'
 import { PUNCH_FOLLOW_END, PUNCH_STAND_END, PUNCH_TARGET_DAZED_END, PUNCH_TARGET_IMPACT_SECONDS, SHOT_DOWN_AT, SHOT_SHUDDER_END } from './prankTimeline'
 import type { DrinkEvent } from '@/lib/drinks'
 import { isConstrainedDevice } from '@/lib/roomAssets'
+import { applySlapPose } from './avatarSlap'
+import { applyHeroSlap } from './firstPersonSlap'
+import { isSlapFree, type SlapCue } from './companionSlap'
 import { claimTableSoundRoom, emitDrinkSound, emitHoleDealSound, emitSeatActionSound, emitSweepSound, emitTableSound, emitWagerSound, noteSeatBody } from '@/lib/audio/tableSoundBus'
 import {
   animateBoardRuntime,
@@ -4237,6 +4241,9 @@ interface SeatForce {
   wager?: number
 }
 
+/** Lady Luck's slap this frame (companionSlap.ts), for the arm of the player she visits. */
+let slapCue: SlapCue | null = null
+
 function animateSeat(
   seat: SeatRuntime,
   time: number,
@@ -4377,6 +4384,7 @@ function animateSeat(
   }
   // Smoke break: lays the cigarette and lighter arms over the animator's pose (avatarSmoke.ts).
   const smoking = smokeTable && !seat.isHero ? stepSeatSmokeBreak(seat, smokeTable, pose, time, delta, reducedMotion, forcedWinner, playback.isActive, prank, flipOff !== null, dealing !== null) : false
+  applySlapPose(pose, seat, slapCue)
   seat.lastPose = pose
   seat.chat = tableChat && seat.animator.chatOn ? tableChat : null
   seat.yawn = seat.animator.yawn
@@ -5636,7 +5644,8 @@ function updateLadyLuck(
   if (!companion) return
   const state = resolveCompanionDevState(view.companion ?? null)
   const owner = state ? view.players.find(player => player.id === state.ownerId) ?? null : null
-  const ownerSeat = owner ? runtime.seats.get(owner.id)?.root ?? null : null
+  const seat = owner ? runtime.seats.get(owner.id) ?? null : null
+  const ownerSeat = seat?.root ?? null
   updateCompanion(companion, {
     time,
     delta,
@@ -5646,6 +5655,14 @@ function updateLadyLuck(
     ownerSeat,
     ownerIsHero: Boolean(owner?.isHero),
     ownerFolded: owner?.status === 'folded',
+    slapFree: Boolean(owner && seat) && isSlapFree({
+      isActing: owner!.isActing,
+      isPeeking: owner!.isPeeking,
+      passedOut: seat!.passedOut,
+      handsBusy: time - seat!.drinkStartedAt < DRINK_DURATION || Boolean(seat!.flipOff)
+        || getActionPlaybackSnapshot(seat!.playback, time * 1000).isActive || getSeatPrankInput(runtime.pranks, seat!, time, runtime.seats) !== null,
+      cardsMoving: runtime.dealer !== null || time - seat!.dealStartedAt < 1.5,
+    }),
     table: {
       ownerActionKey: owner?.actionKey,
       ownerActionCue: owner?.actionCue,
@@ -6347,6 +6364,7 @@ function createSceneRuntime(
     // (A frame that threw after resting some skeletons never woke them.)
     wakeRestingSkeletons()
     lazySeatTick ^= 1
+    slapCue = getCompanionSlap(runtime.companion)
     let seatIndex = 0
     for (const seat of runtime.seats.values()) {
       seatIndex += 1
@@ -6604,6 +6622,7 @@ function createSceneRuntime(
       cards: viewRef.current.heroCards,
       host,
     })
+    applyHeroSlap(runtime.firstPersonHands, getCompanionSlap(runtime.companion), camera)
     if (heroSmoke) updateFirstPersonSmoke(heroSmoke, runtime.firstPersonHands, runtime.smoke, heroSmokeInput)
     if (runtime.pranks.firstPersonPunch.root.visible) {
       runtime.firstPersonHands.right.visible = false

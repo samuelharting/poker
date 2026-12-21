@@ -42,6 +42,8 @@ export interface CompanionMotionInput {
   glance: THREE.Vector3 | null
   /** Top of his chair back within reach (world), for `lean`. */
   chairTop: THREE.Vector3 | null
+  /** Seconds since the slap landed (companionSlap.ts), or null. */
+  slapped?: number | null
   /** Leaving because she was called away (quick) rather than sulking. */
   hurried: boolean
 }
@@ -77,6 +79,8 @@ export interface CompanionMotion {
     seed: number
     from: THREE.Vector3
     fromYaw: number
+    /** Stepping across to a new spot: eased from one place and facing to the other. */
+    shift: { from: THREE.Vector3; to: THREE.Vector3; fromYaw: number; turn: number; t: number; seconds: number } | null
   }
 }
 
@@ -90,7 +94,7 @@ export function createCompanionMotion(): CompanionMotion {
       feet: [makeFoot(), makeFoot()], steps: [null, null],
       weightLeft: true, weight: 1, weightVelocity: 0, nextShift: 0, hipHand: -1, hipWeight: [0, 0],
       headYaw: 0, headPitch: 0, headYawVelocity: 0, headPitchVelocity: 0, glanceFrom: 0, glanceUntil: 0,
-      seed: 1, from: new THREE.Vector3(), fromYaw: 0,
+      seed: 1, from: new THREE.Vector3(), fromYaw: 0, shift: null,
     },
   }
 }
@@ -101,6 +105,7 @@ export function resetCompanionMotion(motion: CompanionMotion, seed: number) {
   s.started = null
   s.seed = seed >>> 0 || 1
   s.steps = [null, null]
+  s.shift = null
   s.hipHand = -1
   s.hipWeight = [0, 0]
   s.headYaw = 0
@@ -238,6 +243,8 @@ function startWalkOut(motion: CompanionMotion, input: CompanionMotionInput) {
   const bend = start.clone().addScaledVector(away, 0.55 * unit)
   const to = start.clone().addScaledVector(away, 1.7 * unit).addScaledVector(face, -0.9 * unit)
   s.path = planWalk(start, bend, to, unit)
+  // (Shorter steps out of the turn.)
+  s.path.steps += 1
   // The free foot goes first.
   s.ends.rightFirst = !s.weightLeft
   s.ends.start = [copyFoot(makeFoot(), s.feet[0]), copyFoot(makeFoot(), s.feet[1])]
@@ -337,18 +344,17 @@ export function updateCompanionMotion(motion: CompanionMotion, input: CompanionM
     const stepLength = path.length / path.steps
     const beyond = (Math.max(0, elapsed - s.walkFor) * WALK.speed) / WALK.step
     phase += beyond
-    const heading = samplePath(path, phase * stepLength, motion.position)
+    // (Her weight gathers over the standing foot before it carries her off.)
+    const gone = phase < 1 ? phase * phase * (2 - phase) : phase
+    const heading = samplePath(path, gone * stepLength, motion.position)
     motion.yaw = s.fromYaw + wrapAngle(heading - s.fromYaw) * smooth(phase, 0, 2.3)
     const feet = phase - (0.5 - WALK.overlap) * (1 - smooth(phase, 0, 1))
     walkFoot(path, feet, 0, s.feet[0], s.ends)
     walkFoot(path, feet, 1, s.feet[1], s.ends)
   } else {
-    // Standing. If her spot moves (his seat, the window), she steps across to it.
-    const gap = spare.copy(input.spot).sub(motion.position)
-    const far = gap.length() / unit
-    if (calm || far > 1.6) motion.position.copy(input.spot)
-    else if (far > 1e-4) motion.position.addScaledVector(gap, Math.min(1, dt * Math.min(3, 0.55 / Math.max(far, 0.12))))
-    motion.yaw += wrapAngle(input.yaw - motion.yaw) * (calm ? 1 : Math.min(1, dt * 2.2))
+    // Standing. If her spot moves (from where she turned to where she stays, or his seat, or the
+    // window), she steps across to it.
+    moveAcross(motion, input)
     stand(motion, input)
   }
 
@@ -417,6 +423,23 @@ export function updateCompanionMotion(motion: CompanionMotion, input: CompanionM
   // Leaving in a sulk: chin up.
   if (input.phase === 'leaving' && !input.hurried && !calm) c.nx -= 0.12 * hold(elapsed, 0.05, 0.45, 1.4, 2.2)
 
+  // ---- The slap: a small surprised hop, hips away from it, shoulders up, and on she goes.
+  const slapped = input.slapped ?? -1
+  let startled = 0
+  let air = 0
+  if (slapped >= 0 && slapped < 1.1 && !calm) {
+    startled = hold(slapped, 0, 0.1, 0.2, 0.75)
+    const u = clamp((slapped - 0.04) / 0.32, 0, 1)
+    air = 4 * u * (1 - u)
+    c.py += 0.062 * air - 0.018 * hold(slapped, 0.33, 0.42, 0.44, 0.7)
+    c.pz += 0.045 * startled
+    c.hx -= 0.17 * startled
+    c.cx -= 0.02 * startled
+    c.nx -= 0.1 * startled
+    pose.shrug[0] += 0.26 * startled
+    pose.shrug[1] += 0.26 * startled
+  }
+
   // ---- Arms: loose, or a hand on the hip she stands on.
   const hipHand = calm ? 0 : input.phase === 'present' ? s.hipHand : -1
   for (const index of [0, 1] as const) {
@@ -428,7 +451,7 @@ export function updateCompanionMotion(motion: CompanionMotion, input: CompanionM
     const forward = 0.02 + (swing > 0 ? 0.3 : 0.32) * swing * walk + 0.018 * Math.sin(t * 0.53 + index) * still * quiet
     // On the turn her hands float out and trail a little behind.
     const trail = -dir * side * 0.22 * spin
-    hangArm(pose, index, forward + trail, 0.15 + 0.17 * spin + 0.02 * walk, 0.2 + (0.15 * Math.max(0, swing) - 0.05) * walk + 0.22 * spin)
+    hangArm(pose, index, forward + trail * (1 - 0.7 * startled) + 0.1 * startled, 0.15 + 0.17 * spin * (1 - 0.6 * startled) + 0.02 * walk + 0.12 * startled, 0.2 + (0.15 * Math.max(0, swing) - 0.05) * walk + 0.22 * spin + 0.8 * startled)
     const onHip = smooth(s.hipWeight[index]!)
     placeArm(pose, index, onHip, 'pelvis', HIP.wrist, HIP.elbow, HIP.fingers, HIP.palm)
     if (onHip > 0.4) pose.hands[index] = 'hip'
@@ -441,28 +464,76 @@ export function updateCompanionMotion(motion: CompanionMotion, input: CompanionM
   pose.pelvis.setFromEuler(euler.set(c.hx, c.hy, c.hz, 'YXZ'))
   pose.chest.setFromEuler(euler.set(c.cx, c.cy, c.cz, 'YXZ'))
   pose.head.setFromEuler(euler.set(c.nx, c.ny, c.nz, 'YXZ'))
-  for (const index of [0, 1] as const) copyFoot(pose.feet[index], s.feet[index])
+  for (const index of [0, 1] as const) {
+    const foot = copyFoot(pose.feet[index], s.feet[index])
+    if (air > 0) {
+      foot.lift += 0.045 * air
+      foot.pitch += 0.3 * air
+      foot.down = false
+    }
+  }
   return pose
 }
 
 const wanted = makeFoot()
 
+/** Moves her root to her spot at a pace her feet can step (see `stand`), eased at both ends. */
+function moveAcross(motion: CompanionMotion, input: CompanionMotionInput) {
+  const { s, position } = motion
+  const { spot, yaw, unit, dt } = input
+  const goal = s.shift?.to ?? position
+  const goalYaw = s.shift ? s.shift.fromYaw + s.shift.turn : motion.yaw
+  const off = goal.distanceTo(spot) / unit
+  const turn = wrapAngle(yaw - goalYaw)
+  if (input.reducedMotion || position.distanceTo(spot) / unit > 1.6) {
+    position.copy(spot)
+    motion.yaw = yaw
+    s.shift = null
+    return
+  }
+  if (off > 0.03 || Math.abs(turn) > 0.06) {
+    const whole = wrapAngle(yaw - motion.yaw)
+    s.shift = {
+      from: position.clone(), to: spot.clone(), fromYaw: motion.yaw, turn: whole, t: 0,
+      seconds: Math.max(0.9, position.distanceTo(spot) / unit / 0.3, Math.abs(whole) / 0.85),
+    }
+  }
+  if (!s.shift) return
+  s.shift.t = Math.min(1, s.shift.t + dt / s.shift.seconds)
+  motion.yaw = shiftPlace(s.shift, s.shift.t, position)
+  if (s.shift.t >= 1) s.shift = null
+}
+
+function shiftPlace(shift: NonNullable<CompanionMotion['s']['shift']>, t: number, out: THREE.Vector3): number {
+  const e = smooth(t)
+  out.copy(shift.from).lerp(shift.to, e)
+  return shift.fromYaw + shift.turn * e
+}
+const ahead = new THREE.Vector3()
+
 /** Standing: changes hip now and then and steps a foot across when its place has moved. One foot at a time. */
 function stand(motion: CompanionMotion, input: CompanionMotionInput) {
   const { s } = motion
   const { unit, dt, time } = input
-  if (input.phase === 'present' && !input.reducedMotion && time > s.nextShift && !input.gesture) {
+  if (input.phase === 'present' && !input.reducedMotion && time > s.nextShift && !input.gesture && !s.shift) {
     s.weightLeft = !s.weightLeft
     s.nextShift = time + 8 + 6 * roll(motion)
     // A hand on the hip she settles onto, or both arms easy.
     s.hipHand = roll(motion) < 0.62 ? (s.weightLeft ? 0 : 1) : -1
   }
+  // Moving across: a foot lands where she will be by the time her weight is on it.
+  const { shift } = s
+  const placeAt = (seconds: number, foot: 0 | 1) => {
+    if (!shift) return stanceFoot(s.weightLeft, foot, motion.position, motion.yaw, unit, wanted)
+    const yaw = shiftPlace(shift, Math.min(1, shift.t + seconds / shift.seconds), ahead)
+    return stanceFoot(s.weightLeft, foot, ahead, yaw, unit, wanted)
+  }
   // The free foot first; the other once her weight is off it.
   const order: ReadonlyArray<0 | 1> = s.weight > 0 ? [1, 0] : [0, 1]
   for (const index of order) {
     const foot = s.feet[index]
-    stanceFoot(s.weightLeft, index, motion.position, motion.yaw, unit, wanted)
     const step = s.steps[index]
+    placeAt(step ? (1 - step.t) * step.seconds + 0.2 : 0.45, index)
     if (step) {
       step.t = Math.min(1, step.t + dt / step.seconds)
       copyFoot(step.to, wanted)
@@ -489,8 +560,8 @@ function stand(motion: CompanionMotion, input: CompanionMotionInput) {
       continue
     }
     const bearing = index === 0 ? s.weight : -s.weight
-    if (s.steps[other] || (bearing > 0.35 && off < 0.3)) continue
-    s.steps[index] = { from: copyFoot(makeFoot(), foot), to: copyFoot(makeFoot(), wanted), t: 0, seconds: clamp(0.4 + off * 0.5, 0.4, 0.62) }
+    if (s.steps[other] || (shift ? off < 0.05 && twist < 0.2 : bearing > 0.35 && off < 0.3)) continue
+    s.steps[index] = { from: copyFoot(makeFoot(), foot), to: copyFoot(makeFoot(), wanted), t: 0, seconds: shift ? 0.34 : clamp(0.4 + off * 0.5, 0.4, 0.62) }
   }
 }
 

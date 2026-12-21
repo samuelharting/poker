@@ -14,6 +14,7 @@ import {
   createCompanionBody,
   disposeCompanionBody,
   driveCompanionBody,
+  getCompanionBodyAnchor,
   getCompanionBodyHeadPoint,
   loadCompanionBodyTemplate,
   setCompanionPresence,
@@ -30,6 +31,8 @@ import {
   updateCompanionMotion,
   type CompanionMotion,
 } from './companionPerformance'
+import { createSlapState, resetSlap, SLAP, stepSlap, type SlapCue, type SlapState } from './companionSlap'
+import { emitTableSound } from '@/lib/audio/tableSoundBus'
 export { ENTRANCE_SPIN, GESTURE_DURATIONS, getEntranceDuration, getEntranceSpin, type CompanionGesture } from './companionMotion'
 
 /**
@@ -79,6 +82,8 @@ export interface CompanionUpdateInput {
   camera: THREE.Camera
   /** Optional: true while the owner has folded the current hand (she rolls her eyes once). */
   ownerFolded?: boolean
+  /** His hands are free for the slap right now (companionSlap.ts isSlapFree); left out: no slap. */
+  slapFree?: boolean
   /** Optional game context for her reactions and chatter. */
   table?: CompanionTableContext
 }
@@ -91,6 +96,8 @@ export interface CompanionRuntime {
   anim: CompanionAnimState
   /** @internal */
   motion: CompanionMotion
+  /** @internal */
+  slap: SlapState
   /** @internal Realistic GLB body (null / loading / live / failed). */
   body: CompanionBodySlot
 }
@@ -142,6 +149,16 @@ const BODY_WAIT_SECONDS = 4
  * between two chairs, overlapping a chair back).
  */
 export const COMPANION_SEAT_OFFSET = { x: 0.5, y: 0, z: 0.98 } as const
+/** Where she turns for him: beside his chair, a little behind his shoulder (seat-root space). */
+export const COMPANION_ARRIVAL_OFFSET = { x: 0.98, y: 0, z: 0.42 } as const
+/** How square his palm meets her: the angle (rad) between his arm and the way his hand swings, seated and first person. */
+const SLAP_TURN = { seat: 0.78, hero: 0.95 } as const
+
+/** Facing at the start of the turn so that half way round her back is square to a hand swung by that arm. */
+function arrivalYaw(shoulder: THREE.Vector3, spot: THREE.Vector3, side: 1 | -1, turn: number): number {
+  return yawToward(shoulder, spot) + side * turn + Math.PI
+}
+
 /** Seated player's head / shoulders in seat-root space (matches the avatar default anchors). */
 export const COMPANION_PLAYER_HEAD = { x: 0, y: 1.52, z: -0.26 } as const
 export const COMPANION_PLAYER_SHOULDER = { x: 0.24, y: 1.2, z: -0.1 } as const
@@ -156,6 +173,9 @@ export const COMPANION_CHAIR_TOP = { x: 0.26, y: 1.5, z: 0.52 } as const
  * `scale` her size relative to the hero's seat.
  */
 export const HERO_COMPANION_SCREEN = { x: -0.6, distance: 2.3, minDistance: 1.3, maxDistance: 9, scale: 0.85, turn: 0.22 } as const
+export type HeroCompanionScreen = { readonly [K in keyof typeof HERO_COMPANION_SCREEN]: number }
+/** Where she turns for the hero: closer, within his arm's reach, still left of the cards. */
+export const HERO_ARRIVAL_SCREEN: HeroCompanionScreen = { ...HERO_COMPANION_SCREEN, x: -0.4, distance: 1.85, minDistance: 1.4 }
 /** Outer edge of the rail (felt + padded rail): she never steps inside it. */
 export const TABLE_KEEP_OUT = { x: TABLE_FELT_SEMI_AXIS_X + RAIL_WIDTH, z: TABLE_FELT_SEMI_AXIS_Z + RAIL_WIDTH } as const
 /** Model height in local units at scale 1. */
@@ -222,6 +242,11 @@ export interface CompanionPlacement {
   scale: number
   /** Player's nearer shoulder in world space (hand-on-shoulder lean), when beside a seat. */
   shoulder: THREE.Vector3 | null
+  /** Where she comes to and turns, beside him within his arm's reach, and which way she faces there. */
+  arrival: { position: THREE.Vector3; yaw: number }
+  /** His hand on that side (+1 right, -1 left) and that shoulder (world). */
+  slapSide: 1 | -1
+  slapShoulder: THREE.Vector3
   /** Which way she walks in from (a direction on the floor, world). */
   from: THREE.Vector3
   /** Player's head in world space, when known. */
@@ -241,6 +266,7 @@ export function computeSeatCompanionPlacement(
   const head = local(COMPANION_PLAYER_HEAD.x, COMPANION_PLAYER_HEAD.y, COMPANION_PLAYER_HEAD.z)
   const { x: sx, y: sy, z: sz } = COMPANION_PLAYER_SHOULDER
   const shoulder = local(sx * side, sy, sz)
+  const arrival = local(COMPANION_ARRIVAL_OFFSET.x * side, COMPANION_ARRIVAL_OFFSET.y, COMPANION_ARRIVAL_OFFSET.z)
   // Out of the back of the room, round behind the neighbour's chair.
   const from = local(0.85 * side, 0, 0.55).sub(local(0, 0, 0)).setY(0).normalize()
   const chairTop = local(COMPANION_CHAIR_TOP.x * side, COMPANION_CHAIR_TOP.y, COMPANION_CHAIR_TOP.z)
@@ -251,6 +277,9 @@ export function computeSeatCompanionPlacement(
     yaw: computeCompanionYaw(position, head, cameraPosition),
     scale,
     shoulder,
+    arrival: { position: arrival, yaw: arrivalYaw(shoulder, arrival, side, SLAP_TURN.seat) },
+    slapSide: side,
+    slapShoulder: shoulder,
     from,
     head,
     chairTop,
@@ -271,7 +300,7 @@ export function isClearOfTable(point: THREE.Vector3, margin: number): boolean {
 export function computeHeroCompanionPlacement(
   camera: THREE.Camera,
   heroSeat: THREE.Object3D | null = null,
-  screen: typeof HERO_COMPANION_SCREEN = HERO_COMPANION_SCREEN
+  screen: HeroCompanionScreen = HERO_COMPANION_SCREEN
 ): CompanionPlacement {
   camera.updateMatrixWorld()
   const perspective = camera as THREE.PerspectiveCamera
@@ -341,10 +370,20 @@ export function computeHeroCompanionPlacement(
     yaw,
     scale,
     shoulder: null,
+    arrival: { position, yaw },
+    slapSide: -1,
+    slapShoulder: origin.clone().addScaledVector(right, -0.24).setY(origin.y - 0.35),
     // Into the picture from the left.
     from: right.clone().multiplyScalar(screen.x < 0 ? -1 : 1),
     head,
   }
+}
+
+function heroPlacementWithArrival(camera: THREE.Camera, seat: THREE.Object3D | null): CompanionPlacement {
+  const placement = computeHeroCompanionPlacement(camera, seat)
+  const position = computeHeroCompanionPlacement(camera, seat, HERO_ARRIVAL_SCREEN).position
+  placement.arrival = { position, yaw: arrivalYaw(placement.slapShoulder, position, placement.slapSide, SLAP_TURN.hero) }
+  return placement
 }
 
 /** The felt in front of the hero (lower-left of centre in the lens): what she glances at. */
@@ -1807,6 +1846,7 @@ export function createCompanion(scene: THREE.Scene, options: CompanionOptions = 
     rig,
     anim,
     motion: createCompanionMotion(),
+    slap: createSlapState(),
     body: { status: 'off', body: null, disposed: false, hidden: [] },
   }
   if (options.realisticModel) {
@@ -2084,9 +2124,12 @@ function startGesture(anim: CompanionAnimState, name: CompanionGesture, time: nu
   anim.lastGesture = name
 }
 
+/** After her entrance she steps across to her spot by his chair before she does anything else (s). */
+const SETTLE_SECONDS = 3
+
 /** Asks for a gesture: now if she is free, else as soon as the one she is in has finished (nothing is ever cut off). */
 function wantGesture(anim: CompanionAnimState, name: CompanionGesture, time: number) {
-  if (anim.phase === 'present' && !anim.gesture) startGesture(anim, name, time)
+  if (anim.phase === 'present' && !anim.gesture && anim.time - anim.phaseStart > SETTLE_SECONDS) startGesture(anim, name, time)
   else anim.queuedGesture = name
 }
 
@@ -2105,6 +2148,7 @@ function beginEntrance(runtime: CompanionRuntime, state: NonNullable<CompanionSt
   const seed = hashLadyLuckSeed(state.id)
   anim.random = createCompanionRandom(seed)
   resetCompanionMotion(runtime.motion, seed)
+  resetSlap(runtime.slap)
   anim.nextGestureAt = time + 4 + anim.random() * 2
   anim.lineCounter = 0
   anim.ownerFolded = false
@@ -2238,7 +2282,7 @@ function resolvePlacement(runtime: CompanionRuntime, input: CompanionUpdateInput
         position,
         direction,
         lens: `${camera.fov ?? 0}:${(camera.aspect ?? 0).toFixed(3)}`,
-        placement: computeHeroCompanionPlacement(input.camera, input.ownerSeat),
+        placement: heroPlacementWithArrival(input.camera, input.ownerSeat),
       }
     }
     return anim.heroCache!.placement
@@ -2290,6 +2334,49 @@ export function getSurpriseAmount(elapsed: number): number {
   return keyframe(elapsed, [[0, 0], [0.18, 1], [0.75, 1], [1.5, 0]])
 }
 
+/** The slap during her entrance: settles whether it happens, sounds it, and says how long ago it landed. */
+function stepSlapFor(runtime: CompanionRuntime, input: CompanionUpdateInput, placement: CompanionPlacement): number | null {
+  const { anim, slap } = runtime
+  if (anim.phase !== 'entering' || input.reducedMotion) {
+    slap.active = false
+    return null
+  }
+  const elapsed = anim.time - anim.phaseStart
+  const landed = stepSlap(slap, elapsed, input.slapFree ?? false, liveBody(runtime) !== null)
+  slap.cue.side = placement.slapSide
+  slap.cue.ownerId = anim.current?.ownerId ?? ''
+  slap.cue.hero = input.ownerIsHero
+  // The cue's snap comes a moment into the sound: it starts that much early to land on the beat.
+  if (slap.on && slap.offAt < 0 && !slap.sounded && elapsed >= SLAP.contact - SLAP_SOUND_LEAD) {
+    slap.sounded = true
+    emitTableSound('card_board', 0, placement.arrival.position.x, placement.arrival.position.z, 0, 0, SLAP_SOUND_SECONDS)
+  }
+  return landed
+}
+/** The board card's flat snap (tableSoundSynth.ts), cut short: its slap sits at SOUND_BOARD_FLIP_END of its length. */
+const SLAP_SOUND_SECONDS = 0.1
+const SLAP_SOUND_LEAD = 0.1
+
+const slapSpots = [new THREE.Vector3(), new THREE.Vector3()] as const
+
+/** After she is posed: where the palm lands on her (it rides with her until it has landed) and which way it swings. */
+function aimSlap(runtime: CompanionRuntime, body: CompanionBody, placement: CompanionPlacement) {
+  const { slap } = runtime
+  if (!slap.active || slap.cue.since > 0.05) return
+  getCompanionBodyAnchor(body, 'seatLeft', slapSpots[0])
+  getCompanionBodyAnchor(body, 'seatRight', slapSpots[1])
+  const near = slapSpots[0].distanceTo(placement.slapShoulder) <= slapSpots[1].distanceTo(placement.slapShoulder) ? 0 : 1
+  slap.cue.point.copy(slapSpots[near])
+  // Square to her back as it will be at the moment of contact.
+  const { yaw } = placement.arrival
+  slap.cue.push.set(-Math.sin(yaw), 0, -Math.cos(yaw))
+}
+
+/** The slap's arm this frame, or null: the room hands it to the hero's hands or that player's seat. */
+export function getCompanionSlap(runtime: CompanionRuntime | null): SlapCue | null {
+  return runtime?.slap.active ? runtime.slap.cue : null
+}
+
 const clearOfTable = (point: THREE.Vector3) => isClearOfTable(point, 0.3)
 const lens = new THREE.Vector3()
 
@@ -2319,7 +2406,7 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
   if (anim.phase === 'entering' && anim.time - anim.phaseStart >= getEntranceDuration(input.reducedMotion)) {
     setPhase(anim, 'present', anim.time)
     // She settles for a moment after the spin before her first gesture.
-    anim.nextGestureAt = Math.max(anim.nextGestureAt, anim.time + 2.5)
+    anim.nextGestureAt = Math.max(anim.nextGestureAt, anim.time + 4)
   }
   if (anim.phase === 'leaving') {
     const seconds = input.reducedMotion ? CALM_EXIT_SECONDS : anim.exitFast ? HURRIED_EXIT_SECONDS : EXIT_SECONDS
@@ -2363,7 +2450,7 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
   if (anim.gesture && anim.time - anim.gesture.start >= anim.gesture.duration) anim.gesture = null
   if (anim.phase === 'present' && !anim.gesture && anim.current) {
     const asked = anim.queuedGesture
-    if (asked || anim.time >= anim.nextGestureAt) {
+    if (asked ? anim.time - anim.phaseStart > SETTLE_SECONDS : anim.time >= anim.nextGestureAt) {
       const name = asked ?? pickCompanionGesture(
         anim.current.mood, anim.random, anim.lastGesture, input.reducedMotion,
         input.ownerIsHero || !placement.chairTop ? SEAT_ONLY_GESTURES : []
@@ -2384,6 +2471,9 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
     }
   }
 
+  const slapped = stepSlapFor(runtime, input, placement)
+  const arriving = anim.phase === 'entering' && !input.reducedMotion
+
   updateBlink(anim)
   input.camera.getWorldPosition(lens)
   let glance: THREE.Vector3 | null = lens
@@ -2394,8 +2484,8 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
     phase: anim.phase,
     elapsed: anim.time - anim.phaseStart,
     reducedMotion: input.reducedMotion,
-    spot: placement.position,
-    yaw: placement.yaw,
+    spot: arriving ? placement.arrival.position : placement.position,
+    yaw: arriving ? placement.arrival.yaw : placement.yaw,
     unit: (placement.scale * COMPANION_BODY_TUNING.height) / 1.7531,
     from: placement.from,
     clear: clearOfTable,
@@ -2405,6 +2495,7 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
     look: input.ownerIsHero ? lens : placement.head,
     glance,
     chairTop: placement.chairTop ?? null,
+    slapped,
     hurried: anim.exitFast,
   })
   group.visible = true
@@ -2430,6 +2521,7 @@ export function updateCompanion(runtime: CompanionRuntime, input: CompanionUpdat
       talking: getCompanionLine(runtime),
       playerSide: anim.playerSide,
     })
+    aimSlap(runtime, body, placement)
   } catch (error) {
     // Never take the room down: fall back to the toon body for good.
     detachRealisticBody(runtime, error)

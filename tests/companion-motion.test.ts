@@ -171,7 +171,6 @@ describe('Lady Luck walks, turns and stands', () => {
     // Not a statue: the head leads the hips, the shoulders follow them.
     expect(headAhead).toBeGreaterThan(0)
     expect(shouldersBehind).toBeGreaterThan(0)
-    her.run(1.5)
     expect(Math.abs(wrap(her.runtime.group.rotation.y - facing))).toBeLessThan(0.05)
     expect(her.camera.matrixWorld.equals(camera)).toBe(true)
   })
@@ -189,7 +188,7 @@ describe('Lady Luck walks, turns and stands', () => {
 
   it('stands on one hip, changes hip now and then, and never fidgets', () => {
     const her = stage(4)
-    her.run(getEntranceDuration(false) + 1.5)
+    her.run(getEntranceDuration(false) + 4)
     const sides = new Set<boolean>()
     let shifts = 0
     let before = her.runtime.motion.s.weightLeft
@@ -226,7 +225,7 @@ describe('Lady Luck walks, turns and stands', () => {
   it('keeps every gesture whole: no wrung wrist, no arm through her body, no pop', () => {
     for (const gesture of Object.keys(GESTURE_DURATIONS) as CompanionGesture[]) {
       const her = stage(4)
-      her.run(getEntranceDuration(false) + 1.2)
+      her.run(getEntranceDuration(false) + 4)
       triggerCompanionGesture(her.runtime, gesture)
       expect(her.runtime.anim.gesture?.name).toBe(gesture)
       const worst = watch(her, GESTURE_DURATIONS[gesture] + 1)
@@ -243,7 +242,12 @@ describe('Lady Luck walks, turns and stands', () => {
 
   it('walks off and fades, and nothing but her was ever added to the room', () => {
     const her = stage(4)
-    her.run(8)
+    // From where she turned she steps across to her spot by his chair, feet planted step by step.
+    her.run(getEntranceDuration(false))
+    const across = watch(her, 4)
+    expect(across.slide).toBeLessThan(0.004)
+    expect(across.footGap).toBeLessThan(0.035)
+    expect(her.runtime.group.position.distanceTo(her.runtime.anim.placement!.position)).toBeLessThan(0.03)
     // Her hands are empty and no effects live outside her own group.
     expect(her.scene.children).toHaveLength(2)
     const names: string[] = []
