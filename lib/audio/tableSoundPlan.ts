@@ -106,7 +106,7 @@ export function getSeatSoundPosition(relativeSeat: number): readonly [number, nu
 
 /** Cues the 3D room voices itself, at the moment its own chips and cards move. */
 const ROOM_VOICED_CUES: ReadonlySet<PokerSoundCueKind> = new Set<PokerSoundCueKind>([
-  'hand_start', 'board_flop', 'board_turn', 'board_river', 'fold', 'check', 'call', 'bet', 'raise', 'all_in', 'pot_payout',
+  'hand_start', 'board_flop', 'board_turn', 'board_river', 'fold', 'check', 'call', 'bet', 'raise', 'all_in', 'pot_payout', 'showdown_card',
 ])
 
 export function isRoomVoicedCue(kind: PokerSoundCueKind): boolean {
@@ -196,8 +196,8 @@ export function isHandJustOver(previous: Pick<TableState, 'phase' | 'roomCode'> 
 // Voices.
 // ---------------------------------------------------------------------------
 
-/** Most one-shot sounds playing at once (each is one buffer source). */
-export const MAX_TABLE_VOICES = 18
+/** Most one-shot sounds playing or booked at once (each is one buffer source): a full table's deal alone books 16. */
+export const MAX_TABLE_VOICES = 28
 
 /** 2 = signals to the player, 1 = chips and cards, 0 = room and body detail. */
 export function getTableSoundPriority(kind: TableSoundKind): 0 | 1 | 2 {

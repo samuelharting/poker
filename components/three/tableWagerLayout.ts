@@ -59,6 +59,20 @@ export const TABLE_POT_POSITION: TableVec3 = [-1.5, TABLE_WAGER_Y, 1.3]
 const SEAT_EDGE_INSET = 0.88
 const DEFAULT_WAGER_ARC_HEIGHT = 0.34
 
+/**
+ * Chips the last call (or shove) of a street puts in. The engine closes the street in the same step, so
+ * the snapshot already shows every bet at zero: only the player's new action and what they have put
+ * into the whole hand tell. 0 when this sync is not one.
+ */
+export function getClosingChips(
+  before: { actionKey: string; committed: number },
+  player: { actionKey: string; bet: number; committed?: number },
+  isWager: boolean
+): number {
+  if (!isWager || player.bet > 0 || !player.actionKey || player.actionKey === before.actionKey) return 0
+  return Math.max(0, (player.committed ?? 0) - before.committed)
+}
+
 /** Returns the persistent committed-chip position on the inward betting line. */
 export function getTableWagerAnchor(visualSeat: TableVisualSeat): TableVec3 {
   return pointOnEllipseTowardSeat(

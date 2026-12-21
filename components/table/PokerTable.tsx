@@ -1597,6 +1597,7 @@ function PokerTableView({
 
     return {
       ...threeTableView,
+      payoutHeld: holdPayout,
       collectedPot: clearCollectedPot ? 0 : threeTableView.collectedPot,
       players: threeTableView.players.map(presentPlayer),
       hero: threeTableView.hero ? presentPlayer(threeTableView.hero) : threeTableView.hero,

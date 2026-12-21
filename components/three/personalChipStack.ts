@@ -252,6 +252,8 @@ const FALL_SECONDS = 0.3
 const BOUNCE_SECONDS = 0.14
 const LEAVE_SECONDS = 0.26
 const GLOW_SECONDS = 0.75
+/** Chips that go into a bet: the pushed pile starts where they stood, so they hand over to it at once. */
+const TAKEN_SECONDS = 0.05
 
 interface Slot {
   key: string
@@ -276,6 +278,7 @@ export class PersonalChipStack {
   readonly chips: THREE.Mesh[]
   private readonly state: Uint8Array
   private readonly startAt: Float32Array
+  private readonly leaveSeconds: Float32Array
   private readonly slotKey: string[]
   private readonly targets: THREE.Vector3[]
   private readonly yaw: Float32Array
@@ -301,6 +304,7 @@ export class PersonalChipStack {
     const count = chips.length
     this.state = new Uint8Array(count)
     this.startAt = new Float32Array(count)
+    this.leaveSeconds = new Float32Array(count).fill(LEAVE_SECONDS)
     this.landed = new Uint8Array(count)
     this.slotKey = Array.from({ length: count }, () => '')
     this.targets = chips.map(() => new THREE.Vector3())
@@ -391,9 +395,10 @@ export class PersonalChipStack {
    * Re-lays the stack for a new chip count. Chips whose slot survives stay put,
    * chips of a denomination that is still wanted glide to their new slot,
    * surplus chips leave from the top down and new ones drop in bottom first
-   * (after `delay` seconds, e.g. while payout chips are still in the air).
+   * (after `delay` seconds, e.g. while payout chips are still in the air). Chips that go into a bet
+   * stay put for `leaveDelay` seconds, until the hand has hold of them.
    */
-  sync(stack: number, startingStack: number, time: number, options: { delay?: number; maxLevels?: number; leader?: boolean; standShort?: boolean; reducedMotion?: boolean } = {}) {
+  sync(stack: number, startingStack: number, time: number, options: { delay?: number; leaveDelay?: number; maxLevels?: number; leader?: boolean; standShort?: boolean; reducedMotion?: boolean } = {}) {
     this.leaderShape = Boolean(options.leader)
     const layout = getPersonalStackLayout(stack, startingStack, { maxLevels: options.maxLevels, leader: options.leader, standShort: options.standShort })
     const signature = layout.columns.map(entry => `${entry.key}=${entry.denominations.join('')}`).join('|')
@@ -443,10 +448,13 @@ export class PersonalChipStack {
     }
     // 3) Standing chips nobody wants leave, top of the stack first.
     const leaving = standing.filter(({ index }) => !claimed[index]).sort((a, b) => this.targets[b.index]!.y - this.targets[a.index]!.y)
-    const leaveStep = Math.min(0.03, 0.35 / Math.max(1, leaving.length))
+    const leaveDelay = options.leaveDelay ?? 0
+    // Taken by a hand they go as one stack; otherwise they peel off the top.
+    const leaveStep = leaveDelay > 0 ? 0 : Math.min(0.03, 0.35 / Math.max(1, leaving.length))
     leaving.forEach(({ chip, index }, rank) => {
       this.state[index] = LEAVING
-      this.startAt[index] = time + rank * leaveStep
+      this.startAt[index] = time + leaveDelay + rank * leaveStep
+      this.leaveSeconds[index] = leaveDelay > 0 ? TAKEN_SECONDS : LEAVE_SECONDS
       this.slotKey[index] = ''
       chip.userData.level = -1
     })
@@ -498,7 +506,7 @@ export class PersonalChipStack {
     this.busyUntil = Math.max(
       this.busyUntil,
       time + delay + arrivals.length * arriveStep + FALL_SECONDS + BOUNCE_SECONDS + GLOW_SECONDS,
-      time + leaving.length * leaveStep + LEAVE_SECONDS,
+      time + leaveDelay + leaving.length * leaveStep + LEAVE_SECONDS,
       time + 1
     )
   }
@@ -590,7 +598,8 @@ export class PersonalChipStack {
         const sinceLanding = elapsed - FALL_SECONDS
         glow = !CHIP_GLOW_FX || sinceLanding < 0 ? 0 : Math.max(0, 1 - sinceLanding / GLOW_SECONDS) ** 1.5
       } else if (state === LEAVING) {
-        const p = (time - this.startAt[index]!) / LEAVE_SECONDS
+        const taken = this.leaveSeconds[index]! < LEAVE_SECONDS
+        const p = (time - this.startAt[index]!) / this.leaveSeconds[index]!
         if (p >= 1) {
           this.state[index] = FREE
           chip.visible = false
@@ -600,8 +609,8 @@ export class PersonalChipStack {
         }
         chip.visible = true
         const eased = Math.max(0, p) ** 2
-        chip.position.set(chip.position.x, target.y + Math.max(0, p) * 0.06, chip.position.z)
-        chip.scale.setScalar(Math.max(0.001, 1 - eased))
+        chip.position.set(chip.position.x, taken ? chip.position.y : target.y + Math.max(0, p) * 0.06, chip.position.z)
+        chip.scale.setScalar(taken ? 1 : Math.max(0.001, 1 - eased))
       } else {
         chip.visible = true
         chip.scale.setScalar(1)

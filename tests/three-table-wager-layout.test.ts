@@ -6,6 +6,7 @@ import {
   TABLE_SEAT_POSITIONS,
   TABLE_SEAT_SCALES,
   TABLE_VISUAL_SEATS,
+  getClosingChips,
   getTableWagerAnchor,
   getTableWagerStartPoint,
   getWagerChipCount,
@@ -23,6 +24,22 @@ const mirroredSeatPairs: ReadonlyArray<readonly [TableVisualSeat, TableVisualSea
   [2, 6],
   [3, 5],
 ]
+
+describe('the call that closes a street', () => {
+  const before = { actionKey: 'a:1', committed: 20 }
+
+  it('is found from what the player has put into the hand, since its bet is already back at zero', () => {
+    expect(getClosingChips(before, { actionKey: 'a:2', bet: 0, committed: 60 }, true)).toBe(40)
+  })
+
+  it('is not a bet still in front of the player, a repeat of the same snapshot, a check or a fold', () => {
+    expect(getClosingChips(before, { actionKey: 'a:2', bet: 40, committed: 60 }, true)).toBe(0)
+    expect(getClosingChips(before, { actionKey: 'a:1', bet: 0, committed: 60 }, true)).toBe(0)
+    expect(getClosingChips(before, { actionKey: 'a:2', bet: 0, committed: 20 }, false)).toBe(0)
+    // A new hand: nothing done yet, less in than last time.
+    expect(getClosingChips(before, { actionKey: '', bet: 0, committed: 0 }, false)).toBe(0)
+  })
+})
 
 describe('desktop table wager layout', () => {
   it('exports the canonical mirrored eight-seat layout', () => {

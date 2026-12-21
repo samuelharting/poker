@@ -337,6 +337,13 @@ export const AUTO_FOLD_DELAY = DEFAULT_SETTINGS.actionTimerDuration
  */
 export const AUTO_FOLD_GRACE_MS = 1_500
 export const BOT_ACTION_DELAY = 1200
+/**
+ * The first bot to act on a street (or in a hand) waits this much longer: every client is still raking
+ * the bets in and turning the new cards, and a bot used to act before the flop was face up.
+ */
+export const BOT_STREET_OPEN_EXTRA_MS = 800
+/** Bots do not act on a metronome: each turn is up to this much quicker than the longest wait. */
+export const BOT_ACTION_VARIATION_MS = 350
 /** A peek the client never lowers (tab closed mid-hold) is dropped after this. */
 export const PEEK_MAX_DURATION_MS = 12_000
 const PEEK_RATE_WINDOW_MS = 2_000
@@ -516,6 +523,8 @@ export default class PokerRoom implements PartyServer {
   private botPeekTimers = new Set<ReturnType<typeof setTimeout>>()
   /** Injectable so tests can make bot peeking deterministic. */
   botPeekRandom: () => number = Math.random
+  /** How long a bot takes over its turn (tests may fix it). */
+  botPaceRandom: () => number = Math.random
   /** Fires when the table has been without any live human for the idle window. */
   private idleResetTimer: ReturnType<typeof setTimeout> | null = null
   private idleResetDueAt = 0
@@ -5694,10 +5703,12 @@ export default class PokerRoom implements PartyServer {
 
     this.clearBotAction()
     this.botActionPlayerId = playerId
+    const opensStreet = this.data.gameState.players.every(player => !player.hasActedThisRound)
+    const delay = BOT_ACTION_DELAY + (opensStreet ? BOT_STREET_OPEN_EXTRA_MS : 0) - Math.round(this.botPaceRandom() * BOT_ACTION_VARIATION_MS)
     this.data.gameState.actionTimerStart = Date.now()
     // Now and then a bot re-checks its cards while "thinking".
     if (this.botPeekRandom() < 0.3 && !this.isPlayerPeeking(playerId)) {
-      this.scheduleBotPeek(playerId, 80, BOT_ACTION_DELAY - 250)
+      this.scheduleBotPeek(playerId, 80, delay - 250)
     }
 
     this.botActionTimeout = setTimeout(() => {
@@ -5739,7 +5750,7 @@ export default class PokerRoom implements PartyServer {
           this.finalizeState()
         }
       }
-    }, BOT_ACTION_DELAY)
+    }, delay)
   }
 
   private clearBotAction() {
