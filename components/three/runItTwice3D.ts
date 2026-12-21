@@ -8,6 +8,7 @@ import {
 } from '@/lib/poker/showdown'
 import { animateBoardRuntime, BOARD_DEAL_SECONDS, createBoardRuntime, cullHiddenCardSide, disposeCardMesh, syncBoardRuntime, type BoardRuntime } from './cardMeshes'
 import { BOARD_CARD_DEPTH, BOARD_CARD_TILT, BOARD_CARD_WIDTH, BOARD_XS, BOARD_Z, FELT_TOP_Y } from './tableArt'
+import { paceRunItTwiceRiver, RIT_REST_DIM, setBoardRestDim } from './bigMoments3D'
 import type { ThreePlayerView, ThreeRunItTwiceView } from './tableViewModel'
 
 /**
@@ -137,6 +138,8 @@ export function updateRunItTwice3D(
   }
   if (!view || !timeline) {
     if (rit.row2.visibleCount > 0 || rit.row2.slots.some(slot => slot.key)) syncBoardRuntime(rit.row2, [], [], time)
+    setBoardRestDim(mainBoard, 1, time)
+    setBoardRestDim(rit.row2, 1, time)
     hideLabels(rit)
     rit.progress = null
     return
@@ -150,10 +153,16 @@ export function updateRunItTwice3D(
   const lit = (run: 0 | 1) => (progress.runDecided[run] ? view.boards[run]!.winningCards : [])
   if (count0 !== rit.shown[0] || decidedKey !== rit.decidedKey) {
     syncBoardRuntime(mainBoard, view.boards[0]!.cards.slice(0, count0), lit(0), time)
+    if (count0 === 5 && rit.shown[0] < 5 && !reducedMotion) paceRunItTwiceRiver(mainBoard, time, { x: 0, z: BOARD_Z, scale: 1 })
   }
   if (count1 !== rit.shown[1] || decidedKey !== rit.decidedKey) {
     syncBoardRuntime(rit.row2, view.boards[1]!.cards.slice(0, count1), lit(1), time)
+    if (count1 === 5 && rit.shown[1] < 5 && !reducedMotion) paceRunItTwiceRiver(rit.row2, time, { x: RIT_ROW2.x, z: RIT_ROW2.z, scale: RIT_ROW2.scale })
   }
+  // The run being dealt has the light: the other row steps back until the summary.
+  const resting = progress.summary ? -1 : progress.activeRun === 0 ? 1 : progress.activeRun === 1 ? 0 : -1
+  setBoardRestDim(mainBoard, resting === 0 ? RIT_REST_DIM : 1, time)
+  setBoardRestDim(rit.row2, resting === 1 ? RIT_REST_DIM : 1, time)
   rit.shown = [count0, count1]
   rit.decidedKey = decidedKey
   // The main board's highlight is also set from the 2D winning cards on each snapshot: Run 1's own wins here.

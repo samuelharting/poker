@@ -1,0 +1,189 @@
+/*
+ * Big moments (components/table/useBigMoments.ts, BigMomentCallout.tsx,
+ * components/three/bigMoments3D.ts). Quiet on purpose: a dimmed room edge
+ * through an all-in runout, a small text line for a swing or a rare hand, a
+ * glint over a rare hand's cards. No gold halo, no camera motion.
+ */
+
+/* --- The room's edges dim through an all-in runout (every 3D tier: one CSS layer). --- */
+
+.desktop-3d-stage .moment-edge-dim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  /* The felt and the board stay as they are; only the walls and corners go down. */
+  background: radial-gradient(ellipse 72% 66% at 50% 58%, rgba(4, 3, 8, 0) 52%, rgba(4, 3, 8, 0.34) 82%, rgba(4, 3, 8, 0.5) 100%);
+  transition: opacity 1100ms cubic-bezier(0.33, 0, 0.2, 1);
+}
+
+.desktop-3d-stage[data-moment='live'] .moment-edge-dim {
+  opacity: 0.72;
+}
+
+/* The river lies face down: the room holds its breath a little more. */
+.desktop-3d-stage[data-moment='sweat'] .moment-edge-dim {
+  opacity: 1;
+  transition-duration: 700ms;
+}
+
+/* --- The callout: one small line ("Bad beat", "Runner runner", "Cooler", a rare hand). --- */
+
+.moment-callout {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 18px 8px;
+  border: 1px solid rgba(232, 200, 140, 0.28);
+  border-radius: 10px;
+  background: rgba(14, 11, 9, 0.72);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  color: #f3ead9;
+  pointer-events: none;
+  text-align: center;
+  transform: translateX(-50%);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: moment-callout-life var(--moment-hold, 2800ms) cubic-bezier(0.25, 0.1, 0.25, 1) both;
+}
+
+.moment-callout-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  line-height: 1.15;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.moment-callout-detail {
+  color: rgba(243, 234, 217, 0.72);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* A rare hand: the same line, a touch warmer, with a hairline under the name. */
+.moment-callout.is-rare {
+  padding: 8px 22px 9px;
+  border-color: rgba(232, 200, 140, 0.42);
+}
+
+.moment-callout.is-rare .moment-callout-title {
+  background: linear-gradient(100deg, #e9cf98 0%, #fff4dc 45%, #e9cf98 60%, #d8b678 100%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: moment-title-sheen 2200ms ease-in-out 300ms 1 both;
+}
+
+.moment-callout.is-rare .moment-callout-title::after {
+  content: '';
+  display: block;
+  height: 1px;
+  margin: 4px auto 0;
+  width: 70%;
+  background: linear-gradient(90deg, transparent, rgba(232, 200, 140, 0.6), transparent);
+}
+
+@keyframes moment-callout-life {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+    letter-spacing: 0.02em;
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  84% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -3px);
+  }
+}
+
+@keyframes moment-title-sheen {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+
+/* 2D layout (phones): under the top bar, smaller. */
+.table-scene[data-layout='2d'] .moment-callout {
+  position: absolute;
+  top: 30%;
+  padding: 5px 14px 6px;
+}
+
+.table-scene[data-layout='2d'] .moment-callout-title {
+  font-size: 13px;
+}
+
+.table-scene[data-layout='2d'] .moment-callout-detail {
+  font-size: 11px;
+}
+
+/* --- A rare hand's own cards over the winner's plate: one slow glint. --- */
+
+.desktop-3d-stage .cinematic-seat .cinematic-hole-cards.has-revealed-cards i.is-moment-shimmer {
+  overflow: hidden;
+}
+
+.desktop-3d-stage .cinematic-seat .cinematic-hole-cards.has-revealed-cards i.is-moment-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: -20% -60%;
+  /* Warm, not white: a white glint is lost on the cream card face. */
+  background: linear-gradient(105deg, transparent 36%, rgba(206, 160, 78, 0) 40%, rgba(206, 160, 78, 0.38) 47%, rgba(255, 250, 235, 0.55) 50%, rgba(206, 160, 78, 0.38) 53%, rgba(206, 160, 78, 0) 60%, transparent 64%);
+  pointer-events: none;
+  transform: translateX(-70%);
+  animation: moment-card-glint 1400ms cubic-bezier(0.45, 0, 0.25, 1) 250ms 2 both;
+}
+
+.desktop-3d-stage .cinematic-seat .cinematic-hole-cards.has-revealed-cards i.is-moment-shimmer.is-right::after {
+  animation-delay: 380ms;
+}
+
+@keyframes moment-card-glint {
+  from {
+    transform: translateX(-70%);
+  }
+  to {
+    transform: translateX(70%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-3d-stage .moment-edge-dim {
+    transition: none;
+  }
+
+  .moment-callout,
+  .moment-callout.is-rare .moment-callout-title {
+    animation: none;
+  }
+
+  .moment-callout.is-rare .moment-callout-title {
+    background: none;
+    color: #ecd4a2;
+  }
+
+  .desktop-3d-stage .cinematic-seat .cinematic-hole-cards.has-revealed-cards i.is-moment-shimmer::after {
+    display: none;
+  }
+}

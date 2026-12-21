@@ -49,6 +49,20 @@ import { getShowdownRevealMode, isTrueShowdown } from '@/lib/poker/showdown'
 import { describeHandOutcome } from '@/lib/poker/handHistory'
 import { getHandOddsView, type SeatOddsView } from '@/lib/poker/handOddsView'
 import { HandOddsPanel, OddsPill } from '@/components/table/HandOdds'
+import { useBigMoments, type BigMomentView } from './useBigMoments'
+import { BigMomentCallout } from './BigMomentCallout'
+import { getPayoutStream } from '@/lib/poker/bigMoments'
+import { SHOWDOWN_WINNING_HAND_HOLD_MS } from '@/lib/poker/showdown'
+
+/**
+ * A big pot's payout stream for the 3D room. The 3D chips leave as the winner is
+ * lit; the plate's stack changes a beat later (the payout stage), so its count
+ * is that much shorter and ends with the last chip.
+ */
+function getMomentPayout(potAmount: number, bigBlind: number) {
+  const stream = getPayoutStream(potAmount, bigBlind, true)
+  return { ...stream, countMs: Math.max(400, stream.countMs - SHOWDOWN_WINNING_HAND_HOLD_MS) }
+}
 import { TWO_D_LAYOUT_QUERY, useMediaQuery } from '@/lib/layoutMode'
 import { loadDesktopRoom3DAfterPaint } from '@/lib/preloadRoom3D'
 import { useThreeFallback } from '@/components/three/threeFallback'
@@ -417,6 +431,7 @@ interface DesktopPokerRoom3DProps {
   actingTimerPercent?: number
   suitColorMode?: 'two' | 'four'
   sceneMode?: SceneMode
+  moment?: BigMomentView | null
 }
 
 // memo: PokerTable re-renders for many things the room does not show (typing a
@@ -1469,7 +1484,11 @@ function PokerTableView({
   const isTabledRunout = state.phase === 'in_hand' && (
     state.handOdds?.mode === 'all_in' || Boolean(state.allInRunout)
   )
-  const handOddsView = useMemo(() => getHandOddsView(state), [state])
+  // Big beats (useBigMoments): an all-in runout's odds and hand names wait for each card to land.
+  const bigMoments = useBigMoments({ state, yourId, isTabledRunout, presentation: showdownPresentation })
+  const momentOddsView = bigMoments.oddsView
+  const stateOddsView = useMemo(() => getHandOddsView(state), [state])
+  const handOddsView = momentOddsView === undefined ? stateOddsView : momentOddsView
   const playerNamesById = useMemo(
     () => new Map(state.players.map(player => [player.id, player.nickname])),
     [state.players]
@@ -1543,7 +1562,7 @@ function PokerTableView({
     [showdownPresentedState, yourId]
   )
   const threeTableView = shouldRenderDesktopThree ? allViewportTableView : null
-  const presentedThreeTableView = useMemo(() => {
+  const showdownThreeTableView = useMemo(() => {
     if (!threeTableView) {
       return threeTableView
     }
@@ -1589,6 +1608,20 @@ function PokerTableView({
     state.winners,
     threeTableView,
   ])
+  // The nameplate odds follow the presented runout (they slide as each card lands, not as it is sent).
+  const presentedThreeTableView = useMemo(() => {
+    const base = showdownThreeTableView ?? threeTableView
+    if (!base || momentOddsView === undefined) return base
+    const withOdds = <T extends ThreeTableViewModel['players'][number]>(player: T): T => {
+      const odds = momentOddsView?.byPlayer.get(player.id)
+      return odds === player.odds ? player : { ...player, odds }
+    }
+    return {
+      ...base,
+      players: base.players.map(withOdds),
+      hero: base.hero ? withOdds(base.hero) : base.hero,
+    }
+  }, [momentOddsView, showdownThreeTableView, threeTableView])
   const latestAllInAnnouncement = allViewportTableView.allInAnnouncement
   const latestAllInActionKey = latestAllInAnnouncement?.actionKey ?? ''
   const [activeAllInAnnouncement, setActiveAllInAnnouncement] = useState<AllInAnnouncementView | null>(null)
@@ -1735,7 +1768,14 @@ function PokerTableView({
   )
   const rabbitCardCount = rabbitCards.length
   // Hand names only ever use the cards that were played.
-  const playedBoardCards = state.communityCards
+  // (In an all-in runout only the cards already face up: a card still on its way gives nothing away.)
+  const momentBoardCount = bigMoments.presentedBoardCount
+  const playedBoardCards = useMemo(
+    () => momentBoardCount === null || momentBoardCount >= state.communityCards.length
+      ? state.communityCards
+      : state.communityCards.slice(0, momentBoardCount),
+    [momentBoardCount, state.communityCards]
+  )
   const heroWentToShowdown = showdownPresentation.isShowdown &&
     showdownView.participants.some(player => player.id === yourId)
   // A folded hand has no strength to report, including between hands.
@@ -2312,6 +2352,13 @@ function PokerTableView({
     (state.bigBlind > 0 && wonTotal >= state.bigBlind * 50) ||
     (!everyoneFolded && (tabledHandIds.size > 0 || state.players.some(player => player.status === 'all_in')))
   )
+  // A big pot (50 big blinds and up) streams onto the winner's stack in the 3D
+  // room, and their plate counts up with it; a small all-in pays out as usual.
+  const isStreamPayout = isBigWin && state.bigBlind > 0 && wonTotal >= state.bigBlind * 50
+  const momentView = useMemo<BigMomentView>(() => ({
+    ...bigMoments.view,
+    payout: isStreamPayout ? getMomentPayout(wonTotal, state.bigBlind) : null,
+  }), [bigMoments.view, isStreamPayout, state.bigBlind, wonTotal])
   // Busted: no chips left once the hand is over (still seated, or already on the rail).
   const isBustedViewer = !isSpectator && hasHandResult && Boolean(me) && me!.stack <= 0 &&
     (!showdownPresentation.isShowdown || showdownPresentation.complete)
@@ -2770,6 +2817,7 @@ function PokerTableView({
       data-showdown-stage={showdownPresentation.stage}
       data-big-win={isBigWin ? 'true' : undefined}
       data-allin-runout={isTabledRunout ? 'true' : undefined}
+      data-moment-runout={bigMoments.view.dim ?? undefined}
       data-settings-open={settingsOpen ? 'true' : 'false'}
       data-layout={isMobileViewport ? '2d' : 'desktop'}
       data-chill-wide={isChillWide ? 'true' : undefined}
@@ -2783,6 +2831,7 @@ function PokerTableView({
         {actingTimerPercent => (
         <DesktopPokerRoom3D
           view={presentedThreeTableView ?? threeTableView}
+          moment={momentView}
           prankEvents={prankEvents}
           drinkEvents={drinkContext?.events}
           emoteReactions={threeEmoteReactions}
@@ -2802,6 +2851,7 @@ function PokerTableView({
       ) : null}
       {showThreeFallbackNotice && threeFallback ? <ThreeFallbackNotice fallback={threeFallback} /> : null}
       {!isMobileViewport && showdownCinematic}
+      <BigMomentCallout callout={bigMoments.callout} />
       {/* Busted: the cashier card is the one status, so no Watching bar on top of it. */}
       {!isMobileViewport && lobbyMe?.isSpectator && spectatorRailState && !settingsOpen && !isRailBusted ? (
         <div className="spectator-watch-bar" role="status" aria-label="Watching">

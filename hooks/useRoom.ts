@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { TableState } from '@/lib/poker/types'
+import type { DevRunoutOptions as DevRunoutOptionsLike } from '@/lib/poker/devMoments'
 import { LADY_LUCK_MUTE_EVENT } from '@/lib/ladyLuckLines'
 import type { PlayerProfile } from '@/lib/profile'
 import {
@@ -246,6 +247,8 @@ export function useRoom(
   const heldSnapshotRef = useRef<TableState | null>(null)
   /** Last snapshot as received and merged (kept fields filled in), shown or not. */
   const wireStateRef = useRef<TableState | null>(null)
+  /** Dev only: a scripted big moment owns the table state (server snapshots wait, see `__pokerDev.moments`). */
+  const devScriptRef = useRef(false)
   const lastSocialRawRef = useRef('')
   const lastSnapshotKeyRef = useRef('')
   const lastErrorRef = useRef<{ message: string; at: number } | null>(null)
@@ -353,10 +356,74 @@ export function useRoom(
       companion: (playerId: string | null) => {
         ;(window as unknown as { __ladyLuckDevOwner?: string | null }).__ladyLuckDevOwner = playerId
       },
+      /**
+       * Big moments on this screen only (lib/poker/devMoments): a scripted
+       * all-in on the live seats, paced like the server (play a preset name
+       * or options; returns the script's length in ms). Server snapshots are
+       * ignored until `release()` (or the script ends + 9 s).
+       */
+      moments: {
+        play: (preset: string | DevRunoutOptionsLike = 'badbeat') => playDevMoment(preset),
+        release: () => releaseDevMoment(),
+      },
+    }
+    let frame = 0
+    let releaseTimer = 0
+    const releaseDevMoment = () => {
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(releaseTimer)
+      if (!devScriptRef.current) return
+      devScriptRef.current = false
+      if (wireStateRef.current) setTableState(wireStateRef.current)
+    }
+    const playDevMoment = async (preset: string | DevRunoutOptionsLike) => {
+      const { buildDevRunoutScript, DEV_MOMENT_PRESETS } = await import('@/lib/poker/devMoments')
+      const base = wireStateRef.current
+      if (!base) return 0
+      const options = typeof preset === 'string' ? DEV_MOMENT_PRESETS[preset] : preset
+      if (!options) throw new Error(`Unknown moment ${String(preset)}: ${Object.keys(DEV_MOMENT_PRESETS).join(', ')}`)
+      const steps = buildDevRunoutScript(base, knownPlayerIdRef.current, options)
+      if (steps.length === 0) return 0
+      releaseDevMoment()
+      devScriptRef.current = true
+      // performance.now + rAF (not timers), so a capture's stepped clock steps the script too.
+      const startedAt = performance.now()
+      let index = 0
+      const run = () => {
+        const elapsed = performance.now() - startedAt
+        while (index < steps.length && steps[index]!.atMs <= elapsed) {
+          const step = steps[index]!
+          const now = Date.now()
+          setTableState({
+            ...step.state,
+            serverNow: now,
+            ...(step.showdown ? { showdownAt: now } : {}),
+            ...(step.showdown && step.state.runItTwice ? { runItTwice: { ...step.state.runItTwice, startedAt: now } } : {}),
+          })
+          index += 1
+        }
+        if (index < steps.length) frame = window.requestAnimationFrame(run)
+      }
+      run()
+      const length = steps[steps.length - 1]!.atMs
+      // Run it twice plays its own longer show after the last step.
+      const tail = steps[steps.length - 1]!.state.runItTwice ? 18_000 : 9_000
+      releaseTimer = window.setTimeout(releaseDevMoment, length + tail)
+      return length
     }
     ;(window as unknown as { __pokerDev?: typeof dev }).__pokerDev = dev
+    const aliases = {
+      __forceRunout: (preset = 'badbeat') => playDevMoment(preset),
+      __forceRareHand: (preset = 'quads') => playDevMoment(preset),
+      __forceBigPot: () => playDevMoment('bigpot'),
+      __forceRunItTwice: () => playDevMoment('twice'),
+      __releaseMoment: () => releaseDevMoment(),
+    }
+    Object.assign(window, aliases)
     return () => {
+      releaseDevMoment()
       delete (window as unknown as { __pokerDev?: typeof dev }).__pokerDev
+      for (const name of Object.keys(aliases)) delete (window as unknown as Record<string, unknown>)[name]
     }
   }, [sendMessage])
 
@@ -566,6 +633,7 @@ export function useRoom(
                 break
               }
               lastSnapshotKeyRef.current = snapshotKey
+              if (devScriptRef.current) break
               setTableState(state)
               playerIdsRef.current = new Set(
                 (state.lobbyPlayers?.length

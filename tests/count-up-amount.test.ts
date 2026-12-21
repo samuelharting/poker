@@ -43,3 +43,13 @@ describe('tweenValue', () => {
     expect(tweenValue(40, 120, 9999, 480)).toBe(120)
   })
 })
+
+describe('tweenValue linear', () => {
+  it('keeps an even pace (a payout stream landing chip by chip)', () => {
+    expect(tweenValue(0, 4000, 500, 2000, 'linear')).toBe(1000)
+    expect(tweenValue(0, 4000, 1000, 2000, 'linear')).toBe(2000)
+    expect(tweenValue(0, 4000, 2000, 2000, 'linear')).toBe(4000)
+    // The default eases out: well ahead of the even pace at the start.
+    expect(tweenValue(0, 4000, 500, 2000)).toBeGreaterThan(1500)
+  })
+})

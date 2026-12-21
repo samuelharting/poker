@@ -347,6 +347,8 @@ import { TickingAmount } from '@/components/table/CountUpAmount'
 import { getSeatedLegStyle, hasSeatedLegRig, solveSeatedLegs, type SeatedLegContext } from './avatarLegs'
 import { StaticBackdrop, staticBackdropWanted } from './staticBackdrop'
 import { createRunItTwice3D, disposeRunItTwice3D, getRunItTwiceMainBoardCards, syncRunItTwice3D, updateRunItTwice3D, type RunItTwice3D } from './runItTwice3D'
+import { applyRunoutPacing, createMomentRuntime, isShimmerCard, syncBoardShimmer, type MomentRuntime } from './bigMoments3D'
+import type { BigMomentView } from '@/components/table/useBigMoments'
 
 type Vec3 = [number, number, number]
 type WebGLStatus = 'loading' | 'ready' | 'error'
@@ -379,6 +381,8 @@ interface DesktopPokerRoom3DProps {
   suitColorMode?: SuitColorMode
   /** 'chill' hides decoration and ambient effects; the table and play are unchanged. */
   sceneMode?: SceneMode
+  /** The big beats of the hand (useBigMoments): runout pacing, room dim, rare-hand shimmer, payout stream. */
+  moment?: BigMomentView | null
 }
 
 interface SeatRuntime {
@@ -562,7 +566,7 @@ const FPS_CAP_INTERVAL_MS = 1000 / 30 - 4
 function isTableBusy(runtime: SceneRuntime, time: number) {
   if (time - runtime.lastActivityAt < TABLE_STILL_SECONDS) return true
   if (runtime.dealer) return true
-  if (time - runtime.pot.payoutStartedAt < POT_PAYOUT_SECONDS + 1) return true
+  if (time - runtime.pot.payoutStartedAt < getPotPayoutSeconds(runtime.pot) + 1) return true
   if (time - runtime.board.clearedAt < BOARD_CLEAR_SECONDS + 0.4) return true
   if (isBoardMoving(runtime.board, time)) return true
   for (const wager of runtime.wagers.values()) {
@@ -610,6 +614,9 @@ interface PotRuntime {
   dividePiles: number[]
   /** The cut piles' own heap (one pile's chips, bottom first; each pile is this heap, moved). */
   divideLayout: PotPileChip[]
+  /** This payout's launch window and each chip's slide (a big pot streams over longer: bigMoments). */
+  payoutStagger: number
+  payoutFlight: number
 }
 
 interface SceneRuntime {
@@ -623,6 +630,8 @@ interface SceneRuntime {
   board: BoardRuntime
   /** Run it twice: the second row and the Run 1 / Run 2 markers (runItTwice3D.ts). */
   rit: RunItTwice3D
+  /** The big beats the table is presenting (bigMoments3D). */
+  moment: MomentRuntime
   lights: StageLights
   postFx: PostFx | null
   /** Cached static room (staticBackdrop.ts): drawn once, laid under the live scene. */
@@ -725,9 +734,12 @@ function getStatusLabel(player: ThreePlayerView): string {
 function CinematicCardSlot({
   card,
   side,
+  shimmer = false,
 }: {
   card: ThreeCardView | null
   side: 'left' | 'right'
+  /** One of a rare hand's five cards: a slow glint runs over it once (big-moments.css). */
+  shimmer?: boolean
 }) {
   if (!card) {
     return <i className={`is-back is-${side}`} aria-hidden="true" />
@@ -735,7 +747,7 @@ function CinematicCardSlot({
 
   return (
     <i
-      className={`is-face is-${card.suit} is-${side}`}
+      className={`is-face is-${card.suit} is-${side}${shimmer ? ' is-moment-shimmer' : ''}`}
       aria-label={`${card.rank} of ${card.suit}`}
     >
       <b>{card.rank}</b>
@@ -744,14 +756,14 @@ function CinematicCardSlot({
   )
 }
 
-function CinematicHoleCards({ player }: { player: ThreePlayerView }) {
+function CinematicHoleCards({ player, moment }: { player: ThreePlayerView; moment: BigMomentView | null }) {
   const slots = getThreeVisibleCardSlots(player.showCards, player.visibleCards)
   const hasRevealedCards = Boolean(slots.left || slots.right)
 
   return (
     <span className={`cinematic-hole-cards ${hasRevealedCards ? 'has-revealed-cards' : ''}`}>
-      <CinematicCardSlot card={slots.left} side="left" />
-      <CinematicCardSlot card={slots.right} side="right" />
+      <CinematicCardSlot card={slots.left} side="left" shimmer={isShimmerCard(moment, slots.left)} />
+      <CinematicCardSlot card={slots.right} side="right" shimmer={isShimmerCard(moment, slots.right)} />
     </span>
   )
 }
@@ -2038,7 +2050,7 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     const grew = player.stack > seat.lastStackAmount
     // Winnings start stacking as the first payout chips land (the stack update
     // can arrive a beat after the payout started).
-    const landing = POT_PAYOUT_STAGGER_SECONDS * 0.4 + CHIP_FLIGHT_SECONDS
+    const landing = runtime.pot.payoutStagger * 0.4 + runtime.pot.payoutFlight
     const paying = runtime.pot.payoutKey.split(',').includes(player.id)
     // Raked in by the hero's hands, the chips reach the stack at the end of the draw.
     const raked = paying && runtime.pot.payoutRaked[runtime.pot.payoutKey.split(',').indexOf(player.id)] === true
@@ -3571,13 +3583,14 @@ function createPotRuntime(scene: THREE.Scene): PotRuntime {
     divideStartedAt: Number.NEGATIVE_INFINITY,
     dividePiles: [],
     divideLayout: [],
+    payoutStagger: POT_PAYOUT_STAGGER_SECONDS,
+    payoutFlight: CHIP_FLIGHT_SECONDS,
   }
 }
 
 /** Launch window for the pot's chips; each chip then flies CHIP_FLIGHT_SECONDS. */
 const POT_PAYOUT_STAGGER_SECONDS = 0.42
 const CHIP_FLIGHT_SECONDS = 0.6
-const POT_PAYOUT_SECONDS = POT_PAYOUT_STAGGER_SECONDS + CHIP_FLIGHT_SECONDS + 0.05
 /** Payout chips slide along the felt; where their line crosses the board they hop this high to clear the cards. */
 const PAYOUT_ARC_PEAK = 0.6
 /** They stop this far short of the winner's stack (on the pot's side of it), spread over this radius. */
@@ -3586,8 +3599,13 @@ const PAYOUT_SPREAD = 0.11
 /** How hard the felt brakes them: higher = a quicker shove that dies sooner. */
 const PAYOUT_FRICTION = 2.4
 
-function getPayoutChipDelay(index: number, count: number) {
-  return count <= 1 ? 0 : (index / (count - 1)) * POT_PAYOUT_STAGGER_SECONDS
+function getPayoutChipDelay(index: number, count: number, stagger = POT_PAYOUT_STAGGER_SECONDS) {
+  return count <= 1 ? 0 : (index / (count - 1)) * stagger
+}
+
+/** Seconds from this payout's first chip leaving to the last one landing. */
+function getPotPayoutSeconds(pot: Pick<PotRuntime, 'payoutStagger' | 'payoutFlight'>) {
+  return pot.payoutStagger + pot.payoutFlight + 0.05
 }
 
 function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
@@ -3596,7 +3614,7 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
   const pot = runtime.pot
   const winners = view.players.filter(player => player.isWinner)
   const winnerKey = winners.map(player => player.id).join(',')
-  const payoutRunning = pot.payoutKey !== '' && now - pot.payoutStartedAt < POT_PAYOUT_SECONDS
+  const payoutRunning = pot.payoutKey !== '' && now - pot.payoutStartedAt < getPotPayoutSeconds(pot)
   if (winners.length > 0 && winnerKey !== pot.payoutKey && winnerKey !== pot.paidKey) {
     // Payout: the pot is pushed across the felt to each winner, its chips
     // trailing out behind and stopping at the foot of the winner's own stack
@@ -3607,6 +3625,10 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
     pot.payoutCount = Math.min(pot.chipMeshes.length, Math.max(pot.visibleChipCount, count, 6))
     pot.payoutAmount = Math.max(view.pot, pot.lastPotAmount)
     pot.payoutSeed = hashMotionSeed(`payout:${winnerKey}:${view.handNumber ?? 0}`)
+    // A big pot streams across the felt (bigMoments getPayoutStream), the stack counting up with it.
+    const stream = runtime.moment.view?.payout
+    pot.payoutStagger = stream && !runtime.reducedMotion ? stream.staggerSeconds : POT_PAYOUT_STAGGER_SECONDS
+    pot.payoutFlight = stream && !runtime.reducedMotion ? stream.flightSeconds : CHIP_FLIGHT_SECONDS
     pot.payoutTargets = winners.map(winner => {
       const winnerSeat = runtime.seats.get(winner.id)
       let target: THREE.Vector3
@@ -3658,7 +3680,7 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
       })
       emitTableSound('chips_sweep', 0, pot.group.position.x, pot.group.position.z, pot.payoutCount, 0.55, SPLIT_DIVIDE_SECONDS * 0.6)
     }
-    emitTableSound('chips_payout', pot.payoutStartedAt - now, pot.payoutTargets[0]?.x ?? pot.group.position.x, pot.payoutTargets[0]?.z ?? pot.group.position.z, pot.payoutCount, 0, POT_PAYOUT_SECONDS)
+    emitTableSound('chips_payout', pot.payoutStartedAt - now, pot.payoutTargets[0]?.x ?? pot.group.position.x, pot.payoutTargets[0]?.z ?? pot.group.position.z, pot.payoutCount, 0, getPotPayoutSeconds(pot))
   } else if (winners.length === 0) {
     pot.paidKey = ''
     if (!payoutRunning) {
@@ -3748,7 +3770,8 @@ function updatePayoutReadout(host: HTMLElement, amount: number | null) {
 function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean, host: HTMLElement) {
   const pot = runtime.pot
   if (pot.payoutKey && pot.payoutTargets.length > 0) {
-    const elapsed = reducedMotion ? POT_PAYOUT_SECONDS : time - pot.payoutStartedAt
+    const payoutSeconds = getPotPayoutSeconds(pot)
+    const elapsed = reducedMotion ? payoutSeconds : time - pot.payoutStartedAt
     const count = pot.payoutCount
     let landed = 0
     pot.group.updateWorldMatrix(true, false)
@@ -3787,7 +3810,7 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
       // Raked in by the hero's hands: a short spread start, then every chip comes home with the hands.
       const progress = raked
         ? (getHeroRakePull(elapsed - (order / Math.max(1, count - 1)) * 0.06) >= 1 ? 1 : THREE.MathUtils.clamp(elapsed / CHIP_FLIGHT_SECONDS, 0.001, 0.999))
-        : THREE.MathUtils.clamp((elapsed - getPayoutChipDelay(order, count)) / CHIP_FLIGHT_SECONDS, 0, 1)
+        : THREE.MathUtils.clamp((elapsed - getPayoutChipDelay(order, count, pot.payoutStagger)) / pot.payoutFlight, 0, 1)
       if (progress >= 1) {
         landed += 1
         chip.visible = false
@@ -3838,10 +3861,10 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
         if (false as boolean) runtime.stackSparkles.spawn(payoutPoint, time, sparkStage === 2 ? 1 : 0.7)
       }
     }
-    const remaining = elapsed >= POT_PAYOUT_SECONDS ? 0 : pot.payoutAmount * (1 - landed / Math.max(1, count))
+    const remaining = elapsed >= payoutSeconds ? 0 : pot.payoutAmount * (1 - landed / Math.max(1, count))
     // Fades out on the last chip's landing (never parks on "$0").
-    updatePayoutReadout(host, pot.payoutAmount > 0 && remaining > 0 && elapsed < POT_PAYOUT_SECONDS + 0.35 ? remaining : null)
-    if (elapsed >= POT_PAYOUT_SECONDS + 0.35) {
+    updatePayoutReadout(host, pot.payoutAmount > 0 && remaining > 0 && elapsed < payoutSeconds + 0.35 ? remaining : null)
+    if (elapsed >= payoutSeconds + 0.35) {
       // Done: remember who was paid so the lingering winner flag never replays it.
       pot.paidKey = pot.payoutKey
       pot.payoutKey = ''
@@ -5914,6 +5937,7 @@ function createSceneRuntime(
     pot,
     board,
     rit: createRunItTwice3D(scene),
+    moment: createMomentRuntime(),
     lights,
     postFx,
     staticBackdrop: new StaticBackdrop(renderer, scene, camera, () => neonMaterials),
@@ -6340,6 +6364,7 @@ function createSceneRuntime(
     animatePersonalStacks(runtime, time, delta, reducedMotion)
     // (After the stacks, which own their chips' places: a trick lays its chips over them.)
     animateChipTricks(runtime, time, delta)
+    syncBoardShimmer(runtime.moment, runtime.board, time, reducedMotion)
     animateBoardRuntime(runtime.board, time, reducedMotion)
     animateEffects(runtime, time, delta, reducedMotion)
     // Basement air replaces the lounge cone and the theme's own cone and dust
@@ -6914,6 +6939,12 @@ function syncBoardFromView(
     boardPlan?.offsets,
     { flopSpread: byTheBook, burnOffsets: byTheBook ? boardPlan?.burnOffsets : undefined }
   )
+  // An all-in runout: the turn and river are dealt slower and the river lies face down
+  // for a beat before it is turned (bigMoments3D; they play their own sounds).
+  const moment = liveRuntime.moment.view
+  const paced = moment && moment.runoutHand !== null && moment.runoutHand === view.handNumber && !view.runItTwice && dealStartsAt !== null
+    ? applyRunoutPacing(liveRuntime.board, newSlots, runtimeNow, { heavyRiver: moment.riverHeavy, reducedMotion: liveRuntime.reducedMotion })
+    : []
   // Each new card is heard as it moves (lib/audio/tableSoundBus.ts): a single card slides
   // out and slaps flat; the flop pile slides out, is turned over with a snap and is spread.
   const pileStart = liveRuntime.board.slots[0]?.spreadIndex === 0 && newSlots.includes(0)
@@ -6921,6 +6952,7 @@ function syncBoardFromView(
     : null
   for (const slot of newSlots) {
     if (pileStart !== null && slot <= 2) continue
+    if (paced.includes(slot)) continue
     emitTableSound('card_board', (liveRuntime.board.slots[slot]?.dealtAt ?? runtimeNow) - runtimeNow, BOARD_XS[slot] ?? 0, BOARD_Z)
   }
   if (pileStart !== null) {
@@ -6967,6 +6999,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
   actingTimerPercent,
   suitColorMode = 'two',
   sceneMode = 'classic',
+  moment = null,
 }: DesktopPokerRoom3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -7291,6 +7324,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       }
     }
     const liveRuntime = runtimeRef.current
+    liveRuntime.moment.view = moment
     // Anything that sets hands, chips or cards moving shows up in one of these (the turn clock does not).
     const activityKey = `${view.phase}|${view.handNumber ?? 0}|${view.communityCards.length}|${view.actingVisualSeat ?? ''}|${view.pot}|${view.collectedPot}|${view.players.length}`
     if (activityKey !== liveRuntime.activityKey) {
@@ -7309,7 +7343,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
         pruneShadowCasters(seat.root)
       }
     })
-  }, [view, highlightedCards])
+  }, [view, highlightedCards, moment])
 
   return (
     <div
@@ -7330,6 +7364,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       data-rigged-avatar-targets={view.players.filter(player => !player.isHero).length}
       data-winner-count={view.players.filter(player => player.isWinner).length}
       data-winner-ids={view.players.filter(player => player.isWinner).map(player => player.id).join(',')}
+      data-moment={moment?.dim ?? undefined}
     >
       <canvas
         key={sceneGeneration}
@@ -7337,6 +7372,8 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
         className="desktop-3d-canvas"
         aria-label="Animated 3D poker room"
       />
+      {/* An all-in runout: the room's edges dim a touch (big-moments.css), the felt and the plates stay lit. */}
+      <div className="moment-edge-dim" aria-hidden="true" />
       {/* Blackout eyelids, hangover edges and trip washes: above the canvas, below every HUD layer. */}
       <div className="fun-vision-3d" aria-hidden="true">
         <span className="fun-lid is-top" />
@@ -7424,7 +7461,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
                 {player.hasCards && (
                   !player.isOutOfHand || player.visibleCards.length > 0 || cardRevealAction
                 ) && !player.isHero && (
-                  <CinematicHoleCards player={player} />
+                  <CinematicHoleCards player={player} moment={moment} />
                 )}
 
                 <span
@@ -7471,7 +7508,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
                   )}
                 </span>
                 <span className="cinematic-seat-meta">
-                  <b><TickingAmount value={player.stack} format={formatPlateStack} /></b>
+                  <b><TickingAmount value={player.stack} format={formatPlateStack} durationMs={player.isWinner && moment?.payout ? moment.payout.countMs : undefined} easing={player.isWinner && moment?.payout ? 'linear' : undefined} /></b>
                   {showBetChip && (
                     <em className="cinematic-seat-in-bet" aria-label={`$${player.bet.toLocaleString()} in this street`}>
                       <i aria-hidden="true" />${player.bet.toLocaleString()}

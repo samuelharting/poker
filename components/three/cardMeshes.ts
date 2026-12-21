@@ -22,6 +22,7 @@ import {
 } from './tableArt'
 import {
   BOARD_CARD_DEAL_SECONDS,
+  BOARD_TURN_SLIDE_END,
   BURN_DEAL_SECONDS,
   BURN_SPIN_SCALE,
   createBoardTurnSample,
@@ -763,6 +764,15 @@ interface BoardSlot {
   dealSeconds: number
   /** Scene time this card was first lit as part of the winning hand (-inf while not lit). */
   litAt: number
+  /**
+   * Seconds it lies face down on its spot before it is turned (an all-in
+   * runout's sweat; 0 otherwise). Its whole deal takes dealSeconds + this.
+   */
+  sweatSeconds: number
+  /** How hard it lands as it is turned (1 = as ever; a river that turns the hand lands heavier). */
+  weight: number
+  /** Scene time a rare hand's shimmer runs along its rim (-inf: none). */
+  shimmerAt: number
 }
 
 /** A burned card: pitched face down onto the burn pile beside the deck before its street. */
@@ -799,6 +809,10 @@ export interface BoardRuntime {
   burnCount: number
   /** Scene time of the last animateBoardRuntime (frame-rate independent fades). */
   lastAnimAt: number
+  /** The whole row steps back (run it twice: the run not being dealt). 1 = normal. */
+  restDim: number
+  /** Scene time restDim last changed (the row keeps drawing while it eases). */
+  restDimAt: number
 }
 
 export interface BoardSyncOptions {
@@ -928,6 +942,9 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
       pileSeed: 0,
       dealSeconds: BOARD_DEAL_SECONDS,
       litAt: Number.NEGATIVE_INFINITY,
+      sweatSeconds: 0,
+      weight: 1,
+      shimmerAt: Number.NEGATIVE_INFINITY,
     }
   })
 
@@ -949,7 +966,7 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
     }
   })
 
-  return { group, slots, visibleCount: 0, clearedAt: Number.NEGATIVE_INFINITY, disposables, burns, burnCount: 0, lastAnimAt: Number.NEGATIVE_INFINITY }
+  return { group, slots, visibleCount: 0, clearedAt: Number.NEGATIVE_INFINITY, disposables, burns, burnCount: 0, lastAnimAt: Number.NEGATIVE_INFINITY, restDim: 1, restDimAt: Number.NEGATIVE_INFINITY }
 }
 
 /**
@@ -1008,6 +1025,7 @@ export function syncBoardRuntime(
       slot.highlighted = false
       slot.rabbit = false
       slot.litAt = Number.NEGATIVE_INFINITY
+      slot.shimmerAt = Number.NEGATIVE_INFINITY
       return
     }
     const key = `${card.rank}${card.suit}`
@@ -1029,6 +1047,9 @@ export function syncBoardRuntime(
       slot.spreadIndex = inPile ? index : -1
       slot.dealSeconds = inPile ? FLOP_SPREAD_SECONDS : BOARD_DEAL_SECONDS
       slot.litAt = Number.NEGATIVE_INFINITY
+      slot.sweatSeconds = 0
+      slot.weight = 1
+      slot.shimmerAt = Number.NEGATIVE_INFINITY
       if (inPile && index === 0) {
         slot.pileSeed = slot.spinSeed
       }
@@ -1125,6 +1146,38 @@ function getSlotRest(slot: BoardSlot, index: number, out: THREE.Vector3) {
   return out.set(BOARD_XS[index]! + slop.x, FELT_TOP_Y + 0.008 + slopLift, BOARD_Z + slop.z)
 }
 
+/**
+ * A board card's deal progress (0..1) at scene `time`. With a sweat it slides
+ * out face down as ever, then lies still on its spot for `sweatSeconds`
+ * before it is turned (the clock simply stops at the end of the slide).
+ */
+export function getBoardSlotProgress(slot: Pick<BoardSlot, 'dealtAt' | 'dealSeconds' | 'sweatSeconds' | 'spreadIndex'>, time: number) {
+  let elapsed = time - slot.dealtAt
+  if (slot.sweatSeconds > 0 && slot.spreadIndex < 0) {
+    const slideEnd = slot.dealSeconds * BOARD_TURN_SLIDE_END
+    if (elapsed > slideEnd) elapsed = Math.max(slideEnd, elapsed - slot.sweatSeconds)
+  }
+  return THREE.MathUtils.clamp(elapsed / slot.dealSeconds, 0, 1)
+}
+
+/** One slow pass of light along the rims of a rare hand's cards, then the rim is steady again. */
+export const RIM_SHIMMER_SECONDS = 2.2
+const RIM_SHIMMER_PEAK = 0.42
+const RIM_SHIMMER_STEP_SECONDS = 0.13
+const RIM_SHIMMER_PULSE_SECONDS = 0.7
+
+/** Extra rim opacity `since` seconds into a shimmer, for the card at `order` (left to right). */
+export function getRimShimmer(since: number, order: number): number {
+  if (!(since >= 0) || since >= RIM_SHIMMER_SECONDS) return 0
+  // Two soft passes, the second fainter, each a sine bump running left to right.
+  let total = 0
+  for (const [start, level] of [[0, 1], [0.95, 0.55]] as const) {
+    const local = (since - start - order * RIM_SHIMMER_STEP_SECONDS) / RIM_SHIMMER_PULSE_SECONDS
+    if (local > 0 && local < 1) total += RIM_SHIMMER_PEAK * level * Math.sin(local * Math.PI) ** 2
+  }
+  return total
+}
+
 export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMotion: boolean) {
   const dt = Number.isFinite(board.lastAnimAt) ? Math.min(0.25, Math.max(0, time - board.lastAnimAt)) : 1
   board.lastAnimAt = time
@@ -1187,7 +1240,7 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
     }
     // Under reduced motion it is simply there, faded in on its beat.
     setCardOpacity(slot.card, reducedMotion ? THREE.MathUtils.smoothstep((time - slot.dealtAt) / REDUCED_MOTION_FADE_SECONDS, 0, 1) : 1)
-    const progress = reducedMotion ? 1 : THREE.MathUtils.clamp((time - slot.dealtAt) / slot.dealSeconds, 0, 1)
+    const progress = reducedMotion ? 1 : getBoardSlotProgress(slot, time)
     if (!slot.launched) {
       // First frame in the air: ask where the dealer's hand is right now.
       slot.launched = true
@@ -1235,6 +1288,8 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
       // spot as it comes round, and settles onto its low lean toward the seated
       // player. The last frame is the resting pose exactly.
       const turn = sampleBoardCardTurn(progress, slot.spinSeed, boardTurn)
+      // A heavy card (a river that turns the hand) rocks harder as it lands.
+      if (slot.weight !== 1) turn.rock *= slot.weight
       const flip = Math.PI * (1 - turn.turn)
       // The lean comes in over the second half of the turn; the rock is a small dip of the raised edge.
       const lean = Math.max(0, BOARD_TILT * THREE.MathUtils.smoothstep(turn.turn, 0.45, 1) - turn.rock * BOARD_ROCK_SHARE)
@@ -1261,16 +1316,17 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
     }
     const lit = slot.litAt !== Number.NEGATIVE_INFINITY
     const litFor = lit ? time - slot.litAt : 0
-    const rim = lit ? WIN_RIM_OPACITY * THREE.MathUtils.smoothstep(litFor / WIN_RIM_FADE_SECONDS, 0, 1) : 0
+    const rim = (lit ? WIN_RIM_OPACITY * THREE.MathUtils.smoothstep(litFor / WIN_RIM_FADE_SECONDS, 0, 1) : 0) +
+      (reducedMotion ? 0 : getRimShimmer(time - slot.shimmerAt, index))
     slot.highlightMesh.visible = rim > 0.002
     slot.highlightMaterial.opacity = rim
     if (lit && !reducedMotion) group.position.y += getWinnerLift(litFor, litOrder)
     if (lit) litOrder += 1
     // Once the winning five are lit, the board cards that are not part of the
     // winning hand step back a little (cheap: one albedo scalar, no new draw).
-    const dimTarget = slot.rabbit
+    const dimTarget = (slot.rabbit
       ? BOARD_RABBIT_DIM
-      : winnersLit && !slot.highlighted && progress >= 1 ? BOARD_LOSER_DIM : 1
+      : winnersLit && !slot.highlighted && progress >= 1 ? BOARD_LOSER_DIM : 1) * board.restDim
     const eased = expApproach(slot.dim, dimTarget, BOARD_DIM_RATE, dt)
     const dim = reducedMotion || Math.abs(dimTarget - eased) < 0.005 ? dimTarget : eased
     if (dim !== slot.dim) {
@@ -1284,9 +1340,11 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
 /** True while a board card or a burn card is still moving or fading (the table is not still). */
 export function isBoardMoving(board: BoardRuntime, time: number) {
   for (const slot of board.slots) {
-    if (slot.card.group.visible && time < slot.dealtAt + slot.dealSeconds + 0.3) return true
+    if (slot.card.group.visible && time < slot.dealtAt + slot.dealSeconds + slot.sweatSeconds + 0.3) return true
     if (slot.litAt !== Number.NEGATIVE_INFINITY && time < slot.litAt + 1) return true
+    if (time - slot.shimmerAt < RIM_SHIMMER_SECONDS) return true
   }
+  if (time - board.restDimAt < 1) return true
   for (const burn of board.burns) {
     if (burn.card.group.visible && (time < burn.launchAt + BURN_DEAL_SECONDS + 0.2 || burn.leavingAt !== Number.NEGATIVE_INFINITY)) return true
   }
