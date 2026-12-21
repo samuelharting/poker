@@ -273,28 +273,45 @@
     backdrop-filter: blur(12px) saturate(1.15);
   }
 
+  /* Just a quiet icon, like the ones at the top right. */
   .room-shell .social-dock-toggle {
-    height: var(--ui-dock-h);
-    padding: 0 16px 0 6px;
+    position: relative;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    min-height: 0;
+    padding: 0;
+    border-color: transparent;
+    background: rgba(10, 13, 14, 0.42);
+    box-shadow: none;
     transition:
       transform var(--dur-fast) var(--ease-out),
-      border-color var(--dur-base) var(--ease-out),
-      box-shadow var(--dur-base) var(--ease-out);
+      background-color var(--dur-base) var(--ease-out);
   }
 
   .room-shell .social-dock-toggle > span {
-    width: 34px;
-    height: 34px;
+    width: 100%;
+    height: 100%;
+    background: none;
+    color: rgba(255, 255, 255, 0.6);
+    font-size: 17px;
   }
 
-  .room-shell .social-dock-toggle strong {
-    font-size: 12px;
-    font-weight: 700;
+  .room-shell .social-dock-toggle > em {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
   }
 
-  .room-shell .social-dock-toggle:hover {
-    border-color: var(--line-brass);
-    transform: translateY(-1px);
+  .room-shell .social-dock-toggle:is(:hover, [aria-expanded='true']) {
+    background: rgba(10, 13, 14, 0.72);
+  }
+
+  .room-shell .social-dock-toggle:is(:hover, [aria-expanded='true']) > span {
+    color: #fff;
   }
 
   .room-shell .social-dock-toggle:active {
@@ -302,7 +319,7 @@
   }
 
   .drink-controls.is-desktop {
-    left: 174px;
+    left: 72px;
     bottom: 20px;
     padding: 5px 16px 5px 5px;
     gap: var(--sp-3);

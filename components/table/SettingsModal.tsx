@@ -79,7 +79,7 @@ export function SettingsModal(props: SettingsModalProps) {
     <div className="settings-modal-overlay" data-motion={motionState} onClick={onClose}>
       <div
         ref={dialogRef}
-        className="tm-dialog"
+        className={`tm-dialog${isHost ? ' is-host' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="table-settings-dialog-title"
@@ -163,7 +163,8 @@ function YourSettings({
   }
 
   return (
-    <section className="tm-section" aria-label="Your settings">
+    <section className="tm-section tm-you" aria-labelledby="your-settings-title">
+      <h3 id="your-settings-title">You</h3>
       {/* Below the buy-in but not broke: the cashier card only opens at zero. */}
       {rebuy.canRebuy && rebuy.row && (
         <SettingRow label="Buy more chips" help={`${formatStackChips(rebuy.amount)}${rebuyCash ? ` for ${rebuyCash}` : ''}`}>
@@ -260,7 +261,8 @@ function GameSettings({
   }
 
   return (
-    <section className="tm-section" aria-labelledby="game-settings-title">
+    <>
+    <section className="tm-section tm-game" aria-labelledby="game-settings-title">
       <h3 id="game-settings-title">Game</h3>
       <SettingRow label="Blinds">
         <SettingNumber label="Small blind" value={smallBlind} min={1} max={1_000_000} disabled={!isConnected}
@@ -303,15 +305,6 @@ function GameSettings({
           })}
         />
       </SettingRow>
-      <SettingRow label="Bots">
-        <div className="tm-stepper">
-          <button type="button" aria-label="Remove a bot" disabled={!isConnected || !lastBot} onClick={() => lastBot && onRemovePlayer(lastBot.id)}>−</button>
-          <b aria-live="polite">{bots.length}</b>
-          <button type="button" aria-label="Add a bot" disabled={!isConnected || state.players.length >= 8} onClick={() => onAddBots(1)}>+</button>
-        </div>
-      </SettingRow>
-      <PlayerList state={state} yourId={yourId} isConnected={isConnected} onRemovePlayer={onRemovePlayer} onAdjustPlayerStack={onAdjustPlayerStack} />
-
       <button type="button" className="tm-more" aria-expanded={moreOpen} onClick={() => setMoreOpen(open => !open)}>
         More
         <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
@@ -361,6 +354,18 @@ function GameSettings({
       )}
       {queued && <p className="tm-note" role="status">Changes start next hand.</p>}
     </section>
+    <section className="tm-section tm-people" aria-labelledby="game-people-title">
+      <h3 id="game-people-title">Players</h3>
+      <SettingRow label="Bots">
+        <div className="tm-stepper">
+          <button type="button" aria-label="Remove a bot" disabled={!isConnected || !lastBot} onClick={() => lastBot && onRemovePlayer(lastBot.id)}>−</button>
+          <b aria-live="polite">{bots.length}</b>
+          <button type="button" aria-label="Add a bot" disabled={!isConnected || state.players.length >= 8} onClick={() => onAddBots(1)}>+</button>
+        </div>
+      </SettingRow>
+      <PlayerList state={state} yourId={yourId} isConnected={isConnected} onRemovePlayer={onRemovePlayer} onAdjustPlayerStack={onAdjustPlayerStack} />
+    </section>
+    </>
   )
 }
 

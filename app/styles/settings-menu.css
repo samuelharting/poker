@@ -371,6 +371,63 @@
   border: 0;
 }
 
+/* Room to breathe on a computer: the host's menu is two columns, you beside the game, and the players in two columns under them. */
+@media (min-width: 900px) and (min-height: 481px) {
+  .tm-dialog {
+    width: min(560px, 100%);
+  }
+
+  .tm-dialog.is-host {
+    width: min(980px, 100%);
+  }
+
+  .tm-header,
+  .tm-footer {
+    padding: 18px 28px;
+  }
+
+  .tm-header h2 {
+    font-size: 22px;
+  }
+
+  .tm-body {
+    padding: 0 28px 24px;
+  }
+
+  .tm-section h3 {
+    margin-bottom: 6px;
+    color: #f1f3f4;
+    font-size: 15px;
+  }
+
+  .tm-row {
+    min-height: 56px;
+  }
+
+  .is-host > .tm-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 20px 56px;
+    align-items: start;
+  }
+
+  .is-host > .tm-body > .tm-section {
+    margin-top: 0;
+  }
+
+  .is-host > .tm-body > .tm-people {
+    grid-column: 1 / -1;
+  }
+
+  .tm-people > .tm-players {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 56px;
+    align-items: start;
+    padding-top: 6px;
+  }
+}
+
 @media (max-width: 640px) {
   .settings-modal-overlay {
     place-items: end stretch;

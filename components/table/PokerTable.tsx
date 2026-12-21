@@ -3793,7 +3793,6 @@ const TableSocialDock = memo(function TableSocialDock({
             : 'Open table chat and reactions'}
       >
         <span aria-hidden="true"><ChatBubbleIcon /></span>
-        <strong>Table talk</strong>
         {unreadCount > 0 && <em aria-hidden="true">{Math.min(unreadCount, 99)}</em>}
       </button>
     </aside>

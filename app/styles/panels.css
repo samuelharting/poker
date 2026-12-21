@@ -398,11 +398,6 @@
   font-size: var(--fs-16);
 }
 
-.social-dock-toggle strong {
-  font-size: var(--fs-12);
-  letter-spacing: 0.02em;
-}
-
 .social-dock-toggle em {
   display: grid;
   place-items: center;
