@@ -246,8 +246,9 @@ describe('self-serve rebuys', () => {
     expect(ledgerOf(table).settings).toMatchObject({ allowRebuys: true, maxRebuys: 1 })
 
     send(table.server, table.host.connection, { type: 'update_table_settings', maxRebuys: -3 })
-    send(table.server, table.host.connection, { type: 'update_table_settings', chipValue: 0 })
-    expect(failureOf(table.host.connection)).toContain('chip value')
+    // An old client can still send a chip price: a buy-in stays $5.
+    send(table.server, table.host.connection, { type: 'update_table_settings', chipValue: 0.02 })
+    expect(ledgerOf(table).settings.chipValue).toBe(0.005)
     expectBalancedBooks(table)
   })
 })
@@ -352,9 +353,8 @@ describe('leaving, rejoining and settling up', () => {
     expect(lastMessage(table.byName.Cat!.connection, 'room_snapshot')?.state.ledger?.settleUpAt).toEqual(expect.any(Number))
   })
 
-  it('converts the settle-up to money at the host chip value', () => {
+  it('converts the settle-up to money at $5 a buy-in', () => {
     const table = setupTable(['Ann', 'Ben'])
-    send(table.server, table.host.connection, { type: 'update_table_settings', chipValue: 0.02 })
     send(table.server, table.host.connection, { type: 'adjust_player_stack', targetId: table.byName.Ben!.playerId, amount: -400 })
     send(table.server, table.host.connection, { type: 'adjust_player_stack', targetId: table.host.playerId, amount: 400 })
     // Chips moved by the host are bought in / taken out, so nobody owes anybody yet.
@@ -366,7 +366,7 @@ describe('leaving, rejoining and settling up', () => {
     ben.stack += 500
     const ledger = expectBalancedBooks(table)
     expect(ledger.payments).toEqual([
-      expect.objectContaining({ fromName: 'Ann', toName: 'Ben', chips: 500, cents: 1000 }),
+      expect.objectContaining({ fromName: 'Ann', toName: 'Ben', chips: 500, cents: 250 }),
     ])
   })
 })

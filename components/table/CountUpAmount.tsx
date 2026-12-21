@@ -1,6 +1,6 @@
 'use client'
 
-import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, memo, useLayoutEffect, useRef, useState } from 'react'
 import { MOTION_MS, prefersReducedMotion } from '@/lib/motion'
 
 const useIsoLayoutEffect = typeof window === 'undefined' ? () => {} : useLayoutEffect
@@ -54,6 +54,16 @@ function startClock(host: HTMLElement | null, durationMs: number) {
 }
 
 /**
+ * Room for the wider of two figures (digits are tabular), so nothing beside
+ * the amount shifts while it counts.
+ */
+function reservedWidth(a: string, b: string): string {
+  const widest = a.length > b.length ? a : b
+  const digits = widest.replace(/[^0-9]/g, '').length
+  return `calc(${digits}ch + ${(widest.length - digits) * 0.42}em)`
+}
+
+/**
  * An amount that counts to its value instead of jumping.
  *
  * - `countFrom` left out: counts up from zero when it first shows and again
@@ -65,8 +75,11 @@ function startClock(host: HTMLElement | null, durationMs: number) {
  *
  * The final amount is in the DOM from the first render (`data-amount` and the
  * accessible label); the server render and reduced motion show it at once.
+ *
+ * React renders only the final figure; the frames in between are written
+ * straight into the text, so a count costs no React work at all.
  */
-export function CountUpAmount({
+export const CountUpAmount = memo(function CountUpAmount({
   value,
   format,
   prefix = '',
@@ -87,34 +100,36 @@ export function CountUpAmount({
   /** Where the figure sits in its reserved width ('start' keeps a left edge still). */
   align?: 'center' | 'start'
 }) {
-  const [shown, setShown] = useState(value)
+  /** The figure on screen right now (React only knows the final one). */
   const shownRef = useRef(value)
-  shownRef.current = shown
   const mountedRef = useRef(false)
   const hostRef = useRef<HTMLSpanElement>(null)
-  // The figure the current count started from (it can be wider than the result).
-  const [start, setStart] = useState(value)
+  const figureRef = useRef<HTMLSpanElement>(null)
 
   useIsoLayoutEffect(() => {
     const firstRun = !mountedRef.current
     mountedRef.current = true
+    const show = (amount: number) => {
+      shownRef.current = amount
+      if (figureRef.current) figureRef.current.textContent = `${prefix}${format(amount)}`
+    }
     let from: number
     if (countFrom === undefined) from = 0
     else if (countFrom === 'shown') from = firstRun ? value : shownRef.current
     else from = firstRun ? countFrom : shownRef.current
     if (prefersReducedMotion() || durationMs <= 0 || from === value || (countFrom === undefined && value <= 0)) {
-      setShown(value)
-      setStart(value)
+      show(value)
       return
     }
-    setStart(from)
-    setShown(from)
+    // The count can start wider than it ends (a stack going down).
+    if (figureRef.current) figureRef.current.style.minWidth = reservedWidth(`${prefix}${format(from)}`, `${prefix}${format(value)}`)
+    show(from)
     const clock = startClock(hostRef.current, durationMs)
     let frame = 0
     const tick = () => {
-      setShown(tweenValue(from, value, clock.elapsed(), durationMs, easing))
+      show(tweenValue(from, value, clock.elapsed(), durationMs, easing))
       if (clock.done()) {
-        setShown(value)
+        show(value)
         return
       }
       frame = requestAnimationFrame(tick)
@@ -127,31 +142,25 @@ export function CountUpAmount({
   }, [value, durationMs, easing])
 
   const finalLabel = `${prefix}${format(value)}`
-  // Reserve the widest figure of the count (digits are tabular) so nothing
-  // beside the amount shifts while it counts.
-  const startLabel = `${prefix}${format(start)}`
-  const widest = startLabel.length > finalLabel.length ? startLabel : finalLabel
-  const digits = widest.replace(/[^0-9]/g, '').length
-  const others = widest.length - digits
   const sizer: CSSProperties = {
     display: 'inline-block',
-    minWidth: `calc(${digits}ch + ${others * 0.42}em)`,
+    minWidth: reservedWidth(finalLabel, finalLabel),
     textAlign: align,
     fontVariantNumeric: 'tabular-nums',
   }
   return (
     <span ref={hostRef} className={className} data-amount={value} aria-label={finalLabel}>
-      <span aria-hidden="true" style={sizer}>{prefix}{format(shown)}</span>
+      <span ref={figureRef} aria-hidden="true" style={sizer}>{finalLabel}</span>
     </span>
   )
-}
+})
 
 /**
  * A stack (or any running total) that ticks to its new value, with a soft
  * green wash when it grows and a faint red one when it shrinks. Nothing
  * happens on the first render, so a seat that appears never flashes.
  */
-export function TickingAmount({
+export const TickingAmount = memo(function TickingAmount({
   value,
   format,
   className,
@@ -180,4 +189,4 @@ export function TickingAmount({
       )}
     </span>
   )
-}
+})

@@ -25,7 +25,11 @@ export function getBetMarker(player: Pick<ThreePlayerView, 'status' | 'actionCue
 
 /** Rough on-screen box of a bet label (px) for the overlap pass, from its text length. */
 export function estimateBetLabelBox(tag: string, amount: number, fontPx: number): { w: number; h: number } {
-  const digits = `$${Math.round(amount).toLocaleString('en-US')}`.length
+  // The characters of "$1,234", counted: this runs for every bet on every frame, and formatting it was the cost.
+  const whole = Math.abs(Math.round(amount))
+  let figures = 1
+  for (let limit = 10; limit <= whole; limit *= 10) figures += 1
+  const digits = 1 + figures + Math.floor((figures - 1) / 3) + (Math.round(amount) < 0 ? 1 : 0)
   // Tag is small caps (~0.62 em a glyph), the amount bold tabular (~0.62 em a glyph), plus padding and gap.
   const w = Math.round(tag.length * fontPx * 0.5 + digits * fontPx * 0.62 + fontPx * 1.5)
   return { w, h: Math.round(fontPx * 1.7) }

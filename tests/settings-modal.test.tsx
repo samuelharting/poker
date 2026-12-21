@@ -8,7 +8,7 @@ vi.mock('next/dynamic', () => ({
   default: () => () => null,
 }))
 
-import { SettingsModal } from '@/components/table/PokerTable'
+import { SettingsModal } from '@/components/table/SettingsModal'
 
 type SettingsModalProps = React.ComponentProps<typeof SettingsModal>
 

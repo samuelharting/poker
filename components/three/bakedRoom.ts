@@ -43,7 +43,7 @@ export interface BakedRoomManifest {
     gain?: number
     /** Felt only: flat light added under the lightmap (the realtime felt's sheen and ambient). */
     lift?: number
-    /** Matches the group to the realtime room, 6 RGB coefficients (see BAKED_FIT_BASIS); scripts/calibrate-baked-room.mjs writes it. */
+    /** Matches the group to the realtime room, 7 RGB coefficients (see BAKED_FIT_BASIS); scripts/calibrate-baked-room.mjs writes it. */
     fit?: number[]
     members: Array<{ key: string; verts: number; index: number }>
   }>
@@ -144,33 +144,34 @@ function printBakedFelt(material: THREE.MeshBasicMaterial, lift: number) {
 /**
  * The Cycles bake is close to the realtime room, not equal to it: warmer wood, a
  * flat rail without its lamp sheen, a darker left side. Each group therefore
- * carries a smooth correction, log(realtime / baked) as a quadratic over the
+ * carries a smooth correction, log(realtime / baked) as a low polynomial over the
  * room, fitted from the seated camera (which never moves, so even the soft
  * highlight on the leather can be part of it). One exp per pixel, one program.
  */
-export const BAKED_FIT_BASIS = 'fit[0] + fit[1] * p.x + fit[2] * p.z + fit[3] * p.x * p.x + fit[4] * p.z * p.z + fit[5] * p.y'
+export const BAKED_FIT_BASIS = 'fit[0] + fit[1] * p.x + fit[2] * p.z + fit[3] * p.x * p.x + fit[4] * p.z * p.z + fit[5] * p.y + fit[6] * p.x * p.x * p.x * p.x'
 const FIT_SCALE = 'vec3(6.0, 4.0, 6.0)'
 
 function fitBaked(material: THREE.MeshBasicMaterial, coefficients: number[] | undefined) {
   const off = process.env.NODE_ENV !== 'production' && (globalThis as { __pokerBakedFit?: boolean }).__pokerBakedFit === false
-  const values = !off && coefficients?.length === 18 ? coefficients : new Array<number>(18).fill(0)
-  const uniform = { value: Array.from({ length: 6 }, (_, index) => new THREE.Vector3().fromArray(values, index * 3)) }
+  const values = !off && coefficients?.length === 21 ? coefficients : new Array<number>(21).fill(0)
+  const uniform = { value: Array.from({ length: 7 }, (_, index) => new THREE.Vector3().fromArray(values, index * 3)) }
   const before = material.onBeforeCompile
   const key = material.customProgramCacheKey()
   material.onBeforeCompile = (shader, renderer) => {
     before.call(material, shader, renderer)
     shader.uniforms.fit = uniform
     shader.vertexShader = `varying vec3 vBakedAt;\n${shader.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vBakedAt = position;')
-    shader.fragmentShader = `varying vec3 vBakedAt;\nuniform vec3 fit[6];\n${shader.fragmentShader}`.replace(
+    shader.fragmentShader = `varying vec3 vBakedAt;\nuniform vec3 fit[7];\n${shader.fragmentShader}`.replace(
       '#include <opaque_fragment>',
       `{
         vec3 p = vBakedAt / ${FIT_SCALE};
+        p.x = clamp(p.x, -1.35, 1.35);
         outgoingLight *= exp(clamp(${BAKED_FIT_BASIS}, -1.6, 1.6));
       }
       #include <opaque_fragment>`
     )
   }
-  material.customProgramCacheKey = () => `${key}|baked-fit-v1`
+  material.customProgramCacheKey = () => `${key}|baked-fit-v2`
 }
 
 /** Smooth normals from the positions alone (the asset carries none): corners in the same place share one, so UV seams never show. */

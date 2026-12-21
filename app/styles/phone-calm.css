@@ -153,7 +153,6 @@
 
 .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) :is(.mobile-edge-seat-stack, .mobile-hero-seat-stack) {
   color: var(--calm-text);
-  font-size: var(--calm-fs-l);
   font-weight: 800;
 }
 

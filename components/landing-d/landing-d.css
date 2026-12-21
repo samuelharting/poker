@@ -79,6 +79,14 @@
   transition: visibility 0s linear 0s;
 }
 
+/* Phones: their own still. The wide one, cropped to a phone, showed a giant
+   "HOME GAME" behind the live room while it faded in. */
+@media (max-aspect-ratio: 3 / 4) {
+  .ld-poster {
+    background-image: url('/landing/home-poster-tall.webp');
+  }
+}
+
 .ld-poster > * {
   position: absolute;
   pointer-events: none;

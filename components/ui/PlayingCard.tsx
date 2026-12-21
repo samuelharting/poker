@@ -2,7 +2,7 @@
 
 import type { Card } from '@/lib/poker/types'
 import clsx from 'clsx'
-import React, { type CSSProperties } from 'react'
+import React, { memo, type CSSProperties } from 'react'
 
 interface PlayingCardProps {
   card?: Card
@@ -372,7 +372,7 @@ function SuitIcon({ suit }: { suit: Card['suit'] }) {
   )
 }
 
-export function PlayingCard({
+export const PlayingCard = memo(function PlayingCard({
   card,
   faceDown = false,
   size = 'md',
@@ -436,4 +436,4 @@ export function PlayingCard({
       </div>
     </div>
   )
-}
+})

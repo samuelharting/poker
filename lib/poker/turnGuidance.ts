@@ -94,12 +94,12 @@ export function getBlindTip(input: TurnPromptInput): string | null {
   const toCall = Math.max(0, input.toCall)
   if (input.isSB && !input.isBB) {
     if (toCall <= 0) return null
-    return `You posted the small blind (${formatChips(input.myBet)}). Call ${formatChips(toCall)} more to see the flop, or fold.`
+    return `You are the small blind. ${formatChips(toCall)} more to see the flop.`
   }
 
   // Facing a raise the prompt's context line already says it all.
   if (input.isBB && toCall <= 0) {
-    return `You posted the big blind (${formatChips(input.myBet)}). Nobody raised, so you can check to see the flop for free.`
+    return `You are the big blind. Nobody raised, so check is free.`
   }
 
   return null

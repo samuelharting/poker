@@ -126,9 +126,6 @@
 
 /* Idle tease: the near edge lifts a hair under the cursor. */
 @media (hover: hover) {
-  .own-card-row.is-concealed:not(.is-peeking):hover .own-card-cover-curl {
-    transform: rotateX(9deg);
-  }
 
   .own-card-row.is-concealed:not(.is-peeking):hover .own-card-cover-sheen {
     opacity: 0.35;
@@ -212,11 +209,6 @@
   .own-hand-peek-hint-mouse {
     display: none;
   }
-}
-
-@keyframes peekHintBob {
-  0%, 100% { transform: translate(-50%, 0); }
-  50% { transform: translate(-50%, -3px); }
 }
 
 /* The strength readout only exists while you're looking; ease it in. */
@@ -328,7 +320,9 @@
   transition: transform 100ms ease-out 100ms;
 }
 
-.own-card-row[data-peek-style='flip'] .own-card-peek-face {
+/* Concealed rows only: once the hand is over the cover is gone, and a face still
+   turned edge-on would leave you with no cards at all at the showdown. */
+.own-card-row.is-concealed[data-peek-style='flip'] .own-card-peek-face {
   transform: rotateY(-90deg);
   transition: transform 100ms ease-in;
 }
@@ -338,7 +332,7 @@
   transition: transform 100ms ease-in;
 }
 
-.own-card-row[data-peek-style='flip']:is(.is-peeking, .is-peek-held, .is-peek-open) .own-card-peek-face {
+.own-card-row.is-concealed[data-peek-style='flip']:is(.is-peeking, .is-peek-held, .is-peek-open) .own-card-peek-face {
   transform: none;
   transition: transform 110ms ease-out 100ms;
 }

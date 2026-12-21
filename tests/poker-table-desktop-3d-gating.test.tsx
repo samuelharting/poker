@@ -567,7 +567,7 @@ describe('PokerTable desktop 3D gate', () => {
     expect(markup).toContain('Villain wants to see your cards')
     expect(markup).toContain('permission expires after this hand')
     expect(markup).toContain('>Keep hidden</button>')
-    expect(markup).toContain('>Allow this hand</button>')
+    expect(markup).toContain('aria-label="Allow this hand"')
   })
 
   it('keeps accidental opponent card data concealed from an active viewer', () => {
@@ -1572,7 +1572,7 @@ describe('PokerTable table-management controls', () => {
   })
 
   it('uses explicit, mobile-safe labels for player management controls', () => {
-    const tableSource = readFileSync(join(process.cwd(), 'components', 'table', 'PokerTable.tsx'), 'utf8')
+    const tableSource = readFileSync(join(process.cwd(), 'components', 'table', 'SettingsModal.tsx'), 'utf8')
 
     expect(tableSource).toContain('Add chips')
     expect(tableSource).toContain('Remove chips')

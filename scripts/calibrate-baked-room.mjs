@@ -2,7 +2,7 @@
 //
 // Renders the empty room from the seated camera twice in a dev build (realtime at rung 1.0, baked at 2.0
 // with its correction off), in linear light before tone mapping, and fits log(realtime / baked) per baked
-// group and colour channel as a smooth quadratic over the room. Writes `fit` into baked-room.json.
+// group and colour channel as a low polynomial over the room. Writes `fit` into baked-room.json.
 //
 // Usage: POKER_APP_URL=http://localhost:3477 node scripts/calibrate-baked-room.mjs [--dry]
 import { chromium } from '@playwright/test'
@@ -127,37 +127,37 @@ manifest.groups.forEach((group, index) => {
   for (let pixel = 0; pixel < W * H; pixel += 1) {
     const o = pixel * 4
     if (Math.round(baked.where[o + 3]) !== index + 1) continue
-    const [x, y, z] = [baked.where[o] / 6, baked.where[o + 1] / 4, baked.where[o + 2] / 6]
+    const [x, y, z] = [Math.max(-1.35, Math.min(1.35, baked.where[o] / 6)), baked.where[o + 1] / 4, baked.where[o + 2] / 6]
     const a = [live.colour[o], live.colour[o + 1], live.colour[o + 2]]
     const b = [baked.colour[o], baked.colour[o + 1], baked.colour[o + 2]]
     if (![...a, ...b].every(value => Number.isFinite(value) && value < 4)) continue
-    rows.push({ basis: [1, x, z, x * x, z * z, y], a, b })
+    rows.push({ basis: [1, x, z, x * x, z * z, y, x ** 4], a, b })
   }
   if (rows.length < 60) { delete group.fit; console.log(group.name, group.rep, `${rows.length} px: left as baked`); return }
-  const fit = new Array(18).fill(0)
+  const fit = new Array(21).fill(0)
   const before = [0, 0, 0]
   for (let channel = 0; channel < 3; channel += 1) {
     const data = rows.map(row => ({ basis: row.basis, target: Math.log((row.a[channel] + 0.004) / (row.b[channel] + 0.004)), light: Math.min(row.a[channel] + row.b[channel], 0.6) + 0.01 }))
     before[channel] = Math.exp(data.reduce((sum, row) => sum + row.target * row.light, 0) / data.reduce((sum, row) => sum + row.light, 0))
-    let solution = new Array(6).fill(0)
+    let solution = new Array(7).fill(0)
     for (let round = 0; round < 6; round += 1) {
-      const A = Array.from({ length: 6 }, () => new Array(6).fill(0))
-      const rhs = new Array(6).fill(0)
+      const A = Array.from({ length: 7 }, () => new Array(7).fill(0))
+      const rhs = new Array(7).fill(0)
       let total = 0
       for (const row of data) {
         const miss = row.target - row.basis.reduce((sum, value, k) => sum + value * solution[k], 0)
         // Edges, posters and highlights that do not line up count little.
         const weight = row.light / (1 + (round ? (miss / 0.25) ** 2 : 0))
         total += weight
-        for (let i = 0; i < 6; i += 1) {
+        for (let i = 0; i < 7; i += 1) {
           rhs[i] += weight * row.basis[i] * row.target
-          for (let j = 0; j < 6; j += 1) A[i][j] += weight * row.basis[i] * row.basis[j]
+          for (let j = 0; j < 7; j += 1) A[i][j] += weight * row.basis[i] * row.basis[j]
         }
       }
-      for (let i = 1; i < 6; i += 1) A[i][i] += total * 0.002
+      for (let i = 1; i < 7; i += 1) A[i][i] += total * 0.002
       solution = solve(A, rhs)
     }
-    for (let i = 0; i < 6; i += 1) fit[i * 3 + channel] = Math.round(solution[i] * 1000) / 1000
+    for (let i = 0; i < 7; i += 1) fit[i * 3 + channel] = Math.round(solution[i] * 1000) / 1000
   }
   group.fit = fit
   console.log(group.name, group.rep, `${rows.length} px, realtime/baked was`, before.map(value => value.toFixed(2)).join(' '))

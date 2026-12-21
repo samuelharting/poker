@@ -109,7 +109,7 @@ describe('OwnHand peeking (live hand)', () => {
 
   it('shows the short look hint until the first peek of the session', () => {
     const markup = renderToStaticMarkup(<OwnHand cards={cards} isActing={false} concealed />)
-    expect(markup).toContain('Hold or tap to look')
+    expect(markup).toContain('Tap to look')
     expect(markup).toContain('Hold Space or click to look')
     expect(markup).not.toContain('Tap to peek')
   })

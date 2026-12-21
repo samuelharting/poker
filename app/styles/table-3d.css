@@ -94,21 +94,12 @@
   align-items: center;
   column-gap: 10px;
   row-gap: 2px;
-  min-width: 132px;
   max-width: 190px;
   padding: 7px 12px 8px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 60%),
-    var(--surface-glass-strong);
-  box-shadow: var(--shadow-2);
   backdrop-filter: blur(10px) saturate(1.2);
   text-align: left;
-  transition:
-    box-shadow var(--dur-base) var(--ease-out),
-    border-color var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-pop);
 }
 
 .desktop-3d-stage .cinematic-seat .cinematic-seat-target:hover .cinematic-seat-panel,
@@ -128,7 +119,6 @@
 .desktop-3d-stage .cinematic-seat .cinematic-seat-topline strong {
   overflow: hidden;
   min-width: 0;
-  font-size: var(--fs-14);
   font-weight: 700;
   line-height: 1.2;
   letter-spacing: 0.01em;
@@ -140,8 +130,6 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  height: 18px;
-  padding: 0 6px;
   border-radius: var(--r-pill);
   font-family: var(--font-display);
   font-size: 9px;
@@ -154,16 +142,6 @@
   display: none;
 }
 
-.desktop-3d-stage .cinematic-seat .cinematic-blind-role.is-big {
-  background: var(--c-ruby-500);
-  color: #fff;
-}
-
-.desktop-3d-stage .cinematic-seat .cinematic-blind-role.is-small {
-  background: var(--c-brass-400);
-  color: var(--c-text-on-brass);
-}
-
 .desktop-3d-stage .cinematic-seat .cinematic-seat-meta {
   grid-column: 1 / -1;
   display: flex;
@@ -173,14 +151,6 @@
   min-width: 0;
 }
 
-.desktop-3d-stage .cinematic-seat .cinematic-seat-meta b {
-  font-family: var(--font-display);
-  font-size: var(--fs-12);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--c-felt-300);
-}
-
 .desktop-3d-stage .cinematic-seat .cinematic-seat-meta small {
   overflow: hidden;
   max-width: 96px;
@@ -188,7 +158,6 @@
   border-radius: var(--r-pill);
   background: rgba(255, 255, 255, 0.07);
   color: var(--c-text-2);
-  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-overflow: ellipsis;
@@ -248,18 +217,6 @@
   }
 }
 
-@keyframes seat-winner-pop {
-  0% {
-    transform: scale(0.9);
-  }
-  60% {
-    transform: scale(1.08);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
 /* Revealed opponent cards sit above the plate; face-down backs are shown on
    the felt in 3D, so the small DOM backs are hidden. */
 
@@ -315,21 +272,6 @@
   line-height: 1;
 }
 
-.desktop-3d-stage .cinematic-seat .cinematic-hole-cards i.is-back {
-  background: linear-gradient(160deg, #c9303f, #8e1a2b);
-}
-
-@keyframes seat-cards-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.85);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 /* Bet label anchored to the chips on the felt ------------------------------ */
 
 .desktop-3d-stage .cinematic-seat .cinematic-seat-bet {
@@ -380,9 +322,6 @@
 
 .desktop-3d-stage .cinematic-seat .card-reveal-seat-button {
   position: absolute;
-  left: 50%;
-  top: calc(100% + 6px);
-  transform: translateX(-50%);
   pointer-events: auto;
 }
 
@@ -434,9 +373,7 @@
 .table-scene[data-desktop-three='true'] .pot-display-card {
   display: flex;
   align-items: baseline;
-  gap: 8px;
   min-width: 0;
-  padding: 6px 14px 7px;
   border: 1px solid var(--line-brass);
   border-radius: var(--r-pill);
   background: var(--surface-glass-strong);
@@ -447,7 +384,6 @@
 .table-scene[data-desktop-three='true'] .pot-display-label {
   color: var(--c-brass-400);
   font-family: var(--font-display);
-  font-size: 10px;
   font-weight: 700;
   letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
@@ -456,7 +392,6 @@
 .table-scene[data-desktop-three='true'] .pot-display-value {
   color: var(--c-cream-50);
   font-family: var(--font-display);
-  font-size: var(--fs-20);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -487,8 +422,6 @@
   z-index: 4;
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  padding: 6px 14px 7px;
   border: 1px solid var(--line-brass);
   border-radius: var(--r-pill);
   background: var(--surface-glass-strong);
@@ -507,7 +440,6 @@
 .desktop-3d-stage .payout-pot-readout span {
   color: var(--c-brass-400);
   font-family: var(--font-display);
-  font-size: 10px;
   font-weight: 700;
   letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
@@ -516,16 +448,12 @@
 .desktop-3d-stage .payout-pot-readout b {
   color: var(--c-cream-50);
   font-family: var(--font-display);
-  font-size: var(--fs-20);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
 /* The action tray already states the amount to call. */
-.table-scene[data-desktop-three='true'] .table-surface .pot-display .pot-to-call {
-  display: none;
-}
 
 /* Showdown: the winner card is a toast under the HUD; chips fly in 3D -------- */
 
@@ -535,9 +463,7 @@
 
 .table-scene[data-desktop-three='true'] .table-seat-winner-announcements {
   position: fixed;
-  inset: 84px 0 auto;
   display: flex;
-  justify-content: center;
   pointer-events: none;
   z-index: 6;
 }
@@ -547,23 +473,15 @@
   inset: auto;
   display: grid;
   gap: 8px;
-  min-width: 300px;
-  max-width: 460px;
   padding: 12px 18px 14px;
   border: 1px solid rgba(242, 199, 102, 0.75);
   border-radius: 20px;
-  background:
-    radial-gradient(120% 140% at 50% 0%, rgba(242, 199, 102, 0.24), transparent 60%),
-    var(--surface-glass-strong);
   box-shadow: var(--shadow-3), var(--glow-brass);
   transform: none;
-  animation: winner-toast-in 560ms var(--ease-pop) both;
 }
 
 .table-scene[data-desktop-three='true'] .table-hand-result-kicker {
-  color: var(--c-brass-400);
   font-family: var(--font-display);
-  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.18em;
   text-align: center;
@@ -586,15 +504,11 @@
 }
 
 .table-scene[data-desktop-three='true'] .table-hand-result-player strong {
-  color: var(--c-cream-50);
   font-family: var(--font-display);
-  font-size: 17px;
   font-weight: 700;
 }
 
 .table-scene[data-desktop-three='true'] .table-hand-result-player small {
-  color: var(--c-text-2);
-  font-size: 12px;
   font-weight: 600;
 }
 
@@ -605,17 +519,6 @@
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 0 18px rgba(57, 199, 149, 0.55);
-}
-
-@keyframes winner-toast-in {
-  0% {
-    opacity: 0;
-    transform: translateY(-16px) scale(0.9);
-  }
-  100% {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 /* Showdown narration pill (top centre) and the 3D-only payout. */
@@ -924,11 +827,6 @@
    projected chip point. Colour says what it was: call calm, bet / raise gold,
    all-in red, blinds small. */
 .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet {
-  --bet-bg: rgba(9, 13, 15, 0.95);
-  --bet-ink: #ffffff;
-  --bet-edge: rgba(236, 242, 245, 0.85);
-  --bet-tag: rgba(205, 226, 238, 0.9);
-  --bet-glow: rgba(255, 255, 255, 0.5);
   position: absolute;
   left: 50%;
   top: 100%;
@@ -941,10 +839,7 @@
   padding: 0.14em 0.56em 0.2em;
   border: 2px solid var(--bet-edge);
   border-radius: 999px;
-  background: var(--bet-bg);
-  color: var(--bet-ink);
   font-family: var(--font-display);
-  font-size: clamp(15px, 1.1vw, 21px);
   font-weight: 800;
   line-height: 1.12;
   letter-spacing: 0;
@@ -955,7 +850,6 @@
   transform-origin: 50% 100%;
   transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 6px));
   pointer-events: none;
-  animation: r10-bet-land 760ms cubic-bezier(0.2, 0.8, 0.25, 1) backwards;
 }
 
 .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet small {
@@ -1014,7 +908,6 @@
   --bet-bg: #d8232f;
   --bet-ink: #ffffff;
   --bet-edge: #ffd9dc;
-  --bet-tag: #ffe5e7;
   --bet-glow: rgba(255, 70, 80, 0.8);
   background: linear-gradient(180deg, #ff4f59, #c41a26);
   font-size: clamp(16px, 1.2vw, 23px);
@@ -1053,7 +946,6 @@
   position: absolute;
   left: 50%;
   top: calc(100% + 6px);
-  display: flex;
   gap: 0.4em;
   align-items: baseline;
   padding: 0.18em 0.7em 0.22em;
@@ -1198,9 +1090,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet {
-    animation: none;
-  }
 
   .desktop-3d-stage .rit3d-marker {
     transition: none;

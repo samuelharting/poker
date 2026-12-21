@@ -769,9 +769,6 @@
 }
 
 /* Chill on a wide screen: the same band, centred and narrower. */
-.room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] > .mobile-betting-panel.action-area {
-  width: min(100%, 620px);
-}
 
 @media (prefers-reduced-motion: reduce) {
   .table-scene .action-area,
@@ -825,19 +822,9 @@
   letter-spacing: 0.03em;
 }
 
-.table-scene .betting-tray.action-area .btn-action.action-slot.is-pre .btn-action-main,
-.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot.is-pre > span:not(.action-slot-box) {
-  font-size: 11.5px;
-  letter-spacing: 0.02em;
-}
-
 .room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot > span:not(.action-slot-box) {
   font-size: 15px;
   letter-spacing: 0.03em;
-}
-
-.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot.is-pre > span:not(.action-slot-box) {
-  font-size: 13px;
 }
 
 /* Pre-action labels ("Check/Fold") are the longest: a size that always fits. */
