@@ -246,10 +246,29 @@ export function dogHandHash(hand: number, salt: number) {
 }
 
 /** How fast each lying channel follows its target (per second). */
-const HEAD_UP_RATE = 4.2
-const HEAD_DOWN_RATE = 1.1
+const HEAD_UP_RATE = 5.6
+const HEAD_DOWN_RATE = 1.9
+const HEAD_ROUTINE_RATE = 9
 const EARS_RATE = 6
-const GAZE_RATE = 2.2
+const GAZE_RATE = 4
+
+/** A value with weight: it gathers speed and settles (critically damped, exact for any step), so a head never jerks off the blanket. */
+interface Eased { value: number; speed: number }
+function ease(channel: Eased, target: number, rate: number, dt: number) {
+  const away = channel.value - target
+  const drive = (channel.speed + rate * away) * dt
+  const decay = Math.exp(-rate * dt)
+  channel.speed = (channel.speed - rate * drive) * decay
+  channel.value = target + (away + drive) * decay
+  return channel.value
+}
+
+/** One breath over a phase of 0..2 pi, -1..1: in quickly, out slowly, a rest before the next. */
+export function dogBreath(phase: number) {
+  const t = phase / (Math.PI * 2)
+  if (t < 0.36) return -1 + 2 * smooth(t / 0.36)
+  return 1 - 2 * smooth((t - 0.36) / 0.46)
+}
 
 export class DogBrain {
   /** Where it lies now (or where the running routine started). */
@@ -277,6 +296,8 @@ export class DogBrain {
   private seed: number
   private lastTime = Number.NaN
   private breathPhase = 0
+  private headEase: Eased = { value: 0, speed: 0 }
+  private gazeEase: Eased = { value: 0, speed: 0 }
   /** The hand of the last get-up a cue started (at most one per hand). */
   private cueGetUpHand = Number.NaN
   private wasAwake = false
@@ -460,12 +481,13 @@ export class DogBrain {
     }
     // Channels ease toward their targets (frame-rate independent, no pops on a cue).
     const head = this.pose.head
-    const headRate = headTarget > head ? (routine ? 6 : HEAD_UP_RATE) : routine ? 6 : HEAD_DOWN_RATE
-    pose.head = head + (headTarget - head) * (1 - Math.exp(-dt * headRate))
+    const headRate = routine ? HEAD_ROUTINE_RATE : headTarget > head ? HEAD_UP_RATE : HEAD_DOWN_RATE
+    pose.head = clamp01(ease(this.headEase, headTarget, headRate, dt))
     pose.ears += (earsTarget - pose.ears) * (1 - Math.exp(-dt * EARS_RATE))
-    pose.gaze += (gazeTarget - pose.gaze) * (1 - Math.exp(-dt * GAZE_RATE))
+    pose.gaze = ease(this.gazeEase, gazeTarget, GAZE_RATE, dt)
     pose.scan = scan
     if (reducedMotion) {
+      this.headEase.value = this.headEase.speed = this.gazeEase.value = this.gazeEase.speed = 0
       pose.head = 0
       pose.ears = 0
       pose.gaze = 0
@@ -494,7 +516,7 @@ export class DogBrain {
     // Breath: one phase that only changes speed (asleep slow, awake quicker, up or alert quicker still).
     const period = routine || alert ? DOG_BREATH_ALERT_SECONDS : awake ? DOG_BREATH_AWAKE_SECONDS : DOG_BREATH_SECONDS
     this.breathPhase = (this.breathPhase + (dt / period) * Math.PI * 2) % (Math.PI * 2)
-    pose.breath = Math.sin(this.breathPhase)
+    pose.breath = dogBreath(this.breathPhase)
     pose.act = routine ? (local.bow > 0.05 ? 'stretch' : 'routine') : alert ? 'alert' : awake ? 'awake' : time - this.lookAt < lookSeconds ? 'look' : 'asleep'
     return pose
   }
@@ -573,12 +595,21 @@ export function createDogBedGeometry() {
     return local < 0.22 ? 0.42 : local > 0.9 ? 1.5 : 1
   }
   const plaid = (x: number, _y: number, z: number) => stripe(x - bed.x, 0.9) * stripe(z - bed.z, 0.9)
-  parts.push(tint(new THREE.BoxGeometry(bw, bed.blanket, bl).translate(bed.x, topY - bed.blanket / 2 - 0.004, bed.z), '#5e2320'))
-  parts.push(tint(new THREE.PlaneGeometry(bw, bl, 28, 44).rotateX(-Math.PI / 2).translate(bed.x, topY, bed.z), '#96332c', plaid))
+  parts.push(tint(new THREE.BoxGeometry(bw, bed.blanket, bl).translate(bed.x, topY - bed.blanket / 2 - 0.03, bed.z), '#5e2320'))
+  // The top lies in soft folds (only ever down from the flat: paws rest on it), so the lamp shades it.
+  const top = new THREE.PlaneGeometry(bw, bl, 28, 44).rotateX(-Math.PI / 2)
+  const folds = top.getAttribute('position')
+  for (let index = 0; index < folds.count; index += 1) {
+    const x = folds.getX(index)
+    const z = folds.getZ(index)
+    folds.setY(index, -0.0125 + 0.0075 * Math.sin(x * 5.1 + z * 2.3) + 0.005 * Math.sin(z * 7.7 - x * 3.4 + 1))
+  }
+  top.computeVertexNormals()
+  parts.push(tint(top.translate(bed.x, topY, bed.z), '#ab3b32', plaid))
   // A corner of the blanket hangs over the room side.
   parts.push(tint(
     new THREE.PlaneGeometry(2.2, 0.42, 20, 3).rotateY(-Math.PI / 2).translate(bed.x - bed.width / 2 + 0.03, topY - 0.24, bed.z + 0.9),
-    '#96332c',
+    '#ab3b32',
     plaid
   ))
   parts.push(tint(new THREE.SphereGeometry(0.09, 10, 8).translate(bed.x - 1.2, topY + 0.09, bed.z + 2.1), '#b9c93a'))
