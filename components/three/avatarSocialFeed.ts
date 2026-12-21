@@ -153,7 +153,7 @@ function facePosition(target: SocialSeat, out: THREE.Vector3) {
 export function setSeatSocialStats(
   social: AvatarSocialInput,
   player: Pick<ThreePlayerView, 'bet' | 'stack' | 'committed' | 'status' | 'hasCards' | 'isOutOfHand' | 'odds'>,
-  view: { currentBet: number; bigBlind: number }
+  view: { currentBet: number; bigBlind: number; handNumber?: number; pot?: number; communityCards?: readonly unknown[] }
 ) {
   const inHand = player.hasCards && !player.isOutOfHand
   social.allIn = inHand && player.status === 'all_in'
@@ -166,6 +166,16 @@ export function setSeatSocialStats(
   const toCall = Math.max(0, view.currentBet - player.bet)
   social.facingBet = Math.max(0, Math.min(1, Math.log2(toCall / Math.max(1, view.bigBlind) + 1) / 3.5))
   social.oddsWin = player.odds && Number.isFinite(player.odds.winPercent) ? player.odds.winPercent : -1
+  // (Players alive round) Keys for the reaction pickers: server values, the same on every client.
+  const hand = view.handNumber ?? -1
+  if (hand !== social.potHand) {
+    social.potHand = hand
+    social.potPeak = 0
+  }
+  social.potPeak = Math.max(social.potPeak, Number.isFinite(view.pot) ? view.pot! : 0)
+  social.potBlinds = social.potPeak / Math.max(1, view.bigBlind)
+  social.handKey = hand >= 0 ? String(hand) : ''
+  social.turnKey = hand >= 0 ? `${hand}:${view.communityCards?.length ?? 0}:${view.currentBet}:${player.bet}` : ''
 }
 
 /** Per seat, per frame: fills the moment-to-moment social input (events and bearings). */

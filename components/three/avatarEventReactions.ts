@@ -68,6 +68,8 @@ export const FACING_TANK = 0
 export const FACING_CHIN = 1
 export const FACING_NECK = 2
 export const FACING_STARE = 3
+export const CHECK_KNUCKLE = 0
+export const CHECK_TAP = 1
 
 /** A pot this big (in big blinds) or bigger is a big pot: the big win and big loss reactions play. */
 export const BIG_POT_BLINDS = 24

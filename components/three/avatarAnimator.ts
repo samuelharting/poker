@@ -68,6 +68,7 @@ import {
   ALLIN_NERVOUS,
   BIG_BET_FACING,
   BIG_POT_BLINDS,
+  CHECK_KNUCKLE,
   FACING_CHIN,
   FACING_NECK,
   FACING_STARE,
@@ -303,8 +304,11 @@ export interface AvatarAnimatorInput {
   tvBearing?: readonly [number, number] | null
   /** Big idles under way at the other seats right now: how many, and a bit mask of their kinds (avatarIdleCrowd.ts). */
   idleCrowd?: { count: number; kinds: number } | null
-  /** Dev review: play this reaction now (avatarReactionDebug.ts); `elapsed` pins its clock for stills. */
-  reaction?: { family: ReactionFamily; style: number; elapsed?: number } | null
+  /**
+   * Dev review: play this reaction now (avatarReactionFeed.ts, window.__react); `elapsed` pins its
+   * clock for stills. Family 'idle' plays big idle kind `style`.
+   */
+  reaction?: { family: ReactionFamily | 'idle'; style: number; elapsed?: number } | null
 }
 
 interface Spring {
@@ -2266,7 +2270,9 @@ export function computeAvatarTargetPose(
         pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + reach
         // Knuckle rap (a fist) or a two-finger tap, by the player's style; the
         // hand dips toward the felt on each tap and cocks back between them.
-        const knuckles = getPokerActionMotionProfile('check', actionPoseOptions).checkStyle === 'knuckle'
+        const knuckles = input.reaction?.family === 'check'
+          ? input.reaction.style === CHECK_KNUCKLE
+          : getPokerActionMotionProfile('check', actionPoseOptions).checkStyle === 'knuckle'
         handShape(pose, 'R', knuckles ? 'fist' : 'tap', reach)
         // (Round 11, measured: rolled a touch so both tapping fingertips meet the felt together;
         // the middle used to dip 3 cm into it while the index hovered.)
@@ -2629,13 +2635,17 @@ export function computeAvatarTargetPose(
   // room, fixing the hat or glasses. Picked at random per player (never the
   // same one twice running), each on its own clock so the table never syncs.
   // Dev review: window.__idleForce = kind plays that big idle now (and again when it ends), even under __animQuiet.
-  const idleForce = process.env.NODE_ENV !== 'production' ? (globalThis as { __idleForce?: number }).__idleForce : undefined
+  // (__react(seat, 'idle-tv') forces one seat; `elapsed` pins the idle's clock.)
+  const seatIdle = input.reaction?.family === 'idle' ? input.reaction : null
+  const idleForce = seatIdle ? seatIdle.style : process.env.NODE_ENV !== 'production' ? (globalThis as { __idleForce?: number }).__idleForce : undefined
+  if (seatIdle && typeof seatIdle.elapsed === 'number' && state.bigIdleKind !== seatIdle.style) state.bigIdleStartedAt = Number.NEGATIVE_INFINITY
   if (typeof idleForce === 'number' && !Number.isFinite(state.bigIdleStartedAt) && !input.acting && !input.cueActive && !input.winner && !input.loser) {
     state.bigIdleStartedAt = time
     state.bigIdleKind = idleForce
     state.idleVariant = Math.floor(state.random() * 4)
     if (idleForce === IDLE_SIP && input.canSip && !input.reducedMotion) state.sipRequest = true
   }
+  if (seatIdle && typeof seatIdle.elapsed === 'number' && Number.isFinite(state.bigIdleStartedAt)) state.bigIdleStartedAt = time - seatIdle.elapsed
   // (Players alive round) Never a table of people all doing their idles at once: with IDLE_CROWD_MAX
   // other seats already in one, this seat waits a few seconds (its own beat) and looks again.
   const crowded = Boolean(input.idleCrowd && input.idleCrowd.count >= IDLE_CROWD_MAX)
