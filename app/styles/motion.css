@@ -506,7 +506,9 @@
   .desktop-3d-stage .cinematic-seat .cinematic-seat-message,
   .desktop-3d-stage .cinematic-seat .cinematic-seat-reaction,
   .room-shell[data-skin='pn'] .table-scene .mobile-edge-social {
-    animation: none;
+    /* !important: the all-in tag, the flash trends and the pot ticks above
+       use more specific selectors than these. */
+    animation: none !important;
   }
 
   .table-scene .action-area .action-slot,
