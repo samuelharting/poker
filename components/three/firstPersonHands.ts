@@ -478,7 +478,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   })
   const castMaterial = createCastShadowMaterial()
   const casts = [right, left].map((hand, index) => {
-    const cast = new THREE.Mesh(geometry, index === 0 ? castMaterial : castMaterial.clone())
+    const cast = new THREE.Mesh(geometry, index === 0 ? castMaterial : createCastShadowMaterial())
     cast.name = index === 0 ? 'first-person-hand-cast-right' : 'first-person-hand-cast-left'
     cast.frustumCulled = false
     cast.castShadow = false

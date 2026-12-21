@@ -11,6 +11,7 @@
 //   PERF_CPU=4      throttle the CPU 4x (a rough "normal laptop" main thread)
 //   PERF_USER_DATA=<dir>  keep the browser profile between runs (a returning player)
 //   PERF_PROFILE=load|steady  print the hottest functions (CDP sampling profiler)
+//   PERF_PROFILE=alloc  print who allocates during the sample window (garbage per second)
 //   PERF_LINKS=1    list every shader link (forces each link: for attribution, not timing)
 //   PERF_TIER=0|1|2 pin the quality tier (dev builds)   PERF_SCENE=1  triangle breakdown (dev builds)
 //   PERF_SHOT=<png> save a screenshot at the end
@@ -375,6 +376,7 @@ for (let waited = 0; waited < 60; waited += 1) {
 }
 result.linksBeforeSample = await page.evaluate(() => window.__linkAt.length)
 if (profileMode === 'steady') await startProfile()
+if (profileMode === 'alloc') await client.send('HeapProfiler.startSampling', { samplingInterval: 8192, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true })
 
 const load = await page.evaluate(() => {
   const tasks = window.__longTasks.slice()
@@ -486,6 +488,18 @@ const steady = await page.evaluate(async sampleSeconds => {
 }, seconds)
 result.steady = steady
 if (profileMode === 'steady') await stopProfile(`steady ${seconds}s`)
+if (profileMode === 'alloc') {
+  const { profile } = await client.send('HeapProfiler.stopSampling')
+  const self = new Map()
+  const walk = node => {
+    const key = `${node.callFrame.functionName || '(anon)'} ${node.callFrame.url.split('/').pop().split('?')[0]}:${node.callFrame.lineNumber}`
+    if (node.selfSize) self.set(key, (self.get(key) ?? 0) + node.selfSize)
+    node.children.forEach(walk)
+  }
+  walk(profile.head)
+  const total = [...self.values()].reduce((a, b) => a + b, 0)
+  console.log(`--- allocated ${(total / 1048576 / seconds).toFixed(1)} MB/s\n${[...self].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([key, bytes]) => `${(bytes / 1024 / seconds).toFixed(0).padStart(7)} KB/s  ${key}`).join('\n')}`)
+}
 result.tierAfterSample = await stageData('postFx')
 result.rendererInfo = await rendererInfo()
 result.programsByShader = await page.evaluate(() => {

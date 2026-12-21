@@ -248,6 +248,7 @@ import {
   type StageLights,
 } from './sceneLighting'
 import { DeferredPmrem } from './deferredPmrem'
+import { installMatrixWalk, updateVisibleMatrixWorld } from './matrixWalk'
 import { collectTextures, CompileQueue, LinkGuard, primeSkinnedBounds, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
 import { setPbrWorkerBaker, setReliefWorker } from './themeTextures'
 import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels, reliefToNormalInWorker } from './themeTextureWorkerClient'
@@ -1837,7 +1838,12 @@ async function requestRiggedAvatar(
     }
     avatar.model.traverse(object => {
       const mesh = object as THREE.Mesh
-      if (mesh.isMesh) mesh.renderOrder = 2
+      if (!mesh.isMesh) return
+      mesh.renderOrder = 2
+      // Lenses and hair fringes: both sides in one draw. In two, three looks their program up
+      // again for each side of each player on every frame.
+      const material = mesh.material as THREE.Material
+      if (material.transparent && material.side === THREE.DoubleSide) material.forceSinglePass = true
     })
     seat.avatarMixer = new THREE.AnimationMixer(avatar.model)
     seat.avatarLoadStatus = 'loaded'
@@ -4589,7 +4595,9 @@ function animateSeat(
       applyAvatarBoneOffset(seat, bones.get('Neck'), ...lookOffsets.neck)
       applyAvatarBoneOffset(seat, bones.get('Head'), ...lookOffsets.head)
     }
-    seat.body.updateMatrixWorld(true)
+    // (Not the hidden stand-in's parts; a body still waiting for its shaders is posed all the same.)
+    if (seat.avatar.root.visible) updateVisibleMatrixWorld(seat.body, true)
+    else seat.body.updateMatrixWorld(true)
     if (!seat.anchorsFromRig) measureRigAnchors(seat)
     solveSeatArms(seat, pose, flipOff?.target ?? null, delta)
     const blink = seat.passedOut ? 1 : reducedMotion ? 0 : getBlinkAmount(time, seat.animator.seed)
@@ -5882,6 +5890,7 @@ function createSceneRuntime(
   // them (hundreds of objects) out of the per-frame matrix walk. The scene root
   // itself never moves either, so it must not force-update every child.
   scene.matrixAutoUpdate = false
+  installMatrixWalk(scene)
   for (const object of [...roomObjects, table.group]) freezeStaticObject(object)
   // Static backdrop candidates (staticBackdrop.ts filters out casters, live receivers and anything that moves).
   for (const object of [...roomObjects, table.group, leaderboardBoard.mesh]) object.userData.staticBackdrop = true
