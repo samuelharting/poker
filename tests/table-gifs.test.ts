@@ -13,7 +13,8 @@ import {
   rememberRecentGif,
 } from '@/lib/tableGifs'
 import { parseC2S, parseS2C } from '@/shared/protocol'
-import { gifCardSize, pickerGifFromGiphy, placeGifCard } from '@/components/table/TableGifs'
+import { pickerGifFromGiphy } from '@/components/table/GifPicker'
+import { gifCardSize, placeGifCard } from '@/components/table/TableGifs'
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial))

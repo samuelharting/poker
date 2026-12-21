@@ -25,7 +25,7 @@ import {
   type PlayerProfile,
 } from '@/lib/profile'
 import { TABLE_ROOM_CODE } from '@/lib/roomCode'
-import type { ShowCardsMode } from '@/lib/poker/types'
+import type { ShowCardsMode, TableState } from '@/lib/poker/types'
 import {
   DEFAULT_POKER_SOUND_PREFERENCES,
   loadPokerSoundPreferences,
@@ -50,6 +50,8 @@ const DesktopFunLayers = dynamic(
   () => import('@/components/table/DesktopFunLayers').then(module => module.DesktopFunLayers),
   { ssr: false }
 )
+
+const NO_PLAYERS: TableState['players'] = []
 
 export default function RoomPage() {
   // One table for the crew: any /room/<code> link opens it. (Development only: /room/dev-<name>
@@ -357,16 +359,23 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
     sendMessage({ type: 'table_emote', emote })
   }, [sendMessage])
 
+  const handleTakeShot = useCallback(() => sendMessage({ type: 'take_shot' }), [sendMessage])
+  const isAway = Boolean(seatedMe?.isAway)
+  const handleToggleAway = useCallback(() => sendMessage({ type: 'set_sitting_out', sittingOut: !isAway }), [isAway, sendMessage])
+  const handleSetSittingOut = useCallback((sittingOut: boolean) => sendMessage({ type: 'set_sitting_out', sittingOut }), [sendMessage])
+  const handleToggleSettings = useCallback(() => setSettingsOpen(current => !current), [])
+  const handleToggleSound = useCallback(() => updateSoundPreferences({ muted: !soundPreferences.muted }), [soundPreferences.muted, updateSoundPreferences])
+
   return (
     <DrinkProvider
       yourId={yourId}
-      players={tableState?.players ?? []}
+      players={tableState?.players ?? NO_PLAYERS}
       events={drinkEvents}
       serverNow={tableState?.serverNow}
       isConnected={isConnected}
       drinkingEnabled={tableState?.funModeEnabled !== false}
       onOrder={orderDrink}
-      onTakeShot={() => sendMessage({ type: 'take_shot' })}
+      onTakeShot={handleTakeShot}
     >
     <div
       className="room-shell"
@@ -376,28 +385,24 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
       {isTwoDLayout ? (
         <TwoDToolbar
           settingsOpen={settingsOpen}
-          onToggleSettings={() => setSettingsOpen(current => !current)}
+          onToggleSettings={handleToggleSettings}
           isSeated={Boolean(seatedMe) && !lobbyMe?.isSpectator}
           isAway={Boolean(seatedMe?.isAway)}
           isConnected={isConnected}
           onLeaveSeat={handleLeaveSeat}
           onLeaveGame={handleLeaveGame}
-          onToggleAway={() => sendMessage({ type: 'set_sitting_out', sittingOut: !seatedMe?.isAway })}
+          onToggleAway={handleToggleAway}
           soundMuted={soundPreferences.muted}
-          onToggleSound={() => updateSoundPreferences({ muted: !soundPreferences.muted })}
+          onToggleSound={handleToggleSound}
         />
       ) : (
       <RoomHud
         isConnected={isConnected}
-        isHost={isHost}
-        playerCount={tableState?.players.length ?? 0}
-        smallBlind={tableState?.smallBlind ?? 10}
-        bigBlind={tableState?.bigBlind ?? 20}
         phase={tableState?.phase ?? null}
         settingsOpen={settingsOpen}
-        onToggleSettings={() => setSettingsOpen(current => !current)}
+        onToggleSettings={handleToggleSettings}
         soundMuted={soundPreferences.muted}
-        onToggleSound={() => updateSoundPreferences({ muted: !soundPreferences.muted })}
+        onToggleSound={handleToggleSound}
       />
       )}
 
@@ -526,7 +531,7 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
         sessionEnded={sessionEnded}
         notices={notices}
         onDismissNotice={dismissNotice}
-        onSetSittingOut={sittingOut => sendMessage({ type: 'set_sitting_out', sittingOut })}
+        onSetSittingOut={handleSetSittingOut}
       />
     </div>
     </DrinkProvider>

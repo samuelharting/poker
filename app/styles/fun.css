@@ -190,76 +190,9 @@
   initial-value: #f2c766;
 }
 
-.buzz-meter {
-  --buzz-hue: #f2c766;
-  transition: --buzz-hue 500ms ease;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 132px;
-}
-
-.buzz-meter[data-zone='sober'] { --buzz-hue: #9aa3ad; }
-.buzz-meter[data-zone='sweet'] { --buzz-hue: #5fe08a; }
-.buzz-meter[data-zone='high'] { --buzz-hue: #ff8a4c; }
-.buzz-meter[data-zone='out'] { --buzz-hue: #8f7bff; }
-
-.buzz-meter-icon {
-  font-size: 18px;
-  line-height: 1;
-  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
-}
-
-.buzz-meter-track {
-  position: relative;
-  width: 84px;
-  height: 10px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5);
-}
-
-.buzz-meter-sweet {
-  position: absolute;
-  top: -3px;
-  bottom: -3px;
-  left: calc(var(--sweet-from) * 100%);
-  width: calc((var(--sweet-to) - var(--sweet-from)) * 100%);
-  border: 1px solid rgba(95, 224, 138, 0.8);
-  border-radius: 4px;
-  background: rgba(95, 224, 138, 0.16);
-}
-
-.buzz-meter-fill {
-  position: absolute;
-  inset: 1px auto 1px 1px;
-  width: calc(var(--buzz) * (100% - 2px));
-  border-radius: 999px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.35), var(--buzz-hue));
-  box-shadow: 0 0 8px var(--buzz-hue);
-  transition: width 500ms var(--ease-out, ease), background 500ms ease;
-}
-
-.buzz-meter-water {
-  position: absolute;
-  top: 50%;
-  left: calc(var(--buzz-after-water) * 100%);
-  translate: -50% -115%;
-  font-size: 11px;
-  line-height: 1;
-  animation: fun-water-bob 1.4s ease-in-out infinite;
-}
-
 @keyframes fun-water-bob {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-2px); }
-}
-
-.buzz-meter-value {
-  min-width: 14px;
-  color: var(--buzz-hue);
-  font: 800 13px / 1 var(--font-ui);
-  font-variant-numeric: tabular-nums;
 }
 
 /* --- Sober tax: 😐 −$10 near your hand, coins draining into the pot -------- */
@@ -668,7 +601,6 @@
 
   .drink-button.is-beer.is-nudge,
   .drink-button.is-beer.is-nudge::after,
-  .buzz-meter-water,
   .pill-prompt-hero,
   .trip-board-card,
   :root[data-fun-trip='on'] .desktop-3d-stage .cinematic-seat-panel,

@@ -55,6 +55,7 @@ import { ROCKETBOX_BODY_SKIN_TONE, type RocketboxAvatarModelId } from './avatarM
 import { setAvatarSkinTone } from './avatarStyle'
 import {
   buildRealisticHandGeometry,
+  prepareRealisticHand,
   createRealisticHandMaterial,
   sleeveDebug,
   setSleeveOutfit,
@@ -477,7 +478,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   })
   const castMaterial = createCastShadowMaterial()
   const casts = [right, left].map((hand, index) => {
-    const cast = new THREE.Mesh(geometry, index === 0 ? castMaterial : castMaterial.clone())
+    const cast = new THREE.Mesh(geometry, index === 0 ? castMaterial : createCastShadowMaterial())
     cast.name = index === 0 ? 'first-person-hand-cast-right' : 'first-person-hand-cast-left'
     cast.frustumCulled = false
     cast.castShadow = false
@@ -598,7 +599,7 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
   const generation = ++hands.realisticGeneration
   if (!person) return
   loadRocketboxSource(person)
-    .then(gltf => {
+    .then(async gltf => {
       if (hands.disposed || hands.realisticGeneration !== generation) return
       const source = createRealisticHandSource(gltf.scene)
       if (!source) {
@@ -607,7 +608,10 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
       }
       const shapes = getHandShapePoses()
       // The same gestures, with a real hand's resting fan, curl and thumb.
-      const geometry = buildRealisticHandGeometry(source, [...realisticHandShapes(shapes, person), realisticHoldShape(shapes), ...realisticFlipShapes(shapes, person), ...realisticPropShapes(shapes, person)], realisticShapeReference(shapes))
+      const specs = [...realisticHandShapes(shapes, person), realisticHoldShape(shapes), ...realisticFlipShapes(shapes, person), ...realisticPropShapes(shapes, person)]
+      const prepared = await prepareRealisticHand(source, specs, realisticShapeReference(shapes))
+      if (hands.disposed || hands.realisticGeneration !== generation) return
+      const geometry = buildRealisticHandGeometry(source, specs, realisticShapeReference(shapes), prepared.occlusion, prepared.built)
       setHandMorphSlots(geometry, REALISTIC_SLOTS)
       geometry.userData.handSites = measureRealisticHandSites(source, geometry)
       setSleeveOutfit(source, person)

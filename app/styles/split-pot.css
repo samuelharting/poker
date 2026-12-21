@@ -121,11 +121,6 @@
   justify-content: flex-end;
 }
 
-/* The beginner blind tip floats right above the action box: sit above it. */
-.table-scene:has(.betting-tray > .action-area-tip) .split-pot-dock[data-variant='desktop'] {
-  bottom: calc(var(--hud-tray-bottom, 20px) + var(--hud-tray-h, 196px) + 74px);
-}
-
 /* Their offer on desktop: note on top, buttons under it, so it fits the slot. */
 .split-pot-dock[data-variant='desktop'][data-state='incoming'] {
   flex-wrap: wrap;

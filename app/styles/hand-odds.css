@@ -54,11 +54,6 @@
   opacity: 0.75;
 }
 
-@keyframes odds-pill-in {
-  from { opacity: 0; transform: translateY(4px) scale(0.9); }
-  to { opacity: 1; transform: none; }
-}
-
 /* Desktop 3D nameplate: the pill rides on the stack line, so the name keeps
    its full width. */
 .desktop-3d-stage .cinematic-seat .cinematic-odds-pill {
@@ -220,11 +215,6 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
-}
-
-@keyframes hand-odds-in {
-  from { opacity: 0; transform: translateY(-6px); }
-  to { opacity: 1; transform: none; }
 }
 
 @keyframes hand-odds-live {

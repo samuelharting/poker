@@ -13,8 +13,6 @@
 .room-shell[data-skin='pn'] {
   --pn-bg: #26282b;
   --pn-bg-2: #1f2123;
-  --pn-felt: #3f9b58;
-  --pn-felt-hi: #4cae66;
   --pn-rim: #1b1d1f;
   --pn-rim-edge: #34383c;
   --pn-box: #1d1f22;
@@ -32,7 +30,6 @@
   --hud-h: var(--pn-toolbar-h);
   width: 100%;
   height: 100dvh;
-  background: var(--pn-bg);
   font-family: var(--font-ui);
 }
 
@@ -201,12 +198,6 @@
   right: calc(var(--pn-rim-x) - 10px);
   border: 10px solid var(--pn-rim);
   border-radius: min(30cqw, 150px);
-  background:
-    radial-gradient(70% 55% at 50% 50%, var(--pn-felt-hi), var(--pn-felt) 75%);
-  box-shadow:
-    0 0 0 1px var(--pn-rim-edge),
-    inset 0 0 0 1px rgba(0, 0, 0, 0.25),
-    inset 0 0 28px rgba(0, 0, 0, 0.18);
   pointer-events: none;
 }
 
@@ -268,8 +259,6 @@
   margin: 0;
   padding: 5px 8px;
   border: 1px dashed rgba(255, 255, 255, 0.32);
-  border-radius: 6px;
-  background: var(--pn-bg);
   color: rgba(255, 255, 255, 0.45);
   font: inherit;
   text-align: left;
@@ -279,10 +268,6 @@
   border-color: rgba(255, 255, 255, 0.55);
   color: var(--pn-text);
   cursor: pointer;
-}
-
-.room-shell[data-skin='pn'] .mobile-arena button.pn-empty-seat:hover {
-  background: rgba(255, 255, 255, 0.08);
 }
 
 .pn-seat-number {
@@ -307,9 +292,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: auto auto;
-  grid-template-areas:
-    'name status'
-    'stack timer';
   align-content: center;
   align-items: center;
   column-gap: 4px;
@@ -318,11 +300,7 @@
   min-height: 0;
   padding: 4px 8px 5px;
   border: 1px solid var(--pn-box-line);
-  border-radius: 6px;
-  background: var(--pn-box);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
   animation: none;
-  transition: border-color 120ms linear, opacity 160ms linear;
   overflow: visible;
 }
 
@@ -334,7 +312,6 @@
   grid-area: name;
   min-width: 0;
   overflow: hidden;
-  color: var(--pn-text-2);
   font-size: 12px;
   font-weight: 600;
   line-height: 1.2;
@@ -395,32 +372,13 @@
 }
 
 .room-shell[data-skin='pn'] .mobile-seat-puck .mobile-edge-card-back {
-  width: 26px;
-  height: 36px;
   margin: 0;
-  border-radius: 3px;
   /* The shared deck back (cards.css), solid red underneath. */
-  background: var(--deck-back) center / 100% 100% no-repeat, var(--deck-back-red, #b32233);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(90, 70, 40, 0.3);
-  transform: rotate(-5deg);
   transform-origin: 50% 100%;
   transition: transform 140ms ease-out, translate 140ms ease-out;
 }
 
-.room-shell[data-skin='pn'] .mobile-seat-puck .mobile-edge-card-back + .mobile-edge-card-back {
-  margin-left: -8px;
-  transform: rotate(5deg);
-}
-
 /* Looking at their cards: the cards lift and fan out (plus the eye badge) */
-.room-shell[data-skin='pn'] .mobile-seat-puck .mobile-edge-seat-cards[data-peeking='true'] .mobile-edge-card-back {
-  translate: 0 -7px;
-  transform: rotate(-14deg);
-}
-
-.room-shell[data-skin='pn'] .mobile-seat-puck .mobile-edge-seat-cards[data-peeking='true'] .mobile-edge-card-back + .mobile-edge-card-back {
-  transform: rotate(14deg);
-}
 
 .room-shell[data-skin='pn'] .mobile-peek-eye {
   z-index: 3;
@@ -460,12 +418,9 @@
   display: grid;
   place-items: center;
   margin: 0;
-  border: 1px solid #c9ccd0;
   border-radius: 50%;
-  background: #fff;
   color: #1d1f22;
   font: 800 11px / 1 var(--font-ui);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 
 .room-shell[data-skin='pn'] [data-vseat='5'] .mobile-seat-dealer,
@@ -476,26 +431,11 @@
 }
 
 /* Acting: a bright outline and a draining bar under the box */
-.room-shell[data-skin='pn'] .mobile-edge-seat.is-acting {
-  border-color: #e9ecef;
-  box-shadow: 0 0 0 1px #e9ecef, 0 0 16px rgba(255, 255, 255, 0.35);
-}
 
 .room-shell[data-skin='pn'] .mobile-edge-seat.is-acting::after {
   content: '';
   position: absolute;
   z-index: 3;
-  left: 0;
-  bottom: -1px;
-  height: 3px;
-  width: calc(var(--turn-pct, 100) * 1%);
-  border-radius: 0 0 0 6px;
-  background: var(--pn-green);
-  transition: width 1s linear;
-}
-
-.room-shell[data-skin='pn'] .mobile-edge-seat.is-acting.is-low-time::after {
-  background: var(--pn-red);
 }
 
 .room-shell[data-skin='pn'] .mobile-edge-seat-timer {
@@ -508,14 +448,9 @@
   border: 0;
   background: none;
   box-shadow: none;
-  color: var(--pn-acting);
   font: 700 11px / 1 var(--font-ui);
   font-variant-numeric: tabular-nums;
   animation: none;
-}
-
-.room-shell[data-skin='pn'] .mobile-edge-seat-timer.is-low {
-  color: var(--pn-red);
 }
 
 .room-shell[data-skin='pn'] .mobile-edge-seat.is-folded {
@@ -531,29 +466,7 @@
   border-color: #c8423e;
 }
 
-.room-shell[data-skin='pn'] .mobile-edge-seat.is-winner,
-.room-shell[data-skin='pn'] .mobile-hero-seat.is-winner {
-  border-color: #f3eaa0;
-  background: #fbf6c9;
-  box-shadow: 0 0 14px rgba(251, 246, 201, 0.45);
-}
-
-.room-shell[data-skin='pn'] .mobile-edge-seat.is-winner .mobile-edge-seat-name,
-.room-shell[data-skin='pn'] .mobile-edge-seat.is-winner .mobile-edge-seat-stack,
-.room-shell[data-skin='pn'] .mobile-hero-seat.is-winner .mobile-hero-seat-name,
-.room-shell[data-skin='pn'] .mobile-hero-seat.is-winner .mobile-hero-seat-stack,
-.room-shell[data-skin='pn'] .mobile-hero-seat.is-winner .mobile-hero-seat-status {
-  color: #1d1f22;
-}
-
 /* Showdown: board cards that are not part of the winning hand step back */
-.room-shell[data-skin='pn'] .mobile-board-zone .community-cards:has(.card-highlighted) .card:not(.card-highlighted) {
-  opacity: 0.5;
-}
-
-.room-shell[data-skin='pn'] .mobile-edge-seat.is-self {
-  border-color: #5b6067;
-}
 
 /* Last action / blind / away: a small tag at the top right of the box */
 .room-shell[data-skin='pn'] .mobile-seat-status {
@@ -599,16 +512,7 @@
   translate: -50% 0;
   display: grid;
   justify-items: center;
-  gap: 1px;
   white-space: nowrap;
-}
-
-.room-shell[data-skin='pn'] .mobile-seat-status.is-win .mobile-seat-action {
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: #2e9d55;
-  color: #fff;
-  font-size: 11px;
 }
 
 .room-shell[data-skin='pn'] .mobile-seat-hand {
@@ -690,15 +594,8 @@
   min-width: 28px;
   height: 26px;
   padding: 0 7px;
-  border: 0;
   border-radius: 999px;
-  background: #f1f56a;
-  color: #1d1f22;
-  font: 700 12px / 1 var(--font-ui);
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  animation: pnBetIn 160ms ease-out both;
 }
 
 .room-shell[data-skin='pn'] .mobile-bet-indicator strong {
@@ -720,25 +617,10 @@
   position: absolute;
   z-index: 0;
   left: 50%;
-  bottom: calc(100% - 12px);
   display: flex;
-  gap: 2px;
   margin: 0;
   translate: -50% 0;
   pointer-events: none;
-}
-
-.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card.card-xs,
-.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .mobile-edge-card-back {
-  width: 30px;
-  height: 42px;
-  border-radius: 4px;
-}
-
-.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .mobile-edge-card-back {
-  /* The shared deck back (cards.css), solid red underneath. */
-  background: var(--deck-back) center / 100% 100% no-repeat, var(--deck-back-red, #b32233);
-  box-shadow: inset 0 0 0 1px rgba(90, 70, 40, 0.3);
 }
 
 /* The box face covers the lower edge of the shown cards */
@@ -819,11 +701,6 @@
   gap: var(--board-gap);
 }
 
-.room-shell[data-skin='pn'] .mobile-board-zone .community-card-slot:not(.is-live) {
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  background: rgba(0, 0, 0, 0.08);
-}
-
 .room-shell[data-skin='pn'] .mobile-pot-wrap .pot-display,
 .room-shell[data-skin='pn'] .mobile-pot-wrap > * {
   margin: 0 auto;
@@ -832,14 +709,9 @@
 .room-shell[data-skin='pn'] .mobile-board-zone .pot-display {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   min-width: 96px;
   justify-content: center;
-  padding: 5px 16px;
-  border: 0;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.26);
-  box-shadow: none;
   color: var(--pn-text);
 }
 
@@ -853,11 +725,9 @@
 .room-shell[data-skin='pn'] .mobile-board-zone .card-face,
 .room-shell[data-skin='pn'] .mobile-hero-lane .card-face,
 .room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card-face {
-  border: 0;
   border-radius: 6px;
   /* Same off-white stock as the 3D faces (cards.css), kept flat and clean at phone sizes. */
   background: var(--deck-fibre), linear-gradient(to bottom right, #fffdf6 0%, #f3e9d2 100%);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
 }
 
 .room-shell[data-skin='pn'] .mobile-board-zone .card-corner-top,
@@ -953,10 +823,6 @@
   padding: 0;
 }
 
-.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed {
-  --pn-card-w: 30px;
-}
-
 .room-shell[data-skin='pn'] .mobile-hero-lane .own-hand-strength {
   margin-bottom: 4px;
   padding: 3px 10px;
@@ -971,12 +837,8 @@
   justify-self: center;
   grid-template-columns: minmax(0, 1fr);
   min-width: 128px;
-  margin-top: -14px;
   padding: 6px 12px 7px;
   border: 1px solid var(--pn-box-line);
-  border-radius: 6px;
-  background: var(--pn-box);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
 .room-shell[data-skin='pn'] .mobile-hero-avatar {
@@ -984,7 +846,6 @@
 }
 
 .room-shell[data-skin='pn'] .mobile-hero-seat-name {
-  color: var(--pn-text-2);
   font-size: 12px;
   font-weight: 600;
 }
@@ -1002,15 +863,6 @@
   text-transform: uppercase;
 }
 
-.room-shell[data-skin='pn'] .mobile-hero-seat.is-acting {
-  border-color: #e9ecef;
-  box-shadow: 0 0 0 1px #e9ecef, 0 0 16px rgba(255, 255, 255, 0.35);
-}
-
-.room-shell[data-skin='pn'] .mobile-hero-seat.is-acting .mobile-hero-seat-status {
-  color: var(--pn-acting);
-}
-
 
 .room-shell[data-skin='pn'] .mobile-hero-seat .mobile-seat-dealer {
   position: absolute;
@@ -1021,9 +873,7 @@
   display: grid;
   place-items: center;
   margin: 0;
-  border: 1px solid #c9ccd0;
   border-radius: 50%;
-  background: #fff;
   color: #1d1f22;
   font: 800 11px / 1 var(--font-ui);
 }
@@ -1036,7 +886,6 @@
   position: absolute;
   left: 50%;
   top: auto;
-  bottom: calc(100% + var(--hero-card-h) + 6px);
   translate: -50% 0;
   margin: 0;
 }
@@ -1068,10 +917,6 @@
 
 .room-shell[data-skin='pn'] .table-scene[data-layout='2d'] .social-dock-panel {
   max-height: calc(var(--vv-h, 100dvh) - var(--pn-toolbar-h) - env(safe-area-inset-top) - 16px);
-  border: 1px solid var(--pn-box-line);
-  border-radius: 8px;
-  background: var(--pn-bg-2);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   animation: none;
 }
 
@@ -1272,10 +1117,6 @@
   font: 700 14px / 1.2 var(--font-ui);
 }
 
-.room-shell[data-skin='pn'] .mobile-betting-panel .turn-prompt-context {
-  display: none;
-}
-
 .room-shell[data-skin='pn'] .mobile-tray-timer {
   position: relative;
   top: auto;
@@ -1320,17 +1161,11 @@
   justify-content: center;
   gap: 2px;
   padding: 6px 4px;
-  border: 1px solid #4a4e53;
-  border-radius: 6px;
-  background: var(--pn-btn);
-  box-shadow: none;
-  color: var(--pn-text);
   font: 800 16px / 1.1 var(--font-ui);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   transform: none;
   animation: none;
-  transition: background 80ms linear;
 }
 
 .room-shell[data-skin='pn'] .mobile-main-action::before,
@@ -1338,13 +1173,8 @@
   display: none;
 }
 
-.room-shell[data-skin='pn'] .mobile-main-action:hover:not(:disabled) {
-  background: var(--pn-btn-hover);
-}
-
 .room-shell[data-skin='pn'] .mobile-main-action:active:not(:disabled) {
   background: #484c52;
-  transform: none;
 }
 
 .room-shell[data-skin='pn'] .mobile-main-action span,
@@ -1382,7 +1212,6 @@
 
 .room-shell[data-skin='pn'] .mobile-action-raise:not(.is-opener) {
   border-color: #3fae63;
-  background: #3fae63;
   color: #fff;
 }
 
@@ -1392,7 +1221,6 @@
 
 .room-shell[data-skin='pn'] .mobile-action-raise.is-all-in {
   border-color: #d9534f;
-  background: #c8423e;
   color: #fff;
 }
 
@@ -1410,20 +1238,13 @@
   animation: none;
 }
 
-.room-shell[data-skin='pn'] .mobile-raise-step,
-.room-shell[data-skin='pn'] .mobile-raise-close {
+.room-shell[data-skin='pn'] .mobile-raise-step {
   width: 44px;
   height: 40px;
   border: 1px solid #4a4e53;
   border-radius: 6px;
   background: var(--pn-btn);
   color: var(--pn-text);
-}
-
-.room-shell[data-skin='pn'] .mobile-raise-close {
-  border-color: transparent;
-  background: none;
-  color: var(--pn-text-3);
 }
 
 .room-shell[data-skin='pn'] .mobile-bet-amount {
@@ -1524,13 +1345,6 @@
 }
 
 /* Waiting / pre-action / rabbit docks: same flat bar */
-.room-shell[data-skin='pn'] .mobile-between-hands-dock {
-  padding:
-    10px
-    max(10px, env(safe-area-inset-right))
-    calc(10px + env(safe-area-inset-bottom))
-    max(10px, env(safe-area-inset-left));
-}
 
 .room-shell[data-skin='pn'] .mobile-between-hands-dock button,
 .room-shell[data-skin='pn'] .check-fold-pre-action-dock button,
@@ -1584,15 +1398,6 @@
   .room-shell[data-skin='pn'] .mobile-arena [data-vseat='6'] { --x: 92%; --y: 50%; }
   .room-shell[data-skin='pn'] .mobile-arena [data-vseat='7'] { --x: 79%; --y: 88%; }
 
-  .room-shell[data-skin='pn'] .mobile-arena [data-vseat='1'] .mobile-edge-bet-anchor,
-  .room-shell[data-skin='pn'] .mobile-arena [data-vseat='7'] .mobile-edge-bet-anchor {
-    left: 50%;
-    right: auto;
-    top: auto;
-    bottom: calc(100% + 18px);
-    translate: -50% 0;
-  }
-
   .room-shell[data-skin='pn'] .mobile-arena [data-vseat='3'] .mobile-edge-bet-anchor,
   .room-shell[data-skin='pn'] .mobile-arena [data-vseat='5'] .mobile-edge-bet-anchor {
     left: 50%;
@@ -1616,7 +1421,6 @@
 
 /* The Chill room on a big screen: everything a step larger */
 .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-poker-field {
-  --hero-card-w: clamp(70px, 10vh, 108px);
   width: min(100%, 1400px);
 }
 
@@ -1642,10 +1446,6 @@
   height: 56px;
 }
 
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-betting-panel {
-  width: min(100%, 760px);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .room-shell[data-skin='pn'] .mobile-bet-indicator,
   .room-shell[data-skin='pn'] .mobile-edge-seat.is-acting::after {
@@ -1655,10 +1455,6 @@
 }
 
 /* Phones: the raise sheet is short-lived; CHAT / LOG step aside while it is up */
-.room-shell[data-skin='pn']:not([data-chill-wide='true']):has(.mobile-raise-sizing) .pn-log-dock,
-.room-shell[data-skin='pn']:not([data-chill-wide='true']):has(.mobile-raise-sizing) .table-scene[data-layout='2d'] .social-dock:not(.is-open) {
-  display: none;
-}
 
 .room-shell[data-skin='pn'] [data-layout='2d'] input[type='range'].mobile-raise-slider::-webkit-slider-thumb {
   width: 22px;
@@ -1692,13 +1488,8 @@
   visibility: hidden;
 }
 
-.room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card-face {
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28);
-}
-
 .room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card.card-highlighted {
   animation: none;
-  box-shadow: 0 0 0 2px var(--pn-acting);
 }
 
 /* Chill room on a wide screen: your cards sit beside your box, and the action
@@ -1720,14 +1511,11 @@
   .room-shell[data-skin='pn'] .mobile-hero-lane .own-card-row {
     position: relative;
     z-index: 1;
-    margin-right: -18px;
   }
 
   .room-shell[data-skin='pn'] .mobile-hero-seat {
     align-self: end;
     margin: 0 0 4px;
-    min-width: 150px;
-    padding-left: 26px;
   }
 }
 
@@ -1748,10 +1536,6 @@
 
 .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-betting-panel > .mobile-main-actions {
   grid-column: 2;
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-main-action {
-  min-height: 64px;
 }
 
 /* ============================================================
@@ -1834,12 +1618,6 @@
 .room-shell[data-skin='pn'] .mobile-edge-seat > .mobile-seat-odds,
 .room-shell[data-skin='pn'] .mobile-edge-seat .sticky-note-chip {
   grid-area: auto;
-}
-
-@container arena (min-aspect-ratio: 6/5) {
-  .room-shell[data-skin='pn'] .mobile-hero-seat .mobile-hero-bet-anchor {
-    bottom: calc(100% + 10px);
-  }
 }
 
 /* The whole box stays one tap target (reactions / target menu), even where
@@ -1933,24 +1711,12 @@
 /* ---- Felt: fine nap, soft light in the middle, a dark padded rail ---- */
 .room-shell[data-skin='pn'] .mobile-arena > .pn-felt {
   border-color: transparent;
-  background:
-    var(--pn-felt-noise) center / 140px 140px padding-box,
-    radial-gradient(70% 55% at 50% 46%, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0) 70%) padding-box,
-    radial-gradient(130% 100% at 50% 50%, var(--pn-felt-hi) 0%, var(--pn-felt) 55%, var(--pn-felt-lo) 100%) padding-box,
-    linear-gradient(180deg, #41464c 0%, #23262a 38%, #16181b 100%) border-box;
-  box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.55),
-    0 16px 40px rgba(0, 0, 0, 0.42),
-    inset 0 0 0 1px rgba(0, 0, 0, 0.35),
-    inset 0 0 0 2px rgba(255, 255, 255, 0.05),
-    inset 0 0 56px rgba(0, 0, 0, 0.3);
 }
 
 /* A faint betting line just inside the rail */
 .room-shell[data-skin='pn'] .mobile-arena > .pn-felt::before {
   content: '';
   position: absolute;
-  inset: 12px;
   border: 1px solid rgba(255, 255, 255, 0.075);
   border-radius: inherit;
   pointer-events: none;
@@ -2013,17 +1779,12 @@
 .room-shell[data-skin='pn'] .mobile-edge-seat.is-acting,
 .room-shell[data-skin='pn'] .mobile-hero-seat.is-acting {
   border-color: var(--pn-gold);
-  box-shadow:
-    0 0 0 1px var(--pn-gold),
-    0 0 18px rgba(242, 201, 76, 0.32),
-    0 4px 12px rgba(0, 0, 0, 0.42);
 }
 
 .room-shell[data-skin='pn'] .mobile-edge-seat.is-acting::after {
   left: 0;
   bottom: 0;
   height: 4px;
-  border-radius: 0 2px 2px 7px;
   background: linear-gradient(90deg, #3fbf6a, #6fe093);
 }
 
@@ -2033,10 +1794,6 @@
 
 .room-shell[data-skin='pn'] .mobile-edge-seat.is-acting.is-low-time {
   border-color: #ff6b66;
-  box-shadow:
-    0 0 0 1px #ff6b66,
-    0 0 18px rgba(255, 107, 102, 0.35),
-    0 4px 12px rgba(0, 0, 0, 0.42);
 }
 
 /* Seconds left: plain figures, so the name keeps its room */
@@ -2134,21 +1891,12 @@
   letter-spacing: -0.01em;
 }
 
-.room-shell[data-skin='pn'] .mobile-pot-wrap {
-  animation: pnPotIn 200ms ease-out both;
-}
-
 @keyframes pnPotIn {
   from { opacity: 0.4; scale: 0.94; }
   to { opacity: 1; scale: 1; }
 }
 
 /* ---- Board: faint spots for the streets to come, a quick deal ---- */
-.room-shell[data-skin='pn'] .mobile-board-zone .community-card-slot:not(.is-live) {
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(0, 0, 0, 0.1);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.12);
-}
 
 .room-shell[data-skin='pn'] .community-card-slot.is-revealing > .card-container {
   animation: pnBoardDeal 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -2172,11 +1920,6 @@
 /* Showdown: the winning five lift and ring in gold, the rest dim (no green wash) */
 .room-shell[data-skin='pn'] .mobile-board-zone .card {
   transition: transform 200ms ease-out, filter 200ms ease-out;
-}
-
-.room-shell[data-skin='pn'] .mobile-board-zone .community-cards:has(.card-highlighted) .card:not(.card-highlighted) {
-  opacity: 1;
-  filter: brightness(0.55) saturate(0.6);
 }
 
 .room-shell[data-skin='pn'] .mobile-board-zone .card.card-highlighted {
@@ -2234,10 +1977,6 @@
 
 .room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card.card-highlighted {
   box-shadow: none;
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-edge-seat-cards.is-revealed {
-  --pn-card-w: 40px;
 }
 
 /* ---- Winner: the box keeps its dark face, rings in gold, and the tag reads clearly ---- */
@@ -2407,7 +2146,6 @@
   padding: 6px 10px;
   border: 1px solid rgba(242, 201, 76, 0.35);
   border-radius: var(--pn-radius);
-  background: rgba(12, 13, 15, 0.82);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   animation: pnPotIn 200ms ease-out both;
 }
@@ -2421,7 +2159,6 @@
   overflow: visible;
   white-space: normal;
   text-overflow: clip;
-  line-height: 1.25;
 }
 
 .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line b {
@@ -2466,21 +2203,10 @@
 }
 
 /* Your cards: a quick deal, and your box no longer covers their suits */
-.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .card-deal-anim {
-  animation: pnHeroDeal 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-
-.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-card-slot-right .card-deal-anim {
-  animation-delay: 60ms;
-}
 
 @keyframes pnHeroDeal {
   from { opacity: 0; transform: translateY(-12px) scale(0.94); }
   to { opacity: 1; transform: none; }
-}
-
-.room-shell[data-skin='pn'] .mobile-hero-seat {
-  margin-top: -6px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2540,9 +2266,6 @@
   .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line b {
     order: 1;
     max-width: 100%;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
 
   .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winner-line strong {
@@ -2558,18 +2281,11 @@
 /* Top seat: its "+amount" tag sits beside the box, clear of the result card below */
 .room-shell[data-skin='pn'] [data-vseat='4'] .mobile-edge-seat > .mobile-seat-status.is-win {
   top: 50%;
-  left: calc(100% + 6px);
-  right: auto;
   translate: 0 -50%;
 }
 
 /* Tall table: your box never grows past the gap between the bottom corner seats
    (a long hand name wraps onto a second line instead) */
-@container arena (max-aspect-ratio: 6/5) {
-  .room-shell[data-skin='pn'] .mobile-hero-seat {
-    max-width: calc(100cqw - 2 * var(--pn-seat-w) - 16px);
-  }
-}
 
 /* Left-side seats: the tag hangs from the outer (left) end, clear of the
    dealer button on the inner corner */
@@ -2587,22 +2303,6 @@
   font-size: 13px;
 }
 
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-zone .mobile-edge-winners {
-  padding: 8px 14px;
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-zone .mobile-edge-winner-line b {
-  font-size: 15px;
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-zone .mobile-edge-winner-line small {
-  font-size: 13px;
-}
-
-.room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-board-zone .mobile-edge-winner-line strong {
-  font-size: 18px;
-}
-
 /* Tall table: your hand is named in your box (or the result card when you
    win), so the label over your cards never sits on the side seats' bets */
 @container arena (max-aspect-ratio: 6/5) {
@@ -2613,11 +2313,6 @@
 
 /* Hidden-cards mode: the "hold or tap to look" hint sits on the card backs,
    not under your box */
-.room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-hand-peek-hint {
-  /* (its bob animation owns transform, so centre it with top) */
-  top: calc(50% - 10px);
-  bottom: auto;
-}
 
 /* Tall table, split pot: each winner is "name ... +amount" on one line with
    the hand under it, a step smaller, so two winners still fit above the board */
@@ -2635,11 +2330,6 @@
     column-gap: 6px;
     row-gap: 0;
     text-align: left;
-  }
-
-  .room-shell[data-skin='pn'] .mobile-edge-winners:has(> .mobile-edge-winner-line + .mobile-edge-winner-line) .mobile-edge-winner-line b {
-    flex: 1 1 0;
-    font-size: 12px;
   }
 
   .room-shell[data-skin='pn'] .mobile-edge-winners:has(> .mobile-edge-winner-line + .mobile-edge-winner-line) .mobile-edge-winner-line strong {

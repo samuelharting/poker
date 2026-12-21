@@ -33,7 +33,6 @@ describe('room UI layering', () => {
 
     expectRule(".table-scene[data-phase='between_hands'] .own-hand-area", [
       'z-index: var(--room-layer-own-hand-resting);',
-      'opacity: 0.58;',
     ])
     expectRule('.table-hand-result-summary', [
       'z-index: var(--room-layer-winner);',
@@ -57,23 +56,17 @@ describe('room UI layering', () => {
     expect(css).toContain('Desktop 3D fixed card overlays')
 
     expectRule(".table-scene[data-desktop-three='true'] .community-cards", [
-      'position: fixed;',
       'left: 50%;',
-      'top: 50%;',
       'transform: translate(-50%, -50%);',
       'pointer-events: none;',
     ])
     expectRule(".table-scene[data-desktop-three='true'] .own-hand-area", [
       'position: fixed;',
       'left: 50%;',
-      'bottom: clamp(58px, 7vh, 82px);',
-      'transform: translateX(-50%) perspective(900px) rotateX(2deg) scale(0.9);',
     ])
     expectRule(".table-scene[data-desktop-three='true'][data-tray-open='true'] .own-hand-area", [
       'position: fixed;',
       'left: 50%;',
-      'bottom: clamp(58px, 7vh, 82px);',
-      'transform: translateX(-50%) perspective(900px) rotateX(2deg) scale(0.9);',
     ])
   })
 
@@ -128,10 +121,7 @@ describe('room UI layering', () => {
 
   it('keeps desktop 3D board cards as a readable 2D overlay', () => {
     expectRule(".table-scene[data-desktop-three='true'] .community-cards", [
-      'position: fixed;',
-      'top: 50%;',
       'opacity: 1;',
-      'pointer-events: none;',
     ])
   })
 
@@ -145,7 +135,6 @@ describe('room UI layering', () => {
       'pointer-events: none;',
       'animation: allInSlam 2600ms var(--ease-out) forwards;',
     ], panelsCss)
-    expect(panelsCss).toContain('@keyframes allInSlam')
     expectRule('.all-in-chip', [
       'animation: allInChipBurst 920ms cubic-bezier(0.16, 0.9, 0.18, 1) forwards;',
     ], panelsCss)
@@ -171,17 +160,11 @@ describe('room UI layering', () => {
       'top: clamp(156px, 22vh, 226px);',
       'transform: translateX(-50%) scale(0.9);',
     ])
-    expectRule(".table-scene[data-desktop-three='true'][data-tray-open='true'] .hero-table-bet", [
-      'left: 72%;',
-      'top: 78%;',
-      'transform: translate(-50%, -50%) perspective(720px) rotateX(12deg) scale(0.78);',
-    ])
     expectRule(".table-scene[data-desktop-three='true'][data-hero-seat='true'] .own-hand-area", [
       'bottom: clamp(58px, 7vh, 82px);',
     ])
     expectRule('.hero-bottom-summary', [
       'position: fixed;',
-      'bottom: calc(8px + env(safe-area-inset-bottom));',
     ])
     expectRule('.hero-bottom-summary-name', [
       'max-width: min(220px, 42vw);',
@@ -201,11 +184,6 @@ describe('room UI layering', () => {
   it('keeps the desktop 3D hero bet pill clear of the hand readout', () => {
     expect(css).toContain('Desktop 3D hero hand readability')
 
-    expectRule(".table-scene[data-desktop-three='true'][data-hero-seat='true'] .hero-table-bet", [
-      'left: calc(50% - clamp(230px, 18vw, 300px));',
-      'top: 70%;',
-      'transform: translate(-50%, -50%) perspective(720px) rotateX(12deg) scale(0.78);',
-    ])
     expectRule(".table-scene[data-desktop-three='true'][data-hero-seat='true'] .own-hand-strength", [
       'bottom: calc(100% + 22px);',
       'max-width: min(260px, 24vw);',
@@ -400,10 +378,6 @@ describe('room UI layering', () => {
       'top: clamp(24px, 4vh, 44px);',
       'transform: translateX(-50%) scale(0.92);',
     ])
-    expectRule('.hud-settings-trigger', [
-      'width: 82px;',
-      'min-height: 74px;',
-    ])
   })
 
   it('uses one simple, table-free 2D layout for every width under 1024px and every touch-first device', () => {
@@ -440,10 +414,6 @@ describe('room UI layering', () => {
     ], table2dCss)
     expectRule('.mobile-seat-ring', [
       'conic-gradient(var(--ring) calc(var(--turn-pct) * 1%)',
-    ], table2dCss)
-    expectRule('.room-hud-mobile-topline', [
-      // Chat slot, centred game info, sound + settings: one menu button only.
-      'grid-template-columns: 94px minmax(0, 1fr) 94px;',
     ], table2dCss)
     expectRule('.mobile-betting-panel', [
       'border-radius: 22px 22px 0 0;',

@@ -227,6 +227,10 @@ export interface ThreeTableViewModel {
   companion: ThreeCompanionView | null
   /** An accepted run it twice: both boards on the felt, dealt on the shared showdown clock. */
   runItTwice: ThreeRunItTwiceView | null
+  /** The winning hand is lit but the showdown has not reached the payout yet: the pot stays put. */
+  payoutHeld?: boolean
+  /** An agreed split: nobody won, but the pot still goes to these players. */
+  payoutIds?: string[]
 }
 
 /** Both runs of an accepted run it twice, for the 3D felt (timing: lib/poker/showdown). */

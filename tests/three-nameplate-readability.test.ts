@@ -54,7 +54,7 @@ describe('desktop opponent panel readability', () => {
     expect(styleSource).toMatch(/\.cinematic-seat-5 \.cinematic-seat-social\s*\{[^}]*right:\s*calc\(100% \+ 12px\);[^}]*left:\s*auto;[^}]*top:\s*50%;/s)
   })
 
-  it('keeps the camera calm (motion sickness): no all-in shake, only a gentle lean', () => {
+  it('keeps the camera calm (motion sickness): no shake, lean or push-in on the big beats', () => {
     expect(sceneSource).toContain('const baseCameraPosition = camera.position.clone()')
     expect(sceneSource).toContain('const baseCameraLookAt = cameraLookAt.clone()')
     expect(sceneSource).toContain('targetCamera.copy(baseCameraPosition)')
@@ -62,6 +62,8 @@ describe('desktop opponent panel readability', () => {
     expect(sceneSource).not.toContain('getTurnCameraPose(actingSeat)')
     expect(sceneSource).toContain('getAllInCameraImpact(runtime.seats.values(), time, reducedMotion)')
     expect(sceneSource).not.toContain('const microShake = Math.sin(time * 61)')
-    expect(sceneSource).toContain('targetCamera.z -= allInImpact.strength * 0.06')
+    expect(sceneSource).not.toContain('allInImpact.strength * 0.06')
+    expect(sceneSource).not.toContain('CAMERA_DIRECTION.allInPush')
+    expect(sceneSource).not.toContain('CAMERA_DIRECTION.winPush')
   })
 })

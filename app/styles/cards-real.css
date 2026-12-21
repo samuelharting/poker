@@ -27,12 +27,6 @@
 }
 
 /* ---- Stock: clean white card, crisp cut edge, soft shadow ---------------- */
-.card.card.card > .card-face.card-face {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.7) 0%, rgba(255, 255, 255, 0) 30%),
-    var(--deck-fibre),
-    linear-gradient(170deg, #ffffff 0%, #fbfaf6 55%, #f2efe7 100%);
-}
 
 /* ==========================================================================
    Jumbo index: board and your own cards on phones (and any small card)

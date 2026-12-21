@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { BOARD_CARD_DEPTH, BOARD_CARD_TILT, BOARD_CARD_WIDTH, BOARD_XS, BOARD_Z, FELT_TOP_Y } from '@/components/three/tableArt'
-import { TABLE_FELT_SEMI_AXIS_Z, TABLE_POT_POSITION } from '@/components/three/tableWagerLayout'
+import { TABLE_FELT_SEMI_AXIS_Z, TABLE_POT_POSITION, TABLE_POT_RADIUS_Z } from '@/components/three/tableWagerLayout'
 
 /** The seat camera the first-person view is framed from (see DesktopPokerRoom3D). */
 const CAMERA = { y: 1.95, z: 6.05 }
@@ -56,7 +56,7 @@ describe('community cards lie low on the felt', () => {
 
   it('stay clear of the pot and inside the middle of the table', () => {
     const footZ = BOARD_Z + (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT)
-    expect(TABLE_POT_POSITION[2] - 0.57).toBeGreaterThan(footZ)
+    expect(TABLE_POT_POSITION[2] - TABLE_POT_RADIUS_Z - 0.13).toBeGreaterThan(footZ)
     expect(BOARD_XS[4]! + BOARD_CARD_WIDTH / 2).toBeLessThan(2.2)
     // Cards do not touch each other.
     expect(BOARD_XS[1]! - BOARD_XS[0]!).toBeGreaterThan(BOARD_CARD_WIDTH + 0.04)

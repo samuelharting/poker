@@ -64,9 +64,9 @@ describe('turn prompt copy', () => {
 
   it('explains the blinds once to beginners', () => {
     expect(getBlindTip(promptInput({ isSB: true, myBet: 10, toCall: 10 })))
-      .toBe('You posted the small blind ($10). Call $10 more to see the flop, or fold.')
+      .toBe('You are the small blind. $10 more to see the flop.')
     expect(getBlindTip(promptInput({ isBB: true, myBet: 20 })))
-      .toContain('You posted the big blind ($20)')
+      .toContain('You are the big blind.')
     expect(getBlindTip(promptInput({ toCall: 20 }))).toBeNull()
     expect(getBlindTip(promptInput({ isBB: true, myBet: 20, toCall: 40 }))).toBeNull()
   })

@@ -30,10 +30,10 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.setDefaultTimeout(60000)
 await page.goto(url, { waitUntil: 'domcontentloaded' })
 await page.getByPlaceholder('e.g. PhilIvey').fill('Portrait' + Math.floor(Math.random() * 900 + 100))
-await page.getByRole('button', { name: 'Enter Room' }).click()
+await page.getByRole('button', { name: /Enter room/i }).click()
 await page.waitForSelector('.desktop-3d-stage', { timeout: 90000 })
 await page.waitForTimeout(6000)
-for (const name of ['Fill seats', 'Start game']) {
+for (const name of ['Fill seats']) {
   const button = page.getByRole('button', { name })
   if (await button.count()) await button.first().click().catch(() => {})
   await page.waitForTimeout(1500)
@@ -70,6 +70,9 @@ for (const { person, head } of seats) {
     if (!window.__dbgTimer) window.__dbgTimer = setInterval(() => {
       const runtime = document.querySelector('.desktop-3d-stage')?.__pokerRuntime
       if (runtime) runtime.debugCamera = window.__dbgCam
+      // (Layers, not visible: the room sets visible itself every frame.)
+      // Your own hands hang in front of this camera: out of the picture.
+      runtime?.scene.traverse(object => { if (/^first-person/.test(object.name)) object.traverse(part => part.layers.disableAll()) })
     }, 30)
   }, camera)
   await page.waitForTimeout(1600)

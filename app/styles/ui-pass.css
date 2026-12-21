@@ -44,14 +44,10 @@
   }
 
   .desktop-3d-stage .cinematic-seat .cinematic-seat-panel {
-    min-width: 124px;
-    max-width: 176px;
     padding: 6px 11px 7px;
     row-gap: 3px;
     border: 1px solid var(--ui-border);
     border-radius: 12px;
-    background: var(--ui-glass-soft);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
     backdrop-filter: blur(8px) saturate(1.15);
   }
 
@@ -75,8 +71,6 @@
   }
 
   .desktop-3d-stage .cinematic-seat .cinematic-seat-topline strong {
-    color: var(--c-text-1);
-    font-size: 13px;
     font-weight: 700;
     letter-spacing: 0.005em;
   }
@@ -96,17 +90,13 @@
   }
 
   .desktop-3d-stage .cinematic-seat .cinematic-seat-meta b {
-    color: var(--c-felt-300);
-    font-size: 12.5px;
     letter-spacing: 0;
   }
 
   .desktop-3d-stage .cinematic-seat .cinematic-seat-meta small {
-    max-width: 92px;
     padding: 2px 7px;
     background: rgba(255, 255, 255, 0.08);
     color: var(--c-text-2);
-    font-size: 9.5px;
     line-height: 1.3;
   }
 
@@ -168,7 +158,6 @@
     font-size: 11.5px;
     font-style: normal;
     font-weight: 800;
-    font-variant-numeric: tabular-nums;
     line-height: 1;
     white-space: nowrap;
     box-shadow: 0 1px 0 rgba(255, 255, 255, 0.45) inset, 0 2px 6px rgba(0, 0, 0, 0.4);
@@ -181,10 +170,6 @@
     border-radius: 50%;
     background: #fff3c4;
     box-shadow: 0 0 0 1px rgba(28, 18, 0, 0.35);
-  }
-
-  .desktop-3d-stage .cinematic-seat .cinematic-seat-panel:has(.cinematic-seat-in-bet) {
-    max-width: 192px;
   }
 
   .desktop-3d-stage .cinematic-seat .cinematic-seat-meta:has(.cinematic-seat-in-bet) {
@@ -264,23 +249,16 @@
     }
   }
 
-  .desktop-3d-stage .cinematic-seat.is-folded {
-    opacity: 0.5;
-  }
-
   /* Pot -------------------------------------------------------------------- */
 
   .table-scene[data-desktop-three='true'] .pot-display-card,
   .desktop-3d-stage .payout-pot-readout {
-    gap: 10px;
-    padding: 7px 16px 8px;
     border: 1px solid var(--line-brass);
     background: var(--ui-glass);
     box-shadow: var(--ui-shadow);
   }
 
   .table-scene[data-desktop-three='true'] .pot-display-label {
-    font-size: 10px;
     letter-spacing: 0.16em;
   }
 
@@ -359,12 +337,6 @@
     border-color: rgba(255, 90, 79, 0.7);
   }
 
-  .table-scene[data-desktop-three='true'] .betting-tray-header.turn-prompt {
-    grid-column: 1;
-    padding: 0 2px;
-    align-self: center;
-  }
-
   .table-scene[data-desktop-three='true'] .turn-prompt-copy {
     display: grid;
     gap: 3px;
@@ -383,12 +355,6 @@
     line-height: 1.1;
   }
 
-  .table-scene[data-desktop-three='true'] .turn-prompt-context {
-    color: var(--c-text-3);
-    font-size: 11px;
-    font-weight: 600;
-  }
-
   /* Timer: compact readout, colour and glow carry the urgency. */
   .table-scene[data-desktop-three='true'] .betting-tray .timer-bar-shell {
     grid-column: 2;
@@ -398,24 +364,6 @@
     gap: 6px;
     padding: 8px 12px 9px;
     border-radius: 14px;
-  }
-
-  .table-scene[data-desktop-three='true'] .betting-tray .timer-bar-header {
-    display: grid;
-    grid-template-columns: 1fr;
-    justify-items: start;
-    gap: 2px;
-    font-size: 9px;
-    letter-spacing: 0.14em;
-  }
-
-  .table-scene[data-desktop-three='true'] .betting-tray .timer-bar-header span.timer-bar-seconds,
-  .table-scene[data-desktop-three='true'] .betting-tray .timer-bar-header span.timer-bar-seconds.is-low {
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    text-transform: none;
-    white-space: nowrap;
   }
 
   .table-scene[data-desktop-three='true'] .betting-tray .timer-bar-seconds b {
@@ -434,7 +382,6 @@
   .table-scene[data-desktop-three='true'] .betting-tray .raise-slider-row {
     grid-column: 1 / -1;
     grid-template-columns: minmax(0, 1fr) 92px;
-    grid-template-rows: 32px 24px;
     gap: 8px 12px;
     margin: 0;
     padding: 10px 12px;
@@ -582,18 +529,15 @@
   }
 
   .table-scene[data-desktop-three='true'] .betting-tray .timer-bar-shell {
-    min-width: 100px;
     padding: 6px 10px 8px;
   }
 
   .table-scene[data-desktop-three='true'] .betting-tray .raise-slider-row {
-    grid-template-columns: minmax(0, 1fr) 74px;
     padding: 8px 10px;
   }
 
   .table-scene[data-desktop-three='true'] .betting-tray .btn-quick {
     padding: 0 2px;
-    font-size: 10px;
   }
 
   .table-scene[data-desktop-three='true'] .betting-tray .bet-action-row[data-count] {
@@ -602,10 +546,6 @@
 
   .desktop-3d-stage .cinematic-seat .cinematic-seat-target {
     transform: scale(calc((0.78 + var(--seat-depth, 1) * 0.22) * 0.76));
-  }
-
-  .desktop-3d-stage .cinematic-seat .cinematic-seat-panel {
-    min-width: 108px;
   }
 
   /* The plates are shrunk here, so the plate-side additions are sized up to stay legible. */
@@ -740,10 +680,7 @@
   .table-scene[data-desktop-three='true'] .hero-table-bet {
     min-height: 0;
     gap: 0;
-    padding: 2px 9px 3px;
     border: 1.5px solid rgba(255, 217, 106, 0.9);
-    background: rgba(8, 14, 15, 0.94);
-    box-shadow: 0 5px 12px rgba(0, 0, 0, 0.55);
     backdrop-filter: none;
   }
 
@@ -755,7 +692,6 @@
     border-radius: 0;
     border-right: 1.5px solid rgba(255, 217, 106, 0.9);
     border-bottom: 1.5px solid rgba(255, 217, 106, 0.9);
-    background: rgba(8, 14, 15, 0.94);
     transform: translateX(-50%) rotate(45deg);
     z-index: 0;
   }
@@ -799,7 +735,6 @@
     overflow: visible;
     white-space: normal;
     overflow-wrap: anywhere;
-    font-size: 16px;
     line-height: 1.15;
   }
 
@@ -846,10 +781,6 @@
     font-size: 17px;
   }
 
-  .table-scene[data-desktop-three='true'] .betting-tray .raise-input-wrap[data-digits='5'] .raise-input {
-    font-size: 15px;
-  }
-
   .table-scene[data-desktop-three='true'] .betting-tray .raise-input-wrap:is([data-digits='6'], [data-digits='7']) .raise-input {
     font-size: 13px;
   }
@@ -860,9 +791,6 @@
   }
 
   /* Timer label a touch larger; 9px caps were hard to read. */
-  .table-scene[data-desktop-three='true'] .betting-tray .timer-bar-header {
-    font-size: 10px;
-  }
 
   /* Player card: wider, one-line title, readable stat labels. */
   .table-panel.targeted-emote-panel {
@@ -912,9 +840,7 @@
 
 /* Narrow desktop (1024-1180): fraction glyphs and a single "4s" clock. */
 @media (min-width: 1024px) and (max-width: 1180px) {
-  .table-scene[data-desktop-three='true'] .betting-tray .btn-quick-unit,
-  .table-scene[data-desktop-three='true'] .betting-tray .timer-bar-label,
-  .table-scene[data-desktop-three='true'] .betting-tray .timer-bar-left {
+  .table-scene[data-desktop-three='true'] .betting-tray .btn-quick-unit {
     display: none;
   }
 
@@ -1105,18 +1031,6 @@
     opacity: 1;
   }
 
-  .table-scene[data-desktop-three='true'] .hero-bottom-summary.is-winner {
-    border-color: var(--c-brass-400);
-    background:
-      linear-gradient(180deg, rgba(242, 199, 102, 0.24), rgba(242, 199, 102, 0.05)),
-      var(--surface-glass-strong);
-    box-shadow: var(--shadow-2), var(--glow-brass);
-  }
-
-  .table-scene[data-desktop-three='true'] .hero-bottom-summary.is-winner .hero-bottom-summary-name {
-    color: var(--c-brass-200);
-  }
-
   /* Folded: dim the plate and its cards, never their chat bubble. */
   .desktop-3d-stage .cinematic-seat.is-folded {
     opacity: 1;
@@ -1148,9 +1062,6 @@
 }
 
 /* Turn strip on top of the table menu. */
-.settings-modal > .settings-turn-strip {
-  margin: 0 0 12px;
-}
 
 /* Phones: the sitting-out / out-of-chips bar docks at the bottom like the
    tray, and the table makes room for it; with another dock down there it
@@ -1187,9 +1098,6 @@
   }
 
   /* Your turn: the tray owns the bottom edge. */
-  .room-shell:has(.table-scene[data-layout='2d'][data-tray-open='true']) > .membership-sitout {
-    display: none;
-  }
 
   .room-shell:has(.table-scene[data-layout='2d'] > :is(.mobile-between-hands-dock, .rabbit-hunt-dock, .check-fold-pre-action-dock, .run-it-twice-prompt, .card-reveal-consent)) > .membership-sitout {
     top: calc(var(--hud-h, 56px) + env(safe-area-inset-top) + 6px);
@@ -1251,39 +1159,9 @@
   line-height: 1.2;
 }
 
-.settings-modal-header {
-  padding: 8px 18px 4px;
-}
-
-.settings-modal-header .table-panel-kicker {
-  display: none;
-}
-
-.settings-modal-header .table-panel-title {
-  font-size: 18px;
-  line-height: 1.1;
-}
-
 .settings-close {
   min-height: 30px;
   padding-inline: 12px;
-  font-size: 13px;
-}
-
-.settings-tabs {
-  margin: 0 18px 8px;
-  padding: 3px;
-}
-
-.settings-tabs::before {
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc((100% - 6px) / 4);
-}
-
-.settings-tab {
-  min-height: 30px;
   font-size: 13px;
 }
 
@@ -1349,7 +1227,6 @@
   gap: 2px;
 }
 
-.settings-inline-controls .btn-subtle,
 .settings-section .btn-subtle,
 .settings-section .btn-gold {
   min-height: 30px;
@@ -1416,17 +1293,6 @@
     border-radius: 0;
   }
 
-  .settings-modal-header,
-  .settings-tabs {
-    width: min(1280px, calc(100% - 36px));
-    margin-inline: auto;
-    padding-inline: 0;
-  }
-
-  .settings-tabs {
-    padding: 3px;
-  }
-
   .settings-modal-body,
   .settings-modal > .ledger-panel,
   .settings-modal > .settings-modal-body {
@@ -1475,18 +1341,8 @@
   }
 
   /* Chip log: two columns of short lines. */
-  .settings-modal-body.ledger-panel .ledger-events {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1px 14px;
-    font-size: 12px;
-    line-height: 1.25;
-  }
 
   /* Players: a grid of compact cards. */
-  .settings-player-list {
-    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  }
 }
 
 /* Toggle rows never run off the card: they wrap, and a long set of pills
@@ -1525,11 +1381,6 @@
 }
 
 /* Phones and touch tablets get the simple 2D table: hide the 3D-only controls. */
-@media (max-width: 1023px), (hover: none) and (pointer: coarse) {
-  .settings-modal .settings-desktop-only {
-    display: none;
-  }
-}
 
 /* Players tab: the chip box sits on one line with its label, and every
    button is slim, so a player card is a few lines instead of a screen. */
@@ -1563,21 +1414,9 @@
 }
 
 @media (max-width: 1023px), (hover: none) and (pointer: coarse) {
-  .settings-modal .settings-player-actions .btn-subtle {
-    flex: 1 1 auto;
-  }
 
   .settings-modal .settings-player-actions .btn-subtle-danger {
     margin-left: 0;
-  }
-
-  .settings-modal .settings-player-chip-input {
-    flex: 1 1 100%;
-  }
-
-  .settings-modal .settings-player-chip-input input {
-    flex: 1;
-    width: auto;
   }
 
   .settings-modal .settings-player-row {
@@ -1705,34 +1544,9 @@
     display: none;
   }
 
-  .settings-modal-header {
-    padding: 6px 12px 4px;
-  }
-
-  .settings-modal-header .table-panel-title {
-    font-size: 17px;
-  }
-
   .settings-modal .settings-close {
     min-height: 36px;
     padding-inline: 14px;
-  }
-
-  .settings-tabs {
-    margin: 0 12px 6px;
-    padding: 2px;
-  }
-
-  .settings-tabs::before {
-    top: 2px;
-    bottom: 2px;
-    left: 2px;
-    width: calc((100% - 4px) / 4);
-  }
-
-  .settings-modal .settings-tab {
-    min-height: 36px;
-    font-size: 12.5px;
   }
 
   .settings-modal-body {
@@ -1758,13 +1572,6 @@
     border-bottom-color: transparent;
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
-  }
-
-  .settings-modal .settings-section:has(> .targeted-player-stats) + .settings-room-section {
-    padding-top: 0;
-    border-top-color: transparent;
-    border-top-left-radius: 0;
-    border-top-right-radius: 0;
   }
 
   .settings-section-title {
@@ -1828,32 +1635,12 @@
   }
 
   /* Leave game: the title and the button share one row. */
-  .settings-modal .settings-room-section {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 6px 10px;
-  }
-
-  .settings-modal .settings-room-section .settings-section-title {
-    grid-column: 1;
-  }
-
-  .settings-modal .settings-room-section .settings-inline-controls {
-    grid-column: 2;
-    display: flex;
-  }
-
-  .settings-modal .settings-room-section .settings-inline-controls .btn-subtle-danger {
-    min-height: 36px;
-    padding-inline: 16px;
-  }
 
   /* Rule rows: the name and its switch share a line, the explanation sits under. */
   .settings-modal .settings-rule-row:not(.peek-style-row) {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 2px 8px;
-    padding-top: 5px;
   }
 
   .settings-modal .settings-section-title + .settings-rule-row:not(.peek-style-row) {
@@ -1895,87 +1682,18 @@
   }
 
   /* Blind schedule has six options: a tidy 3 x 2 grid under its text. */
-  .settings-modal .settings-rule-row.settings-blind-schedule {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .settings-modal .settings-rule-row.settings-blind-schedule.settings-blind-schedule:not(.peek-style-row) .settings-toggle-row {
-    grid-column: 1;
-    grid-row: 3;
-    display: grid;
-    grid-auto-flow: row;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    justify-self: stretch;
-  }
-
-  .settings-modal .settings-blind-schedule .settings-pill {
-    min-width: 0;
-    padding: 0 4px;
-    font-size: 11.5px;
-  }
 
   .settings-modal .settings-pill {
     height: auto;
-    min-height: 34px;
     padding: 0 12px;
     font-size: 12px;
   }
 
   /* Sound and suit-colour notes stay, as one-line captions. */
-  .settings-modal .settings-audio-section .settings-rule-row:not(.peek-style-row) .settings-rule-copy {
-    overflow: hidden;
-    font-size: 10.5px;
-    line-height: 1.2;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .settings-modal .copy-full {
-    display: none;
-  }
-
-  .settings-modal .copy-short {
-    display: inline;
-  }
 
   /* Card peek style: a small preview beside the text, five options in a 3 x 2 grid. */
-  .settings-modal .settings-rule-row.peek-style-row {
-    gap: 5px;
-    padding-top: 6px;
-  }
-
-  .settings-modal .peek-style-head {
-    gap: 8px;
-  }
-
-  .settings-modal .peek-style-options {
-    display: flex;
-    flex-wrap: wrap;
-    border-radius: 16px;
-  }
-
-  .settings-modal .peek-style-options .settings-pill {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding: 0 4px;
-    font-size: 11px;
-  }
 
   /* Volume: one slim line. */
-  .settings-modal .settings-volume-field {
-    gap: 10px;
-    padding-top: 2px;
-    border-top: 0;
-  }
-
-  .settings-modal .settings-volume-field span {
-    min-width: 84px;
-    font-size: 12.5px;
-  }
-
-  .settings-modal .settings-volume-field input[type='range'] {
-    height: 30px;
-  }
 
   /* Your stats: three slim cells. */
   .settings-modal .targeted-player-stats {
@@ -1996,10 +1714,6 @@
 
   .settings-modal .targeted-player-stat strong {
     font-size: 15px;
-  }
-
-  .settings-modal .settings-rule-detail {
-    max-width: none;
   }
 
   /* Outfit */
@@ -2052,7 +1766,6 @@
 
   .settings-modal .avatar-choice {
     height: auto;
-    min-height: 34px;
     padding: 0 9px;
     font-size: 11.5px;
   }
@@ -2124,29 +1837,21 @@
   }
 
   .settings-modal .settings-player-chip-input input {
-    min-height: 34px;
     padding: 0 6px;
     font-size: 14px;
   }
 
   .settings-modal .settings-player-actions .btn-subtle {
-    min-height: 34px;
     padding: 0 4px;
     font-size: 11.5px;
   }
 
   .settings-modal .settings-player-actions .btn-subtle-danger {
     position: absolute;
-    top: 5px;
     right: 8px;
     flex: none;
     width: auto;
-    min-height: 32px;
     padding: 0 10px;
-  }
-
-  .settings-modal .settings-player-row:has(.btn-subtle-danger) .settings-player-main {
-    padding-right: 96px;
   }
 
   /* Leaderboard */
@@ -2191,7 +1896,6 @@
   }
 
   .settings-modal .ledger-panel .ledger-settle-btn {
-    min-height: 34px;
     padding-inline: 10px;
     font-size: 12px;
   }
@@ -2241,7 +1945,6 @@
   .settings-modal .ledger-panel .ledger-payments > .ledger-copy {
     grid-column: 2;
     grid-row: 1;
-    min-height: 34px;
     font-size: 12px;
   }
 
@@ -2448,9 +2151,6 @@
    - Phones: the explanatory captions are back, tap targets reach 36px, the
      five peek pills sit in a tidy 3 + 2 grid, the chip log scrolls.
    ========================================================================== */
-.copy-short {
-  display: none;
-}
 
 /* Game setup and timing: five fields, three over two (six tracks, 2 + 3 wide). */
 .settings-modal .settings-grid.settings-grid-modal:has(> .settings-field:nth-child(5)) {
@@ -2463,53 +2163,6 @@
 
 .settings-modal .settings-grid.settings-grid-modal:has(> .settings-field:nth-child(5)) > .settings-field:nth-child(n + 4) {
   grid-column: span 3;
-}
-
-@media (min-width: 1024px) {
-  .settings-modal-body.settings-general-body {
-    display: grid;
-    columns: auto;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: auto auto 1fr;
-    gap: 8px 10px;
-    align-items: start;
-    align-content: start;
-  }
-
-  .settings-modal-body.settings-general-body > .settings-section {
-    margin: 0;
-  }
-
-  .settings-general-body > .settings-stats-section {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .settings-general-body > .settings-room-section {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .settings-general-body > .settings-setup-section {
-    grid-column: 1;
-    grid-row: 3;
-  }
-
-  .settings-general-body > .settings-audio-section {
-    grid-column: 2;
-    grid-row: 1 / span 3;
-  }
-
-  .settings-general-body > .settings-rules-section,
-  .settings-general-body > .settings-host-note {
-    grid-column: 3;
-    grid-row: 1 / span 3;
-  }
-
-  .settings-general-body > .settings-footer {
-    grid-column: 1 / -1;
-    grid-row: auto;
-  }
 }
 
 @media (max-width: 1023px) {
@@ -2536,42 +2189,11 @@
   }
 
   /* Card peek style: five pills as three over two, full width. */
-  .settings-modal .peek-style-options:has(> .settings-pill:nth-child(5)) {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
-  .settings-modal .peek-style-options:has(> .settings-pill:nth-child(5)) > .settings-pill {
-    grid-column: span 2;
-  }
-
-  .settings-modal .peek-style-options:has(> .settings-pill:nth-child(5)) > .settings-pill:nth-child(n + 4) {
-    grid-column: span 3;
-  }
 }
 
 @media (max-width: 1023px) {
   /* Suit colours and sound: the caption sits under the name, beside the switch,
      inside the switch's own 36px row, so it costs no height. */
-  .settings-modal .settings-audio-section .settings-rule-row:not(.peek-style-row) {
-    align-items: center;
-    row-gap: 0;
-    padding-top: 3px;
-  }
-
-  .settings-modal .settings-audio-section .settings-rule-row:not(.peek-style-row) .settings-rule-name {
-    align-self: end;
-  }
-
-  .settings-modal .settings-audio-section .settings-rule-row:not(.peek-style-row) .settings-rule-copy {
-    grid-column: 1;
-    grid-row: 2;
-    align-self: start;
-  }
-
-  .settings-modal .settings-audio-section .settings-rule-row:not(.peek-style-row) .settings-toggle-row {
-    grid-row: 1 / span 2;
-  }
 
   /* Rule rows a touch tighter now that their pills are taller. */
   .settings-modal .settings-rule-row:not(.peek-style-row) {
@@ -2583,18 +2205,9 @@
   .settings-modal .ledger-panel .ledger-payments > .ledger-copy {
     min-height: 36px;
   }
-
-  .settings-modal-body.settings-general-body {
-    gap: 4px;
-  }
 }
 
 /* Narrow phones: slimmer switch pills so the one-line captions beside them fit. */
-@media (max-width: 400px) {
-  .settings-modal .settings-audio-section .settings-rule-row:not(.peek-style-row) .settings-pill {
-    padding-inline: 8px;
-  }
-}
 
 /* 3D pot pill: compact pill anchored right above the board cards (owner, 2026-12-16). */
 .table-scene[data-desktop-three='true'] .pot-display-card,
@@ -2624,7 +2237,6 @@
   color: #eef2f3 !important;
   border-color: rgba(255, 255, 255, 0.4) !important;
   font-size: clamp(13px, 0.92vw, 17px) !important;
-  animation: ui-bet-fade 220ms ease-out backwards !important;
 }
 .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-kind='allin'] {
   --bet-tag: #ff8a90 !important;

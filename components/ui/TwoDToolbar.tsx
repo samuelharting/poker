@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { TrophyGlyph, openLeaderboard } from '@/components/ui/LeaderboardLayer'
 
 /**
@@ -66,7 +66,7 @@ function SoundGlyph({ muted }: { muted: boolean }) {
   )
 }
 
-export function TwoDToolbar({
+export const TwoDToolbar = memo(function TwoDToolbar({
   settingsOpen,
   onToggleSettings,
   isSeated,
@@ -193,4 +193,4 @@ export function TwoDToolbar({
       </button>
     </nav>
   )
-}
+})
