@@ -18,13 +18,17 @@ export function countUpValue(value: number, elapsedMs: number, durationMs: numbe
 /**
  * The amount shown `elapsedMs` into a tween from `from` to `to` (up or
  * down): eased out, always between the two, exactly `to` at the end.
+ * `linear` keeps an even pace (a stack counting up as a stream of chips lands on it).
  */
-export function tweenValue(from: number, to: number, elapsedMs: number, durationMs: number): number {
+export function tweenValue(from: number, to: number, elapsedMs: number, durationMs: number, easing: CountEasing = 'out'): number {
   if (durationMs <= 0) return to
   const t = Math.min(1, Math.max(0, elapsedMs / durationMs))
   if (t >= 1) return to
-  return Math.round(from + (to - from) * (1 - Math.pow(1 - t, 3)))
+  const eased = easing === 'linear' ? t : 1 - Math.pow(1 - t, 3)
+  return Math.round(from + (to - from) * eased)
 }
+
+export type CountEasing = 'out' | 'linear'
 
 /**
  * Runs the tween's clock on the element's own animation timeline (an
@@ -70,12 +74,15 @@ export function CountUpAmount({
   className,
   countFrom,
   align = 'center',
+  easing = 'out',
 }: {
   value: number
   format: (amount: number) => string
   prefix?: string
   durationMs?: number
   className?: string
+  /** 'out' (default): fast, then settles. 'linear': an even pace. */
+  easing?: CountEasing
   countFrom?: number | 'shown'
   /** Where the figure sits in its reserved width ('start' keeps a left edge still). */
   align?: 'center' | 'start'
@@ -105,7 +112,7 @@ export function CountUpAmount({
     const clock = startClock(hostRef.current, durationMs)
     let frame = 0
     const tick = () => {
-      setShown(tweenValue(from, value, clock.elapsed(), durationMs))
+      setShown(tweenValue(from, value, clock.elapsed(), durationMs, easing))
       if (clock.done()) {
         setShown(value)
         return
@@ -117,7 +124,7 @@ export function CountUpAmount({
       cancelAnimationFrame(frame)
       clock.stop()
     }
-  }, [value, durationMs])
+  }, [value, durationMs, easing])
 
   const finalLabel = `${prefix}${format(value)}`
   // Reserve the widest figure of the count (digits are tabular) so nothing
@@ -150,12 +157,14 @@ export function TickingAmount({
   className,
   flash = true,
   durationMs = MOTION_MS.tick,
+  easing,
 }: {
   value: number
   format: (amount: number) => string
   className?: string
   flash?: boolean
   durationMs?: number
+  easing?: CountEasing
 }) {
   const [previous, setPrevious] = useState(value)
   const [change, setChange] = useState<{ n: number; trend: 'up' | 'down' } | null>(null)
@@ -165,7 +174,7 @@ export function TickingAmount({
   }
   return (
     <span className={`motion-amount${className ? ` ${className}` : ''}`}>
-      <CountUpAmount value={value} format={format} countFrom="shown" durationMs={durationMs} align="start" />
+      <CountUpAmount value={value} format={format} countFrom="shown" durationMs={durationMs} align="start" easing={easing} />
       {flash && change && (
         <span key={change.n} className="motion-amount-flash" data-trend={change.trend} aria-hidden="true" />
       )}

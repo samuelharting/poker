@@ -7474,7 +7474,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
                   )}
                 </span>
                 <span className="cinematic-seat-meta">
-                  <b><TickingAmount value={player.stack} format={formatPlateStack} durationMs={player.isWinner && moment?.payout ? moment.payout.countMs : undefined} /></b>
+                  <b><TickingAmount value={player.stack} format={formatPlateStack} durationMs={player.isWinner && moment?.payout ? moment.payout.countMs : undefined} easing={player.isWinner && moment?.payout ? 'linear' : undefined} /></b>
                   {showBetChip && (
                     <em className="cinematic-seat-in-bet" aria-label={`$${player.bet.toLocaleString()} in this street`}>
                       <i aria-hidden="true" />${player.bet.toLocaleString()}
