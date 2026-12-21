@@ -181,13 +181,16 @@ describe('first-person hands: wagers', () => {
     // Behind the pile on its right, the fingers leaning in.
     expect(atStack.right.x).toBeCloseTo(anchors.stackX + 0.11, 1)
     // (A bigger bet is taken with a flatter hand: see getWagerShove.)
-    expect(atStack.right.fist).toBeGreaterThan(0.4)
+    expect(Math.max(atStack.right.chip, atStack.right.rake)).toBeGreaterThan(0.4)
     expect(midPush.right.x).toBeLessThan(atStack.right.x)
     expect(midPush.right.x).toBeGreaterThan(arrive.right.x - 1e-6)
     // The hand drives the pile to the betting spot (it ends beside it, not stopped at the tray's side).
     expect(arrive.right.x).toBeLessThan(atStack.right.x - 0.15)
     expect(Math.abs(arrive.right.x - anchors.betX)).toBeLessThan(0.2)
-    expect(arrive.right.fist).toBeLessThan(atStack.right.fist)
+    // Still holding it as it lands; open again just after.
+    expect(Math.max(arrive.right.chip, arrive.right.rake)).toBeGreaterThan(0.4)
+    const letGo = pose('raise', WAGER_DEPART_SECONDS + getWagerTravelSeconds(profile) + 0.16, { anchors, profile })
+    expect(Math.max(letGo.right.chip, letGo.right.rake)).toBeLessThan(0.05)
     expect(end.right.y).toBeCloseTo(rest.right.y, 3)
     expect(end.right.x).toBeCloseTo(rest.right.x, 3)
   })
@@ -361,7 +364,7 @@ describe('first-person hands: fold', () => {
     // The hand that has the cards flicks them: the left (they lie under its fingers). It has them fully before it lets go.
     expect(carried.cards.toss).toBeGreaterThan(0.95)
     expect(carried.cards.flight).toBe(0)
-    expect(carried.left.fist).toBeGreaterThan(0.4)
+    expect(carried.left.card).toBeGreaterThan(0.9)
     // Lifted on its own side of the cards, and the cards flicked in toward the middle.
     expect(carried.left.x).toBeLessThan(anchors.cardsX - anchors.cardsHalfW * 0.7)
     expect(flying.cards.x).toBeGreaterThan(flying.left.x)
@@ -378,7 +381,7 @@ describe('first-person hands: fold', () => {
     expect(carried.cards.released).toBe(-1)
     expect(flying.cards.released).toBeGreaterThanOrEqual(0)
     expect(pose('ready', 99).cards.released).toBe(-1)
-    expect(flying.left.fist).toBeLessThan(carried.left.fist)
+    expect(flying.left.card).toBeLessThan(0.1)
     expect(end.cards.visible).toBe(false)
     // Home on the rail (give or take the idle weight drift).
     expect(Math.abs(end.left.x - getRestX(-1, anchors))).toBeLessThan(0.012)
@@ -455,8 +458,8 @@ describe('first-person hands: peek, win, flick, deal', () => {
     expect(cupped.left.y).toBeGreaterThan(rest.left.y + 0.05)
     expect(cupped.left.x).toBeLessThan(anchors.rakeMeetX)
     expect(cupped.right.x).toBeGreaterThan(anchors.rakeMeetX)
-    expect(cupped.right.fist).toBeGreaterThan(0.3)
-    expect(cupped.left.fist).toBeGreaterThan(0.25)
+    expect(cupped.right.rake).toBeGreaterThan(0.8)
+    expect(cupped.left.rake).toBeGreaterThan(0.8)
     // Then drawn home (toward the stack and the player) with the chips.
     expect(drawn.right.y).toBeLessThan(cupped.right.y - 0.03)
     expect(drawn.right.x).toBeGreaterThan(cupped.right.x)
@@ -928,8 +931,9 @@ describe('first-person hands: wager size', () => {
     for (const frames of [small, big]) expect(travel(frames, 'left')).toBeLessThan(0.05)
     expect(travel(shove, 'left')).toBeGreaterThan(0.15)
     const grabAt = Math.round((WAGER_DEPART_SECONDS + 0.02) / 0.02)
-    expect(small[grabAt]!.right.fist).toBeGreaterThan(shove[grabAt]!.right.fist + 0.15)
-    expect(shove[grabAt]!.right.open).toBeGreaterThan(0.25)
+    expect(small[grabAt]!.right.chip).toBeGreaterThan(0.95)
+    expect(shove[grabAt]!.right.chip).toBe(0)
+    expect(shove[grabAt]!.right.rake).toBeGreaterThan(0.95)
     expect(small[grabAt]!.right.open).toBeLessThan(0.05)
   })
 
@@ -1021,7 +1025,7 @@ describe('first-person hands: acting while dealing', () => {
     const during = pose('fold', 0.4, { deal })
     expect(during.cards.visible).toBe(true)
     const wager = pose('raise', 0.5, { deal })
-    expect(wager.right.fist).toBeGreaterThan(0.3)
+    expect(Math.max(wager.right.chip, wager.right.rake)).toBeGreaterThan(0.3)
     // Once the gesture is over the dealing hands are back.
     const profile = getPokerActionMotionProfile('fold', { variant: 0 })
     const after = pose('fold', getHeroGestureSeconds('fold', profile) + 0.1, { deal })

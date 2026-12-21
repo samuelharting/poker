@@ -180,7 +180,8 @@ describe('far-seat punch lands (round 11)', () => {
       // And the arm is not over-stretched: the wrist stays within a long arm of the hips.
       const body = Math.hypot(hit.handR[0] - hit.bodyPosition[0], hit.handR[2] - hit.bodyPosition[2])
       // (Hips to the right shoulder is up to about 0.4 on the rig.)
-      expect(body, from + '->' + to).toBeLessThan(PUNCH_ARM_REACH + 0.42)
+      // (Arms round: measured on the rig in avatar-arms.test.ts; they stand a hand further off so the arm lands long.)
+      expect(body, from + '->' + to).toBeLessThan(PUNCH_ARM_REACH + 0.62)
       void pose
     }
   })

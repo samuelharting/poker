@@ -488,6 +488,10 @@ export interface HandMorphSlots {
   /** Holding the first-person smoke's cigarette and lighter (a realistic hand only). */
   smoke: number
   lighter: number
+  /** Fingers round a column of chips, the cards pinched, a heap cupped (a realistic hand only; unset: none). */
+  chip?: number
+  card?: number
+  rake?: number
 }
 
 const NO_SLOTS: HandMorphSlots = { hold: -1, flipHalf: -1, flip: -1, smoke: -1, lighter: -1 }
