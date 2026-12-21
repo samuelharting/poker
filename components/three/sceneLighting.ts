@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import './shaderTweaks'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
@@ -9,7 +10,7 @@ import { FXAAShader } from 'three/addons/shaders/FXAAShader.js'
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
 import { DeferredPmrem } from './deferredPmrem'
-import { startCompile, startOverrideCompile, type CompileQueue } from './shaderWarmup'
+import { startCompile, type CompileQueue } from './shaderWarmup'
 
 // ---------------------------------------------------------------------------
 // Environment (image-based lighting)
@@ -579,11 +580,11 @@ export const AO_BLEND = 0.7
 /** AO buffers never exceed one sample per CSS pixel (HiDPI screens get a cheaper AO, upsampled). */
 export const AO_MAX_PIXEL_RATIO = 1
 /**
- * ...and never more than about a 1400x900 window's worth of pixels: on a 1920x1080 or larger
+ * ...and never more than about a 960x540 window's worth of pixels: on a bigger
  * canvas the soft contact shading is worked out at a lower resolution and upsampled (it is
  * blurred anyway), which takes the per-pixel cost of the AO off big windows.
  */
-export const AO_MAX_PIXELS = 1_300_000
+export const AO_MAX_PIXELS = 520_000
 
 /** The AO buffers' scale against the drawing buffer for a canvas of this CSS size and pixel ratio. */
 export function getAmbientOcclusionScale(width: number, height: number, pixelRatio: number, detail = 1) {
@@ -592,128 +593,77 @@ export function getAmbientOcclusionScale(width: number, height: number, pixelRat
   return Math.min(1, AO_MAX_PIXEL_RATIO / ratio, Math.sqrt(AO_MAX_PIXELS / pixels)) * THREE.MathUtils.clamp(detail, 0.25, 1)
 }
 
-const SKIP_SKELETON_UPDATE = () => {}
-const OVERRIDE_CLEAR_COLOR = new THREE.Color()
-
-function materialSkipsAmbientOcclusion(material: THREE.Material | undefined) {
-  return !material
-    || !material.depthWrite
-    || !material.depthTest
-    || !material.colorWrite
-    || material.blending !== THREE.NormalBlending
-    || material.alphaTest > 0
-    || (material.transparent && material.opacity < 0.98)
-}
-
-function skipsAmbientOcclusion(object: THREE.Object3D) {
-  if (object.userData.skipAmbientOcclusion) return true
-  if ((object as THREE.Sprite).isSprite || (object as THREE.Points).isPoints || (object as THREE.Line).isLine) return true
-  const mesh = object as THREE.Mesh
-  if (!mesh.isMesh) return false
-  const material = mesh.material
-  if (!Array.isArray(material)) return materialSkipsAmbientOcclusion(material)
-  for (const item of material) if (materialSkipsAmbientOcclusion(item)) return true
-  return false
-}
-
 /**
- * GTAOPass that (1) leaves glows, haze, sprites, decals, glass and alpha-cut
- * cards out of its depth/normal buffer (it draws everything with one opaque
- * normal material, so they would stamp AO boxes), and (2) always restores the
- * scene's override material and visibility, even if a draw throws, so the
- * direct-render fallback can never inherit a normal-coloured scene.
+ * The depth and normals the contact shadows read, made from the depth of the frame just drawn
+ * instead of drawing every mesh a second time (that was half of all draw calls). Written at the
+ * contact-shadow resolution; normals come from the flatter side of each pixel, so silhouettes
+ * don't smear into the background.
  */
+const DepthToGBufferShader = {
+  name: 'PokerDepthToGBufferShader',
+  uniforms: {
+    tDepth: { value: null as THREE.Texture | null },
+    texel: { value: new THREE.Vector2(1, 1) },
+    projectionInverse: { value: new THREE.Matrix4() },
+  },
+  vertexShader: 'varying vec2 vUv;\nvoid main() {\n\tvUv = uv;\n\tgl_Position = vec4( position.xy, 0.0, 1.0 );\n}',
+  fragmentShader: /* glsl */ `
+    uniform highp sampler2D tDepth;
+    uniform vec2 texel;
+    uniform mat4 projectionInverse;
+    varying vec2 vUv;
+    float depthAt( vec2 uv ) { return textureLod( tDepth, uv, 0.0 ).x; }
+    vec3 viewAt( vec2 uv, float depth ) {
+      vec4 view = projectionInverse * vec4( vec3( uv, depth ) * 2.0 - 1.0, 1.0 );
+      return view.xyz / view.w;
+    }
+    void main() {
+      float depth = depthAt( vUv );
+      gl_FragDepth = depth;
+      gl_FragColor = vec4( 0.5, 0.5, 1.0, 1.0 );
+      if ( depth >= 1.0 ) return;
+      vec2 dx = vec2( texel.x, 0.0 );
+      vec2 dy = vec2( 0.0, texel.y );
+      float l1 = depthAt( vUv - dx ), l2 = depthAt( vUv - 2.0 * dx ), r1 = depthAt( vUv + dx ), r2 = depthAt( vUv + 2.0 * dx );
+      float b1 = depthAt( vUv - dy ), b2 = depthAt( vUv - 2.0 * dy ), t1 = depthAt( vUv + dy ), t2 = depthAt( vUv + 2.0 * dy );
+      vec3 center = viewAt( vUv, depth );
+      vec3 alongX = abs( 2.0 * l1 - l2 - depth ) < abs( 2.0 * r1 - r2 - depth ) ? center - viewAt( vUv - dx, l1 ) : viewAt( vUv + dx, r1 ) - center;
+      vec3 alongY = abs( 2.0 * b1 - b2 - depth ) < abs( 2.0 * t1 - t2 - depth ) ? center - viewAt( vUv - dy, b1 ) : viewAt( vUv + dy, t1 ) - center;
+      gl_FragColor.rgb = normalize( cross( alongX, alongY ) ) * 0.5 + 0.5;
+    }`,
+}
+
+/** GTAOPass fed from the scene's own depth: a few full-screen passes, no scene draw. */
 class ContactShadowPass extends GTAOPass {
   resolutionScale = 1
-  /**
-   * three re-poses every skeleton (bone matrices and the bone texture upload) once per
-   * renderer.render call, so this pass's normal render did all of that a second time each
-   * frame for bones the scene pass had just posed. True: the skeletons are left as they are.
-   */
-  reuseSkeletons = true
-  private readonly skipped: THREE.Object3D[] = []
-  private readonly held: THREE.Skeleton[] = []
-  /**
-   * One normal material per kind of mesh (plain, skinned, instanced, morphed).
-   * With a single scene-wide override material three looks the program up again
-   * every time the kind changes from one mesh to the next (hundreds of times a
-   * frame); a material that only ever draws one kind keeps its program. Every
-   * copy has the same parameters, so they share the override's linked programs.
-   */
-  private readonly normalMaterials = new Map<number, THREE.Material>()
-  private readonly lentMeshes: THREE.Mesh[] = []
-  private readonly lentMaterials: Array<THREE.Material | THREE.Material[]> = []
+  readonly gBufferMaterial: THREE.ShaderMaterial
+  private readonly gBufferQuad: FullScreenQuad
 
-  private hiddenMaterial: THREE.Material | null = null
-
-  /** What a mesh draws with in the normal render: its kind's material, or nothing where its own material is switched off. */
-  private lendFor(mesh: THREE.Mesh): THREE.Material | THREE.Material[] {
-    const own = mesh.material
-    const normal = this.normalMaterialFor(mesh)
-    if (!Array.isArray(own)) return own.visible ? normal : this.hidden()
-    let allVisible = true
-    for (const item of own) if (!item.visible) allVisible = false
-    if (allVisible) return normal
-    return own.map(item => (item.visible ? normal : this.hidden()))
+  constructor(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, private readonly sceneDepth: (readBuffer: THREE.WebGLRenderTarget) => THREE.Texture | null) {
+    super(scene, camera, width, height)
+    this.gBufferMaterial = new THREE.ShaderMaterial({
+      name: DepthToGBufferShader.name,
+      uniforms: THREE.UniformsUtils.clone(DepthToGBufferShader.uniforms),
+      vertexShader: DepthToGBufferShader.vertexShader,
+      fragmentShader: DepthToGBufferShader.fragmentShader,
+      blending: THREE.NoBlending,
+      depthTest: true,
+      depthFunc: THREE.AlwaysDepth,
+      depthWrite: true,
+    })
+    this.gBufferQuad = new FullScreenQuad(this.gBufferMaterial)
   }
 
-  private hidden(): THREE.Material {
-    if (!this.hiddenMaterial) {
-      this.hiddenMaterial = this.normalMaterial.clone()
-      this.hiddenMaterial.visible = false
-    }
-    return this.hiddenMaterial
-  }
-
-  private normalMaterialFor(mesh: THREE.Mesh): THREE.Material {
-    const instanced = mesh as unknown as THREE.InstancedMesh
-    const morph = mesh.geometry?.morphAttributes
-    const morphCount = morph ? (morph.position?.length ?? morph.normal?.length ?? morph.color?.length ?? 0) : 0
-    let kind = morphCount << 7
-    if ((mesh as unknown as THREE.SkinnedMesh).isSkinnedMesh) kind |= 1
-    if (instanced.isInstancedMesh) {
-      kind |= 2
-      if (instanced.instanceColor) kind |= 4
-      if (instanced.morphTexture) kind |= 8
-    }
-    if (morphCount > 0) {
-      if (morph!.position) kind |= 16
-      if (morph!.normal) kind |= 32
-      if (morph!.color) kind |= 64
-    }
-    let material = this.normalMaterials.get(kind)
-    if (!material) {
-      material = this.normalMaterial.clone()
-      this.normalMaterials.set(kind, material)
-    }
-    return material
-  }
-
-  /**
-   * GTAOPass's scene draw, without the scene-wide override: render() has lent
-   * every mesh its own kind's normal material already.
-   */
-  _renderOverride(renderer: THREE.WebGLRenderer, _override: THREE.Material, renderTarget: THREE.WebGLRenderTarget, clearColor: THREE.ColorRepresentation, clearAlpha: number) {
-    const clearBefore = renderer.getClearColor(OVERRIDE_CLEAR_COLOR)
-    const alphaBefore = renderer.getClearAlpha()
-    const autoClear = renderer.autoClear
-    renderer.setRenderTarget(renderTarget)
-    renderer.autoClear = false
-    renderer.setClearColor(clearColor)
-    renderer.setClearAlpha(clearAlpha || 0)
-    renderer.clear()
-    try {
-      renderer.render(this.scene, this.camera)
-    } finally {
-      renderer.autoClear = autoClear
-      renderer.setClearColor(clearBefore)
-      renderer.setClearAlpha(alphaBefore)
-    }
-  }
-
-  /** GTAOPass walks the whole scene for points and lines here; render() has set those aside already. */
+  /** GTAOPass hides points and lines before its own scene draw: there is none any more. */
   _overrideVisibility() {}
+
   _restoreVisibility() {}
+
+  /** GTAOPass's scene draw, replaced by the depth-to-normals quad. */
+  _renderOverride(renderer: THREE.WebGLRenderer, _override: THREE.Material, renderTarget: THREE.WebGLRenderTarget) {
+    renderer.setRenderTarget(renderTarget)
+    this.gBufferQuad.render(renderer)
+  }
 
   override setSize(width: number, height: number) {
     super.setSize(
@@ -729,39 +679,19 @@ class ContactShadowPass extends GTAOPass {
     deltaTime: number,
     maskActive: boolean
   ) {
-    const skipped = this.skipped
-    const held = this.held
-    const reuse = this.reuseSkeletons
-    const lentMeshes = this.lentMeshes
-    const lentMaterials = this.lentMaterials
-    this.scene.traverseVisible(object => {
-      if (skipsAmbientOcclusion(object)) {
-        skipped.push(object)
-        return
-      }
-      const mesh = object as THREE.Mesh
-      if (!mesh.isMesh) return
-      if (reuse && (object as THREE.SkinnedMesh).isSkinnedMesh) {
-        const skeleton = (object as THREE.SkinnedMesh).skeleton
-        if (skeleton && !Object.prototype.hasOwnProperty.call(skeleton, 'update')) {
-          skeleton.update = SKIP_SKELETON_UPDATE
-          held.push(skeleton)
-        }
-      }
-      lentMeshes.push(mesh)
-      lentMaterials.push(mesh.material)
-    })
-    for (const object of skipped) object.visible = false
-    for (const mesh of lentMeshes) mesh.material = this.lendFor(mesh)
-    // The scene pass just before this one already brought every world matrix
-    // up to date for this frame: do not walk the whole graph a second time.
-    const autoUpdate = this.scene.matrixWorldAutoUpdate
-    this.scene.matrixWorldAutoUpdate = false
+    const depth = this.sceneDepth(readBuffer)
+    if (!depth) return
+    const uniforms = this.gBufferMaterial.uniforms
+    uniforms.tDepth!.value = depth
+    ;(uniforms.texel!.value as THREE.Vector2).set(1 / Math.max(1, this.width), 1 / Math.max(1, this.height))
+    ;(uniforms.projectionInverse!.value as THREE.Matrix4).copy(this.camera.projectionMatrixInverse)
     // The usual output copies the frame into the other buffer and multiplies
     // the AO onto the copy. The multiply works just as well on the frame where
     // it already is: one full-screen pass less, same pixels.
     const inPlace = this.output === GTAOPass.OUTPUT.Default
     this.needsSwap = !inPlace
+    const autoClear = renderer.autoClear
+    renderer.autoClear = false
     try {
       if (inPlace) this.output = GTAOPass.OUTPUT.Off
       super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive)
@@ -772,23 +702,8 @@ class ContactShadowPass extends GTAOPass {
           ._renderPass(renderer, this.blendMaterial, readBuffer)
       }
     } finally {
+      renderer.autoClear = autoClear
       if (inPlace) this.output = GTAOPass.OUTPUT.Default
-      this.scene.matrixWorldAutoUpdate = autoUpdate
-      this.scene.overrideMaterial = null
-      for (let index = 0; index < lentMeshes.length; index += 1) lentMeshes[index]!.material = lentMaterials[index]!
-      lentMeshes.length = 0
-      lentMaterials.length = 0
-      for (const object of skipped) object.visible = true
-      skipped.length = 0
-      // Back to the prototype's update for the next frame's scene pass.
-      for (const skeleton of held) delete (skeleton as { update?: unknown }).update
-      held.length = 0
-      // GTAOPass's own Points/Lines cache, in case its render threw halfway.
-      const cache = (this as unknown as { _visibilityCache?: THREE.Object3D[] })._visibilityCache
-      if (cache?.length) {
-        for (const object of cache) object.visible = true
-        cache.length = 0
-      }
     }
   }
 
@@ -807,10 +722,8 @@ class ContactShadowPass extends GTAOPass {
     this.gtaoMaterial.dispose()
     this.blendMaterial.dispose()
     this.depthTexture?.dispose()
-    for (const material of this.normalMaterials.values()) material.dispose()
-    this.normalMaterials.clear()
-    this.hiddenMaterial?.dispose()
-    this.hiddenMaterial = null
+    this.gBufferMaterial.dispose()
+    this.gBufferQuad.dispose()
   }
 }
 
@@ -1241,7 +1154,7 @@ export function createPostFx(
   // Contact shadows on the HDR scene colour, before bloom and tone mapping.
   let ambientOcclusion: ContactShadowPass | null = null
   try {
-    ambientOcclusion = new ContactShadowPass(scene, camera, 1, 1)
+    ambientOcclusion = new ContactShadowPass(scene, camera, 1, 1, readBuffer => scenePass.depthTextureFor(readBuffer))
     ambientOcclusion.output = GTAOPass.OUTPUT.Default
     ambientOcclusion.blendIntensity = AO_BLEND
     ambientOcclusion.updateGtaoMaterial({
@@ -1327,12 +1240,12 @@ export function createPostFx(
   let multisampled = false
   let focusAmount = 0
   /**
-   * The focus pull is the only reader of the scene depth. With multisampled
+   * The focus pull and the contact shadows read the scene depth. With multisampled
    * targets that depth has to be resolved (a full-frame blit) after every scene
-   * render: skip it whenever the pull is at rest.
+   * render: skip it whenever neither of them runs.
    */
   const setDepthResolve = (wanted: boolean) => {
-    scenePass.setDepthResolve(wanted)
+    scenePass.setDepthResolve(wanted || Boolean(ambientOcclusion?.enabled))
   }
   const applyLens = () => {
     const lensOn = lensEnabled && effectsEnabled
@@ -1398,13 +1311,11 @@ export function createPostFx(
     setAmbientOcclusion(enabled) {
       if (!ambientOcclusion || ambientOcclusion.enabled === enabled) return
       ambientOcclusion.enabled = enabled
+      setDepthResolve(focusPull.enabled)
       if (!enabled) ambientOcclusion.releaseTargets()
     },
     startCompile(root, queue) {
       startCompile(renderer, root, camera, scene, composer.readBuffer, queue)
-      if (ambientOcclusion) {
-        startOverrideCompile(renderer, root, camera, scene, composer.readBuffer, ambientOcclusion.normalMaterial, skipsAmbientOcclusion, queue)
-      }
       if (root !== scene) return
       // The passes' own full-screen programs, in every form a quality tier
       // draws them (into a buffer, or onto the canvas when last in the chain).
@@ -1446,10 +1357,9 @@ export function createPostFx(
       ]
       if (ambientOcclusion) {
         toBuffer.push(
+          ambientOcclusion.gBufferMaterial,
           ambientOcclusion.gtaoMaterial,
           ambientOcclusion.pdMaterial,
-          ambientOcclusion.depthRenderMaterial,
-          ambientOcclusion.copyMaterial,
           ambientOcclusion.blendMaterial
         )
       }

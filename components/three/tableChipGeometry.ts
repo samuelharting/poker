@@ -160,12 +160,12 @@ const CHIP_MOULD_COUNT = 24
  * 1 = both faces (a [edge, face, face] material array still fits: the third entry
  * is simply unused), so a denomination is two draws.
  *
- * Triangle budget: about 650 a chip (it was 1,344, and a full table holds some 180 chips,
- * each drawn again into the shadow map). 36 sides keep the outline round to a third of a
+ * Triangle budget: about 450 a chip (it was 1,344, and a full table holds some 180 chips,
+ * each drawn again into the shadow map). 28 sides keep the outline round to two thirds of a
  * percent of the radius, well under a pixel even on the player's own stack; the rolled rim
  * is 2 steps a side, shaded by its exact normals; the underside is a plain fan.
  */
-export const CHIP_MAX_SEGMENTS = 36
+export const CHIP_MAX_SEGMENTS = 28
 
 export function createBeveledChipGeometry(radius: number, height: number, radialSegments = 48) {
   const segments = Math.max(24, Math.min(radialSegments, CHIP_MAX_SEGMENTS))
@@ -175,7 +175,6 @@ export function createBeveledChipGeometry(radius: number, height: number, radial
     { r: 0.0, sink: recess },
     { r: CHIP_INLAY_RADIUS - 0.012, sink: recess },
     { r: CHIP_INLAY_RADIUS + 0.022, sink: 0 },
-    { r: 0.82, sink: 0 },
     { r: 1.0, sink: 0 },
   ], false, true)
 }

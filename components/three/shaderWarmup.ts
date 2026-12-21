@@ -131,58 +131,6 @@ export function startCompile(
   }
 }
 
-/**
- * Starts the links a pass that draws the scene with one override material
- * will need (the AO pass's normal material: one program per mesh kind, plain,
- * skinned, morphed, instanced). compile() only looks at each mesh's own
- * material, so the override is lent to every mesh for the duration of the call.
- */
-export function startOverrideCompile(
-  renderer: THREE.WebGLRenderer,
-  root: THREE.Object3D,
-  camera: THREE.Camera,
-  scene: THREE.Scene,
-  target: THREE.WebGLRenderTarget | null,
-  override: THREE.Material,
-  skip: (object: THREE.Object3D) => boolean,
-  queue?: CompileQueue
-) {
-  if (queue) {
-    // Later, a few at a time: each compile lends the override to its own meshes.
-    const kinds = new Map<string, THREE.Mesh>()
-    root.traverse(object => {
-      const mesh = object as THREE.Mesh
-      if (mesh.isMesh && mesh.geometry && !skip(object)) kinds.set(meshKind(object), mesh)
-    })
-    for (const mesh of kinds.values()) {
-      queue.add(() => {
-        const own = mesh.material
-        mesh.material = override
-        try {
-          startCompile(renderer, mesh, camera, scene, target)
-        } finally {
-          mesh.material = own
-        }
-      })
-    }
-    return
-  }
-  const lent: Array<{ mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }> = []
-  root.traverse(object => {
-    const mesh = object as THREE.Mesh
-    if (!mesh.isMesh || skip(object)) return
-    lent.push({ mesh, material: mesh.material })
-    mesh.material = override
-  })
-  try {
-    // Meshes that kept their own material are already compiled for this kind
-    // of target: visiting them again only finds their cached programs.
-    if (lent.length > 0) startCompile(renderer, root, camera, scene, target)
-  } finally {
-    for (const { mesh, material } of lent) mesh.material = material
-  }
-}
-
 interface GpuQueue { newest: number; fence: WebGLSync | null }
 const gpuQueues = new WeakMap<THREE.WebGLRenderer, GpuQueue>()
 

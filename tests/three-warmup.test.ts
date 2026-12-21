@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { collectTextures, gpuCaughtUp, LinkGuard, primeSkinnedBounds, ProgramGate, startOverrideCompile, uploadTextures } from '@/components/three/shaderWarmup'
+import { collectTextures, gpuCaughtUp, LinkGuard, primeSkinnedBounds, ProgramGate, uploadTextures } from '@/components/three/shaderWarmup'
 import {
   beginDeferredTexturePaint,
   endDeferredTexturePaint,
@@ -93,37 +93,6 @@ describe('ProgramGate (background shader links)', () => {
     const broken = { isReady: () => true, getUniforms: () => { throw new Error('link failed') } }
     const gate = new ProgramGate(fakeRenderer([broken]), 100)
     expect(gate.poll(0)).toBe(0)
-  })
-})
-
-describe('startOverrideCompile', () => {
-  it('lends the override to every mesh for the compile and always gives the materials back', () => {
-    const scene = new THREE.Scene()
-    const own = new THREE.MeshStandardMaterial()
-    const pair = [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()]
-    const plain = new THREE.Mesh(new THREE.BoxGeometry(), own)
-    const multi = new THREE.Mesh(new THREE.BoxGeometry(), pair)
-    // Another kind of mesh, so another program (two of the same kind are compiled once).
-    multi.geometry.morphAttributes.position = [multi.geometry.getAttribute('position') as THREE.BufferAttribute]
-    const twin = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
-    const skipped = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.2 }))
-    skipped.name = 'glow'
-    scene.add(plain, multi, skipped, twin)
-    const override = new THREE.MeshNormalMaterial()
-    const seen: unknown[] = []
-    const renderer = {
-      getRenderTarget: () => null,
-      setRenderTarget: () => {},
-      compile: (root: THREE.Object3D) => {
-        root.traverse(object => { if ((object as THREE.Mesh).isMesh) seen.push((object as THREE.Mesh).material) })
-        throw new Error('context lost mid-compile')
-      },
-    } as unknown as THREE.WebGLRenderer
-    expect(() => startOverrideCompile(renderer, scene, new THREE.PerspectiveCamera(), scene, null, override, object => object.name === 'glow')).toThrow()
-    // During the compile the two drawn meshes carried the override; the skipped one kept its own.
-    expect(seen.filter(material => material === override)).toHaveLength(2)
-    expect(plain.material).toBe(own)
-    expect(multi.material).toBe(pair)
   })
 })
 
