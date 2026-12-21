@@ -266,7 +266,7 @@ describe('idle table: pause and reset', () => {
     const handBefore = internals.data.gameState.handNumber
     await pass(IDLE_RESET_HELD_MS + 5 * 60_000)
     expect(internals.data.humansPresent).toBe(true)
-    expect(internals.data.gameState.players.length).toBeGreaterThanOrEqual(4)
+    expect(internals.data.gameState.players.length).toBeGreaterThanOrEqual(3) // (a bot can bust along the way)
     expect(internals.data.gameState.handNumber).toBeGreaterThan(handBefore)
     expect(internals.data.hostId).toBe(host.playerId)
   })

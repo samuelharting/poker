@@ -2188,12 +2188,12 @@ const WAGER_CHIPS_PER_COLUMN = 9
  * chip is drawn several times the size of one across the table: a rich hero's stack shows
  * its size in its rows of towers, and stays below the board and the pot in the view.
  */
-const HERO_STACK_MAX_LEVELS = 17
+const HERO_STACK_MAX_LEVELS = 14
 /**
  * Tallest column an opponent's stack may build: a chip leader's tower stands in front of
  * their chest from the hero's seat and must stop under the chin, never over the face.
  */
-const OPPONENT_STACK_MAX_LEVELS = 28
+const OPPONENT_STACK_MAX_LEVELS = 22
 /** How far right of the hero's chair their own stack sits. */
 const HERO_STACK_SIDE = 1.1
 /**
