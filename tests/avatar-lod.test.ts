@@ -5,7 +5,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { parseGltf } from '@/components/three/gltfLoader'
 import { adaptRocketboxRig } from '@/components/three/avatarRigAdapter'
-import { AVATAR_LOD_MIN_TIER, avatarLodForTier, avatarLodPath } from '@/components/three/avatarLod'
+import { AVATAR_LOD_MIN_TIER, avatarLodForTier, avatarLodPath, isAvatarFileOf } from '@/components/three/avatarLod'
 
 /**
  * The low-poly players (scripts/blender/build-avatar-lods.mjs) must be drop-in:
@@ -47,6 +47,10 @@ beforeAll(async () => {
 describe('avatar LOD choice', () => {
   it('loads the LOD on tiers 2 and 3 only', () => {
     expect(AVATAR_LOD_MIN_TIER).toBe(2)
+    // The seat sync asks this on every table update: a "no" for the low-poly file rebuilt every player each time.
+    expect(isAvatarFileOf('/a/male-adult-04-lod1.glb', '/a/male-adult-04.glb')).toBe(true)
+    expect(isAvatarFileOf('/a/male-adult-04.glb', '/a/male-adult-04.glb')).toBe(true)
+    expect(isAvatarFileOf('/a/male-adult-12-lod1.glb', '/a/male-adult-04.glb')).toBe(false)
     expect([0, 1, 2, 3].map(tier => avatarLodForTier(tier as 0 | 1 | 2 | 3))).toEqual([false, false, true, true])
     expect(avatarLodPath('/models/avatars/rocketbox/male-adult-04.glb')).toBe('/models/avatars/rocketbox/male-adult-04-lod1.glb')
   })

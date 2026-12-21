@@ -147,6 +147,7 @@ import { QUALITY_LADDER, findRung, rungPixelRatio, type QualityView } from './qu
 import { applyLowTierPolish } from './lowTierPolish'
 import { createFoldStyleTossSample, foldStyleIndex, getFoldPushDistance, FOLD_SPIN, FOLD_STYLES, getFoldStyleTiming, sampleFoldStyleToss } from './avatarFoldStyles'
 import { AdaptiveFrameBudget } from './adaptiveFrameBudget'
+import { isAvatarFileOf } from './avatarLod'
 import {
   activateThreeFallback,
   createRenderFailureTracker,
@@ -2080,7 +2081,7 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     // A realistic body also reloads when the player's person changes (a new pick, or a twin resolved).
     const wantPerson = player.avatarProfile.realisticPerson
     const personChanged = Boolean(wantPerson) && seat.avatarLoadStatus === 'loaded' && Boolean(seat.avatar) &&
-      isRealisticAvatarRig(seat.avatar!.root) && seat.avatar!.path !== ROCKETBOX_AVATAR_MODELS[wantPerson!].path
+      isRealisticAvatarRig(seat.avatar!.root) && !isAvatarFileOf(seat.avatar!.path, ROCKETBOX_AVATAR_MODELS[wantPerson!].path)
     const avatarKeyChanged = seat.requestedAvatarKey !== player.avatarProfile.modelKey || personChanged
     const retryReady = seat.avatarLoadStatus === 'failed' && performance.now() >= seat.avatarRetryAt
     if (

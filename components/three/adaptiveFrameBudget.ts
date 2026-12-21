@@ -187,6 +187,8 @@ export class AdaptiveFrameBudget {
   private fastWindows = 0
   private capWindows = 0
   private hopelessSeconds = 0
+  private pauses = 0
+  private pausedAt = Number.NEGATIVE_INFINITY
   private holdUntil = 0
   private changedAt: number
   private climbedAt = Number.NEGATIVE_INFINITY
@@ -281,6 +283,13 @@ export class AdaptiveFrameBudget {
     const ms = deltaSeconds * 1000
     if (!(ms > 0) || ms > PAUSE_MS) {
       this.clearWindow()
+      // One is a pause; one after the other is a machine at under a frame a second.
+      this.pauses = ms > PAUSE_MS && time - ms / 1000 - this.pausedAt < 1 ? this.pauses + 1 : 0
+      this.pausedAt = time
+      if (this.pauses > 0 && time > this.settleUntil) {
+        this.hopelessSeconds += Math.min(ms / 1000, 4)
+        if (this.hopelessSeconds >= HOPELESS_SECONDS) this.hopeless = true
+      }
       return null
     }
     if (time < this.settleUntil) return null
@@ -530,7 +539,7 @@ export class AdaptiveFrameBudget {
     return rungCpuCost(QUALITY_LADDER[to]!) / rungCpuCost(QUALITY_LADDER[from]!)
   }
 
-  /** The best looking rung below `from` that should fit both budgets; failing that, the best looking of the fastest ones. */
+  /** The best looking rung below `from` that should fit both budgets; failing that, the best looking of the fastest ones (a few draw calls less are not worth a tier). */
   private pick(from: number, cpuMs: number, gpuMs: number, gpuBudget: number, cpuBudget: number): number {
     let fastest = Number.POSITIVE_INFINITY
     const predicted: number[] = []
@@ -541,7 +550,7 @@ export class AdaptiveFrameBudget {
       predicted[index] = Math.max(gpu, cpu)
       fastest = Math.min(fastest, predicted[index]!)
     }
-    for (let index = from; index < QUALITY_LADDER.length; index += 1) if (predicted[index]! <= fastest * 1.08) return index
+    for (let index = from; index < QUALITY_LADDER.length; index += 1) if (predicted[index]! <= fastest * (gpuMs > gpuBudget ? 1.08 : 1.2)) return index
     return from
   }
 

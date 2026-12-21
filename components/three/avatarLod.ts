@@ -26,6 +26,11 @@ export function avatarLodPath(path: string): string {
   return path.replace(/\.glb$/i, '-lod1.glb')
 }
 
+/** Whether a loaded model file is this person, in either detail. */
+export function isAvatarFileOf(loadedPath: string, path: string): boolean {
+  return loadedPath === path || loadedPath === avatarLodPath(path)
+}
+
 /** Whether a device starting on `tier` loads the low-poly players. */
 export function avatarLodForTier(tier: DeviceTier): boolean {
   return tier >= AVATAR_LOD_MIN_TIER

@@ -124,6 +124,31 @@ for (let second = 2; second <= seconds; second += 2) {
   line = `${label} t=${String(second).padStart(3)} rung=${state.step} room=${state.baked} canvas=${state.canvas} models=${state.models}/${state.seats} raf=${state.rafFps} p50/p95=${state.p50}/${state.p95} ${state.load}${state.notice ? ` NOTICE "${state.notice}"` : ''}${state.layout === '2d' ? ' [2D]' : ''}`
   console.log(line)
 }
+if (env.PROFILE) {
+  // PROFILE=8: the hottest functions over that many seconds (readable names on a dev build).
+  await client.send('Profiler.enable')
+  await client.send('Profiler.start')
+  await sleep(Number(env.PROFILE) * 1000)
+  const { profile } = await client.send('Profiler.stop')
+  const parents = new Map()
+  for (const node of profile.nodes) for (const child of node.children ?? []) parents.set(child, node)
+  const byId = new Map(profile.nodes.map(node => [node.id, node]))
+  const nameOf = node => `${node.callFrame.functionName || '(anon)'} ${node.callFrame.url.split('/').pop().split('?')[0]}:${node.callFrame.lineNumber}`
+  const self = new Map()
+  const all = new Map()
+  profile.samples.forEach((id, index) => {
+    const ms = (profile.timeDeltas[index] ?? 0) / 1000
+    const seen = new Set()
+    for (let node = byId.get(id), first = true; node; node = parents.get(node.id), first = false) {
+      const name = nameOf(node)
+      if (first) self.set(name, (self.get(name) ?? 0) + ms)
+      if (!seen.has(name)) all.set(name, (all.get(name) ?? 0) + ms)
+      seen.add(name)
+    }
+  })
+  const top = (map, count) => [...map].sort((a, b) => b[1] - a[1]).slice(0, count).map(([name, ms]) => `${Math.round(ms)}ms ${name}`).join('\n  ')
+  console.log(`self:\n  ${top(self, 14)}\ninclusive:\n  ${top(all, 34)}`)
+}
 if (env.PERF_SHOT) await page.screenshot({ path: env.PERF_SHOT })
 // SWEEP=0.0,0.2,1.0: hold each rung for 7 s in this same page; SWEEP_DIR saves a picture of each.
 for (const rung of (env.SWEEP ?? '').split(',').filter(Boolean)) {

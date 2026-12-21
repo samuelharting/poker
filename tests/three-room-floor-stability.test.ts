@@ -8,8 +8,8 @@ const roomArtSource = readFileSync(join(process.cwd(), 'components', 'three', 'r
 describe('desktop room rendering stability', () => {
   it('uses a bounded native WebGL renderer and disposes its resources', () => {
     expect(sceneSource).toContain('new THREE.WebGLRenderer')
-    // Capped (and NaN-safe) through cameraSafety.getSafePixelRatio, covered in three-black-screen-guards.
-    expect(sceneSource).toContain('renderer.setPixelRatio(getSafePixelRatio(')
+    // Capped by pixels (and NaN-safe) in qualityLadder.ts, covered in three-adaptive-frame-budget.
+    expect(sceneSource).toContain('renderer.setPixelRatio(rungPixelRatio(')
     expect(sceneSource).toContain("canvas.addEventListener('webglcontextlost'")
     expect(sceneSource).toContain("canvas.addEventListener('webglcontextrestored'")
     expect(sceneSource).toContain("document.addEventListener('visibilitychange'")

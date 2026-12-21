@@ -187,6 +187,10 @@ describe('AdaptiveFrameBudget', () => {
     expect(budget.hopeless).toBe(false)
     run(budget, clock, { gpu: 600, cpu: 300 }, 15)
     expect(budget.hopeless).toBe(true)
+    // Even when every frame takes seconds.
+    const frozen = make({ startLevel: 3 })
+    for (let time = 2; time < 30; time += 2) frozen.push(2, time)
+    expect(frozen.hopeless).toBe(true)
   })
 
   it('ignores pauses and single hitches', () => {
