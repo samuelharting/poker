@@ -88,3 +88,14 @@ export function preloadDesktopRoom3D(): void {
     // The room starts them itself.
   }
 }
+
+/**
+ * The landing page's quiet warm-up for the next click: only the room's code and
+ * the table's first-frame files. The texture bakes are left to the room page
+ * (they are kept from the landing's own room, or from the last visit).
+ */
+export function warmDesktopRoom3D(): void {
+  if (!wantsDesktopRoom3D()) return
+  void loadDesktopRoom3D().catch(() => {})
+  preloadRoomFirstFrameAssets()
+}

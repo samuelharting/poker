@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { prebakeBasementPbr, prebakeScenePixels } from '@/components/three/themeTextureWorkerClient'
+import { whenSceneMayRun } from '../quiet'
 import type { LandingRuntime, SeatState } from './landingRuntime'
 
 export type { SeatState } from './landingRuntime'
@@ -65,31 +66,47 @@ export default function LandingScene({ reducedMotion = false, onReady, seats, on
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
-    let cancelled = false
+    const gone = new AbortController()
     let runtime: LandingRuntime | null = null
+    const failed = (what: string, error: unknown) => {
+      if (gone.signal.aborted) return
+      console.warn(what, error)
+      host.dataset.sceneFailed = 'true'
+    }
     loadRuntime()
-      .then(({ createLandingRuntime }) => {
-        if (cancelled) return
+      .then(async ({ createLandingRuntime }) => {
+        const pause = () => whenSceneMayRun(gone.signal)
+        await pause()
+        if (gone.signal.aborted) return
         try {
-          runtime = createLandingRuntime(host, {
+          const built = await createLandingRuntime(host, {
+            pause,
+            signal: gone.signal,
             reducedMotion: reducedRef.current,
             onReady: () => onReadyRef.current?.(),
             seats: seatsRef.current,
             seatNames: seatNamesRef.current,
             onSeatClick: onSeatClickRef.current ? seat => onSeatClickRef.current?.(seat) : undefined,
           })
-          runtimeRef.current = runtime
+          if (!built) return
+          if (gone.signal.aborted) {
+            built.dispose()
+            return
+          }
+          runtime = built
+          runtimeRef.current = built
+          // Whatever changed while it was being built.
+          built.setReducedMotion(reducedRef.current)
+          built.setSeats(seatsRef.current)
+          built.setSeatNames(seatNamesRef.current)
+          built.setOnSeatClick(onSeatClickRef.current ? seat => onSeatClickRef.current?.(seat) : undefined)
         } catch (error) {
-          console.warn('Landing 3D scene unavailable.', error)
-          host.dataset.sceneFailed = 'true'
+          failed('Landing 3D scene unavailable.', error)
         }
       })
-      .catch(error => {
-        console.warn('Landing 3D scene failed to load.', error)
-        host.dataset.sceneFailed = 'true'
-      })
+      .catch(error => failed('Landing 3D scene failed to load.', error))
     return () => {
-      cancelled = true
+      gone.abort()
       runtime?.dispose()
       runtimeRef.current = null
     }

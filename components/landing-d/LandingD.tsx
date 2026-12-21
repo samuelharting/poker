@@ -1,43 +1,61 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { preload } from 'react-dom'
-import { preloadRoomFirstFrameAssets } from '@/lib/roomAssets'
+import { TWO_D_LAYOUT_QUERY } from '@/lib/layoutMode'
+import { isConstrainedDevice } from '@/lib/roomAssets'
 import { TABLE_ROOM_CODE } from '@/lib/roomCode'
 import { loadStoredPlayerProfile, saveStoredPlayerProfile, validatePlayerProfile } from '@/lib/profile'
-import { fetchTableStatus, requestSeat, seatStates, type TableStatus } from '@/lib/tableStatus'
+import { fetchTableStatus, isTableStatus, requestSeat, seatStates, type SeatState, type TableStatus } from '@/lib/tableStatus'
 import { boardFromPublicStatus, publishRoomLeaderboard } from '@/lib/poker/leaderboardBoard'
+import { holdScene, whenLoaded, whenQuiet } from './quiet'
+import { SeatSpots } from './SeatSpots'
+import { applyStillPlacement } from './stillPlacement'
+import deskAvif from './stills/desk.avif'
+import deskAvif2x from './stills/desk-2x.avif'
+import deskWebp from './stills/desk.webp'
+import tallAvif from './stills/tall.avif'
+import tallWebp from './stills/tall.webp'
 import './landing-d.css'
 
-/** The live room. Its chunk is only fetched once the page has painted (see the arming effect). */
+/** The live room. Its chunk is only fetched once the page is loaded and quiet (see the arming effect). */
 const LandingScene = dynamic(() => import('./scene/LandingScene'), { ssr: false, loading: () => null })
 
 const ROOM_PATH = `/room/${TABLE_ROOM_CODE}`
 const MAX_SEATS = 8
-/** If the scene has not said it is ready by now, check whether it failed. */
-const READY_CHECK_MS = 9000
+/** The game server did not answer: no chair is offered, the card is. */
+const NO_SEATS: readonly SeatState[] = []
+const ALL_SEATS = Array.from({ length: MAX_SEATS }, (_, seat) => seat)
 /** The status read is one HTTP call; after this long with no answer, say so. */
 const STATUS_GIVE_UP_MS = 6000
-/** The "Pick a chair" hint fades in this long after the room shows. */
+/** The "Pick a chair" hint fades in this long after the page is ready to use. */
 const HINT_DELAY_MS = 900
+/** The still's name tags stay until the live room has faded in over them (landing-d.css). */
+const FADE_MS = 1200
+/** Tall screens get the still shot for phones. */
+const TALL = '(max-aspect-ratio: 3 / 4)'
+
+/** A bundled picture's address (the test runner hands out plain strings). */
+const src = (picture: { src: string } | string) => (typeof picture === 'string' ? picture : picture.src)
+
+const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 type SceneState = 'still' | 'waiting' | 'loading' | 'ready'
 /** `undefined`: still asking. `null`: the game server did not answer. */
 type StatusRead = TableStatus | null | undefined
 
 /**
- * Small machines or data saver: keep the drawn room. No WebGL probe here: a
- * throwaway context costs most of a second on some GPUs, and the scene itself
- * reports a failed start (data-scene-failed), which falls back to the drawn room.
+ * Who keeps the still for good: phones and tablets (they get the flat table
+ * next, so nothing 3D is ever used), small machines, data savers and slow
+ * links. No WebGL probe here: a throwaway context costs most of a second on
+ * some GPUs, and the scene itself reports a failed start (data-scene-failed).
  */
-function isWeakDevice(): boolean {
-  const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } }
-  if (nav.connection?.saveData) return true
+function keepsStill(): boolean {
+  if (window.matchMedia(TWO_D_LAYOUT_QUERY).matches || isConstrainedDevice()) return true
+  const nav = navigator as Navigator & { deviceMemory?: number }
   if (typeof nav.deviceMemory === 'number' && nav.deviceMemory < 4) return true
-  if (typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 2) return true
-  return false
+  return typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 2
 }
 
 function usePrefersReducedMotion(): boolean {
@@ -54,23 +72,27 @@ function usePrefersReducedMotion(): boolean {
 
 /**
  * The table status, read over HTTP (never a socket, so it never counts as a
- * person). Starts from the server's read when the page has one, then checks
- * again in the browser. A failed read says so at once; a hung one after a
- * few seconds.
+ * person). The page's first script already asked (stillPlacement.ts); coming back
+ * here from the table asks again. A failed read says so at once; a hung one
+ * after a few seconds.
  */
-function useTableRead(initial: StatusRead): StatusRead {
-  const [status, setStatus] = useState<StatusRead>(initial ?? undefined)
+function useTableRead(): StatusRead {
+  const [status, setStatus] = useState<StatusRead>(undefined)
 
   useEffect(() => {
     const controller = new AbortController()
     const giveUp = window.setTimeout(() => {
       setStatus(current => (current === undefined ? null : current))
     }, STATUS_GIVE_UP_MS)
-    void fetchTableStatus(controller.signal).then(next => {
+    const early = window.__ldStatus
+    window.__ldStatus = null
+    const read = early
+      ? early.then(body => (isTableStatus(body) ? body : null))
+      : fetchTableStatus(controller.signal)
+    void read.then(next => {
       if (controller.signal.aborted) return
       window.clearTimeout(giveUp)
-      // Keep a good server read if the browser's own read fails.
-      setStatus(current => next ?? (current === undefined ? null : current))
+      setStatus(next)
     })
     return () => {
       controller.abort()
@@ -108,34 +130,23 @@ function saveName(nickname: string): string {
 }
 
 /**
- * The landing page: only the live back room (its neon sign is the title).
+ * The landing page: only the back room (its neon sign is the title). A still
+ * picture of it is there at once with its chairs ready to click; on a computer
+ * the live 3D room is built quietly behind it and fades in on top.
  * Click an open chair to sit there. With a saved name you go straight in;
  * without one a small name prompt opens first. Keyboard and screen reader
- * users get the same chairs as buttons. When the 3D is off or fails, or no
- * chair can be picked (table full, server unknown), a small centered card
- * takes any seat, so nobody is stuck.
+ * users get the same chairs as buttons. When no chair can be picked (table
+ * full, server unknown), a small centered card takes any seat, so nobody is stuck.
  */
-export default function LandingD({ initialStatus }: { initialStatus?: TableStatus | null }) {
-  // Into the server-rendered <head>: the poster paints at once, and the table's
-  // model and shadow maps download alongside the 3D chunk instead of after it.
-  preload('/landing/home-poster-sm.webp', {
-    as: 'image',
-    fetchPriority: 'high',
-    imageSrcSet: '/landing/home-poster-sm.webp 1x, /landing/home-poster.webp 2x',
-    media: '(min-aspect-ratio: 3.0001 / 4)',
-  })
-  preload('/landing/home-poster-tall.webp', { as: 'image', fetchPriority: 'high', media: '(max-aspect-ratio: 3 / 4)' })
-  preloadRoomFirstFrameAssets()
+export default function LandingD() {
   const router = useRouter()
-  const tableRead = useTableRead(initialStatus)
+  const tableRead = useTableRead()
   // The back-wall chalkboard's top five (hidden while the server sends none).
   const leaderboardRead = tableRead?.leaderboard
   useEffect(() => { publishRoomLeaderboard(boardFromPublicStatus(leaderboardRead)) }, [leaderboardRead])
   useEffect(() => () => publishRoomLeaderboard(null), [])
   const seats = seatStates(tableRead ?? null, MAX_SEATS)
-  // Names over taken chairs. Spread in, so this compiles before and after the scene takes the prop.
-  const sceneNames = { seatNames: tableRead?.seatNames }
-  const openSeats = seats ? seats.flatMap((seat, index) => (seat === 'open' ? [index] : [])) : []
+  const openSeats = seats ? seats.flatMap((seat, index) => (seat === 'open' ? [index] : [])) : tableRead === undefined ? ALL_SEATS : []
   const reducedMotion = usePrefersReducedMotion()
   const name = useSavedName()
   const sceneRef = useRef<HTMLDivElement>(null)
@@ -146,21 +157,52 @@ export default function LandingD({ initialStatus }: { initialStatus?: TableStatu
   const [hintShown, setHintShown] = useState(false)
   const [hintGone, setHintGone] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [stillDone, setStillDone] = useState(false)
 
+  // The first script placed the still before the first paint; keep it placed.
+  useBrowserLayoutEffect(() => {
+    applyStillPlacement()
+    window.addEventListener('resize', applyStillPlacement)
+    return () => window.removeEventListener('resize', applyStillPlacement)
+  }, [])
+
+  // The live room starts once the page's own files are in and nobody is busy with it.
   useEffect(() => {
-    router.prefetch(ROOM_PATH)
     const param = new URLSearchParams(window.location.search).get('scene')
-    if (param === 'still' || (param !== '3d' && isWeakDevice())) {
+    if (param === 'still' || (param !== '3d' && keepsStill())) {
       setSceneState('still')
       return
     }
-    // Start the 3D right after first paint: this effect runs after hydration,
-    // and one frame later the drawn room is on screen.
-    const frame = window.requestAnimationFrame(() => {
-      setSceneState(current => (current === 'waiting' ? 'loading' : current))
+    const gone = new AbortController()
+    void whenLoaded().then(() => whenQuiet(gone.signal)).then(() => {
+      if (!gone.signal.aborted) setSceneState(current => (current === 'waiting' ? 'loading' : current))
     })
-    return () => window.cancelAnimationFrame(frame)
-  }, [router])
+    return () => gone.abort()
+  }, [])
+
+  // Then warm the table for the next click: at once when a chair is picked, else after the picture is final.
+  const prompting = promptSeat !== null
+  useEffect(() => { holdScene(prompting) }, [prompting])
+  const warmNow = prompting || sceneState === 'still' || sceneState === 'ready'
+  useEffect(() => {
+    if (!warmNow) return
+    const gone = new AbortController()
+    void whenLoaded().then(() => whenQuiet(gone.signal)).then(async () => {
+      if (gone.signal.aborted || (!prompting && isConstrainedDevice())) return
+      router.prefetch(ROOM_PATH)
+      const { warmDesktopRoom3D } = await import('@/lib/preloadRoom3D')
+      await whenQuiet(gone.signal)
+      if (!gone.signal.aborted) warmDesktopRoom3D()
+    }).catch(() => {})
+    return () => gone.abort()
+  }, [prompting, router, warmNow])
+
+  // The still's own name tags leave once the live room is fully in.
+  useEffect(() => {
+    if (sceneState !== 'ready') return
+    const timer = window.setTimeout(() => setStillDone(true), FADE_MS)
+    return () => window.clearTimeout(timer)
+  }, [sceneState])
 
   // The scene marks its host when three.js or WebGL fails: fall back to the drawn room.
   useEffect(() => {
@@ -176,22 +218,12 @@ export default function LandingD({ initialStatus }: { initialStatus?: TableStatu
     return () => observer.disconnect()
   }, [sceneState])
 
-  // Never wait forever: a slow scene that has drawn is shown; one with no canvas stays drawn.
+  // "Pick a chair" fades in soon after the page is ready, and leaves for good at the first real hover or tap.
   useEffect(() => {
-    if (sceneState !== 'loading') return
-    const timer = window.setTimeout(() => {
-      const hasCanvas = Boolean(sceneRef.current?.querySelector('canvas'))
-      setSceneState(s => (s === 'loading' ? (hasCanvas ? 'ready' : 'still') : s))
-    }, READY_CHECK_MS)
-    return () => window.clearTimeout(timer)
-  }, [sceneState])
-
-  // "Pick a chair" fades in once the room is up, and leaves for good at the first real hover or tap.
-  useEffect(() => {
-    if (sceneState !== 'ready' || hintGone) return
+    if (hintGone) return
     const timer = window.setTimeout(() => setHintShown(true), HINT_DELAY_MS)
     return () => window.clearTimeout(timer)
-  }, [hintGone, sceneState])
+  }, [hintGone])
 
   useEffect(() => {
     if (!hintShown || hintGone) return
@@ -234,24 +266,34 @@ export default function LandingD({ initialStatus }: { initialStatus?: TableStatu
     setPromptSeat(seat)
   }, [])
 
+  // A chair tapped before this code had arrived.
+  useEffect(() => {
+    const early = window.__ldSeat
+    window.__ldSeat = null
+    if (early) pickSeat(Number(early))
+  }, [pickSeat])
+
   const closePrompt = useCallback(() => setPromptSeat(null), [])
 
   const showScene = sceneState === 'loading' || sceneState === 'ready'
   const live = sceneState === 'ready'
   const full = Boolean(seats && openSeats.length === 0)
-  const canPickChairs = live && openSeats.length > 0
+  const canPickChairs = openSeats.length > 0
   // No chair can be picked in the room: offer one plain way in.
-  const needsCard = name.ready && promptSeat === null && (
-    sceneState === 'still' || (live && (tableRead === null || full))
-  )
+  const needsCard = name.ready && promptSeat === null && (tableRead === null || full)
 
   return (
     <main className="ld" data-scene={sceneState}>
       <h1 className="ld-sr">Poker Night</h1>
 
       <div className="ld-stage" aria-hidden="true">
-        {/* Drawn room (no photo): panelled wall, a pendant lamp and its light, the table edge. */}
-        <div className="ld-poster" aria-hidden="true" />
+        {/* A still of the 3D room: the first paint, and all that phones and weak machines ever load. */}
+        <picture>
+          <source media={TALL} type="image/avif" srcSet={src(tallAvif)} />
+          <source media={TALL} type="image/webp" srcSet={src(tallWebp)} />
+          <source type="image/avif" srcSet={`${src(deskAvif)} 1x, ${src(deskAvif2x)} 2x`} />
+          <img className="ld-still" src={src(deskWebp)} alt="" fetchPriority="high" decoding="sync" draggable={false} />
+        </picture>
         {showScene && (
           <div className="ld-scene" ref={sceneRef}>
             <LandingScene
@@ -259,12 +301,21 @@ export default function LandingD({ initialStatus }: { initialStatus?: TableStatu
               onReady={handleSceneReady}
               seats={seats ?? undefined}
               onSeatClick={seats && !busy && promptSeat === null ? pickSeat : undefined}
-              {...sceneNames}
+              seatNames={tableRead?.seatNames}
             />
           </div>
         )}
         <div className="ld-scrim" />
       </div>
+
+      {!stillDone && (
+        <SeatSpots
+          seats={tableRead === null ? NO_SEATS : seats}
+          names={tableRead?.seatNames}
+          leaving={live}
+          onPick={!busy && promptSeat === null ? pickSeat : undefined}
+        />
+      )}
 
       {/* Keyboard and screen readers: the open chairs as buttons, shown when one has focus. */}
       {canPickChairs && promptSeat === null && (
