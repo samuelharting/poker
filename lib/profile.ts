@@ -112,9 +112,14 @@ export function normalizeEmail(value: string): string {
   return value.trim().toLowerCase()
 }
 
-/** Stable identity key for player statistics. Display casing stays untouched. */
+/**
+ * Stable identity key for player statistics. Display casing stays untouched.
+ * The key indexes plain objects next to `bot:<id>` keys, so a nickname that
+ * would read as a built-in ("constructor", "__proto__") or as a bot is marked.
+ */
 export function normalizePlayerUsername(value: string): string {
-  return value.trim().toLowerCase()
+  const key = value.trim().toLowerCase()
+  return key in Object.prototype || key.startsWith('bot:') ? `~${key}` : key
 }
 
 /**

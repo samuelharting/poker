@@ -355,6 +355,13 @@ interface QueuedShot {
   targetId: string
 }
 const MAX_CHAT_HISTORY = 18
+/** Longest message a client can send (the real ones are well under 1 KB). */
+export const MAX_CLIENT_MESSAGE_CHARS = 16_384
+/** Chat lines and emotes one player may send in a burst, and how fast they come back. */
+export const SOCIAL_BURST = 12
+export const SOCIAL_REFILL_MS = 500
+/** Biggest single host chip change (keeps every total an exact whole number). */
+const MAX_CHIP_ADJUSTMENT = 1_000_000_000
 export const AUTO_START_DELAY = DEFAULT_SETTINGS.autoStartDelay
 export const HOST_DISCONNECT_GRACE_MS = 20_000
 const BOT_NAMES = ['Maverick', 'River', 'Bluff', 'Ace', 'Nova', 'Dealer Dan', 'Pocket', 'Lucky', 'Tilt', 'Rook']
@@ -470,6 +477,8 @@ export default class PokerRoom implements PartyServer {
   private lastPunchAt = new Map<string, number>()
   /** Last GIF per sender (rate limit, GIF_COOLDOWN_MS). */
   private lastGifAt = new Map<string, number>()
+  /** Chat and emote allowance per sender (each one is broadcast to the whole table). */
+  private socialAllowance = new Map<string, { left: number; at: number }>()
   /** Sticky notes currently on foreheads, by target id. Cleared when the next hand starts. */
   private stickyNotes = new Map<string, StickyNote>()
   /** Last note per sender (cooldown, one per hand) and per-target counts for the current hand. */
@@ -1045,6 +1054,7 @@ export default class PokerRoom implements PartyServer {
     this.lastChipFlickAt.clear()
     this.lastPunchAt.clear()
     this.lastGifAt.clear()
+    this.socialAllowance.clear()
     this.stickyNotes.clear()
     this.stickyLastByPlayer.clear()
     this.stickyTargetCounts.clear()
@@ -1133,7 +1143,7 @@ export default class PokerRoom implements PartyServer {
         avatar: entry.profile?.avatar,
       }
       this.data.membership.joinedAt[playerId] = Date.now()
-      this.ensureStats(entry.nickname)
+      this.ensurePlayerStats(playerId)
       if (!this.data.hostId) this.data.hostId = playerId
     }
   }
@@ -1235,8 +1245,13 @@ export default class PokerRoom implements PartyServer {
   }
 
   onMessage(message: string, sender: Connection) {
-    const msg = parseC2S(message)
-    if (!msg) {
+    const msg = message.length <= MAX_CLIENT_MESSAGE_CHARS ? parseC2S(message) : null
+    // Ids index plain objects: "constructor" and friends are never a player.
+    const namesBuiltIn = msg !== null && (
+      ('targetId' in msg && msg.targetId !== undefined && msg.targetId in Object.prototype) ||
+      ('requesterId' in msg && msg.requesterId in Object.prototype)
+    )
+    if (!msg || namesBuiltIn) {
       this.sendError(sender, 'Invalid message format')
       return
     }
@@ -1562,12 +1577,14 @@ export default class PokerRoom implements PartyServer {
     }
 
     const playerId = generateId()
+    const previousPlayerId = this.data.connectionToPlayer[conn.id]
     this.bindConnection(conn, playerId)
     this.data.reconnectTokens[playerId] = generateReconnectToken()
     this.data.playerNicknames[playerId] = trimmed
     this.data.playerProfiles[playerId] = { email, venmoUsername, avatar }
     this.data.membership.joinedAt[playerId] = Date.now()
-    this.ensureStats(trimmed)
+    this.ensureStats(normalizePlayerUsername(trimmed))
+    if (previousPlayerId) this.forgetIfNeverPlayed(previousPlayerId)
 
     // Chips walk out with a player and walk back in with them.
     const carriedKey = normalizePlayerUsername(trimmed)
@@ -1592,6 +1609,21 @@ export default class PokerRoom implements PartyServer {
     }
 
     this.broadcastState()
+  }
+
+  /**
+   * This socket now speaks for another nickname. An identity that never took a
+   * seat, chips or a watcher spot holds nothing worth keeping (one socket
+   * joining under many names must not grow the save).
+   */
+  private forgetIfNeverPlayed(playerId: string) {
+    const key = this.ledgerKeyFor(playerId)
+    if (this.getPlayer(playerId) || this.data.spectatorIds[playerId]) return
+    if (this.data.spectatorStacks[playerId] !== undefined) return
+    if (key && this.data.ledger.accounts[key]) return
+    this.removeSessionMetadata(playerId)
+    delete this.data.playerProfiles[playerId]
+    if (key && !this.data.statsByUsername[key]?.handsPlayed) delete this.data.statsByUsername[key]
   }
 
   /** Re-attach a known player (token or nickname) to a fresh connection. */
@@ -1630,7 +1662,7 @@ export default class PokerRoom implements PartyServer {
         this.data.playerProfiles[playerId].venmoUsername = venmoUsername
       }
     }
-    this.ensureStats(this.data.playerNicknames[playerId] ?? '')
+    this.ensurePlayerStats(playerId)
 
     const player = this.getPlayer(playerId)
     if (player) {
@@ -2027,11 +2059,24 @@ export default class PokerRoom implements PartyServer {
     if (msg.sevenTwoBountyPercent !== undefined) settingsPatch.sevenTwoBountyPercent = msg.sevenTwoBountyPercent
     if (msg.sevenTwoBountyMode !== undefined) settingsPatch.sevenTwoBountyMode = msg.sevenTwoBountyMode
 
-    const effectiveSettings = {
-      ...this.data.tableSettings,
-      ...this.data.pendingTableSettings,
-      ...settingsPatch,
+    const savedSettings = { ...this.data.tableSettings, ...this.data.pendingTableSettings }
+    // The settings form always sends every field. One the host left alone must
+    // stay out of the patch: queued mid-hand it would undo a blind raise that
+    // lands in the meantime. The clock on screen may be the longer all-in one.
+    const shownTimer = this.data.gameState.actionTimerDuration
+    if (this.data.pendingTableSettings?.actionTimerDuration === undefined && settingsPatch.actionTimerDuration === shownTimer) {
+      delete settingsPatch.actionTimerDuration
     }
+    for (const key of Object.keys(settingsPatch) as Array<keyof TableSettings>) {
+      if (settingsPatch[key] === savedSettings[key]) delete settingsPatch[key]
+    }
+    // Blinds move as a pair, so a raise in between can never leave the big one below the small one.
+    if (settingsPatch.smallBlind !== undefined || settingsPatch.bigBlind !== undefined) {
+      settingsPatch.smallBlind ??= savedSettings.smallBlind
+      settingsPatch.bigBlind ??= savedSettings.bigBlind
+    }
+
+    const effectiveSettings = { ...savedSettings, ...settingsPatch }
     const nextSmallBlind = effectiveSettings.smallBlind
     const nextBigBlind = effectiveSettings.bigBlind
     const nextStartingStack = effectiveSettings.startingStack
@@ -2042,7 +2087,11 @@ export default class PokerRoom implements PartyServer {
       Number.isSafeInteger(nextSmallBlind) && nextSmallBlind >= 1 && nextSmallBlind <= 1_000_000 &&
       Number.isSafeInteger(nextBigBlind) && nextBigBlind >= nextSmallBlind && nextBigBlind <= 1_000_000 &&
       Number.isSafeInteger(nextStartingStack) &&
-      nextStartingStack >= nextBigBlind * 10 &&
+      // Rising blinds pass this on their own: only judge a change to either.
+      (
+        (settingsPatch.startingStack === undefined && nextBigBlind === savedSettings.bigBlind) ||
+        nextStartingStack >= nextBigBlind * 10
+      ) &&
       nextStartingStack <= 1_000_000_000 &&
       Number.isSafeInteger(nextActionTimerDuration) &&
       nextActionTimerDuration >= 5_000 &&
@@ -2063,9 +2112,8 @@ export default class PokerRoom implements PartyServer {
     }
 
     if (this.data.gameState.phase === 'in_hand') {
-      this.data.pendingTableSettings = {
-        ...this.data.pendingTableSettings,
-        ...settingsPatch,
+      if (Object.keys(settingsPatch).length > 0) {
+        this.data.pendingTableSettings = { ...this.data.pendingTableSettings, ...settingsPatch }
       }
       this.sendActionResult(conn, 'Settings saved. Changes will apply automatically next hand.')
       this.broadcastState()
@@ -2187,7 +2235,18 @@ export default class PokerRoom implements PartyServer {
   private applyTableSettings(settings: Partial<TableSettings>) {
     if (settings.smallBlind !== undefined) this.data.tableSettings.smallBlind = settings.smallBlind
     if (settings.bigBlind !== undefined) this.data.tableSettings.bigBlind = settings.bigBlind
-    if (settings.startingStack !== undefined) this.data.tableSettings.startingStack = settings.startingStack
+    if (settings.startingStack !== undefined) {
+      // Chips already sold keep the price they were sold at: without this, a
+      // bigger starting stack would quietly shrink what everyone owes.
+      if (
+        settings.startingStack !== this.data.tableSettings.startingStack &&
+        this.data.tableSettings.chipValue === undefined &&
+        Object.keys(this.data.ledger.accounts).length > 0
+      ) {
+        this.data.tableSettings.chipValue = this.getLedgerSettings().chipValue
+      }
+      this.data.tableSettings.startingStack = settings.startingStack
+    }
     if (settings.actionTimerDuration !== undefined) {
       this.data.tableSettings.actionTimerDuration = Math.min(
         60000,
@@ -2382,7 +2441,8 @@ export default class PokerRoom implements PartyServer {
     const level = settings.blindLevel ?? 0
     const levelMs = getBlindLevelMs(settings.blindSchedule, level)
     if (levelMs === null) return
-    const startedAt = settings.blindsLevelStartedAt ?? now
+    // The first level starts with the first deal, not while people sit down.
+    const startedAt = this.data.gameState.handNumber > 0 ? settings.blindsLevelStartedAt ?? now : now
     settings.blindsLevelStartedAt = startedAt
     if (now - startedAt < levelMs) return
     settings.blindLevel = level + 1
@@ -2760,6 +2820,10 @@ export default class PokerRoom implements PartyServer {
       this.sendActionFailed(conn, 'Enter a chip amount to add or remove')
       return
     }
+    if (Math.abs(delta) > MAX_CHIP_ADJUSTMENT) {
+      this.sendActionFailed(conn, 'That is too many chips for one change')
+      return
+    }
 
     const player = this.getPlayer(targetId)
     if (player) {
@@ -2820,7 +2884,8 @@ export default class PokerRoom implements PartyServer {
       const playerName = this.data.playerNicknames[targetId] ?? 'That player'
       const stackBefore = Math.max(0, Math.floor(this.data.spectatorStacks[targetId] ?? 0))
       const nextStack = Math.max(0, Math.floor(stackBefore + delta))
-      this.data.spectatorStacks[targetId] = nextStack
+      // Nothing to take from someone who never bought in: a banked 0 would cost them their buy-in.
+      if (nextStack !== stackBefore) this.data.spectatorStacks[targetId] = nextStack
       this.recordHostChipAdjustment(conn, targetId, nextStack - stackBefore, playerName)
       this.sendActionResult(conn, describeChipAdjustment(playerName, delta))
       this.broadcastState()
@@ -3075,6 +3140,19 @@ export default class PokerRoom implements PartyServer {
     return `${handNumber}:${requesterId}:${targetId}`
   }
 
+  /** One chat line or emote from this player's allowance; false (and told so) when it is used up. */
+  private takeSocialAllowance(conn: Connection, playerId: string): boolean {
+    const now = Date.now()
+    const saved = this.socialAllowance.get(playerId)
+    const left = saved ? Math.min(SOCIAL_BURST, saved.left + (now - saved.at) / SOCIAL_REFILL_MS) : SOCIAL_BURST
+    if (left < 1) {
+      this.sendActionFailed(conn, 'Easy. Give the table a second to read that.')
+      return false
+    }
+    this.socialAllowance.set(playerId, { left: left - 1, at: now })
+    return true
+  }
+
   private handleTableChat(conn: Connection, message: string, targetId?: string) {
     const playerId = this.data.connectionToPlayer[conn.id]
     if (!playerId) {
@@ -3097,6 +3175,7 @@ export default class PokerRoom implements PartyServer {
       this.sendActionFailed(conn, 'That player is not available to receive a message')
       return
     }
+    if (!this.takeSocialAllowance(conn, playerId)) return
 
     const now = Date.now()
     this.data.social.activeByPlayer[playerId] = {
@@ -3134,6 +3213,7 @@ export default class PokerRoom implements PartyServer {
       this.sendActionFailed(conn, 'That player is not available to receive a targeted emote')
       return
     }
+    if (!this.takeSocialAllowance(conn, playerId)) return
 
     const nickname = this.data.playerNicknames[playerId] ?? player?.nickname ?? 'Player'
     const targetNickname =
@@ -4447,7 +4527,10 @@ export default class PokerRoom implements PartyServer {
 
     const existingPlayerId = this.data.connectionToPlayer[conn.id]
     if (existingPlayerId && existingPlayerId !== playerId) {
+      // Nobody is behind the old seat any more: same as its socket closing.
       delete this.data.playerToConnection[existingPlayerId]
+      const oldSeat = this.getPlayer(existingPlayerId)
+      if (oldSeat) oldSeat.isConnected = false
     }
 
     this.data.connectionToPlayer[conn.id] = playerId
@@ -5157,7 +5240,10 @@ export default class PokerRoom implements PartyServer {
       return `bot:${playerId}`
     }
 
-    return this.data.playerNicknames[playerId]
+    // A player who left mid-hand has no session any more, but their seat still
+    // finishes the hand (an all-in they win is their win).
+    const nickname = this.data.playerNicknames[playerId] ?? this.getPlayer(playerId)?.nickname
+    return nickname ? normalizePlayerUsername(nickname) : undefined
   }
 
   private ensurePlayerStats(playerId: string): TrackedPlayerStats | undefined {
@@ -5209,6 +5295,7 @@ export default class PokerRoom implements PartyServer {
       this.lastChipFlickAt,
       this.lastPunchAt,
       this.lastGifAt,
+      this.socialAllowance,
       this.stickyLastByPlayer,
       this.stickyTargetCounts,
       this.foldStreaks,
