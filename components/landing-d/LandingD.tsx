@@ -18,6 +18,7 @@ import deskWebp from './stills/desk.webp'
 import tallAvif from './stills/tall.avif'
 import tallWebp from './stills/tall.webp'
 import './landing-d.css'
+import './stills/placeholder.css'
 
 /** The live room. Its chunk is only fetched once the page is loaded and quiet (see the arming effect). */
 const LandingScene = dynamic(() => import('./scene/LandingScene'), { ssr: false, loading: () => null })
@@ -30,7 +31,7 @@ const ALL_SEATS = Array.from({ length: MAX_SEATS }, (_, seat) => seat)
 /** The status read is one HTTP call; after this long with no answer, say so. */
 const STATUS_GIVE_UP_MS = 6000
 /** The "Pick a chair" hint fades in this long after the page is ready to use. */
-const HINT_DELAY_MS = 900
+const HINT_DELAY_MS = 150
 /** The still's name tags stay until the live room has faded in over them (landing-d.css). */
 const FADE_MS = 1200
 /** Tall screens get the still shot for phones. */
@@ -190,11 +191,12 @@ export default function LandingD() {
     void whenLoaded().then(() => whenQuiet(gone.signal)).then(async () => {
       if (gone.signal.aborted || (!prompting && isConstrainedDevice())) return
       router.prefetch(ROOM_PATH)
-      const { warmDesktopRoom3D } = await import('@/lib/preloadRoom3D')
+      const { warmRoom } = await import('@/lib/preloadRoom3D')
       await whenQuiet(gone.signal)
-      if (!gone.signal.aborted) warmDesktopRoom3D()
+      if (!gone.signal.aborted) await warmRoom(ROOM_PATH, { tableLoaded: sceneState === 'loading' || sceneState === 'ready', signal: gone.signal })
     }).catch(() => {})
     return () => gone.abort()
+    // sceneState is only read: it must not restart a warm-up that is under way.
   }, [prompting, router, warmNow])
 
   // The still's own name tags leave once the live room is fully in.
@@ -292,7 +294,7 @@ export default function LandingD() {
           <source media={TALL} type="image/avif" srcSet={src(tallAvif)} />
           <source media={TALL} type="image/webp" srcSet={src(tallWebp)} />
           <source type="image/avif" srcSet={`${src(deskAvif)} 1x, ${src(deskAvif2x)} 2x`} />
-          <img className="ld-still" src={src(deskWebp)} alt="" fetchPriority="high" decoding="sync" draggable={false} />
+          <img className="ld-still" src={src(deskWebp)} alt="" fetchPriority="high" decoding="sync" draggable={false} {...{ elementtiming: 'landing-still' }} />
         </picture>
         {showScene && (
           <div className="ld-scene" ref={sceneRef}>

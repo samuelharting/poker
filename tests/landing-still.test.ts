@@ -59,4 +59,10 @@ describe('landing still', () => {
       expect(source, file).not.toMatch(/^import (?!type).*(from 'three'|components\/three|\.\/scene\/)/m)
     }
   })
+
+  it('warms the same dog file the room asks for', () => {
+    const url = /DOG_MODEL_URL = '([^']+)'/.exec(readFileSync(join(process.cwd(), 'components', 'three', 'roomDogModel.ts'), 'utf8'))?.[1]
+    expect(url).toBeTruthy()
+    expect(readFileSync(join(process.cwd(), 'lib', 'preloadRoom3D.ts'), 'utf8')).toContain(`ROOM_DOG_MODEL = '${url}'`)
+  })
 })

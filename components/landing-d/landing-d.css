@@ -81,8 +81,10 @@
   aspect-ratio: 2;
 }
 
+/* On a slow link, its blur (stills/placeholder.css) shows first. */
 .ld-still {
   user-select: none;
+  background-size: 100% 100%;
 }
 
 /* Tall screens: the still shot for phones, covering the page from the top. */
@@ -261,7 +263,7 @@
   pointer-events: none;
   opacity: 0;
   transform: translate(-50%, 6px);
-  transition: opacity 600ms var(--ld-ease), transform 600ms var(--ld-ease);
+  transition: opacity 350ms var(--ld-ease), transform 350ms var(--ld-ease);
 }
 
 .ld-hint[data-shown='true'] {

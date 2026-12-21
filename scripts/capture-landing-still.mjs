@@ -7,7 +7,11 @@
 // The wide still goes through a wider window than any screen (STILL_WINDOW in
 // components/landing-d/stillPlacement.ts), so the page can line it up under the
 // live view at every size. All chairs are shot open. Needs a real GPU.
-import { mkdirSync } from 'node:fs'
+//
+// LOOK at the pictures before committing them: the TV is frozen on whatever
+// random story was up, and it becomes the first thing every visitor sees.
+// Run it again until the headline is one you want there.
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import sharp from 'sharp'
 
@@ -19,8 +23,11 @@ const SHOTS = [
   { name: 'desk', width: 2000, height: 1000, scale: 1.4, window: { top: 0.5, bottom: -0.5 } },
   { name: 'tall', width: 390, height: 844, scale: 3, window: null },
 ]
+/** The still as a few hundred bytes of blur, for the moment before it arrives. */
+const blurOf = async png => `url('data:image/webp;base64,${(await sharp(png).resize(24).blur(0.8).webp({ quality: 40 }).toBuffer()).toString('base64')}')`
 const EMPTY_TABLE = { seated: 0, humans: 0, inHand: false, handNumber: 0, seats: Array(8).fill('open'), seatNames: Array(8).fill(null) }
 
+const blurs = {}
 for (const shot of SHOTS) {
   const browser = await chromium.launch({ args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11'] })
   try {
@@ -34,6 +41,7 @@ for (const shot of SHOTS) {
     await page.waitForTimeout(3000)
     const png = await page.screenshot()
     if (process.env.KEEP_PNG) await sharp(png).toFile(`${process.env.KEEP_PNG}/${shot.name}.png`)
+    blurs[shot.name] = await blurOf(png)
     const write = async (file, width, format, options) => {
       const { size } = await sharp(png).resize(width)[format](options).toFile(`${out}/${file}`)
       console.log(file, width, `${Math.round(size / 1024)} KB`)
@@ -50,3 +58,15 @@ for (const shot of SHOTS) {
     await browser.close()
   }
 }
+
+writeFileSync(`${out}/placeholder.css`, `/* Written by scripts/capture-landing-still.mjs: the stills, 24 pixels wide. */
+.ld-still {
+  background-image: ${blurs.desk};
+}
+
+@media (max-aspect-ratio: 3 / 4) {
+  .ld-still {
+    background-image: ${blurs.tall};
+  }
+}
+`)

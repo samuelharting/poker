@@ -1,0 +1,10 @@
+/* Written by scripts/capture-landing-still.mjs: the stills, 24 pixels wide. */
+.ld-still {
+  background-image: url('data:image/webp;base64,UklGRlAAAABXRUJQVlA4IEQAAADQAwCdASoYAAwAPu1mqk4ppaOiMAgBMB2JYwC/OB6PXWMaf37crAgA/vQyxr9kpT6S5Gci4KrRGbKwhoJhzCqF4FoSAA==');
+}
+
+@media (max-aspect-ratio: 3 / 4) {
+  .ld-still {
+    background-image: url('data:image/webp;base64,UklGRo4AAABXRUJQVlA4IIIAAABQBgCdASoYADQAPu1irE2ppaSiM/M6qTAdiWMAwRAKRQ6hGvFOzOeBeNWTL0IdkqR4qoieRGQ99AQYQAD+9ogOAnCYCZ8Qr60WQ1RLpnMnJmdYnsWbK2tRNjHOMmCDuzp3Zh/IVRad8y9X1aSTE+P5vCuvAXi4F+bIPaSMDyO0AAAA');
+  }
+}

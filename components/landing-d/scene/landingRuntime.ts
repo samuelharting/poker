@@ -14,9 +14,9 @@
  *
  * Load: built in short steps behind the still picture, each one waiting for a
  * quiet moment (../quiet.ts); the sign is lit from the first frame, as it is in
- * the still the room fades in over. The reflections bake once the scene is built
- * (before the room's own links, so the bake never waits behind them), every
- * program then starts linking, and the frame loop waits (without blocking) for
+ * the still the room fades in over. The reflections bake first (before the room's
+ * own links, so the bake never waits behind them), then every program starts
+ * linking, and the frame loop waits (without blocking) for
  * paints, links and uploads before the first draw.
  *
  * Motion: a slow, damped camera parallax toward the pointer (a few centimetres,
@@ -33,6 +33,7 @@ import {
   FINE_QUALITY_MAX,
   FINE_QUALITY_STEPS,
   setKeyShadowQuality,
+  startEnvironmentLinks,
   type EnvironmentLibrary,
   type PostFx,
   type RenderQuality,
@@ -50,7 +51,7 @@ import { disposeChipTextures } from '@/components/three/tableChipGeometry'
 import { disposeCardTextures } from '@/components/three/cardMeshes'
 import { createChipStacks, createHeroCards } from './landingProps'
 import { createBackRoom, RESERVED, ROOM, SIGN_BOARD_FRONT } from '../environment'
-import { createNeonSign } from '../props'
+import { createNeonSign, prepareChipMaps } from '../props'
 import { createLandingTv } from './landingTv'
 import { getShot, type Shot } from './landingShot'
 import { createRoomLeaderboardBoard } from '@/components/three/roomLeaderboardBoard'
@@ -71,6 +72,8 @@ export interface LandingRuntimeOptions {
    * holds up typing or a tap.
    */
   pause: () => Promise<void>
+  /** Asked for by hand (?scene=3d): build it even on a slow machine. */
+  evenIfSlow?: boolean
   /** The page went away: the build stops at the next step. */
   signal: AbortSignal
 }
@@ -111,6 +114,19 @@ function guessStartTier(renderer: THREE.WebGLRenderer): RenderQuality {
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8
   if (coarse || memory <= 4 || renderer.capabilities.maxTextureSize < 8192) return 1
   return 0
+}
+
+/** Resolves once the GPU has done everything it was given, without ever blocking on it. */
+async function gpuCaughtUp(renderer: THREE.WebGLRenderer, pause: () => Promise<void>) {
+  const gl = renderer.getContext() as WebGL2RenderingContext
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+  if (!fence) return
+  gl.flush()
+  for (let tries = 0; tries < 60; tries += 1) {
+    await pause()
+    if (gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED || gl.isContextLost()) break
+  }
+  gl.deleteSync(fence)
 }
 
 function disposeObject(root: THREE.Object3D) {
@@ -266,10 +282,22 @@ function createSeatTag(host: HTMLElement) {
 
 // ---------------------------------------------------------------------------
 
+/** One slice of the chip maps takes a desktop about 30 ms; three times that is a weak machine. */
+const SLOW_SLICE_MS = 95
+
 /** Builds the room in short steps. Resolves to null when the page went away first. */
 export async function createLandingRuntime(host: HTMLDivElement, options: LandingRuntimeOptions): Promise<LandingRuntime | null> {
   let reducedMotion = options.reducedMotion
   let disposed = false
+
+  // First, a step with no graphics in it. On a processor this slow the rest
+  // would hold up the page for seconds at a time: it keeps the still.
+  const chipMaps = await prepareChipMaps(options.pause)
+  if (options.signal.aborted || (!options.evenIfSlow && chipMaps.sliceMs > SLOW_SLICE_MS)) {
+    chipMaps.release()
+    if (options.signal.aborted) return null
+    throw new Error(`This processor is too slow for the live room (${Math.round(chipMaps.sliceMs)} ms a slice).`)
+  }
 
   const canvas = document.createElement('canvas')
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;outline:none'
@@ -290,8 +318,6 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
 
   // Texture bakes go off the main thread (workers) or into small queued jobs,
   // so building the scene never freezes the page.
-  markLoad('renderer')
-  const deferLinks = renderer.extensions.has('KHR_parallel_shader_compile')
   beginDeferredTexturePaint()
   setPbrWorkerBaker(bakePbrInWorker)
   setScenePixelBaker(bakeScenePixelsInWorker)
@@ -303,6 +329,7 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   const stopped = async () => {
     await options.pause()
     if (!options.signal.aborted) return false
+    chipMaps.release()
     setPbrWorkerBaker(null)
     setScenePixelBaker(null)
     disposeSceneTextures()
@@ -316,6 +343,34 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   }
   if (await stopped()) return null
 
+  // Every question asked of the GPU waits until it has caught up, so they are
+  // asked here, once it has, and never again while it is busy with shaders.
+  await gpuCaughtUp(renderer, options.pause)
+  if (await stopped()) return null
+  const deferLinks = renderer.extensions.has('KHR_parallel_shader_compile')
+  const startTier = guessStartTier(renderer)
+  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy()
+  const pixelRatioFor = (tier: RenderQuality, w: number, h: number, scale: number) => {
+    const dpr = Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1
+    // Cap near 2, and keep the drawn pixel count sane on big screens.
+    const tierCap = tier === 0 ? 2 : tier === 1 ? 1.35 : 1
+    const areaCap = Math.sqrt(6_000_000 / (w * h))
+    return Math.max(0.75, Math.min(dpr, tierCap, areaCap) * scale)
+  }
+  /** Sizes the canvas, only when that changes it: every call makes the browser build a new one, even at the same size. */
+  const sizeCanvas = (w: number, h: number, pixelRatio: number) => {
+    if (renderer.getPixelRatio() === pixelRatio && canvas.width === Math.floor(w * pixelRatio) && canvas.height === Math.floor(h * pixelRatio)) return
+    renderer.setPixelRatio(pixelRatio)
+    renderer.setSize(w, h, false)
+  }
+  // Now, while the GPU is idle.
+  {
+    const w = Math.max(1, Math.round(host.clientWidth || window.innerWidth))
+    const h = Math.max(1, Math.round(host.clientHeight || window.innerHeight))
+    sizeCanvas(w, h, pixelRatioFor(startTier, w, h, FINE_QUALITY_STEPS[0]!.pixelRatio))
+  }
+  markLoad('renderer')
+
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#0b0705')
   scene.fog = new THREE.FogExp2('#0b0705', 0.02)
@@ -328,14 +383,24 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   camera.position.copy(shot.position)
   camera.lookAt(shot.lookAt)
 
-  // Reflections: the game's basement environment, baked just before the links
-  // start (see below). Until then a stand-in with the same cube-UV shape keeps
-  // the theme's own compiles on the same programs.
-  const envStandIn = new THREE.Texture()
-  envStandIn.mapping = THREE.CubeUVReflectionMapping
-  envStandIn.image = { width: 768, height: 1024 }
-  scene.environment = envStandIn
+  // Reflections first: the game's basement environment. Its few programs link in
+  // the background while nothing else is, then the bake is only drawing. Baked
+  // after the room's own links had started, it waited for all of them (0.8 s).
   let environment: EnvironmentLibrary | null = null
+  try {
+    const finishLinks = startEnvironmentLinks(renderer, 'basement')
+    try {
+      const envGate = new ProgramGate(renderer, 30)
+      while (deferLinks && envGate.poll(performance.now()) > 0 && !options.signal.aborted) await options.pause()
+      if (!options.signal.aborted) environment = applyEnvironmentLighting(renderer, scene, 'basement')
+    } finally {
+      finishLinks()
+    }
+  } catch (error) {
+    console.warn('Landing reflections unavailable.', error)
+  }
+  markLoad('environment')
+  if (await stopped()) return null
   const lights = createStageLights(scene)
   createShell(scene)
   const table = createStylizedTable()
@@ -347,7 +412,7 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   const dressing = createBackRoom({
     shell: false, couch: false, chairs: false, stools: false,
     bar: false, sconces: true, art: false, haze: true, signBoard: true,
-    anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+    anisotropy: Math.min(8, maxAnisotropy),
   })
   scene.add(dressing.group)
   if (await stopped()) return null
@@ -375,10 +440,11 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   const roomTv = createLandingTv(new THREE.Vector3(RESERVED.tv.x, RESERVED.tv.y, ROOM.backZ))
   scene.add(roomTv.group)
   // The all-time leaderboard chalkboard, right of the game's dartboard (x 7).
-  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(9.2, 5.2, ROOM.backZ), width: 2.3, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
+  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(9.2, 5.2, ROOM.backZ), width: 2.3, anisotropy: Math.min(8, maxAnisotropy) })
   scene.add(leaderboardBoard.mesh)
   if (await stopped()) return null
   const chips = createChipStacks()
+  chipMaps.release()
   scene.add(chips.group)
   const heroCards = createHeroCards()
   scene.add(heroCards.group)
@@ -419,20 +485,11 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   // Size every target before any shader warm-up touches them, at the size and
   // with the buffers the first frame will use: a composer target first bound
   // at another size keeps a stale depth attachment (incomplete framebuffer, black frame).
-  const startTier = guessStartTier(renderer)
-  const pixelRatioFor = (tier: RenderQuality, w: number, h: number, scale: number) => {
-    const dpr = Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1
-    // Cap near 2, and keep the drawn pixel count sane on big screens.
-    const tierCap = tier === 0 ? 2 : tier === 1 ? 1.35 : 1
-    const areaCap = Math.sqrt(6_000_000 / (w * h))
-    return Math.max(0.75, Math.min(dpr, tierCap, areaCap) * scale)
-  }
   {
     const w = Math.max(1, Math.round(host.clientWidth || window.innerWidth))
     const h = Math.max(1, Math.round(host.clientHeight || window.innerHeight))
     const pr = pixelRatioFor(startTier, w, h, FINE_QUALITY_STEPS[0]!.pixelRatio)
-    renderer.setPixelRatio(pr)
-    renderer.setSize(w, h, false)
+    sizeCanvas(w, h, pr)
     postFx?.setMultisample(startTier === 0 ? FINE_QUALITY_STEPS[0]!.msaa : 0)
     postFx?.setReducedBloom(startTier >= 1)
     postFx?.setEffectsEnabled(startTier < 2)
@@ -471,6 +528,8 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   // keeps faces readable): a hotter pool on the felt, darker walls and edges.
   // Applied with the render profile once the environment is baked (warmUp).
   const applyLandingLook = () => {
+    // The theme sets the game's own, much stronger reflections; the landing stays dim.
+    scene.environmentIntensity = 0.3
     renderer.toneMappingExposure = 1.22
     lights.fill.intensity = 0.3
     lights.rimLeft.intensity = 48
@@ -500,24 +559,14 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
   })
   bulbParts.forEach(object => object.removeFromParent())
 
-  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy()
   if (table.feltMaterial.map) {
     table.feltMaterial.map.anisotropy = Math.min(16, maxAnisotropy)
     table.feltMaterial.map.needsUpdate = true
   }
 
   if (await stopped()) return null
-  // Reflections first: the bake links its own few programs synchronously, so
-  // it must not queue behind the room's links (baked a frame later, it waited
-  // for all of them: a second-long freeze on a cold visit).
-  try {
-    environment = applyEnvironmentLighting(renderer, scene, 'basement')
-    applyRenderProfile('basement', renderer, environment, postFx, lights)
-  } catch (error) {
-    console.warn('Landing reflections unavailable.', error)
-  }
+  if (environment) applyRenderProfile('basement', renderer, environment, postFx, lights)
   applyLandingLook()
-  markLoad('environment')
 
   if (await stopped()) return null
   // Start every shader link now; the first frame waits (without blocking) until they finish.
@@ -549,8 +598,7 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
     height = h
     const step = FINE_QUALITY_STEPS[quality === 0 ? fine : 0]!
     const pixelRatio = pixelRatioFor(quality, w, h, step.pixelRatio)
-    renderer.setPixelRatio(pixelRatio)
-    renderer.setSize(w, h, false)
+    sizeCanvas(w, h, pixelRatio)
     // Every buffer switch first, then one setSize, so all attachments come out the same size.
     postFx?.setMultisample(quality === 0 ? step.msaa : 0)
     postFx?.setAmbientOcclusionDetail(step.ao)
@@ -966,7 +1014,6 @@ export async function createLandingRuntime(host: HTMLDivElement, options: Landin
       bulbParts.forEach(object => disposeObject(object))
       postFx?.dispose()
       environment?.dispose()
-      envStandIn.dispose()
       disposeTableTheme(themeHost)
       disposeObject(scene)
       disposeSceneTextures()

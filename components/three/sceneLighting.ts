@@ -127,6 +127,47 @@ function disposeEnvironmentScene(scene: THREE.Scene) {
 
 const ENV_PROBE_CAMERA = new THREE.PerspectiveCamera()
 
+/**
+ * Starts the links applyEnvironmentLighting's bake needs, without baking: the
+ * landing page waits for them (no blocking) and only then bakes, in a few
+ * milliseconds instead of most of a second. Call the result once baked.
+ */
+export function startEnvironmentLinks(renderer: THREE.WebGLRenderer, kind: EnvironmentKind): () => void {
+  const source = kind === 'basement' ? createBasementEnvironment() : new RoomEnvironment()
+  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType })
+  // The bake's own filter shaders. Not public in three.js: if they ever move, the bake links them itself.
+  const pmrem = new THREE.PMREMGenerator(renderer)
+  const inside = pmrem as unknown as {
+    _setSize?: (size: number) => void
+    _allocateTargets?: () => THREE.WebGLRenderTarget
+    _blurMaterial?: THREE.Material | null
+    _ggxMaterial?: THREE.Material | null
+    _lodMeshes?: THREE.Mesh[]
+  }
+  const box = new THREE.BoxGeometry()
+  const background = new THREE.MeshBasicMaterial({ name: 'PMREM.Background', side: THREE.BackSide, depthWrite: false, depthTest: false })
+  const own: Array<{ dispose(): void }> = [target, box, background]
+  try {
+    inside._setSize?.(256)
+    const allocated = inside._allocateTargets?.()
+    if (allocated) own.push(allocated)
+    source.add(new THREE.Mesh(box, background))
+    // Its own meshes: a program also depends on which attributes the mesh has.
+    const filterMesh = inside._lodMeshes?.[0]?.geometry
+    for (const material of [inside._blurMaterial, inside._ggxMaterial]) {
+      if (material && filterMesh) source.add(new THREE.Mesh(filterMesh, material))
+    }
+    startCompile(renderer, source, ENV_PROBE_CAMERA, source, target)
+  } catch {
+    // The bake links them itself.
+  }
+  return () => {
+    disposeEnvironmentScene(source)
+    own.forEach(item => item.dispose())
+    pmrem.dispose()
+  }
+}
+
 export interface EnvironmentLibrary {
   kind: EnvironmentKind
   /** Points scene.environment at `kind`, baking its PMREM on first use (a few ms, cached). */

@@ -7,9 +7,9 @@ import './poker-polish.css'
 // The table's own stylesheets load with the room (app/table-styles.ts), not here:
 // the landing page only needs the base layers above.
 
-// Not preloaded here: the landing's first view is a picture, and asks for its one
-// font by itself. The room preloads all three (app/room/[code]/layout.tsx; keep
-// the options the same, so both name the same files).
+// Not preloaded: a preload here is on every page, and the landing's first view is
+// a picture. Each page's own CSS asks for the ones it draws, and the landing
+// warms the table's before you go in.
 const jakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],
   weight: ['400', '500', '600', '700', '800'],

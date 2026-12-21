@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { prebakeBasementPbr, prebakeScenePixels } from '@/components/three/themeTextureWorkerClient'
+import { preloadRoomFirstFrameAssets } from '@/lib/roomAssets'
 import { whenSceneMayRun } from '../quiet'
 import type { LandingRuntime, SeatState } from './landingRuntime'
 
@@ -13,6 +14,8 @@ let runtimeModule: Promise<typeof import('./landingRuntime')> | null = null
 const loadRuntime = () => (runtimeModule ??= import('./landingRuntime'))
 if (typeof window !== 'undefined') {
   void loadRuntime().catch(() => { runtimeModule = null })
+  // The table's model and shadow maps download alongside it.
+  preloadRoomFirstFrameAssets()
   // The room's wall and floor maps bake in workers (or come back from last
   // visit's cache): start them now, in parallel with the runtime chunk, so the
   // pixels are ready when the scene asks.
@@ -81,6 +84,7 @@ export default function LandingScene({ reducedMotion = false, onReady, seats, on
         try {
           const built = await createLandingRuntime(host, {
             pause,
+            evenIfSlow: new URLSearchParams(window.location.search).get('scene') === '3d',
             signal: gone.signal,
             reducedMotion: reducedRef.current,
             onReady: () => onReadyRef.current?.(),
