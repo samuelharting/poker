@@ -285,6 +285,10 @@ export class PersonalChipStack {
   /** Per-chip lean (radians, x then z): a stack of loose chips is never perfectly plumb. */
   private readonly tilt: Float32Array
   private readonly landed: Uint8Array
+  /** Chips set down by a pot chip that landed on their very spot (no drop of their own). */
+  private readonly placed: Uint8Array
+  /** The chips the last sync added, bottom first. */
+  private arrivals: number[] = []
   layout: PersonalStackLayout = { tier: 'empty', ratio: 0, columns: [], total: 0 }
   private layoutSignature = ''
   /** The table's chip leader gets a slow gold glint running up the stack. */
@@ -306,6 +310,7 @@ export class PersonalChipStack {
     this.startAt = new Float32Array(count)
     this.leaveSeconds = new Float32Array(count).fill(LEAVE_SECONDS)
     this.landed = new Uint8Array(count)
+    this.placed = new Uint8Array(count)
     this.slotKey = Array.from({ length: count }, () => '')
     this.targets = chips.map(() => new THREE.Vector3())
     this.yaw = new Float32Array(count)
@@ -473,8 +478,10 @@ export class PersonalChipStack {
     arrivals.sort((a, b) => slots[a]!.level - slots[b]!.level || slots[a]!.column - slots[b]!.column)
     const arriveStep = Math.min(0.04, 0.6 / Math.max(1, arrivals.length))
     const delay = options.delay ?? 0
+    this.arrivals = arrivals.map(slotIndex => assigned[slotIndex]!)
     arrivals.forEach((slotIndex, rank) => {
       const index = assigned[slotIndex]!
+      this.placed[index] = 0
       this.state[index] = ARRIVING
       this.startAt[index] = time + delay + rank * arriveStep
       this.landed[index] = 0
@@ -509,6 +516,33 @@ export class PersonalChipStack {
       time + leaveDelay + leaving.length * leaveStep + LEAVE_SECONDS,
       time + 1
     )
+  }
+
+  /** Chips the last sync added that are still on their way in. */
+  get arrivalCount() {
+    return this.arrivals.filter(index => this.state[index] === ARRIVING && !this.landed[index]).length
+  }
+
+  /** Stack-local place of the `rank`th of them (0 = lowest). */
+  getArrivalPoint(rank: number, out: THREE.Vector3) {
+    const index = this.arrivals[Math.min(this.arrivals.length - 1, Math.max(0, rank))]
+    return index === undefined ? this.getLandingPoint(out) : out.copy(this.targets[index]!)
+  }
+
+  /**
+   * A pot chip lands on each new chip's place at `at(rank)` (scene s): the new chip is simply there
+   * from then on, with a small settle, instead of dropping in by itself.
+   */
+  bookArrivals(at: (rank: number) => number, time: number) {
+    let last = time
+    this.arrivals.forEach((index, rank) => {
+      if (this.state[index] !== ARRIVING || this.landed[index]) return
+      const when = at(rank)
+      this.startAt[index] = when
+      this.placed[index] = 1
+      last = Math.max(last, when)
+    })
+    this.busyUntil = Math.max(this.busyUntil, last + BOUNCE_SECONDS + GLOW_SECONDS)
   }
 
   /** Any chip still mid drop-in or mid leave. */
@@ -575,13 +609,14 @@ export class PersonalChipStack {
         }
         chip.visible = true
         chip.scale.setScalar(1)
-        if (elapsed < FALL_SECONDS) {
+        const fall = this.placed[index] ? 0 : FALL_SECONDS
+        if (elapsed < fall) {
           const p = elapsed / FALL_SECONDS
           chip.position.set(target.x, target.y + DROP_HEIGHT * (1 - p * p), target.z)
           chip.rotation.set(Math.sin(p * Math.PI) * 0.35, this.yaw[index]! + (1 - p) * 2.2, 0)
         } else {
-          const q = Math.min(1, (elapsed - FALL_SECONDS) / BOUNCE_SECONDS)
-          chip.position.set(target.x, target.y + Math.sin(q * Math.PI) * 0.022, target.z)
+          const q = Math.min(1, (elapsed - fall) / BOUNCE_SECONDS)
+          chip.position.set(target.x, target.y + Math.sin(q * Math.PI) * (fall > 0 ? 0.022 : 0.012), target.z)
           chip.rotation.set(this.tilt[index * 2]!, this.yaw[index]!, this.tilt[index * 2 + 1]!)
           if (!this.landed[index]) {
             this.landed[index] = 1
@@ -593,9 +628,9 @@ export class PersonalChipStack {
               sparkles.spawn(sparkleWorld, time, 1)
             }
           }
-          if (q >= 1 && elapsed - FALL_SECONDS - BOUNCE_SECONDS > GLOW_SECONDS) this.state[index] = LIVE
+          if (q >= 1 && elapsed - fall - BOUNCE_SECONDS > GLOW_SECONDS) this.state[index] = LIVE
         }
-        const sinceLanding = elapsed - FALL_SECONDS
+        const sinceLanding = elapsed - fall
         glow = !CHIP_GLOW_FX || sinceLanding < 0 ? 0 : Math.max(0, 1 - sinceLanding / GLOW_SECONDS) ** 1.5
       } else if (state === LEAVING) {
         const taken = this.leaveSeconds[index]! < LEAVE_SECONDS

@@ -49,12 +49,13 @@ export const MAX_WAGER_CHIPS = 30
 export const WAGER_CHIPS_PER_COLUMN = 6
 
 /**
- * The collected pot sits front-left of the board, between it and the hero's
- * betting spot: it never covers a board card from the first-person camera
- * (the camera looks over it, not through it at the board) and stays well clear
- * of the hero's own committed chips on the betting line.
+ * The collected pot lies in the middle of the table, just in front of the board's foot and short of the
+ * hero's betting spot: a wide, shallow pile (TABLE_POT_RADIUS_*, the reach of its chips' centres), so
+ * the first-person camera looks over it at the cards.
  */
-export const TABLE_POT_POSITION: TableVec3 = [-1.5, TABLE_WAGER_Y, 1.3]
+export const TABLE_POT_POSITION: TableVec3 = [0, TABLE_WAGER_Y, 0.86]
+export const TABLE_POT_RADIUS_X = 0.9
+export const TABLE_POT_RADIUS_Z = 0.2
 
 const SEAT_EDGE_INSET = 0.88
 const DEFAULT_WAGER_ARC_HEIGHT = 0.34

@@ -1359,8 +1359,8 @@ function getWaitingStatusText(
   return 'Waiting for the next hand.'
 }
 
-/** Your own win counts up at the pace its chips come home (DesktopPokerRoom3D PAYOUT_COUNT_MS). */
-const WIN_COUNT_MS = 1300
+/** Your own win counts up as your hands bring the pot in and its chips go onto your stack (HERO_RAKE). */
+const WIN_COUNT_MS = 1800
 
 /** The engine's "Won $X" action line, which must wait for the payout stage. */
 function isPayoutLabel(label: string | undefined): boolean {
@@ -1601,11 +1601,13 @@ function PokerTableView({
     return {
       ...threeTableView,
       payoutHeld: holdPayout,
+      payoutIds: isAgreedSplit ? state.winners?.map(winner => winner.playerId) : undefined,
       collectedPot: clearCollectedPot ? 0 : threeTableView.collectedPot,
       players: threeTableView.players.map(presentPlayer),
       hero: threeTableView.hero ? presentPlayer(threeTableView.hero) : threeTableView.hero,
     }
   }, [
+    isAgreedSplit,
     showWinnerBadges,
     showdownPresentation.isShowdown,
     showdownPresentation.payoutStarted,

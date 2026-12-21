@@ -11,13 +11,15 @@ import {
   getTableWagerStartPoint,
   getWagerChipCount,
   getWagerChipLayout,
+  getWagerSplashBounds,
   interpolateWagerArc,
   TABLE_POT_POSITION,
+  TABLE_POT_RADIUS_Z,
   WAGER_CHIPS_PER_COLUMN,
   type TableVec3,
   type TableVisualSeat,
 } from '@/components/three/tableWagerLayout'
-import { BOARD_CARD_DEPTH, BOARD_Z } from '@/components/three/tableArt'
+import { BOARD_CARD_DEPTH, BOARD_CARD_TILT, BOARD_Z } from '@/components/three/tableArt'
 
 const mirroredSeatPairs: ReadonlyArray<readonly [TableVisualSeat, TableVisualSeat]> = [
   [1, 7],
@@ -128,15 +130,14 @@ describe('desktop table wager layout', () => {
     expect(shoveLayout.every(slot => slot.z <= 0)).toBe(true)
   })
 
-  it('keeps the pot off the board and well clear of the hero betting spot', () => {
+  it('keeps the pot in the middle, between the board and the hero betting spot, touching neither', () => {
+    const chip = 0.13
     const hero = getTableWagerAnchor(0)
-    const potReach = 0.56 + 0.13
-    const heroBetReach = 0.274 + 0.13
-    const gap = Math.hypot(TABLE_POT_POSITION[0] - hero[0], TABLE_POT_POSITION[2] - hero[2]) - potReach - heroBetReach
-    expect(gap).toBeGreaterThanOrEqual(0.3)
-    // In front of (nearer the hero than) the board's front edge, so it never
-    // rises into the board from the first-person camera.
-    expect(TABLE_POT_POSITION[2] - 0.44 - 0.13).toBeGreaterThan(BOARD_Z + BOARD_CARD_DEPTH / 2 + 0.3)
+    expect(TABLE_POT_POSITION[0]).toBe(0)
+    const foot = BOARD_Z + (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT)
+    expect(TABLE_POT_POSITION[2] - TABLE_POT_RADIUS_Z - chip).toBeGreaterThan(foot + 0.1)
+    const heroBetBack = hero[2] + getWagerSplashBounds(0.274).minZ - chip
+    expect(TABLE_POT_POSITION[2] + TABLE_POT_RADIUS_Z + chip).toBeLessThan(heroBetBack)
   })
 
   it('travels through exact endpoints with a smooth elevated midpoint', () => {
