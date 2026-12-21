@@ -10,12 +10,16 @@ import {
   DOG_REST_MIN_SECONDS,
   DOG_ROUTINE_SECONDS,
   DOG_START,
+  DOG_STRETCH_SECONDS,
+  DOG_TABLE_YAW,
   DOG_WALK_DISTANCE,
   DOG_WALL_X,
   DogBrain,
   createDogPose,
   createRoomDog,
   disposeRoomDog,
+  dogHandHash,
+  getDogRoutineSeconds,
   getDogPathLength,
   getDogRoutinePose,
   updateRoomDog,
@@ -122,6 +126,138 @@ describe('basement dog', () => {
     const brain = new DogBrain(3)
     const breaths = [0, 0.9, 1.8, 2.7].map(time => brain.update(time, true).breath)
     expect(Math.max(...breaths) - Math.min(...breaths)).toBeGreaterThan(1)
+    // The table's moments do not move it either.
+    const still = new DogBrain(3)
+    for (let frame = 0; frame <= 20 * FPS; frame += 1) {
+      const time = frame / FPS
+      if (frame === 60) still.cue('allin', 4, time)
+      if (frame === 300) still.cue('bigpot', 4, time)
+      const pose = still.update(time, true, { hush: 1 })
+      expect(pose.head + pose.ears + pose.front + pose.rear + pose.thump).toBe(0)
+      expect(pose.gaze).toBe(0)
+      expect(still.startedAt).toBeNull()
+    }
+  })
+
+  it('the stretch: a play bow once up, then the circle, back where it started', () => {
+    const pose = createDogPose()
+    let bow = 0
+    let worst = 0
+    let last = getDogRoutinePose(0, 1, createDogPose(), true)
+    const total = getDogRoutineSeconds(true)
+    expect(total).toBeCloseTo(DOG_ROUTINE_SECONDS + DOG_STRETCH_SECONDS, 6)
+    for (let frame = 1; frame <= total * FPS + 30; frame += 1) {
+      getDogRoutinePose(frame / FPS, 1, pose, true)
+      bow = Math.max(bow, pose.bow)
+      worst = Math.max(worst, Math.abs(pose.front - last.front), Math.abs(pose.rear - last.rear), Math.abs(pose.bow - last.bow))
+      // Never walks while bowing.
+      if (pose.bow > 0.01) expect(pose.gait).toBe(0)
+      last = { ...pose }
+    }
+    expect(bow).toBeGreaterThan(0.95)
+    expect(worst).toBeLessThan(0.06)
+    expect(pose.front + pose.rear + pose.bow).toBe(0)
+    expect(Math.hypot(pose.u, pose.v)).toBeLessThan(1e-6)
+  })
+
+  /** Runs a brain lying still (no get-up) with cues at the given times. */
+  function runLying(seconds: number, cues: Array<[number, 'allin' | 'bigpot' | 'showdown', number]>, hush: (time: number) => number = () => 0, seed = 11) {
+    const brain = new DogBrain(seed)
+    brain.nextAt = 1e9
+    const frames: Array<{ time: number; head: number; ears: number; gaze: number; thump: number; flick: number; paddle: number; sigh: number; act: string; up: boolean }> = []
+    const room = { hush: 0 }
+    for (let frame = 0; frame <= seconds * FPS; frame += 1) {
+      const time = frame / FPS
+      for (const [at, kind, hand] of cues) if (frame === Math.round(at * FPS)) brain.cue(kind, hand, time)
+      room.hush = hush(time)
+      const pose = brain.update(time, false, room)
+      frames.push({ time, head: pose.head, ears: pose.ears, gaze: pose.gaze, thump: pose.thump, flick: pose.flick, paddle: pose.paddle, sigh: pose.sigh, act: pose.act, up: brain.startedAt !== null })
+    }
+    return { brain, frames }
+  }
+
+  function handWhere(kind: number, test: (roll: number) => boolean) {
+    for (let hand = 1; hand < 500; hand += 1) if (test(dogHandHash(hand, kind))) return hand
+    throw new Error('no hand')
+  }
+
+  it('an all-in: ears up, head up and round to the table, held through the hush, then a sigh and back to sleep', () => {
+    const hand = handWhere(1, roll => roll >= 0.25)
+    const { frames } = runLying(40, [[2, 'allin', hand]], time => (time > 2 && time < 14 ? 1 : 0))
+    const at = (time: number) => frames[Math.round(time * FPS)]!
+    expect(at(1.9).head).toBe(0)
+    expect(at(4).head).toBeGreaterThan(0.9)
+    expect(at(4).ears).toBeGreaterThan(0.9)
+    expect(at(5).gaze).toBeLessThan(DOG_TABLE_YAW * 0.85)
+    expect(at(5).act).toBe('alert')
+    // The hush (12 s) outlasts the alert's own 6 s.
+    expect(at(13).act).toBe('alert')
+    // Dozes off again once the hush is over.
+    expect(frames.some(frame => frame.time > 15 && frame.time < 30 && frame.act === 'asleep' && frame.head < 0.05)).toBe(true)
+    expect(frames.some(frame => frame.sigh > 0.9)).toBe(true)
+    // Nothing pops.
+    for (let index = 1; index < frames.length; index += 1) {
+      const a = frames[index - 1]!
+      const b = frames[index]!
+      expect(Math.abs(b.head - a.head)).toBeLessThan(0.08)
+      expect(Math.abs(b.ears - a.ears)).toBeLessThan(0.11)
+      expect(Math.abs(b.gaze - a.gaze)).toBeLessThan(0.04)
+      expect(Math.abs(b.thump - a.thump)).toBeLessThan(0.1)
+    }
+  })
+
+  it('a big pot: alert with the tail going, and one big pot in three it gets up and stretches', () => {
+    const stays = handWhere(2, roll => roll >= 0.34)
+    const { frames, brain } = runLying(12, [[1, 'bigpot', stays]])
+    expect(frames[Math.round(2.5 * FPS)]!.thump).toBeGreaterThan(0.9)
+    expect(frames[Math.round(2.5 * FPS)]!.ears).toBeGreaterThan(0.9)
+    expect(frames.some(frame => frame.up)).toBe(false)
+    expect(brain.startedAt).toBeNull()
+    const gets = handWhere(2, roll => roll < 0.34)
+    const run = runLying(12, [[1, 'bigpot', gets]])
+    const up = run.frames.findIndex(frame => frame.up)
+    expect(up / FPS).toBeGreaterThan(3)
+    expect(up / FPS).toBeLessThan(4)
+    expect(run.frames.some(frame => frame.act === 'stretch')).toBe(true)
+    // About a third of hands, the same for every client (from the hand number alone).
+    let getUps = 0
+    for (let hand = 1; hand <= 600; hand += 1) {
+      const a = new DogBrain(1)
+      const b = new DogBrain(99)
+      a.nextAt = b.nextAt = 1e9
+      a.cue('bigpot', hand, 10)
+      b.cue('bigpot', hand, 10)
+      expect(a.nextAt).toBe(b.nextAt)
+      if (a.nextAt < 1e9) getUps += 1
+    }
+    expect(getUps / 600).toBeGreaterThan(0.26)
+    expect(getUps / 600).toBeLessThan(0.42)
+  })
+
+  it('a showdown: a light sleeper looks over, a deep sleeper flicks an ear', () => {
+    const looks = handWhere(3, roll => roll < 0.6)
+    const a = runLying(10, [[1, 'showdown', looks]])
+    expect(a.frames[Math.round(3 * FPS)]!.head).toBeGreaterThan(0.9)
+    const sleeps = handWhere(3, roll => roll >= 0.6)
+    const b = runLying(10, [[1, 'showdown', sleeps]])
+    expect(Math.max(...b.frames.map(frame => frame.head))).toBe(0)
+    expect(Math.max(...b.frames.map(frame => frame.flick))).toBeGreaterThan(0.9)
+  })
+
+  it('asleep it dreams now and then (an ear flick, a paw paddling), never while up', () => {
+    const frames = runBrain(300)
+    const brain = new DogBrain(7)
+    let dreams = 0
+    let dreaming = false
+    for (let frame = 0; frame <= 300 * FPS; frame += 1) {
+      const pose = brain.update(frame / FPS, false)
+      const now = pose.flick > 0 || pose.paddle > 0
+      if (now && brain.startedAt !== null) throw new Error('dreaming while up')
+      if (now && !dreaming) dreams += 1
+      dreaming = now
+    }
+    expect(dreams).toBeGreaterThanOrEqual(5)
+    expect(frames.length).toBeGreaterThan(0)
   })
 })
 
@@ -209,6 +345,53 @@ describe('basement dog model (public/models/dog/dog.glb)', () => {
     }
     // A paw moves under 0.12 units (4 cm) per 1/60 s, even mid-stride.
     expect(worstPaw).toBeLessThan(0.12)
+  })
+
+  it('the stretch and every lying behaviour: on the bed, off the wall, paws planted, nothing pops', () => {
+    const brain = new DogBrain(5)
+    brain.force(0, true)
+    model.root.position.y = DOG_GROUND_Y
+    const bedMinX = DOG_BED.x - DOG_BED.width / 2
+    const bedMinZ = DOG_BED.z - DOG_BED.length / 2
+    const bedMaxZ = DOG_BED.z + DOG_BED.length / 2
+    const head = model.bones.get('Head')!
+    const headAt = new THREE.Vector3()
+    const lastHead = new THREE.Vector3()
+    let before: THREE.Vector3[] | null = null
+    let worstPaw = 0
+    let worstHead = 0
+    const seconds = getDogRoutineSeconds(true) + 30
+    const plays: Array<[number, Parameters<DogBrain['play']>[0]]> = [[12, 'alert'], [17, 'thump'], [22, 'flick'], [25, 'paddle'], [29, 'look']]
+    for (let frame = 0; frame <= seconds * FPS; frame += 1) {
+      const time = frame / FPS
+      for (const [at, act] of plays) if (frame === at * FPS) brain.play(act, time)
+      const pose = brain.update(time, false)
+      model.root.position.x = pose.x
+      model.root.position.z = pose.z
+      model.root.rotation.y = pose.heading
+      poseRoomDogModel(model, pose, time, false)
+      const now = paws()
+      for (const paw of now) {
+        expect(paw.y).toBeGreaterThan(DOG_GROUND_Y)
+        expect(paw.y).toBeLessThan(DOG_GROUND_Y + 0.4)
+        expect(paw.x).toBeGreaterThan(bedMinX + 0.05)
+        expect(paw.z).toBeGreaterThan(bedMinZ + 0.05)
+        expect(paw.z).toBeLessThan(bedMaxZ - 0.05)
+      }
+      if (before) now.forEach((paw, index) => { worstPaw = Math.max(worstPaw, paw.distanceTo(before![index]!)) })
+      before = now
+      headAt.setFromMatrixPosition(head.matrixWorld)
+      if (frame > 0) worstHead = Math.max(worstHead, headAt.distanceTo(lastHead))
+      lastHead.copy(headAt)
+      if (frame % 12 === 0) {
+        const box = posedBounds()
+        expect(box.max.x).toBeLessThan(DOG_WALL_X - 0.02)
+        expect(box.min.y).toBeGreaterThan(DOG_GROUND_Y - 0.12)
+      }
+    }
+    expect(worstPaw).toBeLessThan(0.12)
+    // The head moves under 0.1 units (about 4 cm) per 1/60 s.
+    expect(worstHead).toBeLessThan(0.1)
   })
 
   it('lying it is low and long, standing it is a lab-sized dog', () => {
