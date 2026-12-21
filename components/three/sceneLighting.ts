@@ -1170,6 +1170,8 @@ export interface PostFx {
   composer: EffectComposer
   bloom: UnrealBloomPass
   fxaa: ShaderPass
+  /** The vignette's strength uniform (roomLife.ts darkens the edges a hair on an all-in). */
+  vignetteStrength: { value: number }
   /** Contact-shadow AO pass (null when it could not be created). */
   ambientOcclusion: GTAOPass | null
   /** Top quality tier only: AO on. Off frees its buffers. */
@@ -1361,6 +1363,7 @@ export function createPostFx(
     composer,
     bloom,
     fxaa,
+    vignetteStrength: vignettePass.uniforms.strength!,
     ambientOcclusion,
     setLensEnabled(enabled) {
       if (enabled === lensEnabled) return

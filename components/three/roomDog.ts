@@ -5,9 +5,19 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { DOG_MODEL_SCALE, DOG_STEP_CYCLE, loadRoomDogModel, poseRoomDogModel, type RoomDogModel } from './roomDogModel'
 
 /**
- * The basement dog. All it does is lie on its bed and breathe; every 40 to 90
- * seconds it gets up, walks one small circle (under a metre of steps) and lies
- * back down on the same spot, facing the room again.
+ * The basement dog. Mostly it sleeps on its bed: slow breaths, now and then a
+ * dream (an ear flicks, a front paw paddles), now and then a head lift to look
+ * round. Every 40 to 90 seconds it gets up (half the time with a play-bow
+ * stretch), walks one small circle (under a metre of steps) and lies back down
+ * on the same spot, facing the room again.
+ *
+ * The table wakes it (cue, fed by roomMoments.ts): an all-in pricks its ears
+ * and turns its head to the table for as long as the hush lasts; a big pot
+ * gets it up and alert with its tail sweeping the blanket (one big pot in
+ * three it gets up, stretches and turns its circle); a showdown gets a look
+ * from a light sleeper. Which way it takes each moment comes from the hand
+ * number, so every client's dog does the same. Awake, it dozes off again after
+ * a while, with a sigh.
  *
  * Where it lies: from the hero seat the table hides the whole floor, so a dog
  * on the bare floor would never be seen. It lies on an old mattress on two
@@ -19,8 +29,8 @@ import { DOG_MODEL_SCALE, DOG_STEP_CYCLE, loadRoomDogModel, poseRoomDogModel, ty
  * paws placed first, legs reach them by two-bone IK, so paws do not slide
  * while it stands up or lies down. Here: where it lies, when it gets up, the
  * bed and the soft shadows. No lights, no cast shadows, no camera motion.
- * The behaviour is a pure function of the room clock, so it can be tested
- * and captured frame by frame.
+ * The behaviour runs on the room clock only (seeded, no Math.random), so it
+ * can be tested and captured frame by frame.
  */
 
 // ---------------------------------------------------------------------------
@@ -54,9 +64,26 @@ export const DOG_CIRCLE_RADIUS = 0.34
 export const DOG_CIRCLE_TURNS = 1
 export const DOG_ROUTINE = { up: 1.4, pause: 0.4, move: 4.6, settle: 0.3, down: 1.5 } as const
 export const DOG_ROUTINE_SECONDS = DOG_ROUTINE.up + DOG_ROUTINE.pause + DOG_ROUTINE.move + DOG_ROUTINE.settle + DOG_ROUTINE.down
-/** Slow breathing while lying, seconds per breath. */
+/** The stretch some get-ups start with: a play bow (chest down, rump up), seconds. */
+export const DOG_STRETCH_SECONDS = 2.2
+/** Slow breathing while lying asleep, seconds per breath (quicker awake, quicker still alert or up). */
 export const DOG_BREATH_SECONDS = 3.6
+export const DOG_BREATH_AWAKE_SECONDS = 2.7
+export const DOG_BREATH_ALERT_SECONDS = 2.1
+/**
+ * Where the table is, as a turn of the head from the way the dog lies (it lies
+ * facing +z at DOG_START; the felt's centre is at the origin). Negative turns
+ * toward the room. The neck turns a little short of it (a lying dog's head goes
+ * most of the way, its eyes the rest).
+ */
+export const DOG_TABLE_YAW = Math.max(-0.85, Math.atan2(-DOG_START.x, -DOG_START.z) - DOG_START.yaw)
+/** Dream twitches while asleep (an ear flick, a paw paddling): seconds between them. */
+export const DOG_TWITCH_MIN_SECONDS = 11
+export const DOG_TWITCH_MAX_SECONDS = 26
 const MOVE_RAMP = 0.5
+
+/** What the dog is doing, for dev hooks and captures. */
+export type DogAct = 'asleep' | 'look' | 'awake' | 'alert' | 'routine' | 'stretch'
 
 export interface DogPose {
   /** Offset from where the routine started, in that start's own frame (u right, v forward), world units. */
@@ -74,6 +101,21 @@ export interface DogPose {
   head: number
   /** Tail wag amount (0..1). */
   wag: number
+  /** Play bow (0..1): chest down, front paws reaching, rump up. */
+  bow: number
+  /** Ears pricked (0..1). */
+  ears: number
+  /** Head turn from the body's heading, radians (negative toward the room). */
+  gaze: number
+  /** How much of the head turn is the idle scan (0..1) rather than `gaze`. */
+  scan: number
+  /** Tail sweeping on the bed while lying (0..1). */
+  thump: number
+  /** Dream twitches while asleep: an ear flick and a front paw paddling (0..1 pulses). */
+  flick: number
+  paddle: number
+  /** One extra-deep breath (a sigh) on top of the breathing (0..1). */
+  sigh: number
 }
 
 function clamp01(value: number) {
@@ -87,6 +129,13 @@ function smooth(value: number) {
 
 function lerp(a: number, b: number, t: number) {
   return a + (b - a) * t
+}
+
+/** A 0..1..0 bump over `length` seconds (sin^2), 0 outside. */
+function pulse(seconds: number, length: number) {
+  if (!(seconds > 0) || seconds >= length) return 0
+  const s = Math.sin((seconds / length) * Math.PI)
+  return s * s
 }
 
 /** Length of the walked path: the straight part plus the circle. */
@@ -113,15 +162,24 @@ function pathSpeedShare(t: number) {
   return Math.min(1, t / MOVE_RAMP, (T - t) / MOVE_RAMP)
 }
 
+/** How long a get-up takes, with or without the stretch. */
+export function getDogRoutineSeconds(stretch = false) {
+  return DOG_ROUTINE_SECONDS + (stretch ? DOG_STRETCH_SECONDS : 0)
+}
+
 /**
  * The whole get-up routine as a pure function of the seconds since it began.
  * `side` is 1 or -1: which way it circles. Before 0 and after the end it is
- * the lying pose (at the start and at the end spot).
+ * the lying pose (at the start and at the end spot). With `stretch` it play
+ * bows once it is up (chest down, front paws reaching, rump high), before the
+ * circle.
  */
-export function getDogRoutinePose(seconds: number, side: number, out: DogPose): DogPose {
+export function getDogRoutinePose(seconds: number, side: number, out: DogPose, stretch = false): DogPose {
   const R = DOG_CIRCLE_RADIUS
-  const tau = Math.max(0, Math.min(DOG_ROUTINE_SECONDS, seconds))
-  const moveStart = DOG_ROUTINE.up + DOG_ROUTINE.pause
+  const extra = stretch ? DOG_STRETCH_SECONDS : 0
+  const total = DOG_ROUTINE_SECONDS + extra
+  const tau = Math.max(0, Math.min(total, seconds))
+  const moveStart = DOG_ROUTINE.up + extra + DOG_ROUTINE.pause
   const downStart = moveStart + DOG_ROUTINE.move + DOG_ROUTINE.settle
   const s = pathDistance(tau - moveStart)
   if (s <= DOG_WALK_DISTANCE) {
@@ -136,7 +194,10 @@ export function getDogRoutinePose(seconds: number, side: number, out: DogPose): 
   }
   // Up: the front end rises first, then the back. Down: it sits, then the front folds.
   const down = tau - downStart
-  out.front = smooth(tau / 0.95) * (1 - smooth((down - 0.45) / 1.05))
+  // The bow: chest goes down and forward, held a beat, then back up.
+  const into = tau - DOG_ROUTINE.up
+  out.bow = stretch ? smooth(into / 0.6) * (1 - smooth((into - 1.45) / 0.65)) : 0
+  out.front = smooth(tau / 0.95) * (1 - smooth((down - 0.45) / 1.05)) * (1 - 0.62 * out.bow)
   out.rear = smooth((tau - 0.45) / 0.95) * (1 - smooth(down / 0.95))
   out.phase = (s / DOG_STEP_CYCLE) * Math.PI * 2
   out.gait = pathSpeedShare(tau - moveStart)
@@ -146,11 +207,11 @@ export function getDogRoutinePose(seconds: number, side: number, out: DogPose): 
 }
 
 export function createDogPose(): DogPose {
-  return { u: 0, v: 0, yaw: 0, front: 0, rear: 0, phase: 0, gait: 0, head: 0, wag: 0 }
+  return { u: 0, v: 0, yaw: 0, front: 0, rear: 0, phase: 0, gait: 0, head: 0, wag: 0, bow: 0, ears: 0, gaze: 0, scan: 0, thump: 0, flick: 0, paddle: 0, sigh: 0 }
 }
 
 // ---------------------------------------------------------------------------
-// The brain: when it gets up, where it is
+// The brain: when it gets up, where it is, what wakes it
 
 export interface DogWorldPose extends DogPose {
   x: number
@@ -159,7 +220,36 @@ export interface DogWorldPose extends DogPose {
   heading: number
   /** -1..1, the breath. */
   breath: number
+  /** What it is doing (dev and captures). */
+  act: DogAct
 }
+
+/** What the room tells the dog each frame (roomMoments.ts). */
+export interface DogRoomInput {
+  /** 0..1: an all-in hush is on (it stays alert through it). */
+  hush: number
+}
+
+export type DogCue = 'allin' | 'bigpot' | 'showdown'
+/** What the dev hook and the tests can start by hand (DogBrain.play). */
+export type DogPlay = 'getup' | 'stretch' | 'look' | 'awake' | 'alert' | 'thump' | 'flick' | 'paddle' | 'sigh' | 'sleep'
+
+/** 0..1 from a hand number and a salt: the same on every client (no Math.random). */
+export function dogHandHash(hand: number, salt: number) {
+  let h = (Math.imul((hand | 0) ^ 0x2f6b1d3d, 0x9e3779b1) ^ Math.imul((salt | 0) + 0x51ed27, 0x85ebca6b)) >>> 0
+  h ^= h >>> 15
+  h = Math.imul(h, 0x2c1b3c6d)
+  h ^= h >>> 12
+  h = Math.imul(h, 0x297a2d39)
+  h ^= h >>> 15
+  return (h >>> 0) / 4294967296
+}
+
+/** How fast each lying channel follows its target (per second). */
+const HEAD_UP_RATE = 4.2
+const HEAD_DOWN_RATE = 1.1
+const EARS_RATE = 6
+const GAZE_RATE = 2.2
 
 export class DogBrain {
   /** Where it lies now (or where the running routine started). */
@@ -170,17 +260,35 @@ export class DogBrain {
   nextAt: number
   /** Room time the running routine began, or null while lying. */
   startedAt: number | null = null
+  /** Whether the running (or next) get-up starts with a stretch. */
+  stretch = false
+  /** Lying awake (head up) until this room time; alert (ears up, eyes on the table) until `alertUntil`. */
+  awakeUntil = Number.NEGATIVE_INFINITY
+  alertUntil = Number.NEGATIVE_INFINITY
+  /** Tail sweeping on the bed until this room time. */
+  thumpUntil = Number.NEGATIVE_INFINITY
   /** Head lifts while lying: start time of the current one. */
   private lookAt = Number.NEGATIVE_INFINITY
   private nextLook: number
+  private twitchAt = Number.NEGATIVE_INFINITY
+  private twitchKind = 0
+  private nextTwitch: number
+  private sighAt = Number.NEGATIVE_INFINITY
   private seed: number
+  private lastTime = Number.NaN
+  private breathPhase = 0
+  /** The hand of the last get-up a cue started (at most one per hand). */
+  private cueGetUpHand = Number.NaN
+  private wasAwake = false
   private local = createDogPose()
-  readonly pose: DogWorldPose = { ...createDogPose(), x: DOG_START.x, z: DOG_START.z, heading: DOG_START.yaw, breath: 0 }
+  readonly pose: DogWorldPose = { ...createDogPose(), x: DOG_START.x, z: DOG_START.z, heading: DOG_START.yaw, breath: 0, act: 'asleep' }
 
   constructor(seed = 0xd06) {
     this.seed = seed >>> 0
     this.nextAt = this.restSeconds() * 0.5
     this.nextLook = 9 + this.random() * 8
+    this.nextTwitch = 6 + this.random() * 8
+    this.stretch = this.random() < 0.5
   }
 
   private random() {
@@ -192,15 +300,83 @@ export class DogBrain {
     return DOG_REST_MIN_SECONDS + this.random() * (DOG_REST_MAX_SECONDS - DOG_REST_MIN_SECONDS)
   }
 
-  /** Dev and capture: get up now. */
-  force(time: number) {
-    if (this.startedAt === null) this.nextAt = time
+  /** Dev and capture: get up now (`stretch` picks the play-bow start). */
+  force(time: number, stretch?: boolean) {
+    if (this.startedAt !== null) return
+    this.nextAt = time
+    if (stretch !== undefined) this.stretch = stretch
+  }
+
+  /**
+   * Something happened at the table (roomMoments.ts). How the dog takes it is
+   * picked from the hand number, so every client's dog does the same:
+   * - all-in: head up, ears pricked, eyes on the table while the hush lasts;
+   *   now and then it only half wakes.
+   * - big pot: up and alert, tail sweeping the blanket; about one big pot in
+   *   three it gets up, stretches, turns its circle and lies down again.
+   * - showdown: a light sleeper looks over at the table for a few seconds;
+   *   otherwise one ear flicks and it sleeps on.
+   */
+  cue(kind: DogCue, hand: number, time: number) {
+    if (!Number.isFinite(time)) return
+    const roll = dogHandHash(hand, kind === 'allin' ? 1 : kind === 'bigpot' ? 2 : 3)
+    if (kind === 'allin') {
+      const full = roll >= 0.25
+      this.awakeUntil = Math.max(this.awakeUntil, time + (full ? 12 : 7))
+      if (full) this.alertUntil = Math.max(this.alertUntil, time + 6)
+      else this.twitch(time, 0)
+      return
+    }
+    if (kind === 'bigpot') {
+      this.awakeUntil = Math.max(this.awakeUntil, time + 11)
+      this.alertUntil = Math.max(this.alertUntil, time + 3.5)
+      this.thumpUntil = Math.max(this.thumpUntil, time + 3.2)
+      if (roll < 0.34 && this.startedAt === null && this.cueGetUpHand !== hand) {
+        // Too excited to stay down: up after the tail has had its go.
+        this.cueGetUpHand = hand
+        this.nextAt = time + 2.6
+        this.stretch = true
+      }
+      return
+    }
+    if (time < this.awakeUntil || roll < 0.6) {
+      this.awakeUntil = Math.max(this.awakeUntil, time + 7)
+      this.alertUntil = Math.max(this.alertUntil, time + 4)
+    } else {
+      this.twitch(time, 0)
+    }
+  }
+
+  /** Dev, tests and captures: start one behaviour now (lying; 'getup' and 'stretch' get up). */
+  play(act: DogPlay, time: number) {
+    if (!Number.isFinite(time)) return
+    if (act === 'getup' || act === 'stretch') return this.force(time, act === 'stretch')
+    if (this.startedAt !== null) return
+    if (act === 'look') this.lookAt = time
+    if (act === 'awake') this.awakeUntil = time + 10
+    if (act === 'alert' || act === 'thump') {
+      this.awakeUntil = Math.max(this.awakeUntil, time + 10)
+      this.alertUntil = time + (act === 'thump' ? 3.5 : 6)
+    }
+    if (act === 'thump') this.thumpUntil = time + 3.2
+    if (act === 'flick' || act === 'paddle') this.twitch(time, act === 'flick' ? 0 : 1)
+    if (act === 'sigh') this.sighAt = time
+    if (act === 'sleep') {
+      this.awakeUntil = this.alertUntil = this.thumpUntil = Number.NEGATIVE_INFINITY
+      this.lookAt = Number.NEGATIVE_INFINITY
+    }
+  }
+
+  /** A dream twitch now: 0 an ear flick, 1 a paw paddling. */
+  private twitch(time: number, kind: number) {
+    this.twitchAt = time
+    this.twitchKind = kind
   }
 
   /** Ends the trip: the lying spot becomes the end of the path. */
   finish(endTime: number) {
     // Step the lying spot to the end of the path (with one full circle that is the start again).
-    const end = getDogRoutinePose(DOG_ROUTINE_SECONDS, 1, this.local)
+    const end = getDogRoutinePose(getDogRoutineSeconds(this.stretch), 1, this.local, this.stretch)
     const cos = Math.cos(this.heading)
     const sin = Math.sin(this.heading)
     this.x += end.u * cos + end.v * sin
@@ -210,11 +386,16 @@ export class DogBrain {
     this.startedAt = null
     this.nextAt = endTime + this.restSeconds()
     this.nextLook = endTime + 8 + this.random() * 8
+    this.nextTwitch = endTime + DOG_TWITCH_MIN_SECONDS + this.random() * (DOG_TWITCH_MAX_SECONDS - DOG_TWITCH_MIN_SECONDS)
+    this.stretch = this.random() < 0.5
   }
 
-  update(time: number, reducedMotion: boolean): DogWorldPose {
+  update(time: number, reducedMotion: boolean, room?: DogRoomInput): DogWorldPose {
     const pose = this.pose
     if (!Number.isFinite(time)) return pose
+    // (Not capped: the breath is periodic and the easing below settles any gap.)
+    const dt = Number.isFinite(this.lastTime) ? Math.max(0, time - this.lastTime) : 0
+    this.lastTime = time
     const lookSeconds = 4.6
     if (reducedMotion) {
       // Just breathing: a routine in flight ends at once, lying where it began.
@@ -223,25 +404,79 @@ export class DogBrain {
         this.nextAt = time + this.restSeconds()
       }
       this.lookAt = Number.NEGATIVE_INFINITY
+      this.awakeUntil = this.alertUntil = this.thumpUntil = Number.NEGATIVE_INFINITY
+      this.twitchAt = this.sighAt = Number.NEGATIVE_INFINITY
     } else {
-      if (this.startedAt !== null && time - this.startedAt >= DOG_ROUTINE_SECONDS) this.finish(this.startedAt + DOG_ROUTINE_SECONDS)
+      const routineSeconds = getDogRoutineSeconds(this.stretch)
+      if (this.startedAt !== null && time - this.startedAt >= routineSeconds) this.finish(this.startedAt + routineSeconds)
       // A long pause (hidden tab): do not replay a backlog, just rest again.
       if (this.startedAt === null && time - this.nextAt > 5) this.nextAt = time + this.restSeconds() * 0.5
       const looking = time - this.lookAt < lookSeconds
-      if (this.startedAt === null && time >= this.nextAt && !looking) this.startedAt = time
-      if (this.startedAt === null && !looking && time >= this.nextLook && this.nextAt - time > lookSeconds + 1) {
+      if (this.startedAt === null && time >= this.nextAt && !looking) {
+        this.startedAt = time
+        this.awakeUntil = this.alertUntil = this.thumpUntil = Number.NEGATIVE_INFINITY
+      }
+      const awake = time < this.awakeUntil
+      if (this.startedAt === null && !looking && !awake && time >= this.nextLook && this.nextAt - time > lookSeconds + 1) {
         this.lookAt = time
         this.nextLook = time + 14 + this.random() * 12
       }
+      // The hush holds an alerted dog's attention.
+      if ((room?.hush ?? 0) > 0.5 && time < this.alertUntil + 0.5) this.alertUntil = Math.max(this.alertUntil, time + 1)
+      // Dreams: only deep asleep, never while a look or a get-up is near.
+      if (this.startedAt === null && !awake && !looking && time >= this.nextTwitch) {
+        if (this.nextAt - time > 3) this.twitch(time, this.random() < 0.55 ? 0 : 1)
+        this.nextTwitch = time + DOG_TWITCH_MIN_SECONDS + this.random() * (DOG_TWITCH_MAX_SECONDS - DOG_TWITCH_MIN_SECONDS)
+      }
     }
     const local = this.local
-    if (this.startedAt !== null) {
-      getDogRoutinePose(time - this.startedAt, 1, local)
+    const routine = this.startedAt !== null
+    const awake = time < this.awakeUntil
+    const alert = time < this.alertUntil
+    // Dozing off again: a sigh as the head goes down.
+    if (this.wasAwake && !awake && !routine && !reducedMotion) this.sighAt = time
+    this.wasAwake = awake && !routine
+    let headTarget: number
+    let earsTarget: number
+    let gazeTarget: number
+    let scan: number
+    if (routine) {
+      const into = time - this.startedAt!
+      getDogRoutinePose(into, 1, local, this.stretch)
+      // Getting up with the head already up (it was alert): it stays up, no nod.
+      headTarget = into < DOG_ROUTINE.up ? Math.max(local.head, this.pose.head) : local.head
+      earsTarget = 0.35 * Math.min(local.front, local.rear) + 0.4 * local.bow
+      gazeTarget = 0
+      scan = 0
     } else {
       getDogRoutinePose(0, 1, local)
       const look = time - this.lookAt
-      local.head = look < lookSeconds ? smooth(look / 0.9) * (1 - smooth((look - (lookSeconds - 1.1)) / 1.1)) * 0.8 : 0
+      const lookHead = look < lookSeconds ? smooth(look / 0.9) * (1 - smooth((look - (lookSeconds - 1.1)) / 1.1)) * 0.8 : 0
+      headTarget = Math.max(lookHead, alert ? 1 : awake ? 0.72 : 0)
+      earsTarget = alert ? 1 : awake ? 0.3 : 0
+      // Alert: eyes on the table. Awake: mostly the room, now and then the table. A look: the idle scan.
+      gazeTarget = alert ? DOG_TABLE_YAW : awake ? DOG_TABLE_YAW * (0.45 + 0.25 * Math.sin(time * 0.31)) : 0
+      scan = alert ? 0 : awake ? 0.35 : 1
     }
+    // Channels ease toward their targets (frame-rate independent, no pops on a cue).
+    const head = this.pose.head
+    const headRate = headTarget > head ? (routine ? 6 : HEAD_UP_RATE) : routine ? 6 : HEAD_DOWN_RATE
+    pose.head = head + (headTarget - head) * (1 - Math.exp(-dt * headRate))
+    pose.ears += (earsTarget - pose.ears) * (1 - Math.exp(-dt * EARS_RATE))
+    pose.gaze += (gazeTarget - pose.gaze) * (1 - Math.exp(-dt * GAZE_RATE))
+    pose.scan = scan
+    if (reducedMotion) {
+      pose.head = 0
+      pose.ears = 0
+      pose.gaze = 0
+      pose.thump = 0
+    }
+    const twitchFor = time - this.twitchAt
+    pose.flick = this.twitchKind === 0 ? pulse(twitchFor, 0.5) : 0
+    pose.paddle = this.twitchKind === 1 ? pulse(twitchFor, 1.3) : 0
+    const thumpTarget = routine ? 0 : smooth((this.thumpUntil - time) / 0.8)
+    pose.thump += (thumpTarget - pose.thump) * (1 - Math.exp(-dt * 5))
+    pose.sigh = pulse(time - this.sighAt, 2.6)
     const cos = Math.cos(this.heading)
     const sin = Math.sin(this.heading)
     pose.u = local.u
@@ -251,12 +486,16 @@ export class DogBrain {
     pose.rear = local.rear
     pose.phase = local.phase
     pose.gait = local.gait
-    pose.head = local.head
     pose.wag = local.wag
+    pose.bow = local.bow
     pose.x = this.x + local.u * cos + local.v * sin
     pose.z = this.z - local.u * sin + local.v * cos
     pose.heading = this.heading + local.yaw
-    pose.breath = Math.sin((time / DOG_BREATH_SECONDS) * Math.PI * 2)
+    // Breath: one phase that only changes speed (asleep slow, awake quicker, up or alert quicker still).
+    const period = routine || alert ? DOG_BREATH_ALERT_SECONDS : awake ? DOG_BREATH_AWAKE_SECONDS : DOG_BREATH_SECONDS
+    this.breathPhase = (this.breathPhase + (dt / period) * Math.PI * 2) % (Math.PI * 2)
+    pose.breath = Math.sin(this.breathPhase)
+    pose.act = routine ? (local.bow > 0.05 ? 'stretch' : 'routine') : alert ? 'alert' : awake ? 'awake' : time - this.lookAt < lookSeconds ? 'look' : 'asleep'
     return pose
   }
 }
@@ -510,8 +749,8 @@ function applyDogFade(dog: RoomDog, amount: number) {
 }
 
 /** Call once per frame with the room clock. Under reduced motion the dog only breathes. */
-export function updateRoomDog(dog: RoomDog, time: number, reducedMotion: boolean) {
-  const pose = dog.brain.update(time, reducedMotion)
+export function updateRoomDog(dog: RoomDog, time: number, reducedMotion: boolean, room?: DogRoomInput) {
+  const pose = dog.brain.update(time, reducedMotion, room)
   const stand = Math.min(pose.front, pose.rear)
   dog.shadow.position.x = pose.x
   dog.shadow.position.z = pose.z
@@ -546,12 +785,27 @@ export function disposeRoomDog(dog: RoomDog) {
   dog.model = null
 }
 
-/** Development handle for capture scripts: window.__roomDog.force() makes it get up now. */
+/**
+ * Development handle for capture scripts: window.__roomDog.force() makes it get up now,
+ * .act('stretch' | 'alert' | 'thump' | 'flick' | 'paddle' | 'look' | 'awake' | 'sigh' | 'sleep' | 'getup')
+ * starts one behaviour, .cue('allin' | 'bigpot' | 'showdown', hand?) plays a table moment as the room
+ * would (a fresh hand number each call unless given), .rest() lies still for ten minutes.
+ */
 export function exposeRoomDogDev(dog: RoomDog, clock: () => number) {
   if (typeof window === 'undefined' || process.env.NODE_ENV === 'production') return
+  let hand = 1000
   ;(window as unknown as { __roomDog?: unknown }).__roomDog = {
     dog,
     force: () => dog.brain.force(clock()),
+    act: (name: DogPlay) => {
+      dog.brain.play(name, clock())
+      return dog.brain.pose.act
+    },
+    cue: (kind: DogCue, handNumber?: number) => {
+      hand = handNumber ?? hand + 1
+      dog.brain.cue(kind, hand, clock())
+      return hand
+    },
     /** Lie still for ten minutes (stills). */
     rest: () => {
       dog.brain.startedAt = null

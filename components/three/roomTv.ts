@@ -22,10 +22,14 @@ const SCREEN_W = 3.6
 const SCREEN_H = (SCREEN_W * TV_CANVAS.height) / TV_CANVAS.width
 /** Repaints per second. The screen is low-fi on purpose; this keeps it cheap. */
 const PAINT_HZ = 8
+/** How fast the wall glow follows the screen's colour (per second): eased every frame, so a cut never steps. */
+export const TV_GLOW_RATE = 2.3
+const GLOW_OPACITY = 0.16
 
 export type RoomTv = {
   group: THREE.Group
-  update: (time: number) => void
+  /** Per frame. `glowGain` scales the wall glow (roomLife.ts dims it in an all-in hush). */
+  update: (time: number, glowGain?: number) => void
   dispose: () => void
 }
 
@@ -144,7 +148,7 @@ export function createRoomTv(): RoomTv {
       map: keep(glowTexture()),
       color: '#5a7fd0',
       transparent: true,
-      opacity: 0.16,
+      opacity: GLOW_OPACITY,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
@@ -173,6 +177,7 @@ export function createRoomTv(): RoomTv {
 
   const glowTarget = new THREE.Color('#5a7fd0')
   let lastPaint = -1
+  let lastTime = Number.NaN
   const paint = (time: number) => {
     const info = paintTvFrame(ctx, time + startOffset)
     screenTexture.needsUpdate = true
@@ -183,12 +188,16 @@ export function createRoomTv(): RoomTv {
 
   return {
     group,
-    update(time: number) {
-      if (time - lastPaint < 1 / PAINT_HZ) return
-      lastPaint = time
-      paint(time)
-      // Ease the wall glow toward the screen colour (slow, so cuts do not flash).
-      glowMaterial.color.lerp(glowTarget, 0.25)
+    update(time: number, glowGain = 1) {
+      const dt = Number.isFinite(lastTime) ? Math.min(0.25, Math.max(0, time - lastTime)) : 0
+      lastTime = time
+      if (time - lastPaint >= 1 / PAINT_HZ) {
+        lastPaint = time
+        paint(time)
+      }
+      // Ease the wall glow toward the screen colour every frame (slow, so cuts do not flash or step).
+      if (dt > 0) glowMaterial.color.lerp(glowTarget, 1 - Math.exp(-dt * TV_GLOW_RATE))
+      glowMaterial.opacity = GLOW_OPACITY * (Number.isFinite(glowGain) ? Math.max(0, glowGain) : 1)
     },
     dispose() {
       group.removeFromParent()

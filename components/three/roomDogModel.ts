@@ -44,6 +44,21 @@ export interface DogModelPose {
   wag: number
   /** -1..1, the breath. */
   breath: number
+  /** Play bow (0..1): chest down, front paws reaching forward, head up, tail up. */
+  bow?: number
+  /** Ears pricked (0..1). */
+  ears?: number
+  /** Head turn from the body's heading, radians (negative toward the room), lying with the head up. */
+  gaze?: number
+  /** How much of the head-up turn is the idle scan (0..1, default 1). */
+  scan?: number
+  /** Tail sweeping the blanket while lying (0..1). */
+  thump?: number
+  /** Dream twitches (0..1 pulses): the left ear flicks, the left front paw paddles. */
+  flick?: number
+  paddle?: number
+  /** A sigh: one extra-deep breath (0..1). */
+  sigh?: number
 }
 
 type LegName = 'frontL' | 'frontR' | 'backL' | 'backR'
@@ -357,6 +372,8 @@ const pole = new THREE.Vector3()
 
 /** Front pole: elbows point back. Hind pole: knees forward and out. */
 const FRONT_POLE = new THREE.Vector3(0, -0.2, -1)
+const SIDES = [1, -1] as const
+const TAILS = ['Tail1', 'Tail2', 'Tail3', 'Tail4', 'Tail5', 'Tail6'] as const
 const BACK_POLE_LEFT = new THREE.Vector3(0.35, 0, 1)
 const BACK_POLE_RIGHT = new THREE.Vector3(-0.35, 0, 1)
 
@@ -402,38 +419,53 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
   // The chest stays upright (sphinx) while the hips lie on their side.
   turn(model, bone('Torso'), Z, -roll * 0.7)
 
-  // Breath: the ribcage swells (slower and deeper asleep).
+  // Breath: the ribcage swells (slower and deeper asleep); a sigh fills it once, deep.
   const breath = pose.breath * (reducedMotion ? 0.7 : 1)
+  const sigh = reducedMotion ? 0 : pose.sigh ?? 0
   const chest = bone('Torso2')
-  const swell = 1 + breath * (0.012 + 0.014 * lying)
+  const swell = 1 + breath * (0.012 + 0.014 * lying) + sigh * 0.035
   chest.scale.set(swell, 1, swell)
   bone('Torso').scale.set(1 + breath * 0.008 * lying, 1, 1 + breath * 0.008 * lying)
 
   // Neck and head. Lying asleep: chin down on the forepaws, turned a little to the room.
   const asleep = lying * (1 - pose.head)
   const look = pose.head * lying
-  const neckDown = 0.78 * asleep - 0.06 * look
+  const ears = clamp01(pose.ears ?? 0)
+  const bow = clamp01(pose.bow ?? 0)
+  // Pricked and lying with the head up: the head carries a little higher and cocks a touch.
+  const alert = ears * look
+  const neckDown = 0.78 * asleep - 0.06 * look - 0.08 * alert
   turn(model, bone('Torso3'), X, neckDown * 0.5)
-  turn(model, bone('Neck1'), X, neckDown * 0.5)
+  turn(model, bone('Neck1'), X, neckDown * 0.5 - 0.3 * bow)
   turn(model, bone('Neck2'), X, neckDown * 0.35 + 0.1 * lying)
-  turn(model, bone('Neck3'), Y, -0.22 * asleep + look * 0.45 * Math.sin(time * 0.55 + 1))
-  turn(model, bone('Head'), X, -0.42 * asleep + 0.06 * look)
-  turn(model, bone('Head'), Z, -0.12 * asleep)
+  // Head turn: toward what it watches (gaze), plus the idle scan of a look round.
+  const gaze = (pose.gaze ?? 0) * look
+  turn(model, bone('Neck2'), Y, gaze * 0.25)
+  turn(model, bone('Neck3'), Y, -0.22 * asleep + gaze * 0.45 + look * 0.45 * (pose.scan ?? 1) * Math.sin(time * 0.55 + 1))
+  turn(model, bone('Head'), Y, gaze * 0.3)
+  turn(model, bone('Head'), X, -0.42 * asleep + 0.06 * look - 0.18 * bow)
+  turn(model, bone('Head'), Z, -0.12 * asleep + 0.09 * alert * Math.sin(time * 0.23 + 0.8))
   // Walking: the head nods with the steps.
   turn(model, bone('Neck1'), X, Math.sin(pose.phase * 2 + 0.6) * 0.04 * pose.gait)
   // Jaw shut while asleep.
   turn(model, bone('Neck3001'), X, -0.16 * asleep)
 
-  // Ears hang heavier lying down, with a rare twitch while awake.
+  // Ears hang heavier lying down, with a rare twitch while awake; pricked, they lift at the
+  // base and come forward. Asleep, the left one flicks now and then (a dream, a fly).
   const twitch = reducedMotion ? 0 : Math.max(0, Math.sin(time * 0.9) * Math.sin(time * 0.37)) ** 6 * (1 - asleep)
-  for (const side of [1, -1]) {
+  const flick = reducedMotion ? 0 : pose.flick ?? 0
+  for (const side of SIDES) {
     const s = side > 0 ? 'L' : 'R'
-    turn(model, bone(`Ear1${s}`), Z, side * (0.1 * asleep + 0.35 * twitch))
-    turn(model, bone(`Ear2${s}`), X, 0.1 * asleep)
+    const flap = side > 0 ? flick * (0.42 + 0.2 * Math.sin(time * 38)) : 0
+    turn(model, bone(`Ear1${s}`), Z, side * (0.1 * asleep * (1 - ears) + 0.35 * twitch + 0.12 * ears + flap))
+    turn(model, bone(`Ear1${s}`), X, -0.32 * ears)
+    turn(model, bone(`Ear2${s}`), X, 0.1 * asleep * (1 - ears) - 0.12 * ears)
   }
 
   // Legs: paws first (free bones on the rig root), then the legs reach them.
-  for (const leg of [legs.frontL, legs.frontR, legs.backL, legs.backR]) {
+  const paddle = reducedMotion ? 0 : (pose.paddle ?? 0) * lieFront
+  for (let legIndex = 0; legIndex < 4; legIndex += 1) {
+    const leg = legIndex === 0 ? legs.frontL : legIndex === 1 ? legs.frontR : legIndex === 2 ? legs.backL : legs.backR
     const down = leg.front ? lieFront : lieRear
     const fold = smooth(down)
     pawTarget.copy(leg.restPaw)
@@ -442,6 +474,14 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
     const lieX = leg.front ? leg.side * lie.x : leg.side > 0 ? lie.x : lie.x * 0.45
     const lieZ = leg.front ? lie.z + (leg.side > 0 ? 0.08 : -0.06) : lie.z + (leg.side > 0 ? -0.05 : 0.18)
     pawTarget.set(lerp(leg.restPaw.x, lieX, fold), lerp(leg.restPaw.y, lie.y, fold), lerp(leg.restPaw.z, lieZ, fold))
+    // The bow: front paws reach out ahead of the lowered chest.
+    if (leg.front && bow > 0) pawTarget.z += 0.42 * bow
+    // A dream: the left front paw paddles a few small strokes.
+    if (leg.front && leg.side > 0 && paddle > 0) {
+      const stroke = Math.sin(time * 12.5)
+      pawTarget.z += stroke * 0.11 * paddle
+      pawTarget.y += Math.max(0, stroke) * 0.06 * paddle
+    }
     // Gait: diagonal pairs step together; a paw on the ground slides back, a lifted one swings forward.
     if (pose.gait > 0) {
       const offset = leg.front ? (leg.side > 0 ? 0 : Math.PI) : leg.side > 0 ? Math.PI : 0
@@ -470,13 +510,14 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
     }
   }
 
-  // Tail: curled along the bed lying, held out and wagging standing.
-  const wag = reducedMotion ? 0 : pose.wag * Math.sin(time * 9.5) * 0.45
-  const tails = ['Tail1', 'Tail2', 'Tail3', 'Tail4', 'Tail5', 'Tail6']
-  tails.forEach((name, index) => {
-    const tail = bone(name)
-    const share = index / (tails.length - 1)
-    turn(model, tail, X, -lying * (index === 0 ? 0.28 : index < 4 ? 0.1 : 0))
+  // Tail: curled along the bed lying, held out and wagging standing, sweeping the
+  // blanket when it is pleased lying down, up in the bow.
+  const thump = reducedMotion ? 0 : (pose.thump ?? 0) * lying
+  const wag = reducedMotion ? 0 : pose.wag * Math.sin(time * 9.5) * 0.45 + thump * Math.sin(time * 7.2) * 0.42
+  for (let index = 0; index < TAILS.length; index += 1) {
+    const tail = bone(TAILS[index]!)
+    const share = index / (TAILS.length - 1)
+    turn(model, tail, X, -lying * (index === 0 ? 0.28 : index < 4 ? 0.1 : 0) + bow * (index === 0 ? 0.45 : 0.06))
     turn(model, tail, Y, lying * (0.22 + share * 0.16) + wag * (0.5 + share * 0.5) * (index < 3 ? 1 : 0.6))
-  })
+  }
 }
