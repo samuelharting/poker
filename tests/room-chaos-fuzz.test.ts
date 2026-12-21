@@ -77,6 +77,7 @@ async function runChaos(seed: number) {
   let leak: string | null = null
   /** Settled net per board key, kept by the test itself. */
   const settled = new Map<string, number>()
+  const settledSessions = new Set<string>()
   const merged = new Map<string, TableState>()
   const srv = () => server as unknown as Internals
   const state = () => srv().data.gameState
@@ -98,6 +99,17 @@ async function runChaos(seed: number) {
         if (!raw.startsWith('{"type":"room_snapshot"')) original(raw)
       }
       return conn
+    }
+    // A session settles once, with the nets it ends on (a last leaver folds first).
+    const settling = server as unknown as { foldCurrentSession(): void }
+    const original = settling.foldCurrentSession.bind(server)
+    settling.foldCurrentSession = () => {
+      if (!settledSessions.has(sessionId())) {
+        settledSessions.add(sessionId())
+        counts.resets += 1
+        for (const [key, net] of nets()) settled.set(key, (settled.get(key) ?? 0) + net)
+      }
+      original()
     }
     await server.onStart()
   }
@@ -172,10 +184,7 @@ async function runChaos(seed: number) {
   }
   const nets = () => new Map(srv().buildLedgerSnapshot().rows.filter(row => !row.isBot).map(row => [row.key, row.net]))
   const boughtIn = () => JSON.stringify(srv().buildLedgerSnapshot().rows.map(row => [row.key, row.boughtIn]).sort())
-  const settle = (before: Map<string, number>) => {
-    counts.resets += 1
-    for (const [key, net] of before) settled.set(key, (settled.get(key) ?? 0) + net)
-  }
+  const sessionId = () => (srv().data as unknown as { sessionId: string }).sessionId
 
   function check() {
     if (leak) fail(leak)
@@ -251,10 +260,9 @@ async function runChaos(seed: number) {
     } else if (roll < 0.815) {
       // The last person out resets the table; everyone else just leaves.
       if (human.conn) {
-        const before = nets()
-        const session = (srv().data as unknown as { sessionId: string }).sessionId
+        const session = sessionId()
         op(human, { type: 'leave_room' })
-        if ((srv().data as unknown as { sessionId: string }).sessionId !== session) { settle(before); freeOfBuyIns = false }
+        if (sessionId() !== session) freeOfBuyIns = false
         drop(human)
       }
     } else if (roll < 0.83 && host) {
@@ -318,11 +326,9 @@ async function runChaos(seed: number) {
       freeOfBuyIns = false
       if (chance(0.3)) finishHand()
     } else if (chance(0.3) && human.conn) {
-      const before = nets()
-      const session = (srv().data as unknown as { sessionId: string }).sessionId
+      const session = sessionId()
       op(human, { type: 'reset_table', confirmMidHand: chance(0.7) })
-      if ((srv().data as unknown as { sessionId: string }).sessionId !== session) {
-        settle(before)
+      if (sessionId() !== session) {
         freeOfBuyIns = false
         for (const candidate of humans) {
           if (!candidate.conn) { candidate.token = ''; continue }
