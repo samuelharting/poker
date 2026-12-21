@@ -1735,6 +1735,8 @@ function poseDeal(deal: HeroDealInput, out: HeroHandsPose, anchors: HeroHandsAnc
   right.y = lerp(right.y, anchors.dealRightY - 0.05 * deal.cock + 0.07 * deal.snap, w)
   right.pitch = REST_PITCH + w * (0.12 - 0.28 * deal.cock + 0.35 * deal.snap)
   right.yaw = REST_YAW_RIGHT + w * 0.06
+  // (A quick deal is one card every 0.085 s: through the springs alone the snaps ran together.)
+  right.direct = 0.4 * w
   right.pinch = deal.pinch * w
   right.fist = 0.4 * deal.cock * w
   right.open = 0.9 * deal.snap * w
