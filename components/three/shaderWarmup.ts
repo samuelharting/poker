@@ -43,37 +43,6 @@ export function startCompile(
 }
 
 /**
- * Starts the links a pass that draws the scene with one override material
- * will need (the AO pass's normal material: one program per mesh kind, plain,
- * skinned, morphed, instanced). compile() only looks at each mesh's own
- * material, so the override is lent to every mesh for the duration of the call.
- */
-export function startOverrideCompile(
-  renderer: THREE.WebGLRenderer,
-  root: THREE.Object3D,
-  camera: THREE.Camera,
-  scene: THREE.Scene,
-  target: THREE.WebGLRenderTarget | null,
-  override: THREE.Material,
-  skip: (object: THREE.Object3D) => boolean
-) {
-  const lent: Array<{ mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }> = []
-  root.traverse(object => {
-    const mesh = object as THREE.Mesh
-    if (!mesh.isMesh || skip(object)) return
-    lent.push({ mesh, material: mesh.material })
-    mesh.material = override
-  })
-  try {
-    // Meshes that kept their own material are already compiled for this kind
-    // of target: visiting them again only finds their cached programs.
-    if (lent.length > 0) startCompile(renderer, root, camera, scene, target)
-  } finally {
-    for (const { mesh, material } of lent) mesh.material = material
-  }
-}
-
-/**
  * Tracks which of the renderer's programs have finished linking. A finished
  * program also gets its first-use work (uniform lookups) done here, a few
  * milliseconds per call, so the first frame that draws with it is a normal one.
