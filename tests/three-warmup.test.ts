@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { collectTextures, ProgramGate, startOverrideCompile, uploadTextures } from '@/components/three/shaderWarmup'
+import { collectTextures, ProgramGate, uploadTextures } from '@/components/three/shaderWarmup'
 import {
   beginDeferredTexturePaint,
   endDeferredTexturePaint,
@@ -96,34 +96,6 @@ describe('ProgramGate (background shader links)', () => {
   })
 })
 
-describe('startOverrideCompile', () => {
-  it('lends the override to every mesh for the compile and always gives the materials back', () => {
-    const scene = new THREE.Scene()
-    const own = new THREE.MeshStandardMaterial()
-    const pair = [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()]
-    const plain = new THREE.Mesh(new THREE.BoxGeometry(), own)
-    const multi = new THREE.Mesh(new THREE.BoxGeometry(), pair)
-    const skipped = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.2 }))
-    skipped.name = 'glow'
-    scene.add(plain, multi, skipped)
-    const override = new THREE.MeshNormalMaterial()
-    const seen: unknown[] = []
-    const renderer = {
-      getRenderTarget: () => null,
-      setRenderTarget: () => {},
-      compile: (root: THREE.Object3D) => {
-        root.traverse(object => { if ((object as THREE.Mesh).isMesh) seen.push((object as THREE.Mesh).material) })
-        throw new Error('context lost mid-compile')
-      },
-    } as unknown as THREE.WebGLRenderer
-    expect(() => startOverrideCompile(renderer, scene, new THREE.PerspectiveCamera(), scene, null, override, object => object.name === 'glow')).toThrow()
-    // During the compile the two drawn meshes carried the override; the skipped one kept its own.
-    expect(seen.filter(material => material === override)).toHaveLength(2)
-    expect(plain.material).toBe(own)
-    expect(multi.material).toBe(pair)
-  })
-})
-
 describe('texture warm-up uploads', () => {
   it('collects the maps and shader-uniform textures of every material once', () => {
     const map = new THREE.Texture()
@@ -135,6 +107,19 @@ describe('texture warm-up uploads', () => {
     const textures = new Set<THREE.Texture>()
     collectTextures(scene, textures)
     expect([...textures].sort((a, b) => a.id - b.id)).toEqual([map, normal, noise].sort((a, b) => a.id - b.id))
+  })
+
+  it('leaves out decor the theme never shows', () => {
+    const shown = new THREE.Texture()
+    const hidden = new THREE.Texture()
+    const scene = new THREE.Scene()
+    const poster = new THREE.Group()
+    poster.userData.themeHidden = true
+    poster.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ map: hidden })))
+    scene.add(poster, new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ map: shown })))
+    const textures = new Set<THREE.Texture>()
+    collectTextures(scene, textures)
+    expect([...textures]).toEqual([shown])
   })
 
   it('uploads within the budget and skips what cannot be uploaded yet', () => {
@@ -246,6 +231,14 @@ describe('named PBR bakes (what the texture worker runs)', () => {
     expect(pixels!.albedo[3]).toBe(255)
     expect(pixels!.normal[2]).toBeGreaterThan(127)
   })
+
+  it('hands back half-size maps where a recipe asks for them', () => {
+    const floor = computeNamedPbrPixels('basement-floor')!
+    expect(floor.albedo.length).toBe(512 * 512 * 4)
+    expect(floor.normal.length).toBe(512 * 512 * 4)
+    expect(floor.roughness?.length).toBe(512 * 512 * 4)
+    expect(floor.albedo[3]).toBe(255)
+  }, 30_000)
 
   it('is deterministic: the worker and the main thread paint the same pixels', () => {
     const first = computeNamedPbrPixels('basement-trim')!

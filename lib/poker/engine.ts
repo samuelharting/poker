@@ -617,14 +617,15 @@ export function startHand(state: InternalGameState): InternalGameState {
   s.totalPot = s.players.reduce((sum, p) => sum + p.totalInPot, 0)
   addAction(s, `Hand #${s.handNumber} started`)
 
-  if (firstActor && firstActor.status === 'active' && firstActor.stack > 0) {
+  if (firstActor && firstActor.status === 'active' && firstActor.stack > 0 && !nobodyLeftToAnswer(s)) {
     s.actingPlayerId = firstActor.id
     s.actingPlayerIndex = firstActIdx
     s.actionTimerStart = Date.now()
     return s
   }
 
-  // The blinds put everyone all-in: nobody can act, so run the board out
+  // The blinds put everyone (or everyone but one player, who already covers
+  // them) all-in: there is nothing to decide, so run the board out
   // instead of handing the turn to an all-in player (which stalls the hand).
   s.actingPlayerId = null
   s.actingPlayerIndex = -1
@@ -835,6 +836,21 @@ export function processAction(
   return advanceAction(s)
 }
 
+/**
+ * True when one player still has chips behind, everyone else in the hand is
+ * all-in, and that player's bet already covers them (a big blind facing a
+ * shove for less, a small blind facing a shorter big blind). They have nothing
+ * to decide: asking them could only get a won hand folded by a timeout.
+ */
+function nobodyLeftToAnswer(state: InternalGameState): boolean {
+  const live = getActivePlayers(state)
+  const canAct = live.filter(player => player.status === 'active' && player.stack > 0)
+  if (live.length < 2 || canAct.length !== 1) return false
+  const last = canAct[0]!
+  // Folded players count too: calling a raise whose maker left wins their chips.
+  return state.players.every(player => player.bet <= last.bet)
+}
+
 /** Move action to next player, or advance to next betting round. */
 function advanceAction(state: InternalGameState): InternalGameState {
   const s = state
@@ -846,6 +862,10 @@ function advanceAction(state: InternalGameState): InternalGameState {
       return awardLastPlayer(s, playersInHand[0]!.id)
     }
     return s
+  }
+
+  if (nobodyLeftToAnswer(s)) {
+    return advanceRound(s)
   }
 
   // Check if round is complete

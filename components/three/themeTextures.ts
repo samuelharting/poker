@@ -8,6 +8,7 @@ import {
   heightToNormal,
   PBR_RECIPES,
   recipeForKey,
+  recipeMapSize,
   seededRandom,
   type BakedPbrPixels,
   type PbrRecipe,
@@ -67,9 +68,17 @@ function paint(
  */
 const unpaintedCanvases = new Map<HTMLCanvasElement, THREE.Texture[]>()
 
+const canvasSources = new WeakMap<HTMLCanvasElement, THREE.Texture['source']>()
+
 /** Wraps a cached canvas (painted, or about to be) in a fresh texture the sink owns. */
 function wrapCanvas(sink: TextureSink, canvas: HTMLCanvasElement | null, options: PaintOptions = {}) {
   const texture = finishTexture(sink, canvas ? new THREE.CanvasTexture(canvas) : placeholderTexture(), options)
+  if (canvas) {
+    // One Source per canvas: textures that differ only in repeat share one GPU upload.
+    const source = canvasSources.get(canvas)
+    if (source) texture.source = source
+    else canvasSources.set(canvas, texture.source)
+  }
   if (canvas) unpaintedCanvases.get(canvas)?.push(texture)
   return texture
 }
@@ -151,12 +160,14 @@ function bakePbr(key: string, recipe: PbrRecipe): PbrCanvases | null {
     pbrCache.set(key, null)
     return null
   }
-  const { width, height } = recipe
+  const [width, height] = recipeMapSize(recipe, 'albedo')
+  const normalSize = recipeMapSize(recipe, 'normal')
+  const roughnessSize = recipeMapSize(recipe, 'roughness')
   if (isTexturePaintDeferred()) {
     const baked: PbrCanvases = {
       albedo: blankCanvas(width, height),
-      normal: blankCanvas(width, height),
-      roughness: recipe.noRoughness ? null : blankCanvas(width, height),
+      normal: blankCanvas(...normalSize),
+      roughness: recipe.noRoughness ? null : blankCanvas(...roughnessSize),
     }
     const canvases = [baked.albedo, baked.normal, baked.roughness].filter((canvas): canvas is HTMLCanvasElement => canvas !== null)
     for (const canvas of canvases) {
@@ -200,8 +211,8 @@ function bakePbr(key: string, recipe: PbrRecipe): PbrCanvases | null {
   }
   const pixels = computePbrPixels(recipe)
   const albedo = canvasFromPixels(width, height, pixels.albedo)
-  const normal = canvasFromPixels(width, height, pixels.normal)
-  const roughness = pixels.roughness ? canvasFromPixels(width, height, pixels.roughness) : null
+  const normal = canvasFromPixels(...normalSize, pixels.normal)
+  const roughness = pixels.roughness ? canvasFromPixels(...roughnessSize, pixels.roughness) : null
   const baked = albedo && normal ? { albedo, normal, roughness } : null
   pbrCache.set(key, baked)
   return baked
@@ -332,12 +343,17 @@ export function createThemedFeltTexture(sink: TextureSink, layout: FeltLayout, p
       context.fill()
     }
 
-    // Crest and table name, faint enough that chips and cards stay the brightest things.
-    const crestY = toY(layout.boardZ) + cardH / 2 + height * 0.14
-    const crestRadius = height * 0.05
-    const crestCenterY = crestY - height * 0.035
-    context.strokeStyle = `rgba(${palette.accent}, 0.26)`
-    context.lineWidth = 5
+    // Crest and table name between the board and the betting line, faint enough that
+    // chips and cards stay the brightest things. Kept narrow, so it reads past the pot
+    // on its left, and off the line. The lettering is stretched away from the seats
+    // like road paint: they all read it at a shallow angle.
+    const boardBottom = toY(layout.boardZ) + cardH / 2
+    const lineBottom = height / 2 + layout.lineZ * scaleY
+    const room = lineBottom - boardBottom
+    const crestRadius = room * 0.2
+    const crestCenterY = boardBottom + room * 0.32
+    context.strokeStyle = `rgba(${palette.accent}, 0.3)`
+    context.lineWidth = 4
     context.beginPath()
     context.arc(width / 2, crestCenterY, crestRadius, 0, Math.PI * 2)
     context.stroke()
@@ -345,25 +361,25 @@ export function createThemedFeltTexture(sink: TextureSink, layout: FeltLayout, p
     context.beginPath()
     context.arc(width / 2, crestCenterY, crestRadius * 0.8, 0, Math.PI * 2)
     context.stroke()
-    drawSuit(context, 'spades', width / 2, crestCenterY + 2, crestRadius * 0.95, `rgba(${palette.accent}, 0.26)`)
+    drawSuit(context, 'spades', width / 2, crestCenterY + 2, crestRadius * 0.95, `rgba(${palette.accent}, 0.3)`)
     for (const side of [-1, 1]) {
-      context.strokeStyle = `rgba(${palette.accent}, 0.2)`
+      context.strokeStyle = `rgba(${palette.accent}, 0.22)`
       context.lineWidth = 3
       context.beginPath()
-      context.moveTo(width / 2 + side * crestRadius * 1.35, crestCenterY)
-      context.lineTo(width / 2 + side * crestRadius * 4.2, crestCenterY)
+      context.moveTo(width / 2 + side * crestRadius * 1.4, crestCenterY)
+      context.lineTo(width / 2 + side * crestRadius * 3.4, crestCenterY)
       context.stroke()
-      drawSuit(context, side < 0 ? 'hearts' : 'diamonds', width / 2 + side * crestRadius * 4.6, crestCenterY, crestRadius * 0.42, `rgba(${palette.accent}, 0.2)`)
+      drawSuit(context, side < 0 ? 'hearts' : 'diamonds', width / 2 + side * crestRadius * 3.9, crestCenterY, crestRadius * 0.5, `rgba(${palette.accent}, 0.24)`)
     }
     context.textAlign = 'center'
     context.textBaseline = 'middle'
-    const fontSize = height * 0.03
+    const fontSize = height * 0.0185
     context.font = `700 ${fontSize}px ${displayFont()}`
-    const tracking = fontSize * 0.3
+    const tracking = fontSize * 0.2
     const letters = [...palette.label]
     const widths = letters.map(letter => context.measureText(letter).width + tracking)
     const total = widths.reduce((sum, value) => sum + value, 0) - tracking
-    const baseY = crestCenterY + crestRadius * 1.9
+    const baseY = boardBottom + room * 0.76
     let cursor = -total / 2
     letters.forEach((letter, index) => {
       const advance = widths[index]!
@@ -371,9 +387,10 @@ export function createThemedFeltTexture(sink: TextureSink, layout: FeltLayout, p
       cursor += advance
       context.save()
       context.translate(width / 2 + mid, baseY)
+      context.scale(1, 1.6)
       context.fillStyle = `rgba(${palette.shade}, 0.24)`
-      context.fillText(letter, 0.7, 1.2)
-      context.fillStyle = `rgba(${palette.accent}, 0.5)`
+      context.fillText(letter, 0.7, 1)
+      context.fillStyle = `rgba(${palette.accent}, 0.55)`
       context.fillText(letter, 0, 0)
       context.restore()
     })
@@ -419,284 +436,115 @@ export function createSparkleTexture(sink: TextureSink) {
 export function createRadialGlowTexture(sink: TextureSink, rgb: string, alpha: number) {
   return paint(sink, 256, 256, (context) => {
     const glow = context.createRadialGradient(128, 128, 0, 128, 128, 128)
-    glow.addColorStop(0, `rgba(${rgb}, ${alpha})`)
-    glow.addColorStop(0.5, `rgba(${rgb}, ${alpha * 0.35})`)
-    glow.addColorStop(1, `rgba(${rgb}, 0)`)
+    // A smooth bell that lands on zero with no slope: a straight ramp ends in a visible rim.
+    for (let stop = 0; stop <= 16; stop += 1) {
+      const t = stop / 16
+      glow.addColorStop(t, `rgba(${rgb}, ${(alpha * Math.exp(-t * t * 3.2) * (1 - t * t) ** 2).toFixed(4)})`)
+    }
     context.fillStyle = glow
     context.fillRect(0, 0, 256, 256)
   })
 }
 
 export interface AtlasRect { x: number; y: number; w: number; h: number }
-export const BASEMENT_ATLAS_SIZE = 1024
-export const BASEMENT_ATLAS: Readonly<Record<'posterA' | 'posterB' | 'dartboard' | 'pennant' | 'calendar', AtlasRect>> = {
-  posterA: { x: 0, y: 0, w: 400, h: 560 },
-  posterB: { x: 420, y: 0, w: 400, h: 560 },
-  dartboard: { x: 0, y: 580, w: 360, h: 360 },
-  pennant: { x: 380, y: 580, w: 360, h: 200 },
-  calendar: { x: 760, y: 580, w: 240, h: 330 },
+export const BASEMENT_ATLAS_SIZE = 512
+/** (Owner: no posters, pennants or calendars on the walls. The dartboard is the only printed piece.) */
+export const BASEMENT_ATLAS: Readonly<Record<'dartboard', AtlasRect>> = {
+  dartboard: { x: 0, y: 0, w: 512, h: 512 },
 }
 
-/** The basement's wall dressing in one atlas: two posters, a dartboard, a pennant and a calendar. */
+/** A regulation board's rings, as shares of its radius (451 mm across; the doubles end well inside the edge). */
+const DART_RINGS = { bull: 0.032, outerBull: 0.075, trebleIn: 0.44, trebleOut: 0.51, doubleIn: 0.73, doubleOut: 0.8 } as const
+const DART_NUMBERS = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5] as const
+
+/** The dartboard's face: black and cream beds, red and green scoring rings, numbers on the black surround. */
 export function createBasementAtlasTexture(sink: TextureSink) {
-  return paint(sink, BASEMENT_ATLAS_SIZE, BASEMENT_ATLAS_SIZE, (context) => {
-    const family = displayFont()
-    // Transparent between items so the pennant's triangle can be alpha-tested.
-    context.clearRect(0, 0, BASEMENT_ATLAS_SIZE, BASEMENT_ATLAS_SIZE)
-
-    // Poster A: retro hold'em night.
-    const a = BASEMENT_ATLAS.posterA
-    const skyA = context.createLinearGradient(0, a.y, 0, a.y + a.h)
-    skyA.addColorStop(0, '#1a3a5e')
-    skyA.addColorStop(1, '#0c1b2e')
-    context.fillStyle = skyA
-    context.fillRect(a.x, a.y, a.w, a.h)
-    context.strokeStyle = '#e8c872'
-    context.lineWidth = 8
-    context.strokeRect(a.x + 14, a.y + 14, a.w - 28, a.h - 28)
-    drawSuit(context, 'spades', a.x + a.w / 2, a.y + 230, 190, '#f0d58a')
-    context.textAlign = 'center'
-    context.fillStyle = '#f6ecd0'
-    context.font = `800 46px ${family}`
-    context.fillText('TEXAS', a.x + a.w / 2, a.y + 410)
-    context.fillText("HOLD'EM", a.x + a.w / 2, a.y + 462)
-    context.fillStyle = '#e8c872'
-    context.font = `600 20px ${family}`
-    context.fillText('FRIDAY NIGHTS', a.x + a.w / 2, a.y + 506)
-
-    // Poster B: lucky sevens.
-    const b = BASEMENT_ATLAS.posterB
-    const skyB = context.createLinearGradient(0, b.y, 0, b.y + b.h)
-    skyB.addColorStop(0, '#7a1a1e')
-    skyB.addColorStop(1, '#3a0c10')
-    context.fillStyle = skyB
-    context.fillRect(b.x, b.y, b.w, b.h)
-    for (let ray = 0; ray < 16; ray += 1) {
-      const angle = (ray / 16) * Math.PI * 2
-      context.strokeStyle = 'rgba(255, 210, 120, 0.12)'
-      context.lineWidth = 16
+  return paint(sink, BASEMENT_ATLAS_SIZE, BASEMENT_ATLAS_SIZE, (context, size) => {
+    const c = size / 2
+    const cream = '#f2e4be'
+    const black = '#17130f'
+    const red = '#dc3a30'
+    const green = '#2f9f60'
+    context.fillStyle = black
+    context.fillRect(0, 0, size, size)
+    const wedge = (inner: number, outer: number, segment: number, color: string) => {
+      const start = (segment / 20) * Math.PI * 2 - Math.PI / 2 - Math.PI / 20
+      context.fillStyle = color
       context.beginPath()
-      context.moveTo(b.x + b.w / 2, b.y + 240)
-      context.lineTo(b.x + b.w / 2 + Math.cos(angle) * 360, b.y + 240 + Math.sin(angle) * 360)
+      context.arc(c, c, c * outer, start, start + Math.PI / 10)
+      context.arc(c, c, c * inner, start + Math.PI / 10, start, true)
+      context.closePath()
+      context.fill()
+    }
+    for (let segment = 0; segment < 20; segment += 1) {
+      const dark = segment % 2 === 0
+      wedge(DART_RINGS.outerBull, DART_RINGS.doubleOut, segment, dark ? black : cream)
+      wedge(DART_RINGS.trebleIn, DART_RINGS.trebleOut, segment, dark ? red : green)
+      wedge(DART_RINGS.doubleIn, DART_RINGS.doubleOut, segment, dark ? red : green)
+    }
+    for (const [radius, color] of [[DART_RINGS.outerBull, green], [DART_RINGS.bull, red]] as const) {
+      context.fillStyle = color
+      context.beginPath()
+      context.arc(c, c, c * radius, 0, Math.PI * 2)
+      context.fill()
+    }
+    // The wire spider catches the lamp.
+    context.strokeStyle = 'rgba(190, 186, 176, 0.5)'
+    context.lineWidth = 1.6
+    for (const ratio of Object.values(DART_RINGS)) {
+      context.beginPath()
+      context.arc(c, c, c * ratio, 0, Math.PI * 2)
       context.stroke()
     }
-    context.fillStyle = '#ffd36a'
-    context.font = `800 300px ${family}`
-    context.fillText('7', b.x + b.w / 2, b.y + 360)
-    context.fillStyle = '#fff1d0'
-    context.font = `800 40px ${family}`
-    context.fillText('FEELING LUCKY?', b.x + b.w / 2, b.y + 484)
-    context.strokeStyle = '#ffd36a'
-    context.lineWidth = 6
-    context.strokeRect(b.x + 14, b.y + 14, b.w - 28, b.h - 28)
-
-    // Dartboard.
-    const d = BASEMENT_ATLAS.dartboard
-    const cx = d.x + d.w / 2
-    const cy = d.y + d.h / 2
-    context.fillStyle = '#1b1410'
-    context.beginPath()
-    context.arc(cx, cy, d.w / 2 - 2, 0, Math.PI * 2)
-    context.fill()
-    for (let segment = 0; segment < 20; segment += 1) {
-      const start = (segment / 20) * Math.PI * 2 - Math.PI / 2 - Math.PI / 20
-      const end = start + Math.PI / 10
-      for (const [inner, outer, evenColor, oddColor] of [
-        [0.18, 0.55, '#e8dcc0', '#16120e'],
-        [0.55, 0.62, '#2f8f4e', '#c0302c'],
-        [0.62, 0.9, '#e8dcc0', '#16120e'],
-        [0.9, 0.97, '#2f8f4e', '#c0302c'],
-      ] as const) {
-        context.fillStyle = segment % 2 === 0 ? evenColor : oddColor
-        context.beginPath()
-        context.arc(cx, cy, (d.w / 2) * outer, start, end)
-        context.arc(cx, cy, (d.w / 2) * inner, end, start, true)
-        context.closePath()
-        context.fill()
-      }
-    }
-    context.fillStyle = '#2f8f4e'
-    context.beginPath()
-    context.arc(cx, cy, d.w * 0.09, 0, Math.PI * 2)
-    context.fill()
-    context.fillStyle = '#c0302c'
-    context.beginPath()
-    context.arc(cx, cy, d.w * 0.04, 0, Math.PI * 2)
-    context.fill()
-
-    // Pennant.
-    const p = BASEMENT_ATLAS.pennant
-    context.fillStyle = '#c0572a'
-    context.beginPath()
-    context.moveTo(p.x, p.y)
-    context.lineTo(p.x + p.w, p.y + p.h / 2)
-    context.lineTo(p.x, p.y + p.h)
-    context.closePath()
-    context.fill()
-    context.fillStyle = '#f1e2b8'
-    context.font = `800 54px ${family}`
-    context.textAlign = 'left'
-    context.fillText('ALL IN', p.x + 26, p.y + p.h / 2 + 18)
-
-    // Wall calendar.
-    const c = BASEMENT_ATLAS.calendar
-    context.fillStyle = '#efe6d2'
-    context.fillRect(c.x, c.y, c.w, c.h)
-    context.fillStyle = '#a02a2a'
-    context.fillRect(c.x, c.y, c.w, 70)
-    context.fillStyle = '#fff'
+    context.fillStyle = '#f4f0e4'
     context.textAlign = 'center'
-    context.font = `800 30px ${family}`
-    context.fillText('POKER', c.x + c.w / 2, c.y + 44)
-    context.fillStyle = '#403a30'
-    context.font = `600 20px ${family}`
-    for (let row = 0; row < 5; row += 1) {
-      for (let col = 0; col < 7; col += 1) {
-        const day = row * 7 + col + 1
-        if (day > 31) continue
-        context.fillText(String(day), c.x + 22 + col * 33, c.y + 108 + row * 40)
-      }
-    }
-    context.strokeStyle = '#c02a2a'
-    context.lineWidth = 4
-    context.beginPath()
-    context.arc(c.x + 22 + 4 * 33, c.y + 100 + 2 * 40, 17, 0, Math.PI * 2)
-    context.stroke()
-
-    // Age the paper: sun-faded ink, yellowed edges, foxing, fold creases, grain.
-    const random = seededRandom(0xa9e)
-    for (const rect of [a, b, c]) {
-      context.save()
+    context.textBaseline = 'middle'
+    context.font = `700 ${size * 0.075}px Arial, sans-serif`
+    DART_NUMBERS.forEach((value, segment) => {
+      const angle = (segment / 20) * Math.PI * 2 - Math.PI / 2
+      const start = angle - Math.PI / 20
       context.beginPath()
-      context.rect(rect.x, rect.y, rect.w, rect.h)
-      context.clip()
-      context.fillStyle = 'rgba(236, 222, 190, 0.07)'
-      context.fillRect(rect.x, rect.y, rect.w, rect.h)
-      const midX = rect.x + rect.w / 2
-      const midY = rect.y + rect.h / 2
-      const edge = context.createRadialGradient(midX, midY, Math.min(rect.w, rect.h) * 0.3, midX, midY, Math.max(rect.w, rect.h) * 0.72)
-      edge.addColorStop(0, 'rgba(130, 96, 44, 0)')
-      edge.addColorStop(1, 'rgba(130, 96, 44, 0.3)')
-      context.fillStyle = edge
-      context.fillRect(rect.x, rect.y, rect.w, rect.h)
-      for (let spot = 0; spot < 26; spot += 1) {
-        const x = rect.x + random() * rect.w
-        const y = rect.y + random() * rect.h
-        const radius = 1.5 + random() * 6
-        context.fillStyle = `rgba(120, 78, 30, ${0.08 + random() * 0.16})`
-        context.beginPath()
-        context.arc(x, y, radius, 0, Math.PI * 2)
-        context.fill()
-      }
-      if (rect !== c) {
-        for (const [x0, y0, x1, y1] of [[midX, rect.y, midX, rect.y + rect.h], [rect.x, midY, rect.x + rect.w, midY]] as const) {
-          context.strokeStyle = 'rgba(255, 248, 230, 0.2)'
-          context.lineWidth = 2
-          context.beginPath()
-          context.moveTo(x0, y0)
-          context.lineTo(x1, y1)
-          context.stroke()
-          context.strokeStyle = 'rgba(30, 20, 10, 0.16)'
-          context.lineWidth = 1
-          context.beginPath()
-          context.moveTo(x0 + 1.5, y0 + 1.5)
-          context.lineTo(x1 + 1.5, y1 + 1.5)
-          context.stroke()
-        }
-      }
-      for (let speck = 0; speck < 2500; speck += 1) {
-        context.fillStyle = random() > 0.5 ? 'rgba(255, 250, 235, 0.06)' : 'rgba(40, 26, 10, 0.06)'
-        context.fillRect(rect.x + random() * rect.w, rect.y + random() * rect.h, 1, 1)
-      }
-      context.restore()
-    }
-    // Pennant felt nap, kept inside the triangle.
-    context.save()
-    context.beginPath()
-    context.moveTo(p.x, p.y)
-    context.lineTo(p.x + p.w, p.y + p.h / 2)
-    context.lineTo(p.x, p.y + p.h)
-    context.closePath()
-    context.clip()
-    for (let speck = 0; speck < 1800; speck += 1) {
-      context.fillStyle = random() > 0.5 ? 'rgba(255, 220, 180, 0.07)' : 'rgba(40, 10, 0, 0.09)'
-      context.fillRect(p.x + random() * p.w, p.y + random() * p.h, 2, 1)
-    }
-    context.restore()
+      context.moveTo(c + Math.cos(start) * c * DART_RINGS.outerBull, c + Math.sin(start) * c * DART_RINGS.outerBull)
+      context.lineTo(c + Math.cos(start) * c * DART_RINGS.doubleOut, c + Math.sin(start) * c * DART_RINGS.doubleOut)
+      context.stroke()
+      context.fillText(String(value), c + Math.cos(angle) * c * 0.898, c + Math.sin(angle) * c * 0.898)
+    })
   })
 }
 
-/**
- * Relief for the wall-art atlas: poster fold creases and paper cockle, the
- * dartboard's sisal fibres and raised wire spider, the pennant's felt nap.
- */
+/** Relief for the dartboard: sisal fibres and the raised wire spider. */
 export function createBasementAtlasNormal(sink: TextureSink) {
   const key = 'basement-atlas-normal'
   let canvas = pbrCache.get(key)?.normal ?? null
   if (!pbrCache.has(key) && typeof document !== 'undefined') {
     const size = BASEMENT_ATLAS_SIZE
-    const heightCanvas = document.createElement('canvas')
-    heightCanvas.width = size
-    heightCanvas.height = size
+    const heightCanvas = blankCanvas(size, size)
     const context = heightCanvas.getContext('2d', { willReadFrequently: true })
     if (context) {
       const random = seededRandom(0xa7a5)
+      const c = size / 2
       context.fillStyle = 'rgb(128,128,128)'
       context.fillRect(0, 0, size, size)
-      for (const rect of [BASEMENT_ATLAS.posterA, BASEMENT_ATLAS.posterB, BASEMENT_ATLAS.calendar]) {
-        for (let blot = 0; blot < 18; blot += 1) {
-          const x = rect.x + random() * rect.w
-          const y = rect.y + random() * rect.h
-          const radius = 20 + random() * 60
-          const cockle = context.createRadialGradient(x, y, 0, x, y, radius)
-          const tone = random() > 0.5 ? 150 : 108
-          cockle.addColorStop(0, `rgba(${tone},${tone},${tone},0.5)`)
-          cockle.addColorStop(1, `rgba(${tone},${tone},${tone},0)`)
-          context.fillStyle = cockle
-          context.fillRect(x - radius, y - radius, radius * 2, radius * 2)
-        }
-      }
-      context.filter = 'blur(1.5px)'
-      context.strokeStyle = 'rgb(70,70,70)'
-      context.lineWidth = 3
-      for (const rect of [BASEMENT_ATLAS.posterA, BASEMENT_ATLAS.posterB]) {
-        context.beginPath()
-        context.moveTo(rect.x + rect.w / 2, rect.y)
-        context.lineTo(rect.x + rect.w / 2, rect.y + rect.h)
-        context.moveTo(rect.x, rect.y + rect.h / 2)
-        context.lineTo(rect.x + rect.w, rect.y + rect.h / 2)
-        context.stroke()
-      }
-      context.filter = 'none'
-      const d = BASEMENT_ATLAS.dartboard
-      const cx = d.x + d.w / 2
-      const cy = d.y + d.h / 2
       for (let fibre = 0; fibre < 26000; fibre += 1) {
         const angle = random() * Math.PI * 2
-        const radius = Math.sqrt(random()) * d.w * 0.49
-        const tone = 90 + random() * 80
+        const radius = Math.sqrt(random()) * c
+        const tone = 100 + random() * 60
         context.fillStyle = `rgb(${tone},${tone},${tone})`
-        context.fillRect(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius, 1.5, 1.5)
+        context.fillRect(c + Math.cos(angle) * radius, c + Math.sin(angle) * radius, 1.5, 1.5)
       }
       context.strokeStyle = 'rgb(240,240,240)'
       context.lineWidth = 2.2
-      for (const ratio of [0.09, 0.18, 0.55, 0.62, 0.9, 0.97]) {
+      for (const ratio of Object.values(DART_RINGS)) {
         context.beginPath()
-        context.arc(cx, cy, (d.w / 2) * ratio, 0, Math.PI * 2)
+        context.arc(c, c, c * ratio, 0, Math.PI * 2)
         context.stroke()
       }
       for (let segment = 0; segment < 20; segment += 1) {
         const angle = (segment / 20) * Math.PI * 2 - Math.PI / 2 - Math.PI / 20
         context.beginPath()
-        context.moveTo(cx + Math.cos(angle) * d.w * 0.09, cy + Math.sin(angle) * d.w * 0.09)
-        context.lineTo(cx + Math.cos(angle) * d.w * 0.485, cy + Math.sin(angle) * d.w * 0.485)
+        context.moveTo(c + Math.cos(angle) * c * DART_RINGS.outerBull, c + Math.sin(angle) * c * DART_RINGS.outerBull)
+        context.lineTo(c + Math.cos(angle) * c * DART_RINGS.doubleOut, c + Math.sin(angle) * c * DART_RINGS.doubleOut)
         context.stroke()
-      }
-      const p = BASEMENT_ATLAS.pennant
-      for (let speck = 0; speck < 5000; speck += 1) {
-        const tone = 100 + random() * 56
-        context.fillStyle = `rgb(${tone},${tone},${tone})`
-        context.fillRect(p.x + random() * p.w, p.y + random() * p.h, 2, 2)
       }
       const pixels = context.getImageData(0, 0, size, size).data
       const relief = new Float32Array(size * size)
@@ -743,27 +591,4 @@ export function createTrimWoodSet(sink: TextureSink, anisotropy = 8): SurfaceSet
     repeat: [1, 1],
     anisotropy,
   })
-}
-
-/** Faint fingerprints and dust for picture glass, as a roughness map (bright = matte). */
-export function createGlassSmudgeTexture(sink: TextureSink) {
-  return paint(sink, 256, 256, (context, width, height) => {
-    context.fillStyle = 'rgb(18,18,18)'
-    context.fillRect(0, 0, width, height)
-    const random = seededRandom(0x6a55)
-    for (let smudge = 0; smudge < 14; smudge += 1) {
-      const x = random() * width
-      const y = random() * height
-      const radius = 6 + random() * 22
-      const blot = context.createRadialGradient(x, y, 0, x, y, radius)
-      blot.addColorStop(0, `rgba(120,120,120,${0.25 + random() * 0.3})`)
-      blot.addColorStop(1, 'rgba(120,120,120,0)')
-      context.fillStyle = blot
-      context.fillRect(x - radius, y - radius, radius * 2, radius * 2)
-    }
-    for (let speck = 0; speck < 500; speck += 1) {
-      context.fillStyle = `rgba(160,160,160,${random() * 0.5})`
-      context.fillRect(random() * width, random() * height, 1, 1)
-    }
-  }, { linear: true, repeat: [1, 1] })
 }

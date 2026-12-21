@@ -80,7 +80,7 @@ export function disposeCardTextures() {
 function getCasinoCardBackTexture() {
   const cached = cardTextures.get('casino-card-back') as THREE.CanvasTexture | undefined
   if (cached) return cached
-  const width = 768
+  const width = 512
   const height = Math.round(width * (88 / 63))
   const canvas = document.createElement('canvas')
   canvas.width = width

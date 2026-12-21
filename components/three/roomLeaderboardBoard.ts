@@ -14,9 +14,10 @@
 import * as THREE from 'three'
 import { subscribeRoomLeaderboard, type BoardModel } from '@/lib/poker/leaderboardBoard'
 
-/** Canvas size: about 400 px per world unit in the game, crisp from every seat once mipmapped. */
+/** The painting's coordinates; the canvas itself is half that (the board is about 160 px wide on a 1080p screen, 320 at 4K). */
 const CANVAS_W = 1280
 const CANVAS_H = 960
+const CANVAS_SCALE = 0.5
 /** The painted frame, in canvas pixels (the mesh's sides sample its outer edge). */
 const FRAME_PX = 56
 const BOARD_DEPTH = 0.075
@@ -371,9 +372,10 @@ export function paintLeaderboardBoard(ctx: CanvasRenderingContext2D, model: Boar
 export function createRoomLeaderboardBoard({ center, width = 2.4, anisotropy = 8 }: RoomLeaderboardBoardOptions): RoomLeaderboardBoard {
   const height = (width * CANVAS_H) / CANVAS_W
   const canvas = document.createElement('canvas')
-  canvas.width = CANVAS_W
-  canvas.height = CANVAS_H
+  canvas.width = CANVAS_W * CANVAS_SCALE
+  canvas.height = CANVAS_H * CANVAS_SCALE
   const ctx = canvas.getContext('2d')
+  ctx?.scale(CANVAS_SCALE, CANVAS_SCALE)
   let writer: ReturnType<typeof createChalkWriter> | null = null
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace

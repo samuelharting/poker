@@ -9,7 +9,6 @@ import {
   createBasementAtlasNormal,
   createBasementAtlasTexture,
   createBasementRugSet,
-  createGlassSmudgeTexture,
   createRadialGlowTexture,
   createSparkleTexture,
   createSurfaceSet,
@@ -41,6 +40,8 @@ export interface ThemeBuild {
   neonMaterials: THREE.MeshStandardMaterial[]
   /** Textures this build owns (disposed with it). */
   textures: THREE.Texture[]
+  /** The neon's light on the paneling (computed in its shader): `level` 1 lit, 0 while the sign is hidden; `center` and half its `length` in world units. */
+  neonSpill: { level: { value: number }; center: { value: THREE.Vector3 }; halfLength: { value: number } }
 }
 
 export const THEME_GROUP_NAMES = {
@@ -258,7 +259,11 @@ function createAgedEnamelMaterial() {
       float agedFine = agedNoise(vAgedWorld * 8.5 + 3.7);
       diffuseColor.rgb *= 0.93 + 0.1 * agedPatch;
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.0, 0.95, 0.85), 0.4 * agedPatch);
-      diffuseColor.rgb *= 1.0 - 0.3 * agedLow * (0.55 + 0.45 * agedFine);`
+      diffuseColor.rgb *= 1.0 - 0.3 * agedLow * (0.55 + 0.45 * agedFine);
+      // Nicotine and dust that ran down in streaks, and grime gathered where the paint curves away.
+      float agedRun = agedNoise(vec3(vAgedWorld.x * 5.0, vAgedWorld.y * 0.45, vAgedWorld.z * 5.0));
+      float agedStain = smoothstep(0.42, 0.85, agedRun) * (0.6 + 0.4 * agedFine);
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.8, 0.7, 0.54), 0.6 * agedStain);`
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -274,7 +279,7 @@ function createAgedEnamelMaterial() {
       #endif`
       )
   }
-  material.customProgramCacheKey = () => 'basement-aged-enamel-v1'
+  material.customProgramCacheKey = () => 'basement-aged-enamel-v2'
   return material
 }
 
@@ -287,12 +292,8 @@ function atlasRectGlsl(rect: AtlasRect) {
 }
 
 /**
- * The wall art read as flat stickers: one even print colour and one gloss. Here each
- * piece gets the stuff it is made of, from its rect in the atlas: posters and the
- * calendar are paper (fibre grain, a slow fade, tea-stained foxing and grime toward the
- * edges, satin ink over matte stock); the pennant is felt (fuzzy, dead matte); the
- * dartboard is sisal (radial bristle ends, dark pinholes, the treble-20 bed worn pale
- * and the bull grubby). Same draw, no textures.
+ * The dartboard is sisal: radial bristle ends, dark pinholes, the treble-20 bed
+ * worn pale and the bull grubby. Same draw, no textures.
  */
 function ageWallArt(material: THREE.MeshStandardMaterial) {
   material.userData.wallArt = WALL_ART_CRAFT
@@ -302,76 +303,32 @@ function ageWallArt(material: THREE.MeshStandardMaterial) {
     shader.fragmentShader = /* glsl */ `varying vec3 vAgedWorld;
       uniform float uWallArt;
       ${AGED_NOISE_GLSL}
-      // Local 0..1 coordinates inside an atlas rect (x, y-down, w, h); outside -> negative.
-      vec2 artLocal(vec2 uv, vec4 rect) {
-        vec2 p = vec2(uv.x, 1.0 - uv.y);
-        vec2 l = (p - rect.xy) / rect.zw;
-        return (l.x >= 0.0 && l.x <= 1.0 && l.y >= 0.0 && l.y <= 1.0) ? l : vec2(-1.0);
-      }
       ${shader.fragmentShader}`
       .replace(
         '#include <map_fragment>',
         /* glsl */ `#include <map_fragment>
-      float artPaper = 0.0;
-      float artFelt = 0.0;
-      float artSisal = 0.0;
       float artRough = 0.0;
       #ifdef USE_MAP
       if (uWallArt > 0.0) {
-        vec2 artUv = vMapUv;
-        // Atlas texels under one screen pixel: fine detail fades out before it can alias
-        // (a poster is ~120 px wide from the seat; at that size only the low-frequency wear stays).
-        float artTexPx = max(length(fwidth(artUv)) * ${BASEMENT_ATLAS_SIZE.toFixed(1)}, 1e-4);
-        vec2 la = artLocal(artUv, ${atlasRectGlsl(BASEMENT_ATLAS.posterA)});
-        vec2 lb = artLocal(artUv, ${atlasRectGlsl(BASEMENT_ATLAS.posterB)});
-        vec2 lc = artLocal(artUv, ${atlasRectGlsl(BASEMENT_ATLAS.calendar)});
-        vec2 lp = artLocal(artUv, ${atlasRectGlsl(BASEMENT_ATLAS.pennant)});
-        vec2 ld = artLocal(artUv, ${atlasRectGlsl(BASEMENT_ATLAS.dartboard)});
-        vec2 lpaper = la.x >= 0.0 ? la : lb.x >= 0.0 ? lb : lc;
-        float grain = mix(0.5, agedNoise(vec3(artUv * 1400.0, 1.3)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 1.37));
-        float blot = agedNoise(vec3(vAgedWorld * 3.1));
-        float blotFine = agedNoise(vec3(vAgedWorld * 11.0 + 4.2));
-        if (lpaper.x >= 0.0) {
-          artPaper = uWallArt;
-          // Distance to the sheet's edge (0 at the edge, 0.5 in the middle).
-          vec2 e = min(lpaper, 1.0 - lpaper);
-          float edge = 1.0 - smoothstep(0.0, 0.09, min(e.x, e.y * 1.35));
-          vec3 ink = diffuseColor.rgb;
-          float luma = dot(ink, vec3(0.2126, 0.7152, 0.0722));
-          // Years under a bare bulb: the ink fades and the stock goes warm.
-          ink = mix(ink, vec3(luma) * vec3(1.06, 1.0, 0.86), 0.16);
-          ink *= 0.94 + 0.1 * grain;
-          float foxing = smoothstep(0.55, 0.85, blot) * (0.45 + 0.55 * blotFine);
-          ink = mix(ink, ink * vec3(0.84, 0.72, 0.55), 0.5 * foxing + 0.55 * edge * (0.5 + 0.5 * blotFine));
-          diffuseColor.rgb = mix(diffuseColor.rgb, ink, uWallArt);
-          // Ink is a touch more satin than the stock it sits on.
-          artRough = (0.1 * (1.0 - luma) - 0.06) + 0.1 * edge + 0.06 * (grain - 0.5);
-        } else if (lp.x >= 0.0) {
-          artFelt = uWallArt;
-          float fuzz = mix(0.5, agedNoise(vec3(artUv * 900.0, 7.7)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 0.88)) * 0.6
-            + mix(0.5, agedNoise(vec3(artUv * 2600.0, 2.1)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 2.54)) * 0.4;
-          diffuseColor.rgb *= mix(1.0, 0.82 + 0.3 * fuzz, uWallArt);
-          artRough = 0.2;
-        } else if (ld.x >= 0.0) {
-          artSisal = uWallArt;
-          vec2 q = ld * 2.0 - 1.0;
-          float rr = length(q);
-          float ang = atan(q.y, q.x);
-          // Bristle ends packed radially: fine noise across the angle, long along the radius.
-          float perAtlas = 1024.0 / 180.0 / max(rr, 0.2);
-          float bristle = mix(0.5, agedNoise(vec3(ang * 160.0, rr * 9.0, 3.3)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 160.0 * perAtlas / 1024.0)) * 0.65
-            + mix(0.5, agedNoise(vec3(ang * 420.0, rr * 30.0, 8.1)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 420.0 * perAtlas / 1024.0)) * 0.35;
-          float holes = smoothstep(0.84, 0.9, agedNoise(vec3(ld * 520.0, 5.5))) * (1.0 - smoothstep(0.35, 0.9, artTexPx * 1.44));
-          // Treble 20 (straight up, the trebles ring) and the bull take the most darts.
-          float up = smoothstep(0.22, 0.0, abs(ang - 1.5708)) * smoothstep(0.5, 0.58, rr) * (1.0 - smoothstep(0.64, 0.72, rr));
-          float bull = 1.0 - smoothstep(0.03, 0.12, rr);
-          vec3 board = diffuseColor.rgb * (0.78 + 0.4 * bristle);
-          board *= 1.0 - 0.45 * holes * (0.6 + 0.4 * up);
-          board = mix(board, vec3(dot(board, vec3(0.3333))) * vec3(1.12, 1.05, 0.9), 0.35 * up);
-          board *= 1.0 - 0.25 * bull * blotFine;
-          diffuseColor.rgb = mix(diffuseColor.rgb, board, uWallArt);
-          artRough = 0.15;
-        }
+        // Atlas texels under one screen pixel: fine detail fades out before it can alias.
+        float artTexPx = max(length(fwidth(vMapUv)) * ${BASEMENT_ATLAS_SIZE.toFixed(1)}, 1e-4);
+        vec4 artRect = ${atlasRectGlsl(BASEMENT_ATLAS.dartboard)};
+        vec2 ld = (vec2(vMapUv.x, 1.0 - vMapUv.y) - artRect.xy) / artRect.zw;
+        vec2 q = ld * 2.0 - 1.0;
+        float rr = length(q);
+        float ang = atan(-q.y, q.x);
+        // Bristle ends packed radially: fine noise across the angle, long along the radius.
+        float perAtlas = ${(BASEMENT_ATLAS_SIZE * 2 / BASEMENT_ATLAS.dartboard.w).toFixed(4)} / max(rr, 0.2);
+        float bristle = mix(0.5, agedNoise(vec3(ang * 160.0, rr * 9.0, 3.3)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 160.0 * perAtlas / ${BASEMENT_ATLAS_SIZE.toFixed(1)})) * 0.65
+          + mix(0.5, agedNoise(vec3(ang * 420.0, rr * 30.0, 8.1)), 1.0 - smoothstep(0.35, 0.9, artTexPx * 420.0 * perAtlas / ${BASEMENT_ATLAS_SIZE.toFixed(1)})) * 0.35;
+        // Treble 20 (straight up) and the bull take the most darts.
+        float up = smoothstep(0.22, 0.0, abs(ang - 1.5708)) * smoothstep(0.36, 0.44, rr) * (1.0 - smoothstep(0.5, 0.58, rr));
+        float bull = 1.0 - smoothstep(0.03, 0.12, rr);
+        vec3 board = diffuseColor.rgb * (0.78 + 0.4 * bristle);
+        board = mix(board, vec3(dot(board, vec3(0.3333))) * vec3(1.12, 1.05, 0.9), 0.35 * up);
+        board *= 1.0 - 0.25 * bull * agedNoise(vec3(vAgedWorld * 11.0 + 4.2));
+        diffuseColor.rgb = mix(diffuseColor.rgb, board, uWallArt);
+        artRough = 0.15;
       }
       #endif`
       )
@@ -381,22 +338,8 @@ function ageWallArt(material: THREE.MeshStandardMaterial) {
       roughnessFactor = clamp(roughnessFactor + artRough * uWallArt, 0.3, 1.0);`
       )
   }
-  material.customProgramCacheKey = () => 'basement-wall-art-v2'
+  material.customProgramCacheKey = () => 'basement-wall-art-v3'
   return material
-}
-
-/** Remaps a plane's UVs onto a rect of a square atlas (rect y runs down from the top). */
-function atlasUv(geometry: THREE.BufferGeometry, rect: AtlasRect, size = BASEMENT_ATLAS_SIZE) {
-  const uv = geometry.getAttribute('uv')
-  for (let index = 0; index < uv.count; index += 1) {
-    uv.setXY(
-      index,
-      (rect.x + uv.getX(index) * rect.w) / size,
-      1 - (rect.y + (1 - uv.getY(index)) * rect.h) / size
-    )
-  }
-  uv.needsUpdate = true
-  return geometry
 }
 
 function circleAtlasUv(geometry: THREE.CircleGeometry, rect: AtlasRect, size = BASEMENT_ATLAS_SIZE) {
@@ -589,7 +532,7 @@ function createBuild(): ThemeBuild {
   const fx = new THREE.Group()
   fx.name = THEME_GROUP_NAMES.fx
   group.add(decor, fx)
-  return { group, decor, fx, neonMaterials: [], textures: [] }
+  return { group, decor, fx, neonMaterials: [], textures: [], neonSpill: { level: { value: 1 }, center: { value: new THREE.Vector3(...NEON_SIGN_CENTER) }, halfLength: { value: NEON_SPILL_HALF_LENGTH } } }
 }
 
 // ---------------------------------------------------------------------------
@@ -797,6 +740,12 @@ const PANEL_TILE_H = 10
 /** The back wall's map repeat (tableThemes basement shell): sheet UVs are divided by it. */
 const PANEL_REPEAT: readonly [number, number] = [5, 1.4]
 
+/** The sign's place on the back wall: left of the bulb, on the TV's and the dartboard's centre line. */
+const NEON_SIGN_CENTER = [-3.1, 5.25, BASEMENT_WALL_Z] as const
+const NEON_SPILL_HALF_LENGTH = 1.5
+/** Light on the boards right beside the sign (linear, multiplies their albedo). */
+const NEON_SPILL_COLOR = new THREE.Color(3.9, 1.75, 0.62)
+
 interface PanelRun {
   /** Bottom-left corner as seen from inside the room. */
   origin: THREE.Vector3
@@ -814,7 +763,9 @@ interface PanelRun {
  * knots and cathedral arches never line up in a visible repeat; a few sheets
  * are older and darker or newer and paler, single boards inside a sheet are
  * swapped for darker or lighter ones exactly between grooves, and a stained
- * batten covers every sheet seam. One draw call; the maps are the ones the
+ * batten covers every sheet seam. Every board starts somewhere else along the
+ * tile, so no knot or arch lines up. The battens are strips of the same
+ * paneling, in the same mesh, so the neon falls on them too. One draw call; the maps are the ones the
  * theme already painted onto the back wall (shared by themeApply).
  */
 function buildPanelingSheets(kit: BasementKit, runs: readonly PanelRun[]) {
@@ -828,6 +779,19 @@ function buildPanelingSheets(kit: BasementKit, runs: readonly PanelRun[]) {
   const vTop = height / PANEL_TILE_H / PANEL_REPEAT[1]
   const point = new THREE.Vector3()
   const inset = 0.0025
+  /** A flat vertical strip of board: `t0`..`t1` along the run, `out` off the wall, at `u0`..`u1` of the tile. */
+  const strip = (run: PanelRun, t0: number, t1: number, out0: number, out1: number, y0: number, y1: number, u0: number, u1: number, v0: number, normal: THREE.Vector3, tint: readonly [number, number, number]) => {
+    const corners: Array<[number, number, number, number]> = [[t0, out0, 0, u0], [t1, out1, 0, u1], [t1, out1, 1, u1], [t0, out0, 0, u0], [t1, out1, 1, u1], [t0, out0, 1, u0]]
+    for (const [t, out, up, u] of corners) {
+      point.copy(run.origin).addScaledVector(run.along, t).addScaledVector(run.normal, out)
+      point.y += y0 + up * (y1 - y0)
+      positions.push(point.x, point.y, point.z)
+      normals.push(normal.x, normal.y, normal.z)
+      uvs.push(u / PANEL_REPEAT[0], (v0 + up * vTop * (y1 - y0) / height * PANEL_REPEAT[1]) / PANEL_REPEAT[1])
+      colors.push(...tint)
+    }
+  }
+  const sideways = new THREE.Vector3()
   for (const run of runs) {
     let sheetIndex = 0
     for (let start = 0; start < run.length - 1e-3; start += PANEL_SHEET, sheetIndex += 1) {
@@ -835,7 +799,7 @@ function buildPanelingSheets(kit: BasementKit, runs: readonly PanelRun[]) {
       const offset = random()
       const mirror = random() < 0.45
       const pick = random()
-      const sheetTone = pick < 0.13 ? 0.8 : pick < 0.24 ? 1.09 : 0.93 + random() * 0.1
+      const sheetTone = pick < 0.13 ? 0.88 : pick < 0.24 ? 1.09 : 0.93 + random() * 0.1
       const tileAt = (t: number) => offset + (mirror ? width - t : t) / PANEL_TILE_W
       const lo = Math.min(tileAt(0), tileAt(width))
       const hi = Math.max(tileAt(0), tileAt(width))
@@ -860,26 +824,23 @@ function buildPanelingSheets(kit: BasementKit, runs: readonly PanelRun[]) {
         const r = tone
         const g = tone * (board < 0.9 ? 0.94 : 1)
         const b = tone * (board < 0.9 ? 0.86 : board > 1.05 ? 0.93 : 1)
-        const corners: Array<[number, number]> = [[t0, 0], [t1, 0], [t1, 1], [t0, 0], [t1, 1], [t0, 1]]
-        for (const [t, up] of corners) {
-          point.copy(run.origin).addScaledVector(run.along, start + t).addScaledVector(run.normal, inset)
-          point.y += up * height
-          positions.push(point.x, point.y, point.z)
-          normals.push(run.normal.x, run.normal.y, run.normal.z)
-          uvs.push(tileAt(t) / PANEL_REPEAT[0], up * vTop)
-          colors.push(r, g, b)
-        }
+        strip(run, start + t0, start + t1, inset, inset, 0, height, tileAt(t0), tileAt(t1), random(), run.normal, [r, g, b])
       }
       // Stained batten over the seam to the next sheet.
       const seam = start + width
       if (seam < run.length - 0.05 && !(run.noBatten ?? []).some(([from, to]) => seam > from && seam < to)) {
-        point.copy(run.origin).addScaledVector(run.along, seam).addScaledVector(run.normal, 0.009)
-        const batten = new THREE.BoxGeometry(
-          Math.abs(run.along.x) * 0.075 + Math.abs(run.normal.x) * 0.014,
-          height - 0.4,
-          Math.abs(run.along.z) * 0.075 + Math.abs(run.normal.z) * 0.014
-        ).translate(point.x, BASEMENT_FLOOR_Y + 0.285 + (height - 0.4) / 2, point.z)
-        kit.trim.push([boxUv(batten), '#6a4528'])
+        const board = Math.floor(random() * (edges.length - 1))
+        const middle = (edges[board]! + edges[board + 1]!) / 2
+        const half = 0.0375
+        const v0 = random()
+        const y0 = 0.285
+        const y1 = height - 0.115
+        const u = (offset: number) => middle + offset / PANEL_TILE_W
+        const face = [0.8, 0.76, 0.7] as const
+        const side = [0.42, 0.38, 0.33] as const
+        strip(run, seam - half, seam + half, 0.016, 0.016, y0, y1, u(-half), u(half), v0, run.normal, face)
+        strip(run, seam - half, seam - half, inset, 0.016, y0, y1, u(-half - 0.014), u(-half), v0, sideways.copy(run.along).negate(), side)
+        strip(run, seam + half, seam + half, 0.016, inset, y0, y1, u(half), u(half + 0.014), v0, run.along, side)
       }
     }
   }
@@ -921,11 +882,31 @@ function buildPanelingSheets(kit: BasementKit, runs: readonly PanelRun[]) {
       }
       #include <lights_physical_fragment>`
     )
+    // The HOME GAME sign's light, falling on the boards themselves: it takes their colour,
+    // dies in the grooves and thins out with distance (the old additive glow card in front
+    // of the wall was one flat orange blob with a rim). A line light the length of the
+    // sign, held off the wall; no light added to the scene, no extra draw.
+    shader.vertexShader = withAgedWorld(shader.vertexShader)
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      /* glsl */ `#include <emissivemap_fragment>
+      {
+        vec3 spillTo = vAgedWorld - uNeonCenter;
+        spillTo.x = max(abs(spillTo.x) - uNeonHalfLength, 0.0);
+        float spillD2 = dot(spillTo, spillTo);
+        float spillEdge = clamp(1.0 - spillD2 / 30.0, 0.0, 1.0);
+        totalEmissiveRadiance += diffuseColor.rgb * uNeonSpillColor * (uNeonSpill * spillEdge * spillEdge * 0.7 / (0.7 + spillD2));
+      }`
+    )
     shader.uniforms.uPanelAa = PANEL_SPECULAR_AA
-    shader.fragmentShader = `uniform float uPanelAa;\n${shader.fragmentShader}`
+    shader.uniforms.uNeonSpill = kit.build.neonSpill.level
+    shader.uniforms.uNeonCenter = kit.build.neonSpill.center
+    shader.uniforms.uNeonHalfLength = kit.build.neonSpill.halfLength
+    shader.uniforms.uNeonSpillColor = { value: NEON_SPILL_COLOR }
+    shader.fragmentShader = `varying vec3 vAgedWorld;\nuniform float uPanelAa;\nuniform float uNeonSpill;\nuniform vec3 uNeonCenter;\nuniform float uNeonHalfLength;\nuniform vec3 uNeonSpillColor;\n${shader.fragmentShader}`
   }
   material.userData.panelAa = PANEL_SPECULAR_AA
-  material.customProgramCacheKey = () => 'basement-paneling-varnish-v2'
+  material.customProgramCacheKey = () => 'basement-paneling-varnish-v3'
   // themeApply copies the back wall's freshly painted paneling maps, dye and reflection in.
   material.userData.shellMaps = { from: 'backWall', keys: ['map', 'normalMap', 'roughnessMap', 'color', 'envMapIntensity'] }
   const mesh = plain(geometry, material, kit.build.group, 'theme-paneling-sheets')
@@ -1369,10 +1350,10 @@ function flickerLetterIndex(text: string) {
  * drives) inside a coloured glass sleeve, blacked-out electrode ends turning
  * into the backing, clear standoff clips, a black painted backing panel bolted
  * to the paneling, a transformer, its cord down the wall to an outlet, and a
- * soft spill of the tube colour on the wall around it.
+ * the spill of its light on the boards (in the paneling's shader).
  */
 function buildNeonTubes(kit: BasementKit, spec: NeonSpec, center: THREE.Vector3) {
-  const { build, metal, matte, enamel, glows, decorStrips } = kit
+  const { build, metal, matte, enamel, decorStrips } = kit
   const capHeight = 0.6
   const gap = 0.17
   const letters = [...spec.text.toUpperCase()].map(letter => NEON_GLYPHS[letter] ?? NEON_GLYPHS[' ']!)
@@ -1482,19 +1463,18 @@ function buildNeonTubes(kit: BasementKit, spec: NeonSpec, center: THREE.Vector3)
   const tx = center.x + panelW / 2 - 0.5
   const ty = center.y - panelH / 2 - 0.2
   matte.push([rounded(0.36, 0.24, 0.14, 0.02, tx, ty, center.z + 0.07, 2), '#3a3a3c'])
-  const outlet = new THREE.Vector3(tx + 0.9, BASEMENT_FLOOR_Y + 0.75, center.z)
+  const outlet = new THREE.Vector3(tx + 0.05, BASEMENT_FLOOR_Y + 0.75, center.z)
   enamel.push([rounded(0.15, 0.24, 0.018, 0.006, outlet.x, outlet.y, outlet.z + 0.009, 2), '#e8e0cc'])
   matte.push([box(0.09, 0.11, 0.06, outlet.x, outlet.y + 0.04, outlet.z + 0.045), '#1a1a1a'])
   const cord = new THREE.CatmullRomCurve3([
     new THREE.Vector3(tx, ty - 0.12, center.z + 0.06),
-    new THREE.Vector3(tx + 0.05, ty - 0.6, center.z + 0.02),
-    new THREE.Vector3(tx + 0.4, (ty + outlet.y) / 2, center.z + 0.015),
-    new THREE.Vector3(outlet.x - 0.05, outlet.y + 0.45, center.z + 0.02),
+    new THREE.Vector3(tx + 0.02, ty - 0.6, center.z + 0.03),
+    new THREE.Vector3(tx + 0.05, (ty + outlet.y) / 2, center.z + 0.025),
+    new THREE.Vector3(outlet.x + 0.02, outlet.y + 0.45, center.z + 0.03),
     new THREE.Vector3(outlet.x, outlet.y + 0.08, center.z + 0.06),
   ])
   matte.push([new THREE.TubeGeometry(cord, 40, 0.012, 5, false), '#121212'])
-  // Coloured light spilling onto the paneling around the sign.
-  glows.push([facing(panelW + 3.2, panelH + 2.6, center.x, center.y, center.z + 0.012, '+z'), hot(spec.glow, 0.5)])
+  // Its light on the paneling is in the paneling's own shader (buildPanelingSheets).
 }
 
 /**
@@ -1554,18 +1534,17 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     trim.push([boxUv(box(0.045, ceilingY - floor, 0.045, side * (BASEMENT_SIDE_X - 0.022), (floor + ceilingY) / 2, wall + 0.022)), '#6c4628'])
   }
 
-  // Wall outlet and switch plate on the back wall.
+  // Wall outlet on the back wall. (A switch plate on the left wall read as a stray blob from the seats.)
   enamel.push([rounded(0.15, 0.24, 0.018, 0.006, -2.4, -1.35, wall + 0.009, 2), '#e8e0cc'])
   matte.push([box(0.016, 0.05, 0.006, -2.43, -1.3, wall + 0.018), '#2a2622'])
   matte.push([box(0.016, 0.05, 0.006, -2.37, -1.3, wall + 0.018), '#2a2622'])
   matte.push([box(0.016, 0.05, 0.006, -2.43, -1.41, wall + 0.018), '#2a2622'])
   matte.push([box(0.016, 0.05, 0.006, -2.37, -1.41, wall + 0.018), '#2a2622'])
-  enamel.push([rounded(0.15, 0.24, 0.018, 0.006, 0, 0, 0, 2).rotateY(Math.PI / 2).translate(-BASEMENT_SIDE_X + 0.009, 1.1, -5.6), '#e8e0cc'])
 
   // ---- Fridge: rounded enamel cabinet, two doors on gaskets, chrome hardware
   const fridge = { x: -9.3, z: -8.35 }
   const front = fridge.z + 0.61
-  enamel.push([rounded(1.7, 4.1, 1.36, 0.1, fridge.x, floor + 0.1 + 2.05, fridge.z - 0.07, 4), '#e2dac8'])
+  enamel.push([rounded(1.7, 4.1, 1.36, 0.1, fridge.x, floor + 0.1 + 2.05, fridge.z - 0.07, 4), '#c9bfa6'])
   const doors = [
     { y0: floor + 2.92, y1: floor + 4.13 },
     { y0: floor + 0.17, y1: floor + 2.86 },
@@ -1574,7 +1553,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     const h = door.y1 - door.y0
     const cy = (door.y0 + door.y1) / 2
     matte.push([box(1.6, h - 0.05, 0.03, fridge.x, cy, front + 0.012), '#191715'])
-    enamel.push([rounded(1.66, h, 0.12, 0.05, fridge.x, cy, front + 0.085, 3), '#e6dfcd'])
+    enamel.push([rounded(1.66, h, 0.12, 0.05, fridge.x, cy, front + 0.085, 3), '#d8cfb8'])
     // Hinges on the left edge.
     metal.push([rounded(0.06, 0.1, 0.13, 0.015, fridge.x - 0.84, door.y1 - 0.08, front + 0.08, 2), '#b9bec2'])
     metal.push([rounded(0.06, 0.1, 0.13, 0.015, fridge.x - 0.84, door.y0 + 0.08, front + 0.08, 2), '#b9bec2'])
@@ -1600,7 +1579,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   // Magnets, a takeout menu, a photo and the old note on the fridge door.
   const magnet = (x: number, y: number, color: string) => matte.push([cylinder(0.035, 0.035, 0.022, 0, 0, 0, 12).rotateX(Math.PI / 2).translate(x, y, front + 0.156), color])
   matte.push([box(0.5, 0.36, 0.004, fridge.x - 0.3, floor + 2.5, front + 0.147).rotateZ(0), '#e8d9a0'])
-  matte.push([box(0.42, 0.62, 0.004, fridge.x + 0.18, floor + 1.75, front + 0.147), '#d6cfc0'])
+  matte.push([box(0.42, 0.62, 0.004, fridge.x + 0.18, floor + 1.75, front + 0.147), '#f0eadb'])
   matte.push([box(0.36, 0.14, 0.005, fridge.x + 0.18, floor + 1.95, front + 0.149), '#a8322a'])
   matte.push([box(0.3, 0.38, 0.004, fridge.x - 0.42, floor + 1.55, front + 0.147), '#f2efe6'])
   matte.push([box(0.25, 0.27, 0.005, fridge.x - 0.42, floor + 1.58, front + 0.149), '#5a6a7a'])
@@ -1608,10 +1587,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   magnet(fridge.x + 0.18, floor + 2.05, '#2f5fa8')
   magnet(fridge.x - 0.42, floor + 1.73, '#d4a72c')
   magnet(fridge.x - 0.05, floor + 3.7, '#2f8f4e')
-  can(fridge.x + 0.1, floor + 4.2, fridge.z, '#b8322a')
-  can(fridge.x - 0.4, floor + 4.2, fridge.z + 0.1, '#2f5fa8')
-  can(fridge.x - 0.15, floor + 4.2, fridge.z - 0.3, '#bfc5c9', false, 0.4)
-  // A gold beer can up front on the fridge top, where the seats can see it.
+  // A gold beer can up front on the fridge top, where the seats can see it (owner: one can, no more).
   can(fridge.x + 0.5, floor + 4.2, fridge.z + 0.42, '#d4a52a', false, 1.1)
 
   // (Owner: no shelf, cans, bottles or boombox on the walls.)
@@ -1666,26 +1642,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   // ---- Wall art: framed and glazed posters, calendar, pennant, dartboard --
   const atlas = createBasementAtlasTexture(build.textures)
   const art: THREE.BufferGeometry[] = []
-  const glass: THREE.BufferGeometry[] = []
-  const frame = (rect: AtlasRect, width: number, x: number, y: number, color: string) => {
-    const height = (width * rect.h) / rect.w
-    const fw = 0.075
-    const fd = 0.055
-    art.push(atlasUv(new THREE.PlaneGeometry(width, height), rect).translate(x, y, wall + 0.014))
-    matte.push([box(width + 0.02, height + 0.02, 0.012, x, y, wall + 0.006), '#3a3630'])
-    for (const [w, h, dx, dy] of [
-      [width + fw * 2, fw, 0, height / 2 + fw / 2],
-      [width + fw * 2, fw, 0, -height / 2 - fw / 2],
-      [fw, height, -width / 2 - fw / 2, 0],
-      [fw, height, width / 2 + fw / 2, 0],
-    ] as const) {
-      trimDecor.push([boxUv(rounded(w, h, fd, 0.012, x + dx, y + dy, wall + fd / 2, 2)), color])
-    }
-    glass.push(new THREE.PlaneGeometry(width + 0.01, height + 0.01).translate(x, y, wall + fd - 0.014))
-    decorStrips.push(...wallHangShadow(x, y, width + fw * 2, height + fw * 2, fd, wall))
-  }
   // (Owner: walls keep only the TV, the neon, the dartboard, the fridge and the chalkboard.)
-  void frame
   // Dartboard: sisal board with a cabinet-less rim, face from the atlas, three darts stuck in.
   // Right of the TV, over the cooler, on the TV's and the sign's centre line.
   const board = new THREE.Vector3(7.0, 5.25, wall)
@@ -1723,23 +1680,6 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
     alphaTest: 0.5,
     side: THREE.DoubleSide,
   })), build.decor, 'theme-wall-art')
-  // Picture glass: only its reflections are added on top of the prints.
-  const glassMerged = glass.length ? mergeGeometries(glass, false) : null
-  glass.forEach(geometry => geometry.dispose())
-  const glassMesh = glassMerged && plain(glassMerged, new THREE.MeshPhysicalMaterial({
-    color: '#000000',
-    // The smudge map carries the roughness (clean glass ~0.07, prints and dust up to ~0.6).
-    roughness: 1,
-    roughnessMap: createGlassSmudgeTexture(build.textures),
-    metalness: 0,
-    specularIntensity: 1,
-    envMapIntensity: 1.6,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  }), build.decor, 'theme-picture-glass')
-  if (glassMesh) glassMesh.renderOrder = 2
-
   // ---- Braided rug (shell: survives the chill room) ------------------------
   {
     const rx = 9.2
@@ -1762,7 +1702,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
       map: rugSet.map,
       // Worn and dusty: at full albedo the rug under the camera-side fill was the loudest,
       // most saturated thing in the spectator and wide views.
-      color: '#a89c90',
+      color: '#cdbfae',
       normalMap: rugSet.normalMap,
       normalScale: new THREE.Vector2(1.2, 1.2),
       roughness: 0.94,
@@ -1770,7 +1710,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
       sheen: 0.6,
       sheenRoughness: 0.7,
       sheenColor: new THREE.Color('#8a6a50'),
-      envMapIntensity: 0.25,
+      envMapIntensity: 0.45,
     }), build.group, 'theme-rug')
     if (rug) {
       rug.receiveShadow = true
@@ -1792,7 +1732,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
   // this sign, the bulb, the TV (roomTv.ts), the dartboard. Not centred: the
   // bare bulb hung right in front of the sign and its glare ate the letters.
   // Centre line y 5.25 with the TV and the dartboard, above the name plates.
-  if (neon) buildNeonTubes(kit, neon, new THREE.Vector3(-3.1, 5.25, wall))
+  if (neon) buildNeonTubes(kit, neon, new THREE.Vector3(...NEON_SIGN_CENTER))
 
   // ---- Merge the buckets ---------------------------------------------------
   const trimSet = createTrimWoodSet(build.textures, 16)
