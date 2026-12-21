@@ -6250,8 +6250,15 @@ function createSceneRuntime(
     // be on its canvas before the frame that samples it.
     if (pendingTexturePaints() > 0) flushTexturePaints()
     if (linkWaiters.length > 0) {
+      // People still sitting down (links, uploads): not what this machine runs at.
+      const at = (now - runtime.startTime) / 1000
+      if (at < 45) runtime.frameBudget.settle(at, 1.2)
       const uploading = liveUploads.length > 0 ? uploadTextures(renderer, liveUploads, LIVE_UPLOAD_BUDGET_MS) : 0
       const pending = programGate.poll(now) + uploading
+      // One per frame: each first draw still uploads that object's geometry. A long queue (a table
+      // filling up; seats set up again leave empty turns in it) goes faster, or a slow machine
+      // would look at stand-ins for many seconds after everything is in.
+      let turns = linkWaiters.length > 8 ? 4 : 1
       for (let index = 0; index < linkWaiters.length; index += 1) {
         const waiter = linkWaiters[index]!
         if (pending > 0 && now < waiter.deadline) continue
@@ -6261,8 +6268,9 @@ function createSceneRuntime(
         } catch (error) {
           console.warn('A deferred 3D swap failed.', error)
         }
-        // One per frame: each first draw still uploads that object's geometry.
-        break
+        turns -= 1
+        if (turns <= 0) break
+        index -= 1
       }
       // Nobody is waiting any more: whatever was not uploaded goes up on first draw
       // (and a texture disposed in the meantime must not be uploaded again).

@@ -25,7 +25,7 @@ function costs(machine: Machine, budget: AdaptiveFrameBudget) {
   const rung = QUALITY_LADDER[findRung(budget.level, budget.fine)]!
   const top = QUALITY_LADDER[1]!
   return {
-    gpu: machine.gpu * rungGpuCost(rung, view) / rungGpuCost(top, view),
+    gpu: machine.gpu * rungGpuCost(rung, view, budget.baked) / rungGpuCost(top, view),
     cpu: machine.flatCpu ? machine.cpu : machine.cpu * rungCpuCost(rung) / rungCpuCost(top),
   }
 }
@@ -137,10 +137,10 @@ describe('AdaptiveFrameBudget', () => {
   it('gives a true potato a steady 30, at the best picture that fits it', () => {
     const budget = make({ startLevel: 3 })
     const clock = { time: 0 }
-    run(budget, clock, { gpu: 130, cpu: 20 }, 40)
+    run(budget, clock, { gpu: 250, cpu: 20 }, 40)
     expect(budget.capFps).toBe(true)
     expect(budget.level).toBeGreaterThanOrEqual(2)
-    const after = run(budget, clock, { gpu: 130, cpu: 20 }, 300)
+    const after = run(budget, clock, { gpu: 250, cpu: 20 }, 300)
     expect(after.fps).toBeGreaterThan(28)
     expect(after.changes.length).toBeLessThanOrEqual(3)
     expect(budget.hopeless).toBe(false)
@@ -238,7 +238,7 @@ describe('what a device remembers', () => {
   })
 
   it('drops old verdicts, old formats and rubbish', () => {
-    const stored = { v: 2, level: 1, fine: 0, cap: false, baked: false, cost: 9, device: 'gpu', pixelsFutileAt: Date.now() - STORED_VERDICT_MS - 1000 }
+    const stored = { v: 2, level: 1, fine: 0, cap: false, baked: false, cost: 99, device: 'gpu', pixelsFutileAt: Date.now() - STORED_VERDICT_MS - 1000 }
     store.set(KEY, JSON.stringify(stored))
     const old = make()
     expect(rungOf(old)).toBe('1.0')

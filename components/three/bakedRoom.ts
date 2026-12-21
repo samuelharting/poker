@@ -43,6 +43,8 @@ export interface BakedRoomManifest {
     gain?: number
     /** Felt only: flat light added under the lightmap (the realtime felt's sheen and ambient). */
     lift?: number
+    /** Matches the group to the realtime room, 6 RGB coefficients (see BAKED_FIT_BASIS); scripts/calibrate-baked-room.mjs writes it. */
+    fit?: number[]
     members: Array<{ key: string; verts: number; index: number }>
   }>
   hide: Array<{ key: string; verts: number }>
@@ -137,6 +139,38 @@ function printBakedFelt(material: THREE.MeshBasicMaterial, lift: number) {
       )
   }
   material.customProgramCacheKey = () => `baked-felt-v1-${lift.toFixed(3)}`
+}
+
+/**
+ * The Cycles bake is close to the realtime room, not equal to it: warmer wood, a
+ * flat rail without its lamp sheen, a darker left side. Each group therefore
+ * carries a smooth correction, log(realtime / baked) as a quadratic over the
+ * room, fitted from the seated camera (which never moves, so even the soft
+ * highlight on the leather can be part of it). One exp per pixel, one program.
+ */
+export const BAKED_FIT_BASIS = 'fit[0] + fit[1] * p.x + fit[2] * p.z + fit[3] * p.x * p.x + fit[4] * p.z * p.z + fit[5] * p.y'
+const FIT_SCALE = 'vec3(6.0, 4.0, 6.0)'
+
+function fitBaked(material: THREE.MeshBasicMaterial, coefficients: number[] | undefined) {
+  const off = process.env.NODE_ENV !== 'production' && (globalThis as { __pokerBakedFit?: boolean }).__pokerBakedFit === false
+  const values = !off && coefficients?.length === 18 ? coefficients : new Array<number>(18).fill(0)
+  const uniform = { value: Array.from({ length: 6 }, (_, index) => new THREE.Vector3().fromArray(values, index * 3)) }
+  const before = material.onBeforeCompile
+  const key = material.customProgramCacheKey()
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer)
+    shader.uniforms.fit = uniform
+    shader.vertexShader = `varying vec3 vBakedAt;\n${shader.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vBakedAt = position;')
+    shader.fragmentShader = `varying vec3 vBakedAt;\nuniform vec3 fit[6];\n${shader.fragmentShader}`.replace(
+      '#include <opaque_fragment>',
+      `{
+        vec3 p = vBakedAt / ${FIT_SCALE};
+        outgoingLight *= exp(clamp(${BAKED_FIT_BASIS}, -1.6, 1.6));
+      }
+      #include <opaque_fragment>`
+    )
+  }
+  material.customProgramCacheKey = () => `${key}|baked-fit-v1`
 }
 
 interface Loaded {
@@ -261,7 +295,7 @@ export function createBakedRoom(scene: THREE.Scene, links: BakedRoomLinks): Bake
       const mesh = object as THREE.Mesh
       if (mesh.isMesh && object.parent !== group) byKey.set(sceneKey(object, scene), mesh)
     })
-    const ready: Array<{ name: string; rep: THREE.Mesh; members: THREE.Mesh[]; gain: number; lift: number }> = []
+    const ready: Array<{ name: string; rep: THREE.Mesh; members: THREE.Mesh[]; gain: number; lift: number; fit?: number[] }> = []
     let missing = 0
     for (const entry of loaded.manifest.groups) {
       const members: THREE.Mesh[] = []
@@ -270,7 +304,7 @@ export function createBakedRoom(scene: THREE.Scene, links: BakedRoomLinks): Bake
         if (mesh && vertexCount(mesh) === member.verts && indexCount(mesh) === member.index) members.push(mesh)
       }
       const rep = byKey.get(entry.rep)
-      if (members.length === entry.members.length && rep && loaded.meshes.has(entry.name)) ready.push({ name: entry.name, rep, members, gain: entry.gain ?? 1, lift: entry.lift ?? 0 })
+      if (members.length === entry.members.length && rep && loaded.meshes.has(entry.name)) ready.push({ name: entry.name, rep, members, gain: entry.gain ?? 1, lift: entry.lift ?? 0, fit: entry.fit })
       else missing += 1
     }
     // Wait for the theme props and the table model, up to a point; then take what matches.
@@ -303,6 +337,7 @@ export function createBakedRoom(scene: THREE.Scene, links: BakedRoomLinks): Bake
       })
       material.name = `baked:${entry.name}`
       if (entry.rep.name === 'printed-felt') printBakedFelt(material, entry.lift)
+      fitBaked(material, entry.fit)
       materials.push(material)
       const mesh = new THREE.Mesh(loaded.meshes.get(entry.name)!, material)
       mesh.name = entry.name

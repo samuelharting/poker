@@ -94,23 +94,30 @@ export function boostUseful(view: QualityView): boolean {
  * What a rung costs the GPU against the others (milliseconds on the Intel Arc
  * laptop the table was measured on; only the ratios matter).
  */
-export function rungGpuCost(rung: QualityRung, view: QualityView): number {
+export function rungGpuCost(rung: QualityRung, view: QualityView, baked = false): number {
   const ratio = rungPixelRatio(rung, view)
   const megapixels = (view.width * view.height * ratio * ratio) / 1e6
-  const tier = GPU_COST[rung.level]
+  const tier = (baked ? GPU_COST_BAKED : GPU_COST)[rung.level]
   const msaa = rung.msaa >= 4 ? GPU_MSAA4 : rung.msaa >= 2 ? GPU_MSAA2 : 0
   const ao = rung.level === 0 ? GPU_AO * Math.min(1.3, megapixels) * rung.ao * rung.ao : 0
   return tier.fixed + (tier.perMegapixel + msaa) * megapixels + ao
 }
 const GPU_COST: Record<RenderQuality, { fixed: number; perMegapixel: number }> = {
-  0: { fixed: 4, perMegapixel: 4 },
-  1: { fixed: 2.5, perMegapixel: 3.4 },
-  2: { fixed: 1.5, perMegapixel: 2.2 },
-  3: { fixed: 1.2, perMegapixel: 2 },
+  0: { fixed: 6.5, perMegapixel: 3.2 },
+  1: { fixed: 6, perMegapixel: 3 },
+  2: { fixed: 5.8, perMegapixel: 1.2 },
+  3: { fixed: 5.4, perMegapixel: 1.1 },
 }
-const GPU_MSAA4 = 1.2
-const GPU_MSAA2 = 0.6
-const GPU_AO = 2
+/** With the baked room (bakedRoom.ts) most of the picture has no light loop and the shadow pass is gone. */
+const GPU_COST_BAKED: typeof GPU_COST = {
+  0: { fixed: 2.2, perMegapixel: 1.9 },
+  1: { fixed: 2.2, perMegapixel: 1.6 },
+  2: { fixed: 1.8, perMegapixel: 0.55 },
+  3: { fixed: 1.7, perMegapixel: 0.5 },
+}
+const GPU_MSAA4 = 2
+const GPU_MSAA2 = 0.7
+const GPU_AO = 1.5
 
 /** What a rung costs the main thread against tier 0 (draw calls: the AO pass draws the room twice, a shadow refresh the table). */
 export function rungCpuCost(rung: QualityRung): number {

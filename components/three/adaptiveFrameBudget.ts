@@ -166,7 +166,7 @@ export class AdaptiveFrameBudget {
   /** Under about 15 fps with nothing left to cut: the room offers the 2D table. */
   hopeless = false
   /** Whether to build the baked room (bakedRoom.ts): decided before the first frame, kept for the visit. */
-  readonly baked: boolean
+  readonly baked: boolean = false
   /** Last window, for the debug readout. */
   stats = ''
 
@@ -344,7 +344,7 @@ export class AdaptiveFrameBudget {
   }
 
   private cost(index: number) {
-    return rungGpuCost(QUALITY_LADDER[index]!, this.view) * (this.correction.get(index) ?? 1)
+    return rungGpuCost(QUALITY_LADDER[index]!, this.view, this.baked) * (this.correction.get(index) ?? 1)
   }
 
   private go(index: number) {
@@ -573,7 +573,7 @@ export class AdaptiveFrameBudget {
 
   /** What a unit of the ladder's cost table takes on this machine, and what this rung costs against the table. */
   private learn(index: number, gpu: number) {
-    const unit = gpu / rungGpuCost(QUALITY_LADDER[index]!, this.view)
+    const unit = gpu / rungGpuCost(QUALITY_LADDER[index]!, this.view, this.baked)
     if (this.unit === null) {
       this.unit = unit
       return
@@ -591,7 +591,7 @@ export class AdaptiveFrameBudget {
       fine: this.fine,
       cap: this.capFps,
       baked: this.baked,
-      cost: Math.round(rungGpuCost(QUALITY_LADDER[index]!, this.view) * 100) / 100,
+      cost: Math.round(rungGpuCost(QUALITY_LADDER[index]!, this.view, this.baked) * 100) / 100,
       device: this.device,
       ...(this.pixelsFutileAt !== undefined ? { pixelsFutileAt: this.pixelsFutileAt } : {}),
       ...(this.liveRoomFailedAt !== undefined ? { liveRoomFailedAt: this.liveRoomFailedAt } : {}),
