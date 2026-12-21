@@ -1071,22 +1071,22 @@ function writeRestingHands(anchors: AvatarAnchors, seed: number, right: Vec3, le
     curlL = 0.18
   } else if (style === 1) {
     // Asymmetric: the right hand a little further out on the cushion.
-    rightX = 0.22
-    leftX = -0.19
+    rightX = 0.34
+    leftX = -0.17
     rightFwd = 0.05
     leftFwd = -0.02
     curlR = 0.13
     curlL = 0.2
   } else if (style === 2) {
     // Relaxed apart, each forearm on the cushion.
-    rightX = 0.24
-    leftX = -0.23
+    rightX = 0.36
+    leftX = -0.35
     curlR = 0.12
     curlL = 0.14
   } else {
     // Leaning on the left forearm, right hand out wide.
-    rightX = 0.26
-    leftX = -0.18
+    rightX = 0.38
+    leftX = -0.16
     rightFwd = -0.02
     leftFwd = 0.04
     curlR = 0.17
@@ -1492,9 +1492,13 @@ export function computeAvatarTargetPose(
   // (Arms round: the old formula gave the same value for every salt, so lean, slouch and head
   // tilt were all one number. Each habit is now its own.)
   const habit = (salt: number) => seedHash(seed, salt) - 0.5
-  add(bones.Chest, 0.08 + 0.07 * habit(1), 0.05 * habit(2), 0)
-  add(bones.Torso, 0, 0, 0.05 * habit(3))
-  add(bones.Head, 0.04 * habit(4), 0, 0.1 * habit(5))
+  // (From across the table the first amounts, two or three degrees, read as seven men in one pose.
+  // The head takes back most of a slouch, so nobody stares at the felt or the ceiling.)
+  const lean = 0.21 * habit(1)
+  const slouch = 0.13 * habit(3)
+  add(bones.Chest, 0.08 + lean, 0.17 * habit(2), 0)
+  add(bones.Torso, 0, 0, slouch)
+  add(bones.Head, 0.04 * habit(4) - 0.6 * lean, -0.1 * habit(2), 0.13 * habit(5) - 0.5 * slouch)
   // Written into the pose's own arrays (no per-frame allocation).
   writeRestingHands(anchors, seed, pose.handR, pose.handL)
   const rest = { curlR: restCurl.R, curlL: restCurl.L }
