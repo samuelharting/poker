@@ -27,7 +27,7 @@ function pileAt(rig: HeroRig, e: number, travel: number) {
   return new THREE.Vector3().lerpVectors(rig.wager.start, rig.wager.target, getPilePush(e, travel)).setY(0.4)
 }
 function layPile(rig: HeroRig, count: number, columns: number) {
-  const wager = rig.wager as { layoutCount: number; chipBasePositions: Array<{ x: number; z: number }> }
+  const wager = rig.wager as unknown as { layoutCount: number; chipBasePositions: Array<{ x: number; z: number }> }
   wager.layoutCount = count
   wager.chipBasePositions = Array.from({ length: count }, (_, k) => ({ x: ((Math.floor((k * columns) / count) % 2) - (columns > 1 ? 0.5 : 0)) * 0.274, z: (columns > 2 ? 0.5 - Math.floor((k * columns) / count / 2) : 0) * 0.274 }))
 }

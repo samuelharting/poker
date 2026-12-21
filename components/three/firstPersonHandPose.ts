@@ -1576,7 +1576,7 @@ function poseShoveLeft(
   left.depth = lerp(left.depth, HAND_DEPTH * far, weight)
   left.air = weight
   left.direct = smooth((e - 0.05) / 0.12) * amount
-  left.touch = smooth((e - 0.16) / 0.2) * (1 - smooth((e - letGoAt) / 0.18)) * smooth((amount - 0.4) / 0.5)
+  left.touch = smooth((e - 0.15) / 0.24) * (1 - smooth((e - letGoAt) / 0.18)) * smooth((amount - 0.4) / 0.5)
   left.touchAt = HandTouch.Tips
   left.touchX = pile.pileX - (0.6 * anchors.pileHalfW) / far
   left.touchY = pile.pileY
