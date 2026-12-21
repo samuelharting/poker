@@ -33,7 +33,7 @@ await page.getByPlaceholder('e.g. PhilIvey').fill('Portrait' + Math.floor(Math.r
 await page.getByRole('button', { name: /Enter room/i }).click()
 await page.waitForSelector('.desktop-3d-stage', { timeout: 90000 })
 await page.waitForTimeout(6000)
-for (const name of ['Fill seats', 'Start game']) {
+for (const name of ['Fill seats']) {
   const button = page.getByRole('button', { name })
   if (await button.count()) await button.first().click().catch(() => {})
   await page.waitForTimeout(1500)
