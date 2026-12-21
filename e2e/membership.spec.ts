@@ -8,7 +8,7 @@ import {
   isMyTurn,
   newPlayer,
   openSettings,
-  openSettingsTab,
+  removePlayer,
   snap,
   startTable,
   tableScene,
@@ -68,12 +68,6 @@ async function playUntil(players: Player[], done: () => boolean, timeout = 90_00
   }
 }
 
-async function kickFromPlayersTab(host: Player, targetName: string) {
-  const dialog = await openSettingsTab(host.page, 'Players')
-  await dialog.getByRole('button', { name: `Kick ${targetName} from the table` }).click()
-  await closeSettings(host.page)
-}
-
 function consoleErrors(page: Page): string[] {
   const errors: string[] = []
   page.on('console', message => {
@@ -99,7 +93,7 @@ test('kick mid-hand, rejoin with the same chips, and host hand-off when the host
     const kickedId = kicked.tap.yourId
 
     // Kick the third player mid-hand, whether or not it is their turn.
-    await kickFromPlayersTab(host, kicked.name)
+    await removePlayer(host, kicked.name)
     await expect(kicked.page.locator('.membership-ended')).toContainText('You were removed from the table')
     await snap(kicked.page, 'membership-kicked-dialog-desktop')
     await waitForSnapshot(host, state => (
@@ -127,13 +121,14 @@ test('kick mid-hand, rejoin with the same chips, and host hand-off when the host
     // Host leaves: the longest-seated connected human (mobile) takes over.
     const dialog = await openSettings(host.page)
     await dialog.getByRole('button', { name: 'Leave game' }).click()
+    await host.page.getByRole('dialog', { name: 'Leave the game?' }).getByRole('button', { name: 'Leave', exact: true }).click()
     await expect(host.page).toHaveURL(/\/$/, { timeout: 30_000 })
     await waitForSnapshot(mobile, (_state, tap) => tap.session?.isHost === true, 'mobile promoted to host')
     await expect(mobile.page.locator('.membership-notice')).toContainText('You are now the host')
     await snap(mobile.page, 'membership-new-host-notice-mobile')
     // The new host can use host controls.
-    const players2 = await openSettingsTab(mobile.page, 'Players')
-    await expect(players2.getByRole('button', { name: `Kick ${kicked.name} from the table` })).toBeVisible()
+    const players2 = await openSettings(mobile.page)
+    await expect(players2.getByRole('button', { name: `Remove ${kicked.name}` })).toBeVisible()
     await snap(mobile.page, 'membership-new-host-players-tab-mobile')
     await closeSettings(mobile.page)
 

@@ -2204,11 +2204,6 @@
 
 /* Your cards: a quick deal, and your box no longer covers their suits */
 
-@keyframes pnHeroDeal {
-  from { opacity: 0; transform: translateY(-12px) scale(0.94); }
-  to { opacity: 1; transform: none; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .card-deal-anim,
   .room-shell[data-skin='pn'] .mobile-board-zone .mobile-edge-winners {

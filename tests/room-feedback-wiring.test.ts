@@ -14,15 +14,4 @@ describe('room feedback wiring', () => {
     expect(roomHookSource).not.toContain('onSystemMessage')
   })
 
-  it('persists and publishes explicitly saved avatar changes', () => {
-    const source = readFileSync(join(process.cwd(), 'app', 'room', '[code]', 'page.tsx'), 'utf8')
-
-    expect(source).toContain('const [currentProfile, setCurrentProfile]')
-    expect(source).toContain('const handleUpdateAvatar = useCallback(')
-    expect(source).toContain('saveStoredPlayerProfile({')
-    expect(source).toContain("sendMessage({ type: 'update_avatar', avatar: normalizedAvatar })")
-    expect(source).not.toContain("pushSystemMessage('Avatar saved and updated at the table.', 'success')")
-    expect(source).toContain('avatarCustomization={currentProfile.avatar ?? DEFAULT_PLAYER_AVATAR_CUSTOMIZATION}')
-    expect(source).toContain('onUpdateAvatar={handleUpdateAvatar}')
-  })
 })

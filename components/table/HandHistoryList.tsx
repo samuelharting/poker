@@ -42,7 +42,7 @@ export function HandHistoryList({
   yourId: string
 }) {
   if (history.length === 0) {
-    return <div className="settings-section-copy hand-history-empty">Finished hands show up here.</div>
+    return <div className="pn-log-empty hand-history-empty">Finished hands show up here.</div>
   }
 
   const nameOf = (playerId: string, nickname: string) => {

@@ -5,14 +5,12 @@ import type { LobbyPlayer, SeatPlayer, TableState } from '@/lib/poker/types'
 import type { C2SMessage } from '@/shared/protocol'
 import {
   DEFAULT_LEDGER_SETTINGS,
-  MAX_REBUYS_LIMIT,
   buildVenmoPayLink,
   describeRebuyBlock,
   formatCents,
   formatSettlementSummary,
   getRebuyBlockReason,
   venmoHandle,
-  type LedgerEvent,
   type LedgerRow,
   type LedgerSnapshot,
 } from '@/lib/poker/ledger'
@@ -21,7 +19,7 @@ import './ledger.css'
 /** The ledger messages a client can send (rebuy, settle-up, Venmo, money rules). */
 export type LedgerC2SMessage =
   | Extract<C2SMessage, { type: 'rebuy' | 'settle_up' | 'set_venmo' }>
-  | { type: 'update_table_settings'; allowRebuys?: boolean; maxRebuys?: number; chipValue?: number }
+  | { type: 'update_table_settings'; allowRebuys?: boolean; maxRebuys?: number }
 
 /** Any button can ask for a rebuy; the LedgerLayer owns the confirmation. */
 export const REBUY_REQUEST_EVENT = 'poker:rebuy-request'
@@ -106,34 +104,9 @@ export function getRebuyStatus(state: TableState, yourId: string): RebuyStatus {
   }
 }
 
-function describeEvent(event: LedgerEvent): string {
-  switch (event.kind) {
-    case 'buy_in':
-      return `${event.name} bought in ${formatChips(event.amount)}`
-    case 'rebuy':
-      return `${event.name} rebought ${formatChips(event.amount)}`
-    case 'host_add':
-      return event.byName === event.name
-        ? `${event.name} (host) added ${formatChips(event.amount)} to their stack`
-        : `${event.byName ?? 'Host'} added ${formatChips(event.amount)} to ${event.name}`
-    case 'host_remove':
-      return event.byName === event.name
-        ? `${event.name} (host) took ${formatChips(event.amount)} off their stack`
-        : `${event.byName ?? 'Host'} removed ${formatChips(event.amount)} from ${event.name}`
-  }
-}
-
-function formatClock(at: number): string {
-  try {
-    return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  } catch {
-    return ''
-  }
-}
-
 /**
  * Who is up, who is down, and the fewest payments that square the night.
- * Shared by the Settings "Ledger" tab and the end-of-night card.
+ * Shown on the end-of-night card.
  */
 export function SettleUpSummary({
   ledger,
@@ -278,212 +251,46 @@ export function SettleUpSummary({
   )
 }
 
-/** Settings > Ledger: your buy-in, the table's books, the settle-up and the host's money rules. */
-export function LedgerPanel({
-  state,
-  yourId,
-  isHost,
-  isConnected,
-  onSendLedgerMessage,
-}: {
-  state: TableState
-  yourId: string
-  isHost: boolean
+/** On the settle-up card: your Venmo name, so whoever owes you gets a pay link. */
+export function VenmoField({ saved, isConnected, onSave }: {
+  saved: string
   isConnected: boolean
-  onSendLedgerMessage?: (message: LedgerC2SMessage) => void
+  onSave: (venmoUsername: string) => void
 }) {
-  const ledger = state.ledger ?? EMPTY_LEDGER
-  const rebuy = getRebuyStatus(state, yourId)
-  const lobbyMe = state.lobbyPlayers.find(player => player.id === yourId)
-  const savedVenmo = lobbyMe?.venmoUsername ?? rebuy.row?.venmoUsername ?? ''
-  const [venmoDraft, setVenmoDraft] = useState(savedVenmo.replace(/^@/, ''))
-  const [allowRebuys, setAllowRebuys] = useState(ledger.settings.allowRebuys)
-  const [maxRebuys, setMaxRebuys] = useState<number | ''>(ledger.settings.maxRebuys)
-  const stackChips = Math.max(1, ledger.buyInAmount || state.startingStack)
-  const toBuyInDollars = (value: number) => Math.round(value * stackChips * 100) / 100
-  const savedBuyIn = toBuyInDollars(ledger.settings.chipValue)
-  const [buyInDollars, setBuyInDollars] = useState<number | ''>(savedBuyIn)
-
-  useEffect(() => {
-    setVenmoDraft(savedVenmo.replace(/^@/, ''))
-  }, [savedVenmo])
-  useEffect(() => {
-    setAllowRebuys(ledger.settings.allowRebuys)
-    setMaxRebuys(ledger.settings.maxRebuys)
-    setBuyInDollars(savedBuyIn)
-  }, [ledger.settings.allowRebuys, ledger.settings.maxRebuys, savedBuyIn])
-
-  const venmoValid = venmoDraft.trim() === '' || /^@?[A-Za-z0-9_-]{2,30}$/.test(venmoDraft.trim())
-  const venmoChanged = venmoDraft.trim().replace(/^@/, '') !== savedVenmo.replace(/^@/, '')
-  const rulesValid = maxRebuys !== '' && maxRebuys >= 0 && maxRebuys <= MAX_REBUYS_LIMIT &&
-    buyInDollars !== '' && buyInDollars > 0 && buyInDollars / stackChips <= 1000
-  const rulesChanged = allowRebuys !== ledger.settings.allowRebuys ||
-    maxRebuys !== ledger.settings.maxRebuys ||
-    buyInDollars !== savedBuyIn
+  const savedName = saved.replace(/^@/, '')
+  const [draft, setDraft] = useState(savedName)
+  useEffect(() => setDraft(savedName), [savedName])
+  const name = draft.trim().replace(/^@/, '')
+  const changed = name !== savedName
+  const valid = name === '' || /^[A-Za-z0-9_-]{2,30}$/.test(name)
 
   return (
-    <div className="settings-modal-body ledger-panel">
-      <section className="settings-section ledger-you">
-        <div className="ledger-you-copy">
-          <div className="settings-section-title">Your night</div>
-          <div className="settings-section-copy">
-            {rebuy.row
-              ? <>In for <strong>{formatChips(rebuy.row.boughtIn)}</strong>{rebuy.row.rebuys > 0 ? ` (${rebuy.row.rebuys} rebuy${rebuy.row.rebuys === 1 ? '' : 's'})` : ''} {'·'} holding <strong>{formatChips(rebuy.row.chips)}</strong> {'·'} net <strong className="ledger-net" data-sign={rebuy.row.net > 0 ? 'up' : rebuy.row.net < 0 ? 'down' : 'even'}>{formatNetChips(rebuy.row.net)}</strong></>
-              : 'You have not bought in yet. Take a seat to get a starting stack.'}
-          </div>
-          <div className="ledger-rule">
-            {ledger.settings.allowRebuys
-              ? `A rebuy adds one ${formatChips(rebuy.amount)} buy-in whenever you are below ${formatChips(rebuy.amount)}${rebuy.rebuysLeft !== null ? ` (${rebuy.rebuysLeft} left tonight)` : ''}.`
-              : 'Rebuys are off at this table. The host can still add chips.'}
-          </div>
-        </div>
-        <div className="ledger-you-action">
-          <button
-            type="button"
-            className="btn-gold ledger-rebuy-btn"
-            disabled={!isConnected || !rebuy.canRebuy}
-            onClick={requestRebuy}
-          >
-            {rebuy.row?.rebuyQueued ? 'Rebuy queued' : `Rebuy ${formatStackChips(rebuy.amount)}`}
-          </button>
-          {rebuy.canRebuy && formatRebuyCash(rebuy.amount, ledger.settings.chipValue) && (
-            <span className="ledger-rebuy-reason">Costs {formatRebuyCash(rebuy.amount, ledger.settings.chipValue)} cash</span>
-          )}
-          {!rebuy.canRebuy && rebuy.reason && rebuy.row && <span className="ledger-rebuy-reason">{rebuy.reason}</span>}
-          {rebuy.canRebuy && rebuy.queues && <span className="ledger-rebuy-reason">Lands when this hand ends.</span>}
-        </div>
-      </section>
-
-      <section className="settings-section">
-        <div className="ledger-section-head">
-          <div className="settings-section-title">Settle up</div>
-          {isHost && (
-            <button
-              type="button"
-              className="btn-subtle btn-subtle-gold ledger-settle-btn"
-              disabled={!isConnected || ledger.rows.length === 0}
-              onClick={() => onSendLedgerMessage?.({ type: 'settle_up' })}
-            >
-              End night: show everyone
-            </button>
-          )}
-        </div>
-        <SettleUpSummary ledger={ledger} yourId={yourId} inHand={state.phase === 'in_hand'} />
-      </section>
-
-      <section className="settings-section">
-        <div className="settings-section-title">Your Venmo</div>
-        <div className="settings-section-copy">
-          Buy-in is <strong>{formatCents(Math.round(savedBuyIn * 100))}</strong> for {formatChips(stackChips)} in chips.
-          Winners with a Venmo handle get a one-tap pay link on the settle-up.
-        </div>
-        <form
-          className="ledger-venmo-form"
-          onSubmit={event => {
-            event.preventDefault()
-            if (!venmoValid || !venmoChanged) return
-            onSendLedgerMessage?.({ type: 'set_venmo', venmoUsername: venmoDraft.trim() })
-          }}
-        >
-          <label className="settings-field ledger-venmo-field">
-            <span>Venmo username</span>
-            <span className="ledger-venmo-input">
-              <span aria-hidden="true">@</span>
-              <input
-                type="text"
-                inputMode="text"
-                autoComplete="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                maxLength={31}
-                placeholder="your-handle"
-                value={venmoDraft}
-                aria-invalid={!venmoValid}
-                onChange={event => setVenmoDraft(event.target.value.replace(/^@/, ''))}
-              />
-            </span>
-          </label>
-          <button type="submit" className="btn-subtle btn-subtle-gold" disabled={!isConnected || !venmoValid || !venmoChanged}>
-            {venmoChanged ? 'Save Venmo' : 'Saved'}
-          </button>
-        </form>
-      </section>
-
-      {isHost && (
-        <section className="settings-section">
-          <div className="settings-section-title">Money rules</div>
-          <div className="settings-rule-row">
-            <div>
-              <div className="settings-rule-name">Self-serve rebuys</div>
-              <div className="settings-rule-copy">Players below the buy-in can rebuy themselves. Only you can add or remove other chips.</div>
-            </div>
-            <div className="settings-toggle-row">
-              <button type="button" className={`settings-pill ${allowRebuys ? 'is-active' : ''}`} aria-pressed={allowRebuys} onClick={() => setAllowRebuys(true)}>
-                On
-              </button>
-              <button type="button" className={`settings-pill ${!allowRebuys ? 'is-active' : ''}`} aria-pressed={!allowRebuys} onClick={() => setAllowRebuys(false)}>
-                Off
-              </button>
-            </div>
-          </div>
-          <div className="settings-grid settings-grid-modal">
-            <label className="settings-field">
-              <span>Max rebuys per player (0 = no limit)</span>
-              <input
-                type="number"
-                min={0}
-                max={MAX_REBUYS_LIMIT}
-                step={1}
-                value={maxRebuys}
-                onChange={event => setMaxRebuys(event.target.value === '' ? '' : Math.max(0, Math.floor(Number(event.target.value))))}
-              />
-            </label>
-            <label className="settings-field">
-              <span>Buy-in ($ for {formatChips(stackChips)} in chips)</span>
-              <input
-                type="number"
-                min={0.01}
-                step={1}
-                inputMode="decimal"
-                value={buyInDollars}
-                onChange={event => setBuyInDollars(event.target.value === '' ? '' : Number(event.target.value))}
-              />
-            </label>
-          </div>
-          <div className="settings-footer">
-            <span className="settings-save-status" role="status">
-              {!rulesValid ? 'Use 0-99 rebuys and a buy-in above $0.' : rulesChanged ? 'Unsaved changes.' : 'Saved. Applies right away.'}
-            </span>
-            <button
-              type="button"
-              className="btn-subtle btn-subtle-gold"
-              disabled={!isConnected || !rulesValid || !rulesChanged}
-              onClick={() => onSendLedgerMessage?.({
-                type: 'update_table_settings',
-                allowRebuys,
-                maxRebuys: Number(maxRebuys),
-                chipValue: Number(buyInDollars) / stackChips,
-              })}
-            >
-              Save money rules
-            </button>
-          </div>
-        </section>
-      )}
-
-      {ledger.events.length > 0 && (
-        <section className="settings-section">
-          <div className="settings-section-title">Chip log</div>
-          <ol className="ledger-events">
-            {ledger.events.slice(0, 12).map(event => (
-              <li key={event.id} data-kind={event.kind}>
-                <span>{describeEvent(event)}</span>
-                <time dateTime={new Date(event.at).toISOString()}>{formatClock(event.at)}</time>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
-    </div>
+    <form
+      className="ledger-venmo-form"
+      onSubmit={event => {
+        event.preventDefault()
+        if (valid && changed) onSave(name)
+      }}
+    >
+      <label className="ledger-venmo-field">
+        <span>Your Venmo, so people can pay you</span>
+        <span className="ledger-venmo-input">
+          <span aria-hidden="true">@</span>
+          <input
+            type="text"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            maxLength={31}
+            placeholder="your-handle"
+            aria-label="Venmo username"
+            aria-invalid={!valid}
+            value={draft}
+            onChange={event => setDraft(event.target.value)}
+          />
+        </span>
+      </label>
+      <button type="submit" className="btn-subtle" disabled={!isConnected || !valid || !changed}>{changed || !savedName ? 'Save' : 'Saved'}</button>
+    </form>
   )
 }

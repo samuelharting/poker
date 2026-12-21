@@ -83,7 +83,6 @@ function renderDesktop(): string {
       yourId="hero"
       isHost={false}
       isConnected={true}
-      startingStackSetting={1000}
       settingsOpen={false}
       suitColorMode="two"
       onAction={noop}
@@ -94,7 +93,6 @@ function renderDesktop(): string {
       onUpdateSettings={noop}
       onRemovePlayer={noop}
       onAdjustPlayerStack={noop}
-      onSetPlayerSpectator={noop}
       onSeatMe={noop}
       onSetShowCards={noop}
       onSetSuitColorMode={noop}

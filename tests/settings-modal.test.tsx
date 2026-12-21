@@ -2,7 +2,6 @@ import React, { act } from 'react'
 import { create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TableState } from '@/lib/poker/types'
-import { DEFAULT_PLAYER_AVATAR_CUSTOMIZATION } from '@/lib/profile'
 
 vi.mock('next/dynamic', () => ({
   default: () => () => null,
@@ -55,16 +54,14 @@ function makeProps(overrides: Partial<SettingsModalProps> = {}): SettingsModalPr
     isHost: true,
     isConnected: true,
     suitColorMode: 'two',
-    avatarCustomization: DEFAULT_PLAYER_AVATAR_CUSTOMIZATION,
     onClose: vi.fn(),
     onSetSuitColorMode: vi.fn(),
-    onUpdateAvatar: vi.fn(),
     onUpdateSettings: vi.fn(),
+    onAddBots: vi.fn(),
+    onSendLedgerMessage: vi.fn(),
     onRemovePlayer: vi.fn(),
     onAdjustPlayerStack: vi.fn(),
-    onSetPlayerSpectator: vi.fn(),
     onLeaveGame: vi.fn(),
-    onFeedback: vi.fn(),
     ...overrides,
   }
 }
@@ -83,12 +80,16 @@ function findButton(root: ReactTestInstance, label: string): ReactTestInstance {
   return button
 }
 
-function findInput(root: ReactTestInstance, label: string): ReactTestInstance {
-  const field = root.findAllByType('label').find(node => nodeText(node).includes(label))
-  if (!field) {
-    throw new Error(`Could not find field: ${label}`)
-  }
-  return field.findByType('input')
+function control(root: ReactTestInstance, type: 'input' | 'select', label: string): ReactTestInstance {
+  const found = root.findAll(node => node.type === type && node.props['aria-label'] === label)[0]
+  if (!found) throw new Error(`Could not find ${type}: ${label}`)
+  return found
+}
+
+/** Type a number and leave the box, like a person does. */
+function typeNumber(root: ReactTestInstance, label: string, value: string) {
+  act(() => control(root, 'input', label).props.onChange({ target: { value } }))
+  act(() => control(root, 'input', label).props.onBlur())
 }
 
 function findSwitch(root: ReactTestInstance, label: string): ReactTestInstance {
@@ -97,16 +98,6 @@ function findSwitch(root: ReactTestInstance, label: string): ReactTestInstance {
     throw new Error(`Could not find switch: ${label}`)
   }
   return toggle
-}
-
-function openTab(root: ReactTestInstance, tab: string) {
-  const button = root.findAll(node => node.type === 'button' && node.props.role === 'tab' && node.props['data-tab'] === tab)[0]
-  if (!button) {
-    throw new Error(`Could not find tab: ${tab}`)
-  }
-  act(() => {
-    button.props.onClick()
-  })
 }
 
 let renderer: ReactTestRenderer | null = null
@@ -126,472 +117,203 @@ afterEach(() => {
 })
 
 describe('SettingsModal', () => {
-  it('lets every connected player leave from room actions', () => {
+  const player = (id: string, nickname: string, extra = {}) => ({
+    id, nickname, stack: 1_000, bet: 0, totalInPot: 0, status: 'waiting', isDealer: false, isSB: false, isBB: false,
+    showCards: 'none', isConnected: true, seatIndex: 0, hasActedThisRound: false, isSeated: true, isSpectator: false, ...extra,
+  }) as TableState['players'][number] & TableState['lobbyPlayers'][number]
+  const seated = (...people: ReturnType<typeof player>[]) => makeTableState({ players: people, lobbyPlayers: people })
+
+  it('is one page: no tabs, no avatar, no leaderboard, no host badges, no chip price', () => {
+    const view = renderModal(makeProps({ state: seated(player('hero', 'Hero')) }))
+    act(() => findButton(view.root, 'More').props.onClick())
+    expect(view.root.findAll(node => node.props.role === 'tab')).toHaveLength(0)
+    expect(nodeText(view.root)).not.toMatch(/avatar|leaderboard|host|celebration|buy-in \(/i)
+  })
+
+  it('a guest sees only their own settings', () => {
+    const view = renderModal(makeProps({ isHost: false, state: seated(player('hero', 'Hero')) }))
+    expect(nodeText(view.root)).toContain('Suit colors')
+    expect(nodeText(view.root)).toContain('GIFs')
+    expect(nodeText(view.root)).not.toContain('Blinds')
+    expect(nodeText(view.root)).not.toContain('Bots')
+    expect(view.root.findAll(node => node.type === 'input' && node.props.type === 'number')).toHaveLength(0)
+  })
+
+  it('anyone can leave the game', () => {
     const onLeaveGame = vi.fn()
     const view = renderModal(makeProps({ isHost: false, onLeaveGame }))
-
-    act(() => {
-      findButton(view.root, 'Leave game').props.onClick()
-    })
-
+    act(() => findButton(view.root, 'Leave game').props.onClick())
     expect(onLeaveGame).toHaveBeenCalledOnce()
   })
 
-  it('shows New game to any seated player, behind a confirm step', () => {
+  it('New game asks first, for anyone who joined, and says a running hand stops', () => {
     const onResetTable = vi.fn()
-    const seatedGuest = { id: 'hero', nickname: 'Hero', stack: 1_000, bet: 0, totalInPot: 0, status: 'waiting', isDealer: false, isSB: false, isBB: false, showCards: 'none', isConnected: true, seatIndex: 0, hasActedThisRound: false } as TableState['players'][number]
-    const view = renderModal(makeProps({ isHost: false, onResetTable, state: makeTableState({ players: [seatedGuest] }) }))
-
-    act(() => {
-      findButton(view.root, 'New game').props.onClick()
-    })
+    const state = seated(player('hero', 'Hero'))
+    const view = renderModal(makeProps({ isHost: false, onResetTable, state }))
+    act(() => findButton(view.root, 'New game').props.onClick())
+    expect(nodeText(view.root)).toContain('Chips and seats start over for everyone.')
+    act(() => findButton(view.root, 'Cancel').props.onClick())
     expect(onResetTable).not.toHaveBeenCalled()
-    expect(nodeText(view.root)).toContain('Start a new game?')
-    expect(nodeText(view.root)).toContain('This resets chips and seats for everyone.')
-    expect(nodeText(view.root)).toContain('Hand count, bots, scores, drinks and the pill start over too.')
-
-    act(() => {
-      findButton(view.root, 'Cancel').props.onClick()
-    })
-    expect(onResetTable).not.toHaveBeenCalled()
-    expect(nodeText(view.root)).not.toContain('Start a new game?')
-
-    act(() => {
-      findButton(view.root, 'New game').props.onClick()
-    })
-    act(() => {
-      findButton(view.root, 'Yes, start a new game').props.onClick()
-    })
-    expect(onResetTable).toHaveBeenCalledWith({ confirmMidHand: false })
+    act(() => { view.update(<SettingsModal {...makeProps({ isHost: false, onResetTable, state: { ...state, phase: 'in_hand' } })} />) })
+    act(() => findButton(view.root, 'New game').props.onClick())
+    expect(nodeText(view.root)).toContain('nobody wins it')
+    act(() => findButton(view.root, 'Start over').props.onClick())
+    expect(onResetTable).toHaveBeenCalledExactlyOnceWith({ confirmMidHand: true })
   })
 
-  it('mid-hand, New game says the hand ends and sends the confirm', () => {
-    const onResetTable = vi.fn()
-    const seated = { id: 'hero', nickname: 'Hero', stack: 980, bet: 20, totalInPot: 20, status: 'active', isDealer: false, isSB: false, isBB: true, showCards: 'none', isConnected: true, seatIndex: 0, hasActedThisRound: false } as TableState['players'][number]
-    const view = renderModal(makeProps({ isHost: false, onResetTable, state: makeTableState({ phase: 'in_hand', players: [seated] }) }))
-    act(() => {
-      findButton(view.root, 'New game').props.onClick()
-    })
-    expect(nodeText(view.root)).toContain('The hand being played stops now and nobody wins it.')
-    act(() => {
-      findButton(view.root, 'End this hand and start over').props.onClick()
-    })
-    expect(onResetTable).toHaveBeenCalledWith({ confirmMidHand: true })
-  })
-
-  it('shows New game to a watcher who joined but is not seated, and hides it from a socket that never joined', () => {
-    const watcher = { id: 'hero', nickname: 'Hero', stack: 0, status: 'spectating', isConnected: true, isSeated: false } as TableState['lobbyPlayers'][number]
-    const joined = renderModal(makeProps({ isHost: false, state: makeTableState({ lobbyPlayers: [watcher] }) }))
-    expect(joined.root.findAllByType('button').some(button => nodeText(button) === 'New game')).toBe(true)
-    expect(joined.root.findAll(node => node.props['data-tab'] === 'table')).toHaveLength(0)
+  it('hides New game from a socket that never joined and disables it offline', () => {
     const stranger = renderModal(makeProps({ isHost: false }))
     expect(stranger.root.findAllByType('button').some(button => nodeText(button) === 'New game')).toBe(false)
+    act(() => { stranger.update(<SettingsModal {...makeProps({ isConnected: false })} />) })
+    expect(findButton(stranger.root, 'New game').props.disabled).toBe(true)
   })
 
-  it('disables New game while disconnected', () => {
-    const view = renderModal(makeProps({ isHost: true, isConnected: false }))
-    expect(findButton(view.root, 'New game').props.disabled).toBe(true)
-  })
-
-  it('lets numeric settings be cleared before typing replacement values', () => {
+  it('a number saves when you leave the box: only that setting, inside its limits', () => {
     const onUpdateSettings = vi.fn()
     const view = renderModal(makeProps({ onUpdateSettings }))
-    openTab(view.root, 'rules')
-    act(() => {
-      findButton(view.root, '% of the buy-in').props.onClick()
-    })
-    const fields = [
-      ['Small blind', '5'],
-      ['Big blind', '10'],
-      ['Starting stack', '500'],
-      ['Turn timer', '15'],
-      ['Pause between hands', '4'],
-      ['Bounty %', '4.5'],
-    ] as const
-
-    for (const [label, replacement] of fields) {
-      act(() => {
-        findInput(view.root, label).props.onChange({ target: { value: '' } })
-      })
-      expect(findInput(view.root, label).props.value).toBe('')
-
-      act(() => {
-        findInput(view.root, label).props.onChange({ target: { value: replacement } })
-      })
-      expect(findInput(view.root, label).props.value).toBe(Number(replacement))
-    }
-
-    act(() => {
-      findButton(view.root, 'Save table settings').props.onClick()
-    })
-
-    expect(onUpdateSettings).toHaveBeenCalledWith(expect.objectContaining({
-      smallBlind: 5,
-      bigBlind: 10,
-      startingStack: 500,
-      actionTimerDuration: 15_000,
-      autoStartDelay: 4_000,
-      sevenTwoBountyPercent: 4.5,
-    }))
-  })
-
-  it('lets player chip amounts be cleared before typing a replacement', () => {
-    const state = makeTableState({
-      lobbyPlayers: [{
-        id: 'hero',
-        nickname: 'Codex Host',
-        stack: 1_000,
-        status: 'waiting',
-        isConnected: true,
-        isSeated: true,
-        isSpectator: false,
-      }],
-    })
-    const view = renderModal(makeProps({ state }))
-
-    act(() => {
-      findButton(view.root, 'Players (1)').props.onClick()
-    })
-    act(() => {
-      findInput(view.root, 'Chip amount').props.onChange({ target: { value: '' } })
-    })
-
-    expect(findInput(view.root, 'Chip amount').props.value).toBe('')
-    expect(findButton(view.root, 'Add chips').props.disabled).toBe(true)
-
-    act(() => {
-      findInput(view.root, 'Chip amount').props.onChange({ target: { value: '200' } })
-    })
-
-    expect(findInput(view.root, 'Chip amount').props.value).toBe(200)
-    expect(findButton(view.root, 'Add chips').props.disabled).toBe(false)
-  })
-
-  it('keeps table and player management controls hidden from non-creators', () => {
-    const state = makeTableState({
-      lobbyPlayers: [{
-        id: 'guest',
-        nickname: 'Guest',
-        stack: 1_000,
-        status: 'waiting',
-        isConnected: true,
-        isSeated: true,
-        isSpectator: false,
-      }],
-    })
-    const view = renderModal(makeProps({ state, yourId: 'guest', isHost: false }))
-
-    openTab(view.root, 'rules')
-    expect(nodeText(view.root)).toContain('Only the host can change these.')
-    expect(nodeText(view.root)).toContain('Blinds go up')
-    expect(view.root.findAllByType('input').some(input => input.props.type === 'number')).toBe(false)
-    expect(view.root.findAllByType('button').some(button => nodeText(button).trim() === 'Save table settings')).toBe(false)
-
-    act(() => {
-      findButton(view.root, 'Players (1)').props.onClick()
-    })
-
-    expect(nodeText(view.root)).toContain('Only the host can manage players')
-    expect(view.root.findAllByType('button').some(button => nodeText(button).trim() === 'Add chips')).toBe(false)
-    expect(view.root.findAllByType('button').some(button => nodeText(button).trim() === 'Kick player')).toBe(false)
-  })
-
-  it('keeps save from treating a temporarily empty number as zero', () => {
-    const onUpdateSettings = vi.fn()
-    const onFeedback = vi.fn()
-    const view = renderModal(makeProps({ onUpdateSettings, onFeedback }))
-    openTab(view.root, 'rules')
-
-    act(() => {
-      findInput(view.root, 'Small blind').props.onChange({ target: { value: '' } })
-    })
-    act(() => {
-      findButton(view.root, 'Save table settings').props.onClick()
-    })
-
+    act(() => control(view.root, 'input', 'Turn time').props.onChange({ target: { value: '' } }))
+    expect(control(view.root, 'input', 'Turn time').props.value).toBe('')
     expect(onUpdateSettings).not.toHaveBeenCalled()
-    expect(onFeedback).toHaveBeenCalledWith(
-      'Enter a number in every numeric setting before saving.',
-      'error'
-    )
+    act(() => control(view.root, 'input', 'Turn time').props.onBlur())
+    // Left empty: back to the saved value, nothing sent.
+    expect(control(view.root, 'input', 'Turn time').props.value).toBe(30)
+    expect(onUpdateSettings).not.toHaveBeenCalled()
+
+    typeNumber(view.root, 'Turn time', '2')
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ actionTimerDuration: 5_000 })
+    typeNumber(view.root, 'Starting stack', '100')
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ startingStack: 200 })
+    typeNumber(view.root, 'Turn time', '30')
+    expect(onUpdateSettings).toHaveBeenCalledTimes(2)
   })
 
-  it('preserves unsaved numeric edits through rule toggles and resets to the server snapshot', () => {
+  it('blinds move together and lift a starting stack that got too small', () => {
     const onUpdateSettings = vi.fn()
     const view = renderModal(makeProps({ onUpdateSettings }))
-    openTab(view.root, 'rules')
-
-    act(() => {
-      findInput(view.root, 'Small blind').props.onChange({ target: { value: '35' } })
-    })
-    act(() => {
-      findSwitch(view.root, 'Rabbit hunting').props.onClick()
-    })
-
-    expect(findInput(view.root, 'Small blind').props.value).toBe(35)
-    expect(findSwitch(view.root, 'Rabbit hunting').props['aria-checked']).toBe(true)
-    expect(onUpdateSettings).not.toHaveBeenCalled()
-
-    act(() => {
-      findButton(view.root, 'Undo changes').props.onClick()
-    })
-
-    expect(findInput(view.root, 'Small blind').props.value).toBe(10)
-    expect(findSwitch(view.root, 'Rabbit hunting').props['aria-checked']).toBe(false)
-    expect(findButton(view.root, 'Save table settings').props.disabled).toBe(true)
-    expect(onUpdateSettings).not.toHaveBeenCalled()
+    typeNumber(view.root, 'Small blind', '25')
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ smallBlind: 25, bigBlind: 50 })
+    typeNumber(view.root, 'Big blind', '200')
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ smallBlind: 10, bigBlind: 200, startingStack: 2_000 })
   })
 
-  it('submits one atomic payload with every value normalized at save time', () => {
-    const onUpdateSettings = vi.fn()
-    const view = renderModal(makeProps({ onUpdateSettings }))
-    openTab(view.root, 'rules')
-
-    act(() => {
-      findButton(view.root, '% of the buy-in').props.onClick()
-    })
-    act(() => {
-      findInput(view.root, 'Bounty %').props.onChange({ target: { value: '200' } })
-    })
-    act(() => {
-      findInput(view.root, 'Small blind').props.onChange({ target: { value: '25' } })
-      findInput(view.root, 'Big blind').props.onChange({ target: { value: '15' } })
-      findInput(view.root, 'Starting stack').props.onChange({ target: { value: '100' } })
-      findInput(view.root, 'Turn timer').props.onChange({ target: { value: '2' } })
-      findInput(view.root, 'Pause between hands').props.onChange({ target: { value: '99' } })
-    })
-    act(() => {
-      findSwitch(view.root, 'Rabbit hunting').props.onClick()
-      findSwitch(view.root, '7-2 bounty').props.onClick()
-    })
-
-    expect(onUpdateSettings).not.toHaveBeenCalled()
-
-    act(() => {
-      findButton(view.root, 'Save table settings').props.onClick()
-    })
-
-    expect(onUpdateSettings).toHaveBeenCalledTimes(1)
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      smallBlind: 25,
-      bigBlind: 25,
-      startingStack: 250,
-      actionTimerDuration: 5_000,
-      autoStartDelay: 30_000,
-      rabbitHuntingEnabled: true,
-      sevenTwoRuleEnabled: false,
-      sevenTwoBountyPercent: 100,
-      sevenTwoBountyMode: 'percent',
-    })
+  it('shows what is queued during a hand and says when it starts', () => {
+    const view = renderModal(makeProps({ state: makeTableState({ phase: 'in_hand', pendingTableSettings: { smallBlind: 25, bigBlind: 50 } as TableState['pendingTableSettings'] }) }))
+    expect(control(view.root, 'input', 'Small blind').props.value).toBe(25)
+    expect(nodeText(view.root)).toContain('Changes start next hand.')
   })
 
-  it('saves live-hand changes for the next hand and shows the queued state', () => {
+  it('sets blind speed and rebuys, and never sends a chip price', () => {
     const onUpdateSettings = vi.fn()
-    const liveState = makeTableState({ phase: 'in_hand' })
-    const props = makeProps({ state: liveState, onUpdateSettings })
+    const onSendLedgerMessage = vi.fn()
+    const view = renderModal(makeProps({ onUpdateSettings, onSendLedgerMessage }))
+    act(() => control(view.root, 'select', 'Blinds go up').props.onChange({ target: { value: 'turbo' } }))
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ blindSchedule: 'turbo' })
+    const pick = (value: string) => act(() => control(view.root, 'select', 'Rebuys').props.onChange({ target: { value } }))
+    pick('off')
+    expect(onSendLedgerMessage).toHaveBeenLastCalledWith({ type: 'update_table_settings', allowRebuys: false })
+    pick('3')
+    expect(onSendLedgerMessage).toHaveBeenLastCalledWith({ type: 'update_table_settings', allowRebuys: true, maxRebuys: 3 })
+    pick('0')
+    expect(onSendLedgerMessage).toHaveBeenLastCalledWith({ type: 'update_table_settings', allowRebuys: true, maxRebuys: 0 })
+  })
+
+  it('folds the rare rules under More: 7-2 and its size, rabbit, pause, drinking, settle up', () => {
+    const onUpdateSettings = vi.fn()
+    const onSendLedgerMessage = vi.fn()
+    const props = makeProps({ onUpdateSettings, onSendLedgerMessage })
     const view = renderModal(props)
-    openTab(view.root, 'rules')
-
-    act(() => {
-      findInput(view.root, 'Small blind').props.onChange({ target: { value: '25' } })
-    })
-
-    expect(findButton(view.root, 'Save for next hand').props.disabled).toBe(false)
-    expect(nodeText(view.root)).toContain('Save now and changes will apply automatically next hand.')
-
-    act(() => {
-      findButton(view.root, 'Save for next hand').props.onClick()
-    })
-    expect(onUpdateSettings).toHaveBeenCalledOnce()
-
-    act(() => {
-      view.update(<SettingsModal
-        {...props}
-        state={makeTableState({
-          phase: 'in_hand',
-          pendingTableSettings: {
-            smallBlind: 25,
-            bigBlind: 25,
-            startingStack: 1_000,
-            actionTimerDuration: 30_000,
-            autoStartDelay: 3_000,
-            rabbitHuntingEnabled: false,
-            sevenTwoRuleEnabled: true,
-            sevenTwoBountyPercent: 2,
-          },
-        })}
-      />)
-    })
-
-    expect(findButton(view.root, 'Saved for next hand').props.disabled).toBe(true)
-    expect(nodeText(view.root)).toContain('Settings saved. They’ll apply automatically next hand.')
+    expect(nodeText(view.root)).not.toContain('Rabbit hunting')
+    expect(nodeText(view.root)).not.toContain('Drinking')
+    act(() => findButton(view.root, 'More').props.onClick())
+    act(() => findSwitch(view.root, 'Rabbit hunting').props.onClick())
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ rabbitHuntingEnabled: true })
+    act(() => findSwitch(view.root, 'Drinking').props.onClick())
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ funModeEnabled: false })
+    typeNumber(view.root, 'Pause between hands', '99')
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ autoStartDelay: 30_000 })
+    const bounty = (value: string) => act(() => control(view.root, 'select', '7-2 bounty').props.onChange({ target: { value } }))
+    bounty('off')
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ sevenTwoRuleEnabled: false })
+    bounty('percent')
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ sevenTwoRuleEnabled: true, sevenTwoBountyMode: 'percent' })
+    act(() => { view.update(<SettingsModal {...props} state={makeTableState({ sevenTwoBountyMode: 'percent' })} />) })
+    typeNumber(view.root, 'Bounty percent', '4.5')
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ sevenTwoBountyPercent: 4.5 })
+    // Nobody has bought in yet: nothing to settle.
+    expect(findButton(view.root, 'Settle up').props.disabled).toBe(true)
   })
 
-  it('keeps suit controls and both dialog close paths wired with accurate state', () => {
-    const onClose = vi.fn()
+  it('adds and removes bots', () => {
+    const onAddBots = vi.fn()
+    const onRemovePlayer = vi.fn()
+    const view = renderModal(makeProps({ onAddBots, onRemovePlayer, state: seated(player('hero', 'Hero'), player('bot_1', 'Bot Ace', { isBot: true, seatIndex: 1 })) }))
+    act(() => view.root.findByProps({ 'aria-label': 'Add a bot' }).props.onClick())
+    expect(onAddBots).toHaveBeenCalledWith(1)
+    act(() => view.root.findByProps({ 'aria-label': 'Remove a bot' }).props.onClick())
+    expect(onRemovePlayer).toHaveBeenCalledWith('bot_1')
+  })
+
+  it('changes a player\'s chips and removes them only after a second tap', () => {
+    const onAdjustPlayerStack = vi.fn()
+    const onRemovePlayer = vi.fn()
+    const view = renderModal(makeProps({ onAdjustPlayerStack, onRemovePlayer, state: seated(player('hero', 'Hero'), player('tom', 'Tom', { seatIndex: 1 })) }))
+    expect(view.root.findAllByProps({ 'aria-label': 'Remove Hero' })).toHaveLength(0)
+    act(() => view.root.findByProps({ 'aria-label': 'Change Tom\'s chips' }).props.onClick())
+    act(() => control(view.root, 'input', 'Chip amount').props.onChange({ target: { value: '' } }))
+    expect(findButton(view.root, 'Add').props.disabled).toBe(true)
+    act(() => control(view.root, 'input', 'Chip amount').props.onChange({ target: { value: '250' } }))
+    act(() => findButton(view.root, 'Add').props.onClick())
+    act(() => findButton(view.root, 'Take').props.onClick())
+    expect(onAdjustPlayerStack.mock.calls).toEqual([['tom', 250], ['tom', -250]])
+    act(() => view.root.findByProps({ 'aria-label': 'Remove Tom' }).props.onClick())
+    expect(onRemovePlayer).not.toHaveBeenCalled()
+    act(() => findButton(view.root, 'Yes, remove').props.onClick())
+    expect(onRemovePlayer).toHaveBeenCalledWith('tom')
+  })
+
+  it('suits, 3D or 2D, and how you look at your cards (3D only)', () => {
     const onSetSuitColorMode = vi.fn()
-    const props = makeProps({ onClose, onSetSuitColorMode })
+    const onSetSceneMode = vi.fn()
+    const props = makeProps({ onSetSuitColorMode, onSetSceneMode, isHost: false })
     const view = renderModal(props)
+    expect(findButton(view.root, '2 colors').props['aria-pressed']).toBe(true)
+    act(() => findButton(view.root, '4 colors').props.onClick())
+    expect(onSetSuitColorMode).toHaveBeenCalledExactlyOnceWith('four')
+    act(() => findButton(view.root, '2D').props.onClick())
+    expect(onSetSceneMode).toHaveBeenLastCalledWith('chill')
+    act(() => findButton(view.root, '3D').props.onClick())
+    expect(onSetSceneMode).toHaveBeenLastCalledWith('classic')
+    expect(nodeText(view.root)).not.toContain('look at your cards')
+    act(() => { view.update(<SettingsModal {...props} showThreePeekStyle />) })
+    for (const style of ['Thumb lift', 'Sideways', 'Pick up', 'Quick glance', 'Cupped hands']) findButton(view.root, style)
+  })
 
+  it('sound: a switch, and a volume slider only while it is on', () => {
+    const onSetSoundMuted = vi.fn()
+    const onSetSoundVolume = vi.fn()
+    const props = makeProps({ soundMuted: false, soundVolume: 0.65, onSetSoundMuted, onSetSoundVolume })
+    const view = renderModal(props)
+    act(() => control(view.root, 'input', 'Volume').props.onChange({ target: { value: '25' } }))
+    expect(onSetSoundVolume).toHaveBeenCalledWith(0.25)
+    act(() => findSwitch(view.root, 'Sound').props.onClick())
+    expect(onSetSoundMuted).toHaveBeenCalledWith(true)
+    act(() => { view.update(<SettingsModal {...props} soundMuted />) })
+    expect(view.root.findAll(node => node.type === 'input' && node.props['aria-label'] === 'Volume')).toHaveLength(0)
+  })
+
+  it('closes from its button and the backdrop, not from a click inside', () => {
+    const onClose = vi.fn()
+    const view = renderModal(makeProps({ onClose }))
     const dialog = view.root.findByProps({ role: 'dialog' })
     expect(dialog.props['aria-modal']).toBe('true')
-    expect(dialog.props['aria-labelledby']).toBe('table-settings-dialog-title')
-    expect(findButton(view.root, '2-color suits').props['aria-pressed']).toBe(true)
-    expect(findButton(view.root, '4-color suits').props['aria-pressed']).toBe(false)
-
-    act(() => {
-      findButton(view.root, '4-color suits').props.onClick()
-    })
-    expect(onSetSuitColorMode).toHaveBeenCalledOnce()
-    expect(onSetSuitColorMode).toHaveBeenCalledWith('four')
-
-    act(() => {
-      view.update(<SettingsModal {...props} suitColorMode="four" />)
-    })
-    expect(findButton(view.root, '2-color suits').props['aria-pressed']).toBe(false)
-    expect(findButton(view.root, '4-color suits').props['aria-pressed']).toBe(true)
-
     const stopPropagation = vi.fn()
-    act(() => {
-      view.root.findByProps({ role: 'dialog' }).props.onClick({ stopPropagation })
-    })
+    act(() => dialog.props.onClick({ stopPropagation }))
     expect(stopPropagation).toHaveBeenCalledOnce()
     expect(onClose).not.toHaveBeenCalled()
-
     act(() => {
       findButton(view.root, 'Close').props.onClick()
       view.root.findByProps({ className: 'settings-modal-overlay' }).props.onClick()
     })
     expect(onClose).toHaveBeenCalledTimes(2)
-  })
-
-  it('offers one Table view choice, 3D or 2D, with no theme list or Chill wording', () => {
-    const onSetSceneMode = vi.fn()
-    const props = makeProps({ sceneMode: 'classic', onSetSceneMode })
-    const view = renderModal(props)
-
-    const option = (value: string) => view.root.findAll(node => node.type === 'button' && node.props['data-table-view'] === value)[0]!
-    expect(option('3d').props['aria-pressed']).toBe(true)
-    expect(option('2d').props['aria-pressed']).toBe(false)
-    expect(nodeText(view.root)).toContain('Sit at the table in the basement')
-    for (const old of ['Lounge', 'Chill', 'High Roller', 'Neon Rooftop']) {
-      expect(nodeText(view.root)).not.toContain(old)
-    }
-
-    act(() => {
-      option('2d').props.onClick()
-    })
-    expect(onSetSceneMode).toHaveBeenLastCalledWith('chill')
-
-    act(() => {
-      view.update(<SettingsModal {...props} sceneMode="chill" />)
-    })
-    expect(option('2d').props['aria-pressed']).toBe(true)
-    act(() => {
-      option('3d').props.onClick()
-    })
-    expect(onSetSceneMode).toHaveBeenLastCalledWith('classic')
-  })
-
-  it('has no 2D card peek setting; the 3D peek choice shows only on the 3D table', () => {
-    const peekOptions = (view: ReactTestRenderer) =>
-      view.root.findAll(node => node.type === 'button' && node.props['data-peek-style-3d-option'] !== undefined)
-    const twoD = renderModal(makeProps({ sceneMode: 'chill' }))
-    expect(peekOptions(twoD)).toHaveLength(0)
-    expect(nodeText(twoD.root)).not.toContain('Light wipe')
-    expect(nodeText(twoD.root)).not.toContain('look at your cards')
-    act(() => {
-      twoD.update(<SettingsModal {...makeProps({ sceneMode: 'classic', showThreePeekStyle: true })} />)
-    })
-    expect(peekOptions(twoD).length).toBeGreaterThanOrEqual(3)
-    expect(nodeText(twoD.root)).toContain('How you look at your cards in 3D')
-  })
-
-  it('updates local sound preferences without saving table settings', () => {
-    const onUpdateSettings = vi.fn()
-    const onSetSoundMuted = vi.fn()
-    const onSetSoundVolume = vi.fn()
-    const view = renderModal(makeProps({
-      soundMuted: false,
-      soundVolume: 0.65,
-      onSetSoundMuted,
-      onSetSoundVolume,
-      onUpdateSettings,
-    }))
-
-    openTab(view.root, 'sound')
-    expect(findSwitch(view.root, 'Table sounds').props['aria-checked']).toBe(true)
-    expect(findInput(view.root, 'Volume').props.value).toBe(65)
-
-    act(() => {
-      findSwitch(view.root, 'Table sounds').props.onClick()
-      findInput(view.root, 'Volume').props.onChange({ target: { value: '25' } })
-    })
-
-    expect(onSetSoundMuted).toHaveBeenCalledWith(true)
-    expect(onSetSoundVolume).toHaveBeenCalledWith(0.25)
-    expect(onUpdateSettings).not.toHaveBeenCalled()
-  })
-
-  it('previews a complete avatar look and only publishes it on explicit save', () => {
-    const onUpdateAvatar = vi.fn()
-    const avatarCustomization = {
-      ...DEFAULT_PLAYER_AVATAR_CUSTOMIZATION,
-      modelKey: 'casual' as const,
-      jacketColor: 'midnight' as const,
-    }
-    const view = renderModal(makeProps({ avatarCustomization, onUpdateAvatar }))
-
-    openTab(view.root, 'avatar')
-
-    expect(findButton(view.root, 'Avatar saved').props.disabled).toBe(true)
-    // No pick yet: the table chooses ("Surprise me").
-    expect(view.root.findByProps({ role: 'img' }).props['aria-label']).toContain('Surprise me')
-    // The old outfit groups are gone for the realistic players.
-    expect(view.root.findAllByType('button').some(node => nodeText(node).trim() === 'Fedora')).toBe(false)
-
-    act(() => {
-      findButton(view.root, 'Platinum Drip').props.onClick()
-      findButton(view.root, 'Chip Shuffle').props.onClick()
-      findButton(view.root, 'Fist Pump').props.onClick()
-    })
-
-    expect(onUpdateAvatar).not.toHaveBeenCalled()
-    expect(findButton(view.root, 'Platinum Drip').props['aria-pressed']).toBe(true)
-    expect(view.root.findByProps({ role: 'img' }).props['aria-label']).toContain(
-      'Platinum Drip \u00b7 Chip Shuffle tell \u00b7 Fist Pump win'
-    )
-    expect(nodeText(view.root)).toContain('Previewing unsaved changes.')
-
-    act(() => {
-      findButton(view.root, 'Save avatar').props.onClick()
-    })
-
-    expect(onUpdateAvatar).toHaveBeenCalledOnce()
-    expect(onUpdateAvatar).toHaveBeenCalledWith({
-      ...avatarCustomization,
-      person: 'male-adult-04',
-      idleTell: 'chip_shuffle',
-      celebration: 'fist_pump',
-    })
-  })
-
-  it('can reset an unsaved avatar draft without publishing it', () => {
-    const onUpdateAvatar = vi.fn()
-    const view = renderModal(makeProps({ onUpdateAvatar }))
-
-    openTab(view.root, 'avatar')
-    act(() => {
-      findButton(view.root, 'Gold Drip').props.onClick()
-    })
-    expect(findButton(view.root, 'Save avatar').props.disabled).toBe(false)
-
-    act(() => {
-      findButton(view.root, 'Reset avatar').props.onClick()
-    })
-
-    expect(findButton(view.root, 'Avatar saved').props.disabled).toBe(true)
-    expect(view.root.findByProps({ role: 'img' }).props['aria-label']).toContain('Surprise me')
-    expect(onUpdateAvatar).not.toHaveBeenCalled()
   })
 })

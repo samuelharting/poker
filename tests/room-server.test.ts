@@ -4,7 +4,6 @@ import type { Connection, Room } from 'partykit/server'
 import PokerRoom, { AUTO_FOLD_DELAY, AUTO_FOLD_GRACE_MS, AUTO_START_DELAY, BOT_ACTION_DELAY, HOST_DISCONNECT_GRACE_MS, PEEK_MAX_DURATION_MS } from '@/partykit/room'
 import { getShowdownMinimumDurationMs } from '@/lib/poker/showdown'
 import type { C2SMessage, S2CMessage } from '@/shared/protocol'
-import type { PlayerAvatarCustomization } from '@/lib/profile'
 
 type TypedMessage<T extends S2CMessage['type']> = Extract<S2CMessage, { type: T }>
 
@@ -131,7 +130,6 @@ function joinPlayer(
   profile?: Partial<{
     email: string
     venmoUsername: string
-    avatar: PlayerAvatarCustomization
   }>
 ) {
   const connection = connect(server, room, connectionId)
@@ -140,7 +138,6 @@ function joinPlayer(
     nickname,
     email: profile?.email ?? `${connectionId}@example.com`,
     venmoUsername: profile?.venmoUsername ?? `@${connectionId}`,
-    avatar: profile?.avatar,
     reconnectToken,
   })
 
@@ -162,82 +159,6 @@ function seatPlayer(server: PokerRoom, connection: Connection, seatIndex?: numbe
 
 afterEach(() => {
   vi.useRealTimers()
-})
-
-describe('PokerRoom avatar customization', () => {
-  const firstAvatar: PlayerAvatarCustomization = {
-    modelKey: 'adventurer',
-    hat: 'cowboy',
-    glasses: 'aviator',
-    jacket: 'western',
-    jacketColor: 'gold',
-    idleTell: 'card_peek',
-    celebration: 'victory',
-  }
-
-  const updatedAvatar: PlayerAvatarCustomization = {
-    modelKey: 'punk',
-    hat: 'crown',
-    glasses: 'shades',
-    jacket: 'leather',
-    jacketColor: 'violet',
-    idleTell: 'table_drum',
-    celebration: 'fist_pump',
-  }
-
-  it('publishes joined and updated avatar metadata for lobby and seated players', () => {
-    const { room, server } = createHarness()
-    const alice = joinPlayer(server, room, 'avatar-alice', 'Alice', undefined, {
-      avatar: firstAvatar,
-    })
-    const bob = joinPlayer(server, room, 'avatar-bob', 'Bob')
-
-    expect(
-      lastMessage(alice.connection, 'room_snapshot')?.state.lobbyPlayers
-        .find(player => player.id === alice.playerId)?.avatar
-    ).toEqual(firstAvatar)
-
-    seatPlayer(server, alice.connection, 0)
-    expect(
-      lastMessage(alice.connection, 'room_snapshot')?.state.players
-        .find(player => player.id === alice.playerId)?.avatar
-    ).toEqual(firstAvatar)
-
-    send(server, alice.connection, { type: 'update_avatar', avatar: updatedAvatar })
-    const updatedSnapshot = lastMessage(alice.connection, 'room_snapshot')?.state
-    expect(updatedSnapshot?.players.find(player => player.id === alice.playerId)?.avatar)
-      .toEqual(updatedAvatar)
-    expect(updatedSnapshot?.lobbyPlayers.find(player => player.id === alice.playerId)?.avatar)
-      .toEqual(updatedAvatar)
-    expect(
-      lastMessage(bob.connection, 'room_snapshot')?.state.players
-        .find(player => player.id === alice.playerId)?.avatar
-    ).toEqual(updatedAvatar)
-  })
-
-  it('keeps legacy metadata optional and refreshes supplied avatar data on reconnect', () => {
-    const { room, server } = createHarness()
-    const alice = joinPlayer(server, room, 'avatar-original', 'Alice')
-    expect(
-      lastMessage(alice.connection, 'room_snapshot')?.state.lobbyPlayers
-        .find(player => player.id === alice.playerId)?.avatar
-    ).toBeUndefined()
-
-    const reconnected = joinPlayer(
-      server,
-      room,
-      'avatar-reconnected',
-      'Alice',
-      alice.reconnectToken,
-      { avatar: updatedAvatar }
-    )
-
-    expect(reconnected.playerId).toBe(alice.playerId)
-    expect(
-      lastMessage(reconnected.connection, 'room_snapshot')?.state.lobbyPlayers
-        .find(player => player.id === alice.playerId)?.avatar
-    ).toEqual(updatedAvatar)
-  })
 })
 
 describe('PokerRoom run it twice consent', () => {

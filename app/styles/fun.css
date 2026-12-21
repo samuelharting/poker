@@ -190,11 +190,6 @@
   initial-value: #f2c766;
 }
 
-@keyframes fun-water-bob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2px); }
-}
-
 /* --- Sober tax: 😐 −$10 near your hand, coins draining into the pot -------- */
 
 .sober-tax-chip {

@@ -934,11 +934,6 @@
 
 /* Rabbit hunt: the unplayed streets are named, clearly marked as not played. */
 
-@keyframes rabbit-tag-in {
-  from { opacity: 0; transform: translateY(-6px); }
-  to { opacity: 1; transform: none; }
-}
-
 /* "See / Ask" for a folded viewer: one quiet control per plate that only
    appears on the plate you point at (or focus). A running request keeps its
    Waiting / Shown / Hidden pill visible. */

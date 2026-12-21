@@ -13,7 +13,8 @@ import type {
 import type { BettingRound, HandExitReason, ShowCardsMode, TableState } from '../lib/poker/types'
 import type { CardRevealRequest, HandHistoryEntry, InternalGameState, InternalPlayer, LobbyPlayer, PlayerStats, SeatPlayer } from '../lib/poker/types'
 import { buildHandHistoryEntry, upsertHandHistory, type HandForensics } from '../lib/poker/handHistory'
-import { normalizePlayerUsername, type PlayerAvatarCustomization } from '../lib/profile'
+import { normalizePlayerUsername } from '../lib/profile'
+import { drawTableLook, sameLook, type TableLook } from '../lib/tableLook'
 import {
   advanceAllInRunout,
   canPlayerRaise,
@@ -179,7 +180,6 @@ interface TableSettings {
 interface PlayerProfileRecord {
   email: string
   venmoUsername: string
-  avatar?: PlayerAvatarCustomization
 }
 
 interface TrackedPlayerStats {
@@ -199,6 +199,8 @@ interface RoomData {
   reconnectTokens: Record<string, string>
   playerNicknames: Record<string, string>
   playerProfiles: Record<string, PlayerProfileRecord>
+  /** The look drawn for each player this session, by name (bots by id). Optional so older saves load. */
+  looks?: Record<string, TableLook>
   statsByUsername: Record<string, TrackedPlayerStats>
   countedHandPlayers: Record<string, true>
   countedFolds: Record<string, true>
@@ -1140,7 +1142,6 @@ export default class PokerRoom implements PartyServer {
       this.data.playerProfiles[playerId] = {
         email: entry.profile?.email ?? '',
         venmoUsername: entry.profile?.venmoUsername ?? '',
-        avatar: entry.profile?.avatar,
       }
       this.data.membership.joinedAt[playerId] = Date.now()
       this.ensurePlayerStats(playerId)
@@ -1278,12 +1279,12 @@ export default class PokerRoom implements PartyServer {
             msg.nickname,
             msg.email,
             msg.venmoUsername,
-            msg.avatar,
             msg.reconnectToken
           )
           break
         case 'update_avatar':
-          this.handleUpdateAvatar(sender, msg.avatar)
+          // Older clients still have a picker. Looks are drawn by the table now.
+          this.sendActionResult(sender)
           break
         case 'seat_me':
           this.handleSeatMe(sender, msg.seatIndex)
@@ -1509,7 +1510,6 @@ export default class PokerRoom implements PartyServer {
     nickname: string,
     email = '',
     venmoUsername = '',
-    avatar?: PlayerAvatarCustomization,
     reconnectToken?: string
   ) {
     const trimmed = nickname.trim().slice(0, 20)
@@ -1532,7 +1532,7 @@ export default class PokerRoom implements PartyServer {
       : undefined
 
     if (reconnectPlayerId) {
-      this.resumePlayer(conn, reconnectPlayerId, email, venmoUsername, avatar)
+      this.resumePlayer(conn, reconnectPlayerId, email, venmoUsername)
       return
     }
 
@@ -1549,7 +1549,7 @@ export default class PokerRoom implements PartyServer {
         )
         return
       }
-      this.resumePlayer(conn, namedPlayerId, email, venmoUsername, avatar)
+      this.resumePlayer(conn, namedPlayerId, email, venmoUsername)
       return
     }
 
@@ -1572,7 +1572,7 @@ export default class PokerRoom implements PartyServer {
       }
       this.data.playerNicknames[leavingSeat.id] = leavingSeat.nickname
       this.data.reconnectTokens[leavingSeat.id] = generateReconnectToken()
-      this.resumePlayer(conn, leavingSeat.id, email, venmoUsername, avatar)
+      this.resumePlayer(conn, leavingSeat.id, email, venmoUsername)
       return
     }
 
@@ -1581,7 +1581,7 @@ export default class PokerRoom implements PartyServer {
     this.bindConnection(conn, playerId)
     this.data.reconnectTokens[playerId] = generateReconnectToken()
     this.data.playerNicknames[playerId] = trimmed
-    this.data.playerProfiles[playerId] = { email, venmoUsername, avatar }
+    this.data.playerProfiles[playerId] = { email, venmoUsername }
     this.data.membership.joinedAt[playerId] = Date.now()
     this.ensureStats(normalizePlayerUsername(trimmed))
     if (previousPlayerId) this.forgetIfNeverPlayed(previousPlayerId)
@@ -1631,8 +1631,7 @@ export default class PokerRoom implements PartyServer {
     conn: Connection,
     playerId: string,
     email: string,
-    venmoUsername: string,
-    avatar?: PlayerAvatarCustomization
+    venmoUsername: string
   ) {
     const previousConnId = this.data.playerToConnection[playerId]
     if (previousConnId && previousConnId !== conn.id) {
@@ -1653,11 +1652,8 @@ export default class PokerRoom implements PartyServer {
       this.data.hostId = playerId
     }
     if (!this.data.playerProfiles[playerId]) {
-      this.data.playerProfiles[playerId] = { email, venmoUsername, avatar }
+      this.data.playerProfiles[playerId] = { email, venmoUsername }
     } else {
-      if (avatar) {
-        this.data.playerProfiles[playerId].avatar = avatar
-      }
       if (venmoUsername) {
         this.data.playerProfiles[playerId].venmoUsername = venmoUsername
       }
@@ -1743,22 +1739,22 @@ export default class PokerRoom implements PartyServer {
     this.broadcastState()
   }
 
-  private handleUpdateAvatar(conn: Connection, avatar: PlayerAvatarCustomization) {
-    const playerId = this.data.connectionToPlayer[conn.id]
-    if (!playerId) {
-      this.sendActionFailed(conn, 'Join the room before updating your avatar')
-      return
-    }
-
-    const profile = this.data.playerProfiles[playerId]
-    if (!profile) {
-      this.sendActionFailed(conn, 'Player profile not found')
-      return
-    }
-
-    profile.avatar = avatar
-    this.sendActionResult(conn, 'Avatar updated')
-    this.broadcastState()
+  /**
+   * This player's look for the session. Drawn once, kept by name, so a refresh,
+   * a reconnect or leaving and coming back changes nothing. `seating`: they are
+   * taking a seat now, so if someone took the same look meanwhile they get a new one.
+   */
+  private lookFor(playerId: string, seating = false): TableLook {
+    const looks = this.data.looks ??= {}
+    const key = this.ledgerKeyFor(playerId) ?? playerId
+    const mine = looks[key]
+    if (mine && !seating) return mine
+    const others = this.data.gameState.players
+      .filter(player => player.id !== playerId)
+      .map(player => looks[this.ledgerKeyFor(player.id) ?? player.id])
+      .filter((look): look is TableLook => Boolean(look))
+    if (mine && !others.some(look => sameLook(look, mine))) return mine
+    return looks[key] = drawTableLook(`${this.data.sessionId}:${key}`, others)
   }
 
   private findAvailableSeat(preferredSeat?: number): number {
@@ -1811,6 +1807,7 @@ export default class PokerRoom implements PartyServer {
     }
 
     this.data.gameState.players.push(newPlayer)
+    this.lookFor(playerId, true)
     this.data.gameState.players.sort((a, b) => a.seatIndex - b.seatIndex)
     this.syncActingPlayerIndex()
     delete this.data.spectatorIds[playerId]
@@ -1934,6 +1931,7 @@ export default class PokerRoom implements PartyServer {
       }
 
       this.data.gameState.players.push(botPlayer)
+      this.lookFor(botId, true)
     }
 
     this.data.gameState.players.sort((a, b) => a.seatIndex - b.seatIndex)
@@ -5075,7 +5073,8 @@ export default class PokerRoom implements PartyServer {
         return {
           id,
           nickname: seatedPlayer?.nickname ?? this.data.playerNicknames[id] ?? 'Player',
-          avatar: this.data.playerProfiles[id]?.avatar,
+          // Only once seated: watchers have no body at the table.
+          avatar: this.data.looks?.[this.ledgerKeyFor(id) ?? id],
           venmoUsername: this.data.playerProfiles[id]?.venmoUsername,
           stats: this.getPublicStats(id),
           stack: seatedPlayer?.stack ?? this.data.spectatorStacks[id] ?? 0,
@@ -5120,7 +5119,7 @@ export default class PokerRoom implements PartyServer {
     return {
       ...player,
       ...(seatedAt !== undefined ? { seatedAt } : {}),
-      avatar: this.data.playerProfiles[player.id]?.avatar,
+      avatar: this.lookFor(player.id),
       venmoUsername: this.data.playerProfiles[player.id]?.venmoUsername,
       stats: this.getPublicStats(player.id),
       drinkCapable: this.isDrinkCapable(player),

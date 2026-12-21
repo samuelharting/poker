@@ -4,64 +4,6 @@
 
 /* Four tabs (Settings, Outfit, Players, Leaderboard): the leaderboard is last. */
 
-.ledger-panel {
-  --ledger-up: var(--c-felt-300, #39c795);
-  --ledger-down: var(--c-ruby-500, #e2505c);
-}
-
-.ledger-you {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-}
-
-.ledger-you-copy {
-  display: grid;
-  gap: var(--sp-2, 8px);
-  min-width: 0;
-}
-
-.ledger-you-copy strong {
-  color: var(--c-text-1, #f4efe4);
-}
-
-.ledger-rule {
-  color: var(--c-text-3, #8a9792);
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.ledger-you-action {
-  display: grid;
-  justify-items: end;
-  gap: 6px;
-  max-width: 220px;
-}
-
-.ledger-rebuy-btn {
-  min-height: 44px;
-  padding: 0 18px;
-  white-space: nowrap;
-}
-
-.ledger-rebuy-reason {
-  color: var(--c-text-3, #8a9792);
-  font-size: 12px;
-  line-height: 1.35;
-  text-align: right;
-}
-
-.ledger-section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2, 8px);
-}
-
-.ledger-settle-btn {
-  min-height: 38px;
-}
-
 .ledger-net[data-sign='up'] {
   color: var(--c-felt-300, #39c795);
 }
@@ -307,13 +249,18 @@
 
 .ledger-venmo-form {
   display: flex;
+  margin-top: 14px;
   flex-wrap: wrap;
   align-items: end;
   gap: var(--sp-3, 12px);
 }
 
 .ledger-venmo-field {
+  display: grid;
   flex: 1 1 200px;
+  gap: 6px;
+  color: var(--c-text-2, #c3c8cd);
+  font-size: 13px;
 }
 
 .ledger-venmo-input {
@@ -329,39 +276,19 @@
 
 .ledger-venmo-input input {
   flex: 1;
+  box-sizing: border-box;
   min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9px;
+  background: #24272b;
+  color: #f1f3f4;
+  font: 600 16px / 1 var(--font-ui);
 }
 
 .ledger-venmo-input input[aria-invalid='true'] {
   border-color: var(--c-ruby-500, #e2505c);
-}
-
-.ledger-events {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ledger-events li {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--sp-3, 12px);
-  color: var(--c-text-2, #bdc6c1);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.ledger-events li[data-kind='rebuy'] span {
-  color: var(--c-brass-200, #ffe7ad);
-}
-
-.ledger-events time {
-  flex: none;
-  color: var(--c-text-3, #8a9792);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Overlays: rebuy confirmation and the end-of-night card. */
@@ -859,18 +786,6 @@
 }
 
 @media (max-width: 520px) {
-  .ledger-you {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .ledger-you-action {
-    justify-items: stretch;
-    max-width: none;
-  }
-
-  .ledger-rebuy-reason {
-    text-align: left;
-  }
 
   .ledger-table {
     font-size: 13px;
@@ -910,7 +825,6 @@
     flex: 1;
   }
 }
-
 
 /* Leaderboard ranks: gold, silver and bronze for the top winners. */
 .ledger-rank-col {

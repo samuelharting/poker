@@ -886,22 +886,6 @@
 }
 
 /* A bet or raise lands: the label pops and flashes once (about 0.8 s). */
-@keyframes r10-bet-land {
-  0% {
-    opacity: 0;
-    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% + 4px)) scale(0.7);
-    box-shadow: 0 0 0 0 var(--bet-glow);
-  }
-  30% {
-    opacity: 1;
-    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 6px)) scale(1.2);
-    box-shadow: 0 0 0 5px var(--bet-glow), 0 0 28px 10px var(--bet-glow);
-  }
-  100% {
-    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 6px)) scale(1);
-    box-shadow: 0 0.22em 0.7em rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(0, 0, 0, 0.55);
-  }
-}
 
 /* A folded player's chips stay out this street: keep their label legible. */
 .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat.is-folded .cinematic-seat-bet {
