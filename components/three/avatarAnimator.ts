@@ -64,6 +64,28 @@ import {
   type ReactionState,
 } from './avatarReactions'
 import { chatLaughAmount, chatTalkAmount, chatWeight, listenerNod, speechBeat, yawnAmount, type TableChat } from './tableTalk'
+import {
+  ALLIN_NERVOUS,
+  BIG_BET_FACING,
+  BIG_POT_BLINDS,
+  CHECK_KNUCKLE,
+  FACING_CHIN,
+  FACING_NECK,
+  FACING_STARE,
+  FACING_TANK,
+  LOSS_CROSSED,
+  LOSS_EXHALE,
+  LOSS_HEADHANDS,
+  LOSS_STARE,
+  WIN_FIST,
+  WIN_LEAN,
+  WIN_RAKE,
+  WIN_SMUG,
+  pickEveryday,
+  pickReaction,
+  potHeat,
+  type ReactionFamily,
+} from './avatarEventReactions'
 
 /**
  * Procedural performance layer for seated rigged avatars.
@@ -269,6 +291,24 @@ export interface AvatarAnimatorInput {
   idleBlocked?: boolean
   /** The room can show chips in this seat's hand for an idle chip trick (see state.chipTrickAt). */
   chipTricks?: boolean
+  /**
+   * (Players alive round) The hand this seat is in, as the server numbers it (the same string on
+   * every client): wins and losses pick their style from it (avatarEventReactions.ts).
+   */
+  handKey?: string
+  /** This turn's key from server values (hand, street, the bet faced): the facing-a-bet style. */
+  turnKey?: string
+  /** The biggest the pot got this hand, in big blinds (a big pot gets the big win / loss reactions). */
+  potBlinds?: number
+  /** Seat-space bearing to the room's TV [yaw, pitch (+ down)], or null where it is not on show or behind them. */
+  tvBearing?: readonly [number, number] | null
+  /** Big idles under way at the other seats right now: how many, and a bit mask of their kinds (avatarIdleCrowd.ts). */
+  idleCrowd?: { count: number; kinds: number } | null
+  /**
+   * Dev review: play this reaction now (avatarReactionFeed.ts, window.__react); `elapsed` pins its
+   * clock for stills. Family 'idle' plays big idle kind `style`.
+   */
+  reaction?: { family: ReactionFamily | 'idle'; style: number; elapsed?: number } | null
 }
 
 interface Spring {
@@ -296,7 +336,36 @@ export interface AvatarAnimatorState {
   actingSince: number
   heatSince: number
   lastHeat: number
-  thinkingStyle: 0 | 1 | 2
+  /**
+   * How they think on their turn: 0 chin rest, 1 chip riffle, 2 lean-in fists; facing a big bet
+   * (avatarEventReactions.ts FACING_*): 3 tank, 4 rub the neck, 5 stare the bettor down (chin rest is 0).
+   */
+  thinkingStyle: number
+  /** When the thinking pose stopped (the turn ended or the action began): it eases out from there instead of snapping off. */
+  actingEndedAt: number
+  /** The thinking pose's weight when it stopped (0: nothing to ease out). */
+  thinkingOut: number
+  /** (Players alive round) The facing / big-win / big-loss / all-in style picked last (-1: none), never repeated. */
+  lastFacing: number
+  lastBigWin: number
+  lastBigLoss: number
+  lastAllIn: number
+  /** The big style of the win / loss under way (-1: an everyday one), for the face director. */
+  bigWinStyle: number
+  bigLossStyle: number
+  /** All-in: the style (ALL_IN_*, -1 none), the action it was picked for, and the hold after the shove (eased 0..1). */
+  allInStyle: number
+  allInKey: string
+  allInHold: number
+  /** The win / loss under way was released at this time (it eases out instead of snapping off). */
+  winnerEndedAt: number
+  loserEndedAt: number
+  winFade: number
+  loseFade: number
+  /** Fallback event counter (no server hand key): still a different pick per event. */
+  eventCount: number
+  /** 1 at rest, 0.35 while acting or in a cue: the stance and posture settle, eased (no step when the turn ends). */
+  settleActing: number
   /** How this loss is taken (picked when it lands; a bad beat after a big bet leans to head-in-hands). */
   loserStyle: number
   /** The beat after the winner's celebration: 0 lounge, 1 laugh back, 2 point at the pot, 3 pull-down fist pump. */
@@ -516,7 +585,7 @@ export function getChipTrickCarry(elapsed: number, duration: number) {
 }
 /** Big idles (see 7c): how many kinds, and how long each lasts. */
 const BIG_IDLE_KINDS = 8
-const BIG_IDLE_SECONDS = [2.8, 4.2, 2.8, 2.8, 3.2, 4.5, 3.4, 2.6, 4.6, 2.6, 2.9, 4.6, 4.2, 3.8, 3.2, 6.4, 3.6, 4.4] as const
+const BIG_IDLE_SECONDS = [2.8, 4.2, 2.8, 2.8, 3.2, 4.5, 3.4, 2.6, 4.6, 2.6, 2.9, 4.6, 4.2, 3.8, 3.2, 6.4, 3.6, 4.4, 4.6, 4.4] as const
 /**
  * Life idles (arms round), realistic bodies only: small things real players do between hands.
  * Each player has their own favourites (weights by seed) and never does the same one twice running.
@@ -530,7 +599,10 @@ export const IDLE_SIP = 14
 export const IDLE_LEAN_BACK = 15
 export const IDLE_DRUM = 16
 export const IDLE_SQUARE_CHIPS = 17
-export const LIFE_IDLES = [IDLE_CHIN_RUB, IDLE_KNUCKLES, IDLE_WATCH, IDLE_SIP, IDLE_LEAN_BACK, IDLE_DRUM, IDLE_SQUARE_CHIPS] as const
+/** (Players alive round) A look up at the TV on the wall (only where it is on and in front of them), and a seated neck-and-shoulder stretch. */
+export const IDLE_TV = 18
+export const IDLE_STRETCH = 19
+export const LIFE_IDLES = [IDLE_CHIN_RUB, IDLE_KNUCKLES, IDLE_WATCH, IDLE_SIP, IDLE_LEAN_BACK, IDLE_DRUM, IDLE_SQUARE_CHIPS, IDLE_TV, IDLE_STRETCH] as const
 /** How often a realistic body's big idle is one of the life idles instead of a chip or card habit. */
 const LIFE_IDLE_SHARE = 0.55
 
@@ -564,6 +636,9 @@ function lifeIdleAllowed(state: AvatarAnimatorState, input: AvatarAnimatorInput,
   // The glass is the room's to show: only where it says a sip can play.
   if (kind === IDLE_SIP) return Boolean(input.canSip)
   if (kind === IDLE_SQUARE_CHIPS) return (input.stackHeight ?? 0) > 0.02
+  if (kind === IDLE_TV) return Boolean(input.tvBearing)
+  // (Two seats never play the same life idle at once: avatarIdleCrowd.ts.)
+  if (input.idleCrowd && (input.idleCrowd.kinds & (1 << kind)) !== 0) return false
   return true
 }
 /**
@@ -574,6 +649,12 @@ function lifeIdleAllowed(state: AvatarAnimatorState, input: AvatarAnimatorInput,
 const REALISTIC_BIG_IDLES = [4, 5, 6, 7, 8, 8, 9, 10] as const
 /** Most the face may pitch down, summed over the spine (radians). */
 const MAX_FACE_PITCH = 0.42
+/** (Players alive round) At most this many seats play a big idle at the same time (avatarIdleCrowd.ts). */
+export const IDLE_CROWD_MAX = 2
+/** (Players alive round) A win or loss pose eases out over this long when the hand moves on (s). */
+const WIN_LOSS_RELEASE = 0.7
+/** The thinking pose eases out under the action over this long when the turn ends (s). */
+const THINK_RELEASE = 0.4
 
 export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorState {
   let hash = 2166136261
@@ -607,6 +688,23 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
     heatSince: Number.NEGATIVE_INFINITY,
     lastHeat: 0,
     thinkingStyle: Math.floor(random() * 3) as 0 | 1 | 2,
+    actingEndedAt: Number.NEGATIVE_INFINITY,
+    thinkingOut: 0,
+    lastFacing: -1,
+    lastBigWin: -1,
+    lastBigLoss: -1,
+    lastAllIn: -1,
+    bigWinStyle: -1,
+    bigLossStyle: -1,
+    allInStyle: -1,
+    allInKey: '',
+    allInHold: 0,
+    winnerEndedAt: Number.NEGATIVE_INFINITY,
+    loserEndedAt: Number.NEGATIVE_INFINITY,
+    winFade: 0,
+    loseFade: 0,
+    eventCount: 0,
+    settleActing: 1,
     loserStyle: 0,
     winFlair: 0,
     realWinBeat: 0,
@@ -1076,29 +1174,133 @@ function railSlap(elapsed: number) {
  * habit (by seed) with some randomness so the same player varies hand to hand.
  */
 function pickLoserStyle(state: AvatarAnimatorState, input: AvatarAnimatorInput): number {
-  const roll = state.random()
+  // (Players alive round) Picked from server values (the player, the hand), so every client sees
+  // the same loss. The old random draw is still taken so the seat's random sequence is unchanged.
+  void state.random()
+  state.eventCount += 1
+  const key = reactionEventKey(state, input, 'loss')
+  const forced = input.reaction?.family === 'bigloss' ? input.reaction.style : -1
+  const big = forced >= 0 || isBigPot(input)
+  if (input.realistic && big) {
+    let style = forced >= 0 ? forced : pickReaction('bigloss', reactionWho(state, input), key, Math.max(potHeat(input.potBlinds ?? 0), input.wagerIntensity), state.lastBigLoss)
+    if (forced < 0 && bigLossToStyle(style) === state.loserStyle) style = (style + 1) % 4
+    state.lastBigLoss = style
+    state.bigLossStyle = style
+    return bigLossToStyle(style)
+  }
+  state.bigLossStyle = -1
+  if (input.realistic) {
+    // Everyday losses: hand over the face, "ugh", or a toss of the hand.
+    const previous = EVERYDAY_LOSSES.indexOf(state.loserStyle as 0 | 2 | 4)
+    return EVERYDAY_LOSSES[pickEveryday('loss', reactionWho(state, input), key, EVERYDAY_LOSSES.length, previous)]!
+  }
+  const roll = reactionHash01(`loss-roll:${input.playerId}:${key}`)
   const badBeat = input.wagerIntensity >= 0.55
   if (badBeat) return roll < 0.55 ? 3 : roll < 0.8 ? 4 : Math.floor(state.seed * 3) % 3
   if (roll < 0.55) return Math.floor(state.seed * 3) % 3
   return roll < 0.7 ? 4 : roll < 0.8 ? 3 : Math.floor(roll * 30) % 3
 }
 
+/** Realistic loss styles: 0 hand over the face, 1 lean back and exhale, 2 ugh, 3 arms crossed, 4 toss, 5 head in both hands, 6 stare at the board. */
+const EVERYDAY_LOSSES = [0, 2, 4] as const
+function bigLossToStyle(style: number) {
+  return style === LOSS_HEADHANDS ? 5 : style === LOSS_STARE ? 6 : style === LOSS_EXHALE ? 1 : style === LOSS_CROSSED ? 3 : 1
+}
+/** Realistic win beats: 0 nod, 1 small fist, 2 square the chips, 3 lean back, 4 big fist pump, 5 smug nod, 6 the big rake. */
+const EVERYDAY_WINS = [0, 1, 2, 3] as const
+function bigWinToBeat(style: number) {
+  return style === WIN_LEAN ? 3 : style === WIN_FIST ? 4 : style === WIN_SMUG ? 5 : style === WIN_RAKE ? 6 : 4
+}
+
+/** All in and waiting for the cards (the hold after the shove plays): not acting, not mid-gesture, the hand not over. */
+function allInHoldGoal(state: AvatarAnimatorState, input: AvatarAnimatorInput, reaction: AvatarAnimatorInput['reaction']) {
+  if (state.allInStyle < 0) return false
+  if (reaction?.family === 'allin') return !input.cueActive
+  return Boolean(input.social?.allIn) && input.hasCards && !input.folded && !input.acting && !input.cueActive && !input.winner &&
+    !input.loser && !input.passedOut && !input.peeking && input.drinkElapsed == null && !input.punch && input.punchedElapsed == null &&
+    input.shotElapsed == null && !input.flipOff && !input.chipFlick && input.blackoutElapsed == null && input.bonkElapsed == null
+}
+
+function isBigPot(input: AvatarAnimatorInput) {
+  return (input.potBlinds ?? 0) >= BIG_POT_BLINDS
+}
+
+/** A key every client shares (the server's hand number), or this seat's own event count where there is none. */
+function reactionEventKey(state: AvatarAnimatorState, input: AvatarAnimatorInput, salt: string) {
+  return input.handKey ? `${input.handKey}:${salt}` : `local${state.eventCount}:${salt}`
+}
+
+/** Who is reacting, for the pickers: the player id and the seat seed (both from the player id, so the same on every client). */
+function reactionWho(state: AvatarAnimatorState, input: AvatarAnimatorInput) {
+  return `${input.playerId}#${Math.round(state.seed * 1e6)}`
+}
+
+function reactionHash01(text: string) {
+  let h = 2166136261
+  for (let index = 0; index < text.length; index += 1) {
+    h ^= text.charCodeAt(index)
+    h = Math.imul(h, 16777619)
+  }
+  h ^= h >>> 16
+  h = Math.imul(h, 0x85ebca6b)
+  h ^= h >>> 13
+  return (h >>> 0) / 4294967296
+}
+
 /**
  * Realistic winners (Round 10): the beat after the rake. A huge pot usually gets the one
  * weighted fist pump; otherwise a beat from the player's habit (by seed) or a random one,
  * never the same one this player did last time.
+ * (Players alive round: a big pot plays one of the big-win styles, avatarEventReactions.ts; all of
+ * it picked from server values, the same on every client.)
  */
-/** How long each realistic win beat lasts (nod, small fist, square the chips, lean back, big pump). */
-const REAL_WIN_BEAT_SECONDS = [2.0, 1.55, 2.4, 3.0, 1.9] as const
+/** How long each realistic win beat lasts (nod, small fist, square the chips, lean back, big pump, smug nod, big rake). */
+const REAL_WIN_BEAT_SECONDS = [2.0, 1.55, 2.4, 3.0, 1.9, 2.6, 2.8] as const
 
 function pickRealWinBeat(state: AvatarAnimatorState, input: AvatarAnimatorInput): number {
-  const roll = state.random()
-  const huge = Math.max(input.tableHeat, input.wagerIntensity) > 0.72
-  let beat = huge && roll < 0.65 ? 4 : roll < 0.5 ? Math.floor(state.seed * 4) : Math.floor(state.random() * 4)
-  if (input.celebration === 'fist_pump' && !huge && roll > 0.8) beat = 1
-  if (beat === state.lastRealWinBeat) beat = (beat + 1 + Math.floor(state.random() * 3)) % 4
+  // (The old random draws are still taken: the seat's random sequence stays where it was.)
+  void state.random()
+  void state.random()
+  state.eventCount += 1
+  const key = reactionEventKey(state, input, 'win')
+  const forced = input.reaction?.family === 'bigwin' ? input.reaction.style : -1
+  let beat: number
+  if (forced >= 0 || isBigPot(input)) {
+    let style = forced >= 0 ? forced : pickReaction('bigwin', reactionWho(state, input), key, Math.max(potHeat(input.potBlinds ?? 0), input.tableHeat), state.lastBigWin)
+    if (forced < 0 && bigWinToBeat(style) === state.lastRealWinBeat) style = (style + 1) % 4
+    state.lastBigWin = style
+    state.bigWinStyle = style
+    beat = bigWinToBeat(style)
+  } else {
+    state.bigWinStyle = -1
+    const previous = EVERYDAY_WINS.indexOf(state.lastRealWinBeat as 0 | 1 | 2 | 3)
+    beat = EVERYDAY_WINS[pickEveryday('win', reactionWho(state, input), key, EVERYDAY_WINS.length, previous)]!
+    if (input.celebration === 'fist_pump' && beat === 0 && state.lastRealWinBeat !== 1) beat = 1
+  }
   state.lastRealWinBeat = beat
   return beat
+}
+
+/** Their thinking style for this turn (see AvatarAnimatorState.thinkingStyle): facing a big bet, one of the facing styles. */
+function pickThinkingStyle(state: AvatarAnimatorState, input: AvatarAnimatorInput): number {
+  void state.random()
+  state.eventCount += 1
+  const forced = input.reaction?.family === 'facing' ? input.reaction.style : -1
+  const facing = input.social?.facingBet ?? 0
+  const key = input.turnKey ? `${input.turnKey}:think` : `local${state.eventCount}:think`
+  if (forced >= 0 || (input.realistic && facing >= BIG_BET_FACING)) {
+    const style = forced >= 0 ? forced : pickReaction('facing', reactionWho(state, input), key, (facing - BIG_BET_FACING) / (1 - BIG_BET_FACING), state.lastFacing)
+    state.lastFacing = style
+    return facingToThinking(style)
+  }
+  return pickEveryday('think', reactionWho(state, input), key, 3, state.thinkingStyle < 3 ? state.thinkingStyle : -1)
+}
+function facingToThinking(style: number) {
+  return style === FACING_CHIN ? 0 : style === FACING_TANK ? 3 : style === FACING_NECK ? 4 : style === FACING_STARE ? 5 : 0
+}
+/** The facing style (avatarEventReactions FACING_*) of a thinking style, or -1 for the everyday ones (riffle, fists). */
+export function thinkingToFacing(thinking: number) {
+  return thinking === 0 ? FACING_CHIN : thinking === 3 ? FACING_TANK : thinking === 4 ? FACING_NECK : thinking === 5 ? FACING_STARE : -1
 }
 
 /** The beat after the celebration, leaning on the player's celebration style. */
@@ -1169,7 +1371,7 @@ function isFreeToChat(state: AvatarAnimatorState, input: AvatarAnimatorInput) {
     input.blackoutElapsed == null && input.dazedElapsed == null &&
     input.tableHeat < 0.3 && (input.boardRevealAge ?? Number.POSITIVE_INFINITY) > 2.2 &&
     !Number.isFinite(state.peekStartedAt) && !Number.isFinite(state.bigIdleStartedAt) && !Number.isFinite(state.microStartedAt) &&
-    !Number.isFinite(state.livePeekSince) && !(input.time - state.livePeekEndedAt < 1)
+    !Number.isFinite(state.livePeekSince) && !(input.time - state.livePeekEndedAt < 1) && !(state.allInHold > 0.01)
 }
 
 /**
@@ -1223,27 +1425,64 @@ export function computeAvatarTargetPose(
   const cards048 = writeCards048(anchors)
 
   // Transition bookkeeping.
-  if (input.winner && !Number.isFinite(state.winnerSince)) {
+  // (Players alive round) A win or a loss that ends eases out over WIN_LOSS_RELEASE seconds (the
+  // section keeps drawing at a falling weight) instead of dropping its pose in one frame.
+  const reaction = input.reaction ?? null
+  const winLive = input.winner && Number.isFinite(state.winnerSince) && !(state.winnerEndedAt >= state.winnerSince)
+  if (input.winner && !winLive) {
     state.winnerSince = time
+    state.winnerEndedAt = Number.NEGATIVE_INFINITY
     state.winFlair = pickWinFlair(state, input)
     state.realWinBeat = pickRealWinBeat(state, input)
   }
-  if (!input.winner) state.winnerSince = Number.NEGATIVE_INFINITY
-  if (input.loser && !Number.isFinite(state.loserSince)) {
+  if (!input.winner && Number.isFinite(state.winnerSince) && !(state.winnerEndedAt >= state.winnerSince)) state.winnerEndedAt = time
+  state.winFade = input.winner ? 1 : Number.isFinite(state.winnerSince) ? 1 - smoothStep((time - state.winnerEndedAt) / WIN_LOSS_RELEASE) : 0
+  if (!input.winner && state.winFade <= 0) state.winnerSince = Number.NEGATIVE_INFINITY
+  const loseLive = input.loser && Number.isFinite(state.loserSince) && !(state.loserEndedAt >= state.loserSince)
+  if (input.loser && !loseLive) {
     state.loserSince = time
-    const lastLoss = state.loserStyle
+    state.loserEndedAt = Number.NEGATIVE_INFINITY
     state.loserStyle = pickLoserStyle(state, input)
-    // Realistic bodies never take two losses in a row the same way.
-    if (input.realistic && state.loserStyle % 5 === lastLoss % 5) state.loserStyle = (state.loserStyle + 1 + Math.floor(state.random() * 4)) % 5
   }
-  if (!input.loser) state.loserSince = Number.NEGATIVE_INFINITY
+  if (!input.loser && Number.isFinite(state.loserSince) && !(state.loserEndedAt >= state.loserSince)) state.loserEndedAt = time
+  state.loseFade = input.loser ? 1 : Number.isFinite(state.loserSince) ? 1 - smoothStep((time - state.loserEndedAt) / WIN_LOSS_RELEASE) : 0
+  if (!input.loser && state.loseFade <= 0) state.loserSince = Number.NEGATIVE_INFINITY
   if (input.folded && !Number.isFinite(state.foldedSince)) state.foldedSince = time
   if (!input.folded) state.foldedSince = Number.NEGATIVE_INFINITY
   if (input.acting && !Number.isFinite(state.actingSince)) {
     state.actingSince = time
-    state.thinkingStyle = Math.floor(state.random() * 3) as 0 | 1 | 2
+    state.thinkingStyle = pickThinkingStyle(state, input)
   }
   if (!input.acting) state.actingSince = Number.NEGATIVE_INFINITY
+  // Dev review (avatarReactionDebug.ts): a forced reaction holds its style, and `elapsed` pins its clock.
+  if (reaction) {
+    const pinned = typeof reaction.elapsed === 'number' ? time - reaction.elapsed : Number.NaN
+    if (reaction.family === 'bigwin' && input.winner) {
+      state.bigWinStyle = reaction.style
+      state.realWinBeat = bigWinToBeat(reaction.style)
+      if (pinned === pinned) state.winnerSince = pinned - 0.3 * seed
+    } else if (reaction.family === 'bigloss' && input.loser) {
+      state.bigLossStyle = reaction.style
+      state.loserStyle = bigLossToStyle(reaction.style)
+      if (pinned === pinned) state.loserSince = pinned - 0.5 * seed
+    } else if (reaction.family === 'facing' && input.acting) {
+      state.thinkingStyle = facingToThinking(reaction.style)
+      if (pinned === pinned) state.actingSince = pinned
+    }
+  }
+  // (Players alive round) All-in: how this player goes all in (avatarEventReactions ALL_IN_*),
+  // picked once per hand from the server's hand number (the action key as a fallback), so every
+  // client agrees and the style holds through every street of the hand.
+  const allInForced = reaction?.family === 'allin' ? reaction.style : -1
+  const allInKey = input.handKey || input.actionKey
+  if (allInForced >= 0) {
+    state.allInStyle = allInForced
+    state.allInKey = allInKey
+  } else if (((input.cue === 'all_in' && input.cueActive) || input.social?.allIn) && state.allInKey !== allInKey) {
+    state.allInKey = allInKey
+    state.allInStyle = pickReaction('allin', reactionWho(state, input), allInKey || `local${state.eventCount}`, input.wagerIntensity, state.lastAllIn)
+    state.lastAllIn = state.allInStyle
+  }
   if (input.tableHeat > state.lastHeat + 0.2) state.heatSince = time
   state.lastHeat = input.tableHeat
 
@@ -1324,7 +1563,8 @@ export function computeAvatarTargetPose(
   }
   state.stance += (state.stanceTarget - state.stance) * (1 - Math.exp(-dt / 0.6))
   state.posture += (state.postureTarget - state.posture) * (1 - Math.exp(-dt / 0.9))
-  const settleBody = idleMotion * (input.acting || input.cueActive ? 0.35 : 1)
+  state.settleActing += ((input.acting || input.cueActive ? 0.35 : 1) - state.settleActing) * (1 - Math.exp(-dt / 0.25))
+  const settleBody = idleMotion * state.settleActing
   const stance = state.stance * settleBody
   const posture = state.posture * settleBody
   add(bones.Torso, 0, 0.042 * stance, 0.06 * stance)
@@ -1413,7 +1653,9 @@ export function computeAvatarTargetPose(
   const chat = input.chat ?? null
   const chatOn = chat !== null && motion > 0 && !quiet && isFreeToChat(state, input)
   state.chatOn = chatOn
-  const canIdle = !quiet && !chatOn && !input.idleBlocked && !input.acting && !input.cueActive && !input.folded && !input.winner && !input.loser && !input.passedOut && !input.punch && input.punchedElapsed == null
+  // (Players alive round: not while all in and holding the waiting pose, either.)
+  const canIdle = !quiet && !chatOn && !input.idleBlocked && !input.acting && !input.cueActive && !input.folded && !input.winner && !input.loser && !input.passedOut && !input.punch && input.punchedElapsed == null &&
+    !(state.allInHold > 0.01)
   // (Round 5: the random idle peek is off. A peek pose now always means a real look at the
   // cards, human or bot, so the tell can be trusted. The server gives bots real peeks.)
   if (IDLE_FAKE_PEEKS && canIdle && input.hasCards && time >= state.nextPeekAt && !Number.isFinite(state.peekStartedAt)) {
@@ -1622,7 +1864,7 @@ export function computeAvatarTargetPose(
     if (Number.isFinite(state.chipTrickAt)) {
       const e = time - state.chipTrickAt
       const duration = CHIP_TRICK_SECONDS[state.chipTrickKind] ?? 6
-      const on = trickFree && !input.acting && !input.cueActive && !chatOn && !input.idleBlocked && !input.winner && !input.loser
+      const on = trickFree && !input.acting && !input.cueActive && !chatOn && !input.idleBlocked && !input.winner && !input.loser && !(state.allInHold > 0.01)
       if (e > duration || !on) {
         state.chipTrickAt = Number.NEGATIVE_INFINITY
         state.nextChipTrickAt = time + (28 + state.random() * 40) * (calmMode ? 1.6 : 1)
@@ -1780,8 +2022,24 @@ export function computeAvatarTargetPose(
   }
 
   // 6. Thinking while it's their turn: chin rest, chip riffle, or a lean-in stare.
+  // (Players alive round) Facing a big bet, one of the facing styles (avatarEventReactions.ts):
+  // tank, chin rest, a rub of the neck, or a stare at the bettor. When the turn ends the pose eases
+  // out under the action (THINK_RELEASE) instead of snapping off.
+  let think = 0
   if (input.acting && !input.cueActive) {
-    const think = smoothStep((time - state.actingSince) / 0.55)
+    think = smoothStep((time - state.actingSince) / 0.55)
+    state.thinkingOut = think
+    state.actingEndedAt = Number.NaN
+  } else if (state.thinkingOut > 0) {
+    // The turn ended, or the action (call, fold, bet) began: the pose eases out under it.
+    if (!(state.actingEndedAt <= time)) state.actingEndedAt = time
+    think = state.thinkingOut * (1 - smoothStep((time - state.actingEndedAt) / THINK_RELEASE))
+    if (think <= 0.001) {
+      think = 0
+      state.thinkingOut = 0
+    }
+  }
+  if (think > 0) {
     const tap = Math.max(0, Math.sin(time * 9 + seed * 5)) * motion
     switch (state.thinkingStyle) {
       case 0:
@@ -1829,9 +2087,85 @@ export function computeAvatarTargetPose(
         handFrame(pose, 'L', think, 0.1, 0.1, 0.9)
         break
       }
+      case 3: {
+        // Tank: elbows on the rail, hands clasped in front of the mouth, very still; the eyes on
+        // the board and the bettor (face director). Every several seconds a slow breath out
+        // through the hands, the shoulders dropping with it.
+        const exhale = envelope(positiveModulo(time - 2.2 + seed * 3, 6.5), 1.6, 0.5, 0.8) * motion
+        add(bones.Chest, 0.15, 0, 0, think)
+        add(bones.Torso, 0.04, 0, 0, think)
+        add(bones.Head, 0.04 - 0.03 * exhale, 0, 0.03 * (seed < 0.5 ? 1 : -1), think)
+        add(bones.ShoulderR, 0, 0, 0.04 - 0.05 * exhale, think)
+        add(bones.ShoulderL, 0, 0, -0.04 + 0.05 * exhale, think)
+        // Wrists under the chin and in front of it, a palm's width apart: the fingers meet over the
+        // lips (realistic heads: well in front of the jaw, as the chin rest is).
+        const hands = offset(anchors.chin, 0, (input.realistic ? -0.2 : -0.11) - 0.01 * exhale, input.realistic ? -0.17 : -0.07)
+        blendTo(pose.handR, offset(hands, 0.045, 0, 0), think)
+        blendTo(pose.handL, offset(hands, -0.045, 0, 0), think)
+        pose.headFollow = Math.max(pose.headFollow, think * 0.8)
+        pose.fingerCurlR = pose.fingerCurlR * (1 - think) + 0.45 * think
+        pose.fingerCurlL = pose.fingerCurlL * (1 - think) + 0.45 * think
+        // Fingers laced loosely, the knuckles of one hand in the palm of the other, thumbs up under the chin.
+        handShape(pose, 'R', 'grab', think * 0.7)
+        handShape(pose, 'L', 'grab', think * 0.7)
+        handFrame(pose, 'R', think, 0.35, 0.95, 1.35)
+        handFrame(pose, 'L', think, 0.35, 0.95, 1.35)
+        pose.elbowOut = Math.max(pose.elbowOut, 0.25 * think)
+        pose.bodyPosition[2] -= 0.04 * think
+        break
+      }
+      case 4: {
+        // Rubs the neck: one hand comes up from the side (the elbow stays down) and kneads the side
+        // of the neck under the ear, the head tipping forward and away into it; the other stays on
+        // the rail. (Probed: on the nape the hand hid behind the head from across the table.)
+        const side: 1 | -1 = seed < 0.5 ? 1 : -1
+        const letter: Side = side === 1 ? 'R' : 'L'
+        const hand = side === 1 ? pose.handR : pose.handL
+        const rub = Math.sin(time * 5.2 + seed * 4) * motion
+        const spot = offset(anchors.chin, 0.19 * side, -0.07 + 0.012 * rub, 0.24)
+        blendTo(hand, spot, think)
+        aroundHead(hand, think, side)
+        pose.headFollow = Math.max(pose.headFollow, think)
+        if (side === 1) pose.fingerCurlR = pose.fingerCurlR * (1 - think) + 0.3 * think
+        else pose.fingerCurlL = pose.fingerCurlL * (1 - think) + 0.3 * think
+        handShape(pose, letter, 'rub', think)
+        // Palm on the nape, fingers pointing across it toward the other side.
+        handFrame(pose, letter, think, 1.2, 0.75, 0.35)
+        add(side === 1 ? bones.WristR : bones.WristL, 0.12 * rub, 0, 0, think)
+        add(bones.Head, 0.12, -0.04 * side, -0.07 * side, think)
+        add(bones.Neck, 0.06 + 0.02 * rub, 0, 0, think)
+        add(bones.Chest, 0.06, 0.03 * side, 0, think)
+        add(side === 1 ? bones.ShoulderR : bones.ShoulderL, 0, 0, 0.05 * side, think)
+        break
+      }
+      case 5: {
+        // Stares the bettor down: forearms on the rail, one fist cupped in the other hand, the chin
+        // a touch down, nothing moving (the head and eyes turn to the bettor through the face
+        // director and avatarLook). Now and then a slow tilt of the head, sizing them up.
+        const tilt = envelope(positiveModulo(time - 1.6 + seed * 2, 5.5), 2.2, 0.7, 0.8) * motion
+        add(bones.Chest, 0.17, 0, 0, think)
+        add(bones.Head, 0.07, 0, 0.09 * tilt * (seed < 0.5 ? 1 : -1), think)
+        const mid: Vec3 = [
+          (anchors.railR[0] + anchors.railL[0]) / 2,
+          (anchors.railR[1] + anchors.railL[1]) / 2 + 0.04,
+          (anchors.railR[2] + anchors.railL[2]) / 2 - 0.13,
+        ]
+        blendTo(pose.handR, offset(mid, 0.06, 0.02, 0), think)
+        blendTo(pose.handL, offset(mid, -0.07, 0, 0.01), think)
+        pose.fingerCurlR = pose.fingerCurlR * (1 - think) + 0.85 * think
+        pose.fingerCurlL = pose.fingerCurlL * (1 - think) + 0.35 * think
+        handShape(pose, 'R', 'fist', think * 0.9)
+        handShape(pose, 'L', 'cup', think * 0.7)
+        handFrame(pose, 'R', think, 0.4, 0.05, 0.9)
+        handFrame(pose, 'L', think, 0.5, 0.0, 0.9)
+        pose.bodyPosition[2] -= 0.05 * think
+        break
+      }
     }
-    // Every few seconds, a sidelong glance down at their own chips.
-    const glance = envelope(positiveModulo(time - state.actingSince - 1.2 + seed * 2, 3.4), 0.9, 0.18, 0.25) * think * motion
+    // Every few seconds, a sidelong glance down at their own chips (not in a tank or a stare-down).
+    const glance = input.acting && state.thinkingStyle !== 3 && state.thinkingStyle !== 5
+      ? envelope(positiveModulo(time - state.actingSince - 1.2 + seed * 2, 3.4), 0.9, 0.18, 0.25) * think * motion
+      : 0
     if (glance > 0) {
       const stackYaw = Math.atan2(-anchors.stack[0], -anchors.stack[2])
       blendAxis(bones.Head, 1, stackYaw * 0.8, glance)
@@ -1946,7 +2280,9 @@ export function computeAvatarTargetPose(
         pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + reach
         // Knuckle rap (a fist) or a two-finger tap, by the player's style; the
         // hand dips toward the felt on each tap and cocks back between them.
-        const knuckles = getPokerActionMotionProfile('check', actionPoseOptions).checkStyle === 'knuckle'
+        const knuckles = input.reaction?.family === 'check'
+          ? input.reaction.style === CHECK_KNUCKLE
+          : getPokerActionMotionProfile('check', actionPoseOptions).checkStyle === 'knuckle'
         handShape(pose, 'R', knuckles ? 'fist' : 'tap', reach)
         // (Round 11, measured: rolled a touch so both tapping fingertips meet the felt together;
         // the middle used to dip 3 cm into it while the index hovered.)
@@ -2071,7 +2407,9 @@ export function computeAvatarTargetPose(
         const shove = smoothStep((t - 0.22) / 0.32)
         const hold = smoothStep((t - 0.5) / 0.08)
         const settle = smoothStep((t - 0.84) / 0.16)
-        const slam = pulse(t, 0.52, 0.05, 0.16) * motion
+        // (Players alive round) Conviction slams it in harder; a nervous shove is softer.
+        const nervousShove = state.allInStyle === ALLIN_NERVOUS
+        const slam = pulse(t, 0.52, 0.05, 0.16) * motion * (nervousShove ? 0.6 : 1.3)
         add(bones.Chest, -0.16 * gather, 0, 0)
         add(bones.Head, -0.08 * gather, 0, 0)
         add(bones.ShoulderR, 0, 0, 0.08 * gather)
@@ -2125,6 +2463,18 @@ export function computeAvatarTargetPose(
         add(bones.ShoulderL, 0, 0, (0.07 * shove + 0.04 * slam) * (1 - settle))
         add(bones.Neck, -0.04 * hold * (1 - settle), 0, 0)
         add(bones.Head, (0.04 * shove - 0.1 * hold) * (1 - settle), 0, 0)
+        if (nervousShove) {
+          // A glance down at the cards before committing, then the eyes stay down on the chips and
+          // the shoulders come up round the neck.
+          const doubt = envelope(t, 0.34, 0.1, 0.12) * motion
+          add(bones.Head, 0.14 * doubt + 0.12 * hold, 0, 0, 1 - settle)
+          add(bones.ShoulderR, 0, 0, 0.05 * hold, 1 - settle)
+          add(bones.ShoulderL, 0, 0, -0.05 * hold, 1 - settle)
+        } else {
+          // Conviction: chin up and held, looking straight across the table.
+          add(bones.Head, -0.05 * hold, 0, 0, 1 - settle)
+          add(bones.Neck, -0.02 * hold, 0, 0, 1 - settle)
+        }
         pose.bodyPosition[2] -= (0.06 * shove + 0.03 * slam) * (1 - settle)
         break
       }
@@ -2295,12 +2645,22 @@ export function computeAvatarTargetPose(
   // room, fixing the hat or glasses. Picked at random per player (never the
   // same one twice running), each on its own clock so the table never syncs.
   // Dev review: window.__idleForce = kind plays that big idle now (and again when it ends), even under __animQuiet.
-  const idleForce = process.env.NODE_ENV !== 'production' ? (globalThis as { __idleForce?: number }).__idleForce : undefined
+  // (__react(seat, 'idle-tv') forces one seat; `elapsed` pins the idle's clock.)
+  const seatIdle = input.reaction?.family === 'idle' ? input.reaction : null
+  const idleForce = seatIdle ? seatIdle.style : process.env.NODE_ENV !== 'production' ? (globalThis as { __idleForce?: number }).__idleForce : undefined
+  if (seatIdle && typeof seatIdle.elapsed === 'number' && state.bigIdleKind !== seatIdle.style) state.bigIdleStartedAt = Number.NEGATIVE_INFINITY
   if (typeof idleForce === 'number' && !Number.isFinite(state.bigIdleStartedAt) && !input.acting && !input.cueActive && !input.winner && !input.loser) {
     state.bigIdleStartedAt = time
     state.bigIdleKind = idleForce
     state.idleVariant = Math.floor(state.random() * 4)
     if (idleForce === IDLE_SIP && input.canSip && !input.reducedMotion) state.sipRequest = true
+  }
+  if (seatIdle && typeof seatIdle.elapsed === 'number' && Number.isFinite(state.bigIdleStartedAt)) state.bigIdleStartedAt = time - seatIdle.elapsed
+  // (Players alive round) Never a table of people all doing their idles at once: with IDLE_CROWD_MAX
+  // other seats already in one, this seat waits a few seconds (its own beat) and looks again.
+  const crowded = Boolean(input.idleCrowd && input.idleCrowd.count >= IDLE_CROWD_MAX)
+  if (crowded && canIdle && time >= state.nextBigIdleAt && !Number.isFinite(state.bigIdleStartedAt)) {
+    state.nextBigIdleAt = time + 2 + 5 * seedHash(seed, Math.floor(time * 3))
   }
   if (canIdle && time >= state.nextBigIdleAt && !Number.isFinite(state.bigIdleStartedAt) &&
       !Number.isFinite(state.peekStartedAt) && !Number.isFinite(state.microStartedAt) && !Number.isFinite(state.cardFidgetStartedAt) &&
@@ -2322,6 +2682,16 @@ export function computeAvatarTargetPose(
     if (input.realistic && !input.reducedMotion && state.random() < LIFE_IDLE_SHARE) {
       const life = pickLifeIdle(state, input)
       if (life >= 0) kind = life
+    }
+    // Not the same idle another seat is playing right now (a second look round, then the life idles, then any).
+    if (input.realistic && input.idleCrowd && (input.idleCrowd.kinds & (1 << kind)) !== 0) {
+      for (let k = 0; k < REALISTIC_BIG_IDLES.length; k += 1) {
+        const other = REALISTIC_BIG_IDLES[(k + Math.floor(seed * 13)) % REALISTIC_BIG_IDLES.length]!
+        if ((input.idleCrowd.kinds & (1 << other)) === 0 && other !== state.bigIdleKind && !((other === 5 || other === 10) && (!input.hasCards || input.folded))) {
+          kind = other
+          break
+        }
+      }
     }
     if (kind === IDLE_SIP) state.sipRequest = true
     state.bigIdleKind = kind
@@ -2656,6 +3026,44 @@ export function computeAvatarTargetPose(
         add(bones.Torso, 0, stackYaw * 0.2, 0, w)
         break
       }
+      case IDLE_TV: { // looks up at the TV on the wall for a few seconds, then back to the table
+        const bearing = input.tvBearing
+        const yawTo = bearing ? Math.max(-1.1, Math.min(1.1, bearing[0])) : 0
+        const pitchTo = bearing ? Math.max(-0.35, Math.min(0.1, bearing[1])) : -0.15
+        // The head leads, the chest follows a little; a small nod at something on the screen midway.
+        const look = smoothStep((elapsed - 0.15) / 0.7) * (1 - smoothStep((elapsed - (duration - 1.0)) / 0.8))
+        const nod = pulse(elapsed, 2.4, 0.2, 0.45) * motion
+        blendAxis(bones.Head, 1, yawTo * 0.55, look * w)
+        blendAxis(bones.Neck, 1, yawTo * 0.25, look * w)
+        add(bones.Chest, 0, yawTo * 0.12, 0, look * w)
+        add(bones.Head, pitchTo * 0.6 + 0.06 * nod, 0, 0, look * w)
+        add(bones.Neck, pitchTo * 0.3, 0, 0, look * w)
+        // Sat back a touch, the hand on the TV side drawn back off the rail to rest on the edge.
+        add(bones.Chest, -0.05, 0, 0, w)
+        pose.bodyPosition[2] += 0.05 * w
+        const tvHand = yawTo >= 0 ? pose.handL : pose.handR
+        tvHand[2] += 0.09 * w
+        tvHand[1] -= 0.015 * w
+        handShape(pose, yawTo >= 0 ? 'L' : 'R', 'relaxed', w)
+        break
+      }
+      case IDLE_STRETCH: { // a seated stretch: shoulders roll back, chest opens, the head tips to one side and then the other
+        const roll = Math.sin(clamp01((elapsed - 0.2) / 1.3) * Math.PI)
+        const tipA = Math.sin(clamp01((elapsed - 1.3) / 1.3) * Math.PI)
+        const tipB = Math.sin(clamp01((elapsed - 2.5) / 1.3) * Math.PI)
+        const first = state.idleVariant % 2 === 0 ? 1 : -1
+        add(bones.ShoulderR, 0, 0, 0.09 * roll, w)
+        add(bones.ShoulderL, 0, 0, -0.09 * roll, w)
+        add(bones.Chest, -0.12 * roll, 0, 0, w)
+        add(bones.Torso, -0.04 * roll, 0, 0, w)
+        add(bones.Head, -0.1 * roll, 0, 0.2 * first * (tipA - tipB), w)
+        add(bones.Neck, 0, 0, 0.08 * first * (tipA - tipB), w)
+        // The hands stay on the rail, sliding back a little as the chest opens and the back presses into the chair.
+        pose.handR[2] += 0.05 * roll * w
+        pose.handL[2] += 0.05 * roll * w
+        pose.bodyPosition[2] += 0.03 * roll * w
+        break
+      }
       default: { // fix the hat brim, push the glasses up, or scratch the head
         const wear = input.headwear ?? 'none'
         const tug = Math.sin(clamp01((elapsed - 0.7) / 0.9) * Math.PI) * motion
@@ -2834,6 +3242,57 @@ export function computeAvatarTargetPose(
     }
   }
 
+  // 8c. (Players alive round) All in, waiting for the cards: conviction sits back with the arms
+  // crossed and the chin up, looking across the table; nervous leans in over the rail, the fingers
+  // drumming, with a glance down at the cards now and then (and the social sweat, avatarReactions,
+  // still brings a hand to the mouth in bursts). Eased in and out, never stepped.
+  {
+    const hold = allInHoldGoal(state, input, reaction) ? 1 : 0
+    state.allInHold = hold > state.allInHold
+      ? Math.min(hold, state.allInHold + dt / 1.1)
+      : Math.max(hold, state.allInHold - dt / 0.55)
+    const w = smoothStep(state.allInHold) * motion
+    if (w > 0.001 && state.allInStyle >= 0) {
+      if (state.allInStyle === ALLIN_NERVOUS) {
+        add(bones.Chest, 0.09, 0, 0, w)
+        add(bones.ShoulderR, 0, 0, 0.04, w)
+        add(bones.ShoulderL, 0, 0, -0.04, w)
+        pose.bodyPosition[2] -= 0.035 * w
+        // Both hands on the rail, the fingers drumming in runs (the right leads, the left echoes).
+        const run = envelope(positiveModulo(time + seed * 5, 3.1), 2.0, 0.3, 0.4) * motion
+        pose.handShapeR.drum = Math.max(pose.handShapeR.drum, run * w)
+        pose.handShapeL.drum = Math.max(pose.handShapeL.drum, 0.6 * run * w)
+        handShape(pose, 'R', 'flat', 0.3 * w)
+        handShape(pose, 'L', 'flat', 0.3 * w)
+        pose.handR[1] += 0.01 * w
+        pose.handL[1] += 0.01 * w
+        add(bones.WristR, -0.08, 0, 0, w)
+        add(bones.WristL, -0.06, 0, 0, w)
+        // A glance down at the cards every few seconds.
+        const glance = envelope(positiveModulo(time + seed * 7, 4.3), 1.0, 0.2, 0.3) * motion
+        add(bones.Head, 0.2 * glance, 0, 0, w)
+        add(bones.Neck, 0.05 * glance, 0, 0, w)
+      } else {
+        // Conviction: sat back, arms crossed, chin up, a slow small nod now and then ("I'm good").
+        const fold = w
+        blendTo(pose.handR, FOLD_HAND_R(anchors), fold)
+        blendTo(pose.handL, FOLD_HAND_L(anchors), fold)
+        pose.fingerCurlR += (0.38 - pose.fingerCurlR) * fold
+        pose.fingerCurlL += (0.38 - pose.fingerCurlL) * fold
+        handShape(pose, 'R', 'loose', fold * 0.55)
+        handShape(pose, 'L', 'loose', fold * 0.55)
+        handFrame(pose, 'R', fold, 0.7, 0.1, 0.35)
+        handFrame(pose, 'L', fold, 0.7, 0.1, 0.35)
+        pose.elbowOut = Math.max(pose.elbowOut, 0.5 * fold)
+        const nod = Math.max(0, Math.sin(clamp01(positiveModulo(time + seed * 4, 7.5) / 1.1) * Math.PI)) * motion
+        add(bones.Chest, -0.13, 0, 0, w)
+        add(bones.Torso, -0.04, 0, 0, w)
+        add(bones.Head, -0.06 + 0.07 * nod, 0, 0.03 * (seed < 0.5 ? 1 : -1), w)
+        pose.bodyPosition[2] += 0.07 * w
+      }
+    }
+  }
+
   // 9. Big bet elsewhere: hands off the rail, lean back — "whoa".
   const heatElapsed = time - state.heatSince
   // (Round 12: each seat notices the bet in its own beat, so the table does not flinch as one.)
@@ -2869,7 +3328,10 @@ export function computeAvatarTargetPose(
   // weighted reaction, eased in and out, the torso, shoulders and head moving with the
   // arm, then the hands settle back on the rail. (The cartoon rig's big arm gestures
   // below read as puppetry on real proportions.)
-  if (input.loser && input.realistic) {
+  // (Players alive round) The loss keeps drawing at a falling weight for a moment after the hand moves on.
+  const loseMotion = motion * state.loseFade
+  if ((input.loser || state.loseFade > 0) && input.realistic && Number.isFinite(state.loserSince)) {
+    const motion = loseMotion
     // Round 10: each loser takes it in their own time (seats out of step), one clear beat with
     // the arm and the torso moving together, eased in and out, then the slump that stays.
     const e = time - state.loserSince - seed * 0.5
@@ -2889,7 +3351,7 @@ export function computeAvatarTargetPose(
     const side: 1 | -1 = seed < 0.5 ? 1 : -1
     const letter: Side = side === 1 ? 'R' : 'L'
     const hand = side === 1 ? pose.handR : pose.handL
-    switch (state.loserStyle % 5) {
+    switch (state.loserStyle) {
       case 0: {
         // Hand over the face: the palm comes up to the brow, drags slowly down over the eyes to
         // the chin, then drops back to the rail. The head dips into the hand.
@@ -2955,6 +3417,55 @@ export function computeAvatarTargetPose(
         pose.bodyPosition[2] += 0.07 * fold
         break
       }
+      case 5: {
+        // (Players alive round) Head in both hands: elbows on the rail, the palms come up to the
+        // cheeks, out wide of the face (the eyes stay clear), fingers up the temples, and the head
+        // sinks into them; a slow shake inside the hands, then they slide down to the jaw.
+        const g = envelope(e - 0.25, 4.4, 0.75, 0.9) * motion
+        const sink = smoothStep((e - 0.35) / 0.8)
+        const slide = smoothStep((e - 3.0) / 0.9)
+        const slowShake = Math.sin((e - 1.2) * 3.3) * envelope(e - 1.2, 2.0, 0.4, 0.6) * motion
+        for (const s of [1, -1] as const) {
+          const hand = s === 1 ? pose.handR : pose.handL
+          // (Probed on a realistic rig: further forward the palms covered the glasses; at the sides
+          // of the head, by the temples, they frame the face instead. The arm solve's head carry
+          // puts these about a head's depth further forward on those rigs.)
+          blendTo(hand, offset(anchors.chin, 0.2 * s, -0.03 - 0.05 * slide, 0.15 - 0.05 * slide), g)
+          aroundHead(hand, g, s)
+          handShape(pose, s === 1 ? 'R' : 'L', 'rub', g)
+          handFrame(pose, s === 1 ? 'R' : 'L', g, 0.25, 1.35 - 0.2 * slide, 1.45)
+        }
+        pose.headFollow = Math.max(pose.headFollow, g)
+        pose.fingerCurlR = pose.fingerCurlR * (1 - g) + 0.28 * g
+        pose.fingerCurlL = pose.fingerCurlL * (1 - g) + 0.28 * g
+        pose.elbowOut = Math.max(pose.elbowOut, 0.3 * g)
+        add(bones.Chest, 0.14 * sink, 0, 0, g)
+        add(bones.Head, 0.16 * sink, 0.1 * slowShake, 0.02 * slowShake, g)
+        add(bones.Neck, 0.05 * sink, 0.04 * slowShake, 0, g)
+        pose.bodyPosition[2] -= 0.04 * sink * g
+        break
+      }
+      case 6: {
+        // (Players alive round) Stares at the board: it lands and they freeze, the head turned to
+        // the cards that beat them and tipped down to them, the hands gone still and slack on the
+        // rail. A slow head shake, then they look away and let out a breath.
+        const g = envelope(e - 0.1, 4.6, 0.45, 1.0) * motion
+        const boardYaw = Math.atan2(-anchors.board[0], -anchors.board[2])
+        const away = smoothStep((e - 3.3) / 0.9)
+        const shake = Math.sin((e - 2.2) * 4.4) * envelope(e - 2.2, 1.4, 0.3, 0.5) * motion
+        blendAxis(bones.Head, 1, boardYaw * 0.55 * (1 - away) + 0.09 * shake, g)
+        blendAxis(bones.Neck, 1, boardYaw * 0.25 * (1 - away), g)
+        add(bones.Head, 0.2 * (1 - away) - 0.04 * away, 0, 0, g)
+        add(bones.Chest, 0.07 * (1 - away), boardYaw * 0.08 * (1 - away), 0, g)
+        // Frozen: the fingers go slack, the hands drift a little toward the player.
+        pose.fingerCurlR = pose.fingerCurlR * (1 - g) + 0.08 * g
+        pose.fingerCurlL = pose.fingerCurlL * (1 - g) + 0.08 * g
+        handShape(pose, 'R', 'relaxed', g)
+        handShape(pose, 'L', 'relaxed', g)
+        add(pose.handR, 0.01, -0.005, 0.05, g)
+        add(pose.handL, -0.01, -0.005, 0.05, g)
+        break
+      }
       default: {
         // Tosses the hand away: the near hand goes to the cards, cocks, and flicks the back of the
         // fingers toward the middle (a dismissive brush), then comes back; the head turns off.
@@ -2974,7 +3485,9 @@ export function computeAvatarTargetPose(
     }
   }
 
-  if (input.winner && input.realistic) {
+  const winMotion = motion * state.winFade
+  if ((input.winner || state.winFade > 0) && input.realistic && Number.isFinite(state.winnerSince)) {
+    const motion = winMotion
     // Round 10: each winner starts in their own time, so a split pot never moves in sync.
     const sinceWin = time - state.winnerSince - 0.3 * seed
     // Rake: both hands reach out past the cards, cupped, and draw the pot in toward the
@@ -3078,6 +3591,51 @@ export function computeAvatarTargetPose(
           pose.bodyPosition[2] += 0.06 * g
           break
         }
+        case 5: {
+          // (Players alive round) The smug nod: chin up, one slow deep nod at the table ("yeah"),
+          // the head cocked, sat back a touch; one hand rests on the new chips, the other on the rail.
+          const lift = smoothStep(e / 0.4)
+          const nod = pulse(e, 0.85, 0.3, 0.7) * motion
+          const side: 1 | -1 = seed < 0.5 ? 1 : -1
+          add(bones.Head, -0.08 * lift + 0.17 * nod, 0.05 * side, 0.09 * side * lift, g)
+          add(bones.Neck, -0.03 * lift + 0.05 * nod, 0, 0, g)
+          add(bones.Chest, -0.07 * lift, 0.04 * side, 0, g)
+          add(bones.Torso, -0.03 * lift, 0, 0, g)
+          pose.bodyPosition[2] += 0.05 * lift * g
+          const chipHand = side === 1 ? pose.handR : pose.handL
+          blendTo(chipHand, offset(cards048, 0.14 * side, 0.045, 0.2), g * 0.85)
+          handShape(pose, side === 1 ? 'R' : 'L', 'chipRest', g * 0.85)
+          break
+        }
+        case 6: {
+          // (Players alive round) The big rake: both arms go out wide round the whole pile and draw
+          // it in, the chest over it, then a pat on top and a look up with a grin.
+          const out = smoothStep(e / 0.45)
+          const pull = smoothStep((e - 0.45) / 1.1)
+          const pat = (pulse(e, 1.85, 0.08, 0.18) + 0.7 * pulse(e, 2.15, 0.08, 0.18)) * motion
+          const reachX = 0.36 - 0.22 * pull
+          const towardBoard = 0.3 * (1 - pull)
+          const base: Vec3 = [
+            cards048[0] + (anchors.board[0] - cards048[0]) * towardBoard,
+            cards048[1] + 0.05 + 0.02 * Math.sin(pull * Math.PI) - 0.01 * pat,
+            cards048[2] + (anchors.board[2] - cards048[2]) * towardBoard + 0.2 * pull,
+          ]
+          blendTo(pose.handR, offset(base, reachX * out, 0, 0), g)
+          blendTo(pose.handL, offset(base, -reachX * out, 0, 0), g)
+          for (const letter of ['R', 'L'] as const) {
+            handShape(pose, letter, 'cup', g * 0.7)
+            handShape(pose, letter, 'flat', g * 0.3)
+            handFrame(pose, letter, g, 0.55 - 0.3 * pull, -0.15, 0.85 - 0.5 * pull)
+          }
+          pose.fingerCurlR = pose.fingerCurlR * (1 - g) + 0.3 * g
+          pose.fingerCurlL = pose.fingerCurlL * (1 - g) + 0.3 * g
+          pose.elbowOut = Math.max(pose.elbowOut, 0.45 * g * (1 - pull))
+          const up = smoothStep((e - 2.2) / 0.4)
+          add(bones.Chest, 0.15 * (1 - pull * 0.5) - 0.06 * up, 0, 0, g)
+          add(bones.Head, 0.16 * (1 - up) - 0.06 * up, 0, 0, g)
+          pose.bodyPosition[2] -= 0.06 * (1 - pull) * g
+          break
+        }
         default: {
           // Huge pot: one weighted fist pump. The fist comes up to chest height out in front,
           // one hard pull down past the rail with the whole torso, then the arm relaxes.
@@ -3106,7 +3664,8 @@ export function computeAvatarTargetPose(
     const elapsed = time - state.loserSince - seed * 0.7
     const shake = envelope(elapsed, 1.3, 0.1, 0.5) * Math.sin(elapsed * 16) * motion
     const settle = smoothStep((elapsed - 0.5) / 0.7)
-    const style = state.loserStyle
+    // (The realistic-only big losses map onto the cartoon ones: head in hands, and the slump.)
+    const style = state.loserStyle === 5 ? 3 : state.loserStyle === 6 ? 1 : state.loserStyle
     if (style === 3) {
       // A bad beat: head sinks into both hands, elbows on the rail, a slow
       // disbelieving shake inside them.
@@ -4262,6 +4821,14 @@ export function computeAvatarTargetPose(
     rc.loserAge = input.loser ? time - state.loserSince : Number.POSITIVE_INFINITY
     rc.boardAge = input.boardRevealAge ?? Number.POSITIVE_INFINITY
     const rw = computeSocialReactions(rx, social, rc)
+    // (Players alive round) A conviction all-in sits it out calmly: no sweating, drumming or jitters.
+    if (state.allInStyle >= 0 && state.allInStyle !== ALLIN_NERVOUS && state.allInHold > 0) {
+      const calm = 1 - smoothStep(state.allInHold)
+      rw.sweat *= calm
+      rw.drum *= calm
+      rw.nervous *= calm
+      rw.chipGlance *= calm
+    }
 
     // Face the person (the camera for the hero) and meet their eyes: the head
     // and neck swing to the real bearing; the eyes lock on through the gaze rig.

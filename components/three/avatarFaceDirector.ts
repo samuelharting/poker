@@ -3,6 +3,8 @@ import type { AvatarFaceRig, FaceInput } from './avatarFace'
 import { GAZE, type GazeTargets } from './avatarFaceGaze'
 import { winnerPointFocus } from './avatarAnimator'
 import { emoteToEmotion } from './avatarFaceEmotion'
+import { IDLE_TV } from './avatarAnimator'
+import { devSeatFlags, TV_WORLD } from './avatarReactionFeed'
 import { BOARD_Z, FELT_TOP_Y } from './tableArt'
 import { TABLE_POT_POSITION } from './tableWagerLayout'
 import { chatLaughAmount, chatSmileAmount, chatTalkAmount, type TableChat } from './tableTalk'
@@ -42,8 +44,22 @@ export interface FaceDirectorSeat {
   chat?: TableChat | null
   /** 0..1 yawn through the middle of the stretch idle (from the animator). */
   yawn?: number
-  /** The winner's animator state (the point-at-the-pot beat puts the eyes on the pot). */
-  animator?: { winnerSince: number; winFlair: number }
+  /**
+   * The seat's animator state: the winner's point-at-the-pot beat puts the eyes on the pot, and
+   * (players alive round) the body's reaction picks the face and the eyes that go with it.
+   */
+  animator?: {
+    winnerSince: number
+    winFlair: number
+    realWinBeat?: number
+    loserStyle?: number
+    loserSince?: number
+    thinkingStyle?: number
+    allInStyle?: number
+    allInHold?: number
+    bigIdleKind?: number
+    bigIdleStartedAt?: number
+  }
   /** The seat's latest action (chips going in draw the table's eyes to them). */
   playback?: { cue: string; startedAtMs: number }
 }
@@ -121,6 +137,30 @@ function headPosition(seat: FaceDirectorSeat, out: THREE.Vector3): boolean {
 }
 
 const scratch = new THREE.Vector3()
+
+/** (Players alive round) The body's win beat (avatarAnimator realWinBeat) as the face's win style: 0 smug, 1 elated, 2 relieved. */
+const WIN_BEAT_FACE = [0, 1, 2, 2, 1, 0, 1] as const
+/** The body's loss style (avatarAnimator loserStyle) as the face's: 0 sulk, 1 fume, 2 eye roll, 3 wince, 4 frozen stare. */
+const LOSS_STYLE_FACE = [3, 0, 1, 2, 1, 3, 4] as const
+
+/** The head of whoever last put chips in (a bet, a raise or an all-in): the bet this player is facing. */
+function bettorHead(seat: FaceDirectorSeat, env: FaceDirectorEnv, out: THREE.Vector3): boolean {
+  let bettor: FaceDirectorSeat | null = null
+  let latest = Number.NEGATIVE_INFINITY
+  for (const other of env.runtimeSeats.values()) {
+    const pb = other.playback
+    if (other === seat || !pb || !BET_CUES.has(pb.cue) || !(pb.startedAtMs > latest)) continue
+    bettor = other
+    latest = pb.startedAtMs
+  }
+  if (!bettor) return false
+  if (bettor.isHero && scene.hasViewer) {
+    out.copy(scene.viewer)
+    return true
+  }
+  return headPosition(bettor, out)
+}
+const BET_CUES = new Set(['bet', 'raise', 'all_in'])
 
 function smooth01(x: number) {
   const c = Math.min(1, Math.max(0, x))
@@ -203,28 +243,34 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
   st.accumDelta = 0
 
   const inHand = seat.hadCards && seat.cards.visible && !seat.folded
-  if (seat.loser && !st.prevLoser) st.lossStreak = Math.min(4, st.lossStreak + 1)
-  if (seat.winner && !st.prevWinner) {
+  // Dev review (window.__react) plays a win, a loss or a turn at a seat that has none.
+  const dev = devSeatFlags(seat.visualSeat)
+  const winner = dev ? dev.winner : seat.winner
+  const loser = dev ? dev.loser : seat.loser
+  const acting = dev ? dev.acting : seat.acting
+  if (loser && !st.prevLoser) st.lossStreak = Math.min(4, st.lossStreak + 1)
+  if (winner && !st.prevWinner) {
     st.lossStreak = 0
     // Snap out of whatever the eyes were on (often the pot, i.e. down) a beat after the win lands.
     face.gazeState.fixUntil = Math.min(face.gazeState.fixUntil, face.emotion.time + 0.25)
   }
-  st.prevLoser = seat.loser
-  st.prevWinner = seat.winner
-  if (!seat.winner) st.prevPointing = false
+  st.prevLoser = loser
+  st.prevWinner = winner
+  if (!winner) st.prevPointing = false
   ctx.tilt = st.lossStreak >= 2 ? Math.min(1, (st.lossStreak - 1) * 0.4) : 0
-  ctx.acting = seat.acting
+  ctx.acting = acting
   ctx.folded = seat.folded
-  ctx.winner = seat.winner
-  ctx.loser = seat.loser
+  ctx.winner = winner
+  ctx.loser = loser
   ctx.passedOut = seat.passedOut
   ctx.hungover = Boolean(seat.funPose?.hungover)
   ctx.tripping = Boolean(seat.funPose?.tripping)
   ctx.dazed = (seat.funPose?.dazedElapsed != null && seat.funPose.dazedElapsed >= 0) || Boolean(env.dazed)
   ctx.drunk = seat.drunkLevel
   ctx.tableHeat = env.tableHeat
-  if (env.cue !== ctx.cue) ctx.cueStartedAt = face.emotion.time
-  ctx.cue = env.cue
+  const cue = dev?.cue ?? env.cue
+  if (cue !== ctx.cue) ctx.cueStartedAt = face.emotion.time
+  ctx.cue = cue
   // The playback clock saturates; keep our own so cue reactions can fade out.
   ctx.cueElapsed = face.emotion.time - ctx.cueStartedAt
   ctx.wager = Math.max(0, Math.min(1, seat.wagerIntensity))
@@ -237,7 +283,14 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
   ctx.flipOffGiven = seat.flipOff !== null
   ctx.otherActing = env.actingVisualSeat !== null && env.actingVisualSeat !== seat.visualSeat
   ctx.anyWinner = env.anyWinner
-  ctx.actingFor = seat.acting ? ctx.actingFor + delta : 0
+  ctx.actingFor = acting ? ctx.actingFor + delta : 0
+  // (Players alive round) The face plays the same reaction the body does (avatarEventReactions.ts).
+  const body = seat.animator
+  ctx.bodyWin = winner && body?.realWinBeat !== undefined ? (WIN_BEAT_FACE[body.realWinBeat] ?? -1) : -1
+  ctx.bodyLoss = loser && body?.loserStyle !== undefined ? (LOSS_STYLE_FACE[body.loserStyle] ?? -1) : -1
+  ctx.bodyFacing = acting && body?.thinkingStyle !== undefined ? body.thinkingStyle : -1
+  ctx.allInStyle = body?.allInStyle ?? -1
+  ctx.allInHold = Math.max(0, Math.min(1, body?.allInHold ?? 0))
   const lift = seat.lastPose?.drinkLift ?? 0
   ctx.drinkLift = seat.passedOut || !(lift > 0) ? 0 : Math.min(1, lift)
   const sinceDrink = env.time - (seat.drinkStartedAt ?? Number.NEGATIVE_INFINITY) - (DRINK_SECONDS - 0.85)
@@ -364,7 +417,7 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
     w[GAZE.cards] = 0.85
     w[GAZE.away] = 0.08
     targets.awayMode = 'think'
-  } else if (seat.winner) {
+  } else if (winner) {
     // The first beats of a win look up and out (at the table, the viewer), not down at the pot.
     const fresh = face.emotion.time - face.emotion.winAt < 3
     w[GAZE.viewer] = 0.25 + contact * 0.5 + (fresh ? 0.2 : 0)
@@ -382,7 +435,7 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
       if (!st.prevPointing) face.gazeState.fixUntil = Math.min(face.gazeState.fixUntil, face.emotion.time + 0.1)
     }
     st.prevPointing = aim > 0.3
-  } else if (seat.loser) {
+  } else if (loser) {
     w[GAZE.cards] = 0.3
     w[GAZE.away] = 0.5
     w[GAZE.pot] = 0.2
@@ -394,7 +447,7 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
     w[GAZE.viewer] = 0.08 + contact * 0.15
     w[GAZE.board] = 0.12
     targets.awayMode = 'side'
-  } else if (seat.acting) {
+  } else if (acting) {
     w[GAZE.pot] = 0.32
     w[GAZE.board] = 0.22
     w[GAZE.cards] = inHand ? 0.22 : 0
@@ -443,6 +496,55 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
   }
   st.prevChatting = chatting
 
+  // (Players alive round) The eyes go where the body's reaction puts the head (avatarLook then
+  // turns the head there too, instead of pulling it back): a stare at the board after a bad beat,
+  // the head down in the hands, a stare at the bettor, a look up at the TV.
+  let bodyHoldsEyes = false
+  if (!chatting && !seat.passedOut && body) {
+    const now = env.time
+    let lock = -1
+    if (loser && body.loserStyle === 6 && now - (body.loserSince ?? now) < 3.3) {
+      w.fill(0)
+      w[GAZE.board] = 1
+      lock = GAZE.board
+    } else if (loser && body.loserStyle === 5) {
+      w.fill(0)
+      w[GAZE.away] = 1
+      targets.awayMode = 'down'
+      lock = GAZE.away
+    } else if (acting && (body.thinkingStyle === 5 || body.thinkingStyle === 3) && bettorHead(seat, env, pos[GAZE.other]!)) {
+      // Facing a big bet: the stare-down holds the bettor; the tank goes between the bettor and the board.
+      avail[GAZE.other] = 1
+      w.fill(0)
+      w[GAZE.other] = body.thinkingStyle === 5 ? 1 : 0.45
+      w[GAZE.board] = body.thinkingStyle === 5 ? 0 : 0.4
+      w[GAZE.away] = body.thinkingStyle === 5 ? 0 : 0.15
+      lock = body.thinkingStyle === 5 ? GAZE.other : -1
+    } else if (!winner && !loser && !acting && body.bigIdleKind === IDLE_TV && Number.isFinite(body.bigIdleStartedAt ?? Number.NaN) &&
+        now - body.bigIdleStartedAt! > 0.1 && now - body.bigIdleStartedAt! < 3.4) {
+      pos[GAZE.other]!.copy(TV_WORLD)
+      avail[GAZE.other] = 1
+      w.fill(0)
+      w[GAZE.other] = 1
+      lock = GAZE.other
+    } else if (!acting && (body.allInHold ?? 0) > 0.5 && body.allInStyle !== undefined && body.allInStyle >= 0) {
+      // All in, waiting: conviction looks across the table (the camera, the others); nerves stay on the board and the cards.
+      if (body.allInStyle === 0) {
+        w[GAZE.viewer] = w[GAZE.viewer]! + 0.4
+        w[GAZE.other] = w[GAZE.other]! + 0.3
+        w[GAZE.away] *= 0.3
+      } else {
+        w[GAZE.board] = w[GAZE.board]! + 0.5
+        w[GAZE.cards] = w[GAZE.cards]! + (inHand ? 0.35 : 0)
+        w[GAZE.viewer] *= 0.3
+      }
+    }
+    if (lock >= 0) {
+      bodyHoldsEyes = true
+      if (face.gazeState.kind !== lock) face.gazeState.fixUntil = Math.min(face.gazeState.fixUntil, face.emotion.time + 0.12)
+    }
+  }
+
   // (Players round 3) Moments that pull the eyes, outside a chat, a peek, a win or a loss.
   {
     const now = face.emotion.time
@@ -451,13 +553,13 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
       memo = { acting: env.actingVisualSeat, actorUntil: 0, boardAge: Infinity, boardUntil: 0, chipKey: 0, chipUntil: 0, chip: new THREE.Vector3() }
       attention.set(face, memo)
     }
-    const free = !chatting && !seat.passedOut && !(seat.peeking && inHand) && !seat.winner && !seat.loser && !env.punching
+    const free = !chatting && !seat.passedOut && !(seat.peeking && inHand) && !winner && !loser && !env.punching && !bodyHoldsEyes
     const gaze = face.gazeState
     const beat = seatBeat(face.state.seed, 1)
     // A new player to act: a beat later the eyes go to them and mostly stay for a couple of seconds.
     if (env.actingVisualSeat !== memo.acting) {
       memo.acting = env.actingVisualSeat
-      if (actingSeat && !seat.acting && free) {
+      if (actingSeat && !acting && free) {
         memo.actorUntil = now + 2.2 + beat
         gaze.fixUntil = Math.min(gaze.fixUntil, now + 0.12 + 0.4 * beat)
         gaze.returnKind = -1
@@ -488,7 +590,7 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
     }
     if (chipSeat && chipStart !== memo.chipKey) {
       memo.chipKey = chipStart
-      if (free && !seat.acting) {
+      if (free && !acting) {
         const e = chipSeat.root.matrixWorld.elements
         // Bets land between the player and the pot.
         memo.chip.set(e[12]! + (scene.pot.x - e[12]!) * 0.38, FELT_TOP_Y + 0.04, e[14]! + (scene.pot.z - e[14]!) * 0.38)

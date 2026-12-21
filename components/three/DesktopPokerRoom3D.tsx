@@ -336,6 +336,7 @@ import {
 import { getAvatarHeadTurn } from './turnFocus'
 import { createAvatarSocialInput, type AvatarSocialInput } from './avatarReactions'
 import { createTableSocialFrame, fillSeatSocial, setSeatSocialStats, updateTableSocialFrame, type TableSocialFrame } from './avatarSocialFeed'
+import { getSeatReactionInput, seatHasDevReaction, updateReactionFrame } from './avatarReactionFeed'
 import { FunFx, type FunPoseInput } from './funFx'
 import { EmojiGlyph } from '@/components/ui/EmojiGlyph'
 import { StickyNoteChip } from '@/components/table/StickyNoteChip'
@@ -4134,7 +4135,7 @@ function stepSeatSmokeBreak(
  * prank, a peek, a win or loss, the hero) keeps the full rate.
  */
 function isSeatIdle(seat: SeatRuntime, prank: SeatPrankInput | null, dealer: DealerRuntime | null, time: number) {
-  if (seat.isHero || seat.acting || seat.winner || seat.loser || seat.peeking || prank) return false
+  if (seat.isHero || seat.acting || seat.winner || seat.loser || seat.peeking || prank || seatHasDevReaction(seat.visualSeat)) return false
   if (dealer && dealer.seatId === seat.playerId) return false
   if (time - seat.drinkStartedAt < DRINK_DURATION + 0.3) return false
   return !getActionPlaybackSnapshot(seat.playback, time * 1000).isActive
@@ -4299,6 +4300,8 @@ function animateSeat(
     // (Not with a cigarette going, even parked: its puffs and taps take the same hand.)
     chipTricks: chipTricksEnabled && !seat.isHero && !reducedMotion && !(smokeTable !== null && isSmoking(seat.smoke)),
     ...seat.funPose,
+    // (Players alive round) Server keys, pot size, TV bearing, idle crowd (avatarReactionFeed.ts).
+    ...getSeatReactionInput(seat, time),
   })
   if (seat.animator.sipRequest) {
     // The idle sip: the same glass and drink motion as a real water, played locally and silently
@@ -6266,6 +6269,7 @@ function createSceneRuntime(
     const { heat, sourceId } = getTableHeat(runtime, time)
     if (runtime.dealer && time - runtime.dealer.schedule.startedAt > runtime.dealer.schedule.duration + 0.5) runtime.dealer = null
     updateTableSocialFrame(tableSocialFrame, runtime.seats.values(), runtime.camera, time)
+    updateReactionFrame(runtime.seats.values(), basementRoom)
     let winnerSeat: SeatRuntime | null = null
     setAvatarCalmMode(runtime.chill)
     setAvatarLookCalm(runtime.chill)

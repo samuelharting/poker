@@ -58,6 +58,16 @@ export interface AvatarSocialInput {
   winnerSteps: number
   winnerYaw: number
   winnerPitch: number
+  /**
+   * (Players alive round) Server values every client shares, for the reaction pickers
+   * (avatarEventReactions.ts): the hand number, this turn's key (hand, street, bet faced), and the
+   * biggest the pot got this hand in big blinds (potHand is the hand potPeak belongs to).
+   */
+  handKey: string
+  turnKey: string
+  potBlinds: number
+  potPeak: number
+  potHand: number
 }
 
 export function createAvatarSocialInput(): AvatarSocialInput {
@@ -86,6 +96,11 @@ export function createAvatarSocialInput(): AvatarSocialInput {
     winnerSteps: 4,
     winnerYaw: 0,
     winnerPitch: 0,
+    handKey: '',
+    turnKey: '',
+    potBlinds: 0,
+    potPeak: 0,
+    potHand: -1,
   }
 }
 

@@ -163,6 +163,17 @@ export interface FaceContext {
   chatLaugh: number
   /** 0..1 a wide yawn (through the middle of the stretch idle). */
   yawn: number
+  /**
+   * (Players alive round) The body's reaction, so the face plays the same one: the win style
+   * (0 smug, 1 elated, 2 relieved) and loss style (0 sulk, 1 fume, 2 eye roll, 3 wince, 4 frozen
+   * stare) the body picked, or -1; the thinking pose while acting (avatarAnimator thinkingStyle:
+   * 3 tank, 4 neck rub, 5 stare-down); the all-in style (0 conviction, 1 nervous) and its hold 0..1.
+   */
+  bodyWin: number
+  bodyLoss: number
+  bodyFacing: number
+  allInStyle: number
+  allInHold: number
 }
 
 export function createFaceContext(): FaceContext {
@@ -172,6 +183,7 @@ export function createFaceContext(): FaceContext {
     bonked: false, punching: false, burning: false, cheers: 0, flipOffGiven: false, flipOffReceived: false, otherActing: false,
     anyWinner: false, actingFor: 0, emote: null, emoteAmount: 0, tilt: 0, drinkLift: 0, drinkAfter: 0,
     talk: 0, chatSmile: 0, chatLaugh: 0, yawn: 0,
+    bodyWin: -1, bodyLoss: -1, bodyFacing: -1, allInStyle: -1, allInHold: 0,
   }
 }
 
@@ -383,8 +395,16 @@ export function directEmotions(state: EmotionState, ctx: FaceContext, person: Fa
 
   if (ctx.acting) {
     const worry = Math.min(1, ctx.actingFor / 9)
-    add('thinking', 0.85 - worry * 0.15)
-    add('worried', 0.18 * worry * (1 - person.pokerFace * 0.4))
+    // (Players alive round) The face of the body's thinking pose: the tank goes still and focused,
+    // the neck rub worried, the stare-down cold and suspicious.
+    const facing = ctx.bodyFacing
+    add('thinking', (0.85 - worry * 0.15) * (facing === 5 ? 0.35 : facing === 3 ? 0.7 : 1))
+    add('worried', (0.18 * worry + (facing === 4 ? 0.4 : 0)) * (1 - person.pokerFace * 0.4))
+    if (facing === 3) add('focused', 0.45)
+    if (facing === 5) {
+      add('suspicious', 0.6)
+      add('focused', 0.35)
+    }
     if (person.idle === 'smirk') add('smirk', 0.15)
   }
 
@@ -394,7 +414,8 @@ export function directEmotions(state: EmotionState, ctx: FaceContext, person: Fa
     const fade = 1 - Math.min(1, Math.max(0, (since - 3.4) / 3.2))
     const strength = fade * (0.5 + 0.5 * ctx.wager)
     if (ctx.cue === 'all_in') {
-      if (person.idle === 'smirk' && cueRoll < 0.6) {
+      // (Players alive round) The body's all-in style decides it when there is one.
+      if (ctx.allInStyle >= 0 ? ctx.allInStyle === 0 : person.idle === 'smirk' && cueRoll < 0.6) {
         // Bravado: a smug shove, with the nerves leaking underneath.
         add('smug', 0.7 * fade)
         add('tense', 0.6 * fade)
@@ -422,6 +443,16 @@ export function directEmotions(state: EmotionState, ctx: FaceContext, person: Fa
 
   // Chips are in and the cards are not turned yet: a low hum of tension.
   if (ctx.cue === 'all_in' && ctx.inHand && !ctx.winner && !ctx.loser) add('tense', 0.32)
+  // (Players alive round) All in and waiting: conviction sits calm and sure of it; nerves show.
+  if (ctx.allInHold > 0.01 && !ctx.winner && !ctx.loser && !ctx.acting) {
+    if (ctx.allInStyle === 0) {
+      add('confident', 0.5 * ctx.allInHold)
+      add('smirk', 0.2 * ctx.allInHold)
+    } else {
+      add('worried', 0.45 * ctx.allInHold * (1 - person.pokerFace * 0.3))
+      add('tense', 0.3 * ctx.allInHold)
+    }
+  }
 
   if (ctx.peeking) {
     set('focused', 0.55)
@@ -439,8 +470,12 @@ export function directEmotions(state: EmotionState, ctx: FaceContext, person: Fa
     const sting = smooth(since / 0.12) * (1 - smooth((since - 0.55) / 0.6))
     add('shock', (person.pokerFace > 0.7 ? 0.35 : 0.75) * sting * Math.min(1.2, person.reactivity))
     const after = smooth((since - 0.45) / 0.7)
-    const style = loseStyle(person, state.reactRoll)
-    if (style === 0) {
+    const style = ctx.bodyLoss >= 0 ? ctx.bodyLoss : loseStyle(person, state.reactRoll)
+    if (style === 4) {
+      // Frozen, staring at the board: the shock holds, the mouth a little open, then it sinks in.
+      add('shock', 0.45 * smooth(since / 0.2) * (1 - smooth((since - 2.4) / 0.9)))
+      add('sad', 0.95 * smooth((since - 2.2) / 1.0))
+    } else if (style === 0) {
       add('sad', 1.05 * after)
       add('worried', 0.25 * after)
     } else if (style === 1) {
@@ -468,7 +503,7 @@ export function directEmotions(state: EmotionState, ctx: FaceContext, person: Fa
     const since = time - state.winAt
     const laughy = person.expressiveness > 0.95
     const burst = laughBurst(time, state.seed)
-    const style = winStyle(person, state.reactRoll)
+    const style = ctx.bodyWin >= 0 ? ctx.bodyWin : winStyle(person, state.reactRoll)
     if (style === 0) {
       // "Of course." A smug beat, then it breaks into a grin (and a chuckle for the laughy ones).
       const smugW = 1 - smooth((since - 1.4) / 1.0)
