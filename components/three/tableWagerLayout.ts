@@ -940,8 +940,56 @@ export function getWagerLabelLift(count: number, chipHeight: number, fallback: n
 export const SPLIT_DIVIDE_SECONDS = 0.66
 /** Seconds the chips take to slide apart into their piles. */
 export const SPLIT_CUT_SECONDS = 0.38
-/** How far (table units) each pile is drawn out of the middle toward its winner. */
-export const SPLIT_PILE_REACH = 0.2
+/** Centre to centre (table units) of neighbouring piles: two clear mounds, side by side. */
+export const SPLIT_PILE_GAP = 0.46
+/** How far the piles are drawn out of the middle toward the winners (all of them together). */
+export const SPLIT_PILE_REACH = 0.06
+
+/**
+ * Where each winner's pile goes when a pot is cut (offsets from the pot's middle,
+ * x/z pairs into `out`), given the direction to each winner (x/z pairs, any length):
+ * side by side across the way the chips will go, each on its own winner's side,
+ * so no pile has to cross another on its way out.
+ */
+export function getSplitPileOffsets(directions: readonly number[], out: number[]) {
+  const piles = Math.floor(directions.length / 2)
+  out.length = piles * 2
+  let meanX = 0
+  let meanZ = 0
+  for (let index = 0; index < piles; index += 1) {
+    const x = directions[index * 2]!
+    const z = directions[index * 2 + 1]!
+    const length = Math.hypot(x, z) || 1
+    meanX += x / length
+    meanZ += z / length
+  }
+  let meanLength = Math.hypot(meanX, meanZ)
+  // (Winners straight across from each other: cut across the line between them.)
+  if (meanLength < 1e-3) {
+    meanX = -(directions[1] ?? 0)
+    meanZ = directions[0] ?? 1
+    meanLength = Math.hypot(meanX, meanZ) || 1
+  }
+  meanX /= meanLength
+  meanZ /= meanLength
+  // Across: perpendicular to the mean direction. A pile's place along it follows its winner's side.
+  const acrossX = -meanZ
+  const acrossZ = meanX
+  const order: number[] = []
+  for (let index = 0; index < piles; index += 1) order.push(index)
+  const side = (index: number) => {
+    const x = directions[index * 2]!
+    const z = directions[index * 2 + 1]!
+    return (x * acrossX + z * acrossZ) / (Math.hypot(x, z) || 1)
+  }
+  order.sort((a, b) => side(a) - side(b) || a - b)
+  order.forEach((pile, place) => {
+    const along = (place - (piles - 1) / 2) * SPLIT_PILE_GAP
+    out[pile * 2] = acrossX * along + meanX * SPLIT_PILE_REACH
+    out[pile * 2 + 1] = acrossZ * along + meanZ * SPLIT_PILE_REACH
+  })
+  return out
+}
 
 /**
  * How far through the cut the chips are, `since` seconds after it started:

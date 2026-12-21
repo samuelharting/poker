@@ -323,7 +323,7 @@ import {
   sampleChipSlump,
   sampleChipToss,
   SPLIT_DIVIDE_SECONDS,
-  SPLIT_PILE_REACH,
+  getSplitPileOffsets,
   type ChipPose,
   type FeltRect,
   TABLE_POT_POSITION,
@@ -3597,11 +3597,12 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
       pot.divideStartedAt = now
       pot.payoutStartedAt = now + SPLIT_DIVIDE_SECONDS
       pot.group.updateWorldMatrix(true, false)
+      const directions: number[] = []
       for (const target of pot.payoutTargets) {
         const local = pot.group.worldToLocal(target.clone())
-        const length = Math.hypot(local.x, local.z) || 1
-        pot.dividePiles.push((local.x / length) * SPLIT_PILE_REACH, (local.z / length) * SPLIT_PILE_REACH)
+        directions.push(local.x, local.z)
       }
+      getSplitPileOffsets(directions, pot.dividePiles)
       emitTableSound('chips_sweep', 0, pot.group.position.x, pot.group.position.z, pot.payoutCount, 0.55, SPLIT_DIVIDE_SECONDS * 0.6)
     }
     emitTableSound('chips_payout', pot.payoutStartedAt - now, pot.payoutTargets[0]?.x ?? pot.group.position.x, pot.payoutTargets[0]?.z ?? pot.group.position.z, pot.payoutCount, 0, POT_PAYOUT_SECONDS)
@@ -3665,8 +3666,8 @@ function getSplitHome(pot: PotRuntime, index: number, out: THREE.Vector3) {
   if (!home) return false
   out.copy(home)
   // Each pile is a smaller mound, a little tighter than the whole one was.
-  out.x = out.x * 0.8 + pot.dividePiles[splitPile.pile * 2]!
-  out.z = out.z * 0.8 + pot.dividePiles[splitPile.pile * 2 + 1]!
+  out.x = out.x * 0.75 + pot.dividePiles[splitPile.pile * 2]!
+  out.z = out.z * 0.75 + pot.dividePiles[splitPile.pile * 2 + 1]!
   return true
 }
 

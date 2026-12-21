@@ -25,7 +25,7 @@ import {
   WINNER_LIFT_SECONDS,
   WINNER_LIFT_STAGGER_SECONDS,
 } from '@/components/three/dealerDeal'
-import { getSplitCut, getSplitPile, SPLIT_CUT_SECONDS, SPLIT_DIVIDE_SECONDS } from '@/components/three/tableWagerLayout'
+import { getSplitCut, getSplitPile, getSplitPileOffsets, SPLIT_CUT_SECONDS, SPLIT_DIVIDE_SECONDS, SPLIT_PILE_GAP } from '@/components/three/tableWagerLayout'
 
 /** Largest change of `f` between consecutive frames of `seconds` at `fps` (f takes 0..1 progress). */
 function maxStep(f: (u: number) => number, seconds: number, fps: number) {
@@ -302,5 +302,26 @@ describe('split pot cut', () => {
     expect(seen.map(entry => entry.rank)).toEqual([0, 0, 1, 1, 2, 2, 3])
     expect(getSplitPile(5, 3, out)).toEqual({ pile: 2, rank: 1 })
     expect(getSplitPile(3, 0, out)).toEqual({ pile: 0, rank: 3 })
+  })
+
+  it('lays the piles side by side across the way out, each on its own winner\'s side', () => {
+    // Winners up-left and up-right of the pot (z negative is away).
+    const out: number[] = []
+    getSplitPileOffsets([-1, -1, 1, -1.2], out)
+    expect(out).toHaveLength(4)
+    expect(out[0]!).toBeLessThan(0)
+    expect(out[2]!).toBeGreaterThan(0)
+    expect(Math.hypot(out[2]! - out[0]!, out[3]! - out[1]!)).toBeCloseTo(SPLIT_PILE_GAP, 9)
+    // Listed the other way round, each pile still goes to its own side.
+    getSplitPileOffsets([1, -1.2, -1, -1], out)
+    expect(out[0]!).toBeGreaterThan(0)
+    expect(out[2]!).toBeLessThan(0)
+    // Straight across from each other: still two separate piles.
+    getSplitPileOffsets([1, 0, -1, 0], out)
+    expect(Math.hypot(out[2]! - out[0]!, out[3]! - out[1]!)).toBeCloseTo(SPLIT_PILE_GAP, 9)
+    // Three ways: evenly spaced.
+    getSplitPileOffsets([-1, -1, 0, -1, 1, -1], out)
+    expect(out[0]!).toBeLessThan(out[2]!)
+    expect(out[2]!).toBeLessThan(out[4]!)
   })
 })
