@@ -340,6 +340,8 @@ export function applyThemeVisibility(scene: THREE.Object3D, def: TableThemeDef, 
   const managed = new Set(THEME_MANAGED_NAMES)
   scene.traverse(object => {
     if (!managed.has(object.name)) return
+    // Never drawn under this theme: the load-time upload skips its textures (shaderWarmup collectTextures).
+    object.userData.themeHidden = hiddenByTheme.has(object.name)
     object.visible = !hiddenByTheme.has(object.name) && !(chill && chillNames.has(object.name))
   })
 }
@@ -349,6 +351,7 @@ function applyBuildVisibility(state: ThemeState) {
   if (!build) return
   build.decor.visible = !state.chill
   build.fx.visible = !state.chill && !state.fxLite
+  build.neonSpill.level.value = state.chill ? 0 : 1
 }
 
 // ---------------------------------------------------------------------------

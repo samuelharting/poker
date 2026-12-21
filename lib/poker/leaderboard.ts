@@ -28,7 +28,8 @@ export interface LifetimeRecord {
 }
 
 export interface LifetimeStore {
-  version: 1
+  /** 2: every session is priced at $5 a buy-in (see parseLifetimeStore). */
+  version: 2
   records: Record<string, LifetimeRecord>
   /** Sessions already folded in (newest last, capped). */
   foldedSessionIds: string[]
@@ -71,7 +72,7 @@ export const MAX_FOLDED_SESSION_IDS = 200
 export const MAX_LEADERBOARD_ROWS = 100
 
 export function createLifetimeStore(): LifetimeStore {
-  return { version: 1, records: {}, foldedSessionIds: [] }
+  return { version: 2, records: {}, foldedSessionIds: [] }
 }
 
 const finite = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
@@ -99,6 +100,10 @@ export function parseLifetimeStore(raw: unknown): LifetimeStore {
   }
   if (!value || typeof value !== 'object') return store
   const parsed = value as Partial<LifetimeStore>
+  // Version 1 kept each session at whatever chip price was set when it ended, and that price could
+  // be changed mid-game, so nights were stored at $2 a buy-in. The table has always been $5 for
+  // 1,000 chips: price those nights from their chips.
+  const reprice = (parsed.version as number | undefined) !== 2
   if (parsed.records && typeof parsed.records === 'object') {
     for (const [key, record] of Object.entries(parsed.records)) {
       if (!isBoardKey(key) || !record || typeof record !== 'object') continue
@@ -108,7 +113,7 @@ export function parseLifetimeStore(raw: unknown): LifetimeStore {
         handsPlayed: finite(record.handsPlayed),
         wins: finite(record.wins),
         netChips: finite(record.netChips),
-        netCents: finite(record.netCents),
+        netCents: reprice ? chipsToCents(finite(record.netChips), 5 / 1000) : finite(record.netCents),
         biggestPot: finite(record.biggestPot),
         sessionsPlayed: finite(record.sessionsPlayed),
         lastPlayedAt: finite(record.lastPlayedAt),

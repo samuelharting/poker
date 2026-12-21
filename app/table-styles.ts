@@ -36,7 +36,11 @@ import './styles/big-moments.css'
 // How the table UI moves (one motion token set). Its few !important rules beat
 // older loops; phone calm still comes after it and keeps the last word.
 import './styles/motion.css'
-// Phone calm: quiets the 2D table on phones and tablets. Keep it last.
+// Desktop calm: the HUD over the 3D table, no glows and no dead controls.
+import './styles/desktop-calm.css'
+// Phone calm: quiets the 2D table on phones and tablets.
 import './styles/phone-calm.css'
+// Phone fit: nothing covers a card, name or stack; phones held sideways. Keep it last.
+import './styles/phone-fit.css'
 
 export {}

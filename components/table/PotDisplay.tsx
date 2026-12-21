@@ -1,7 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import type { Pot } from '@/lib/poker/types'
+import { groupDigits } from '@/lib/formatChips'
 import { MOTION_MS } from '@/lib/motion'
 import { CountUpAmount } from './CountUpAmount'
 
@@ -20,7 +21,7 @@ export const BIG_POT_BLINDS = 40
 function formatAmount(amount: number): string {
   if (amount >= 1000000) return `$${(amount / 1000000).toFixed(2)}M`
   if (amount >= 10000) return `$${(amount / 1000).toFixed(1)}K`
-  return `$${amount.toLocaleString()}`
+  return `$${groupDigits(amount)}`
 }
 
 /**
@@ -35,7 +36,7 @@ function usePotTick(totalPot: number) {
   return state.ticks
 }
 
-export function PotDisplay({ totalPot, pots, currentBet, toCall, bigBlind = 0 }: PotDisplayProps) {
+export const PotDisplay = memo(function PotDisplay({ totalPot, pots, currentBet, toCall, bigBlind = 0 }: PotDisplayProps) {
   const ticks = usePotTick(totalPot)
   if (totalPot === 0 && currentBet === 0) return null
 
@@ -79,4 +80,4 @@ export function PotDisplay({ totalPot, pots, currentBet, toCall, bigBlind = 0 }:
       )}
     </div>
   )
-}
+})

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 
 import type { Card } from '@/lib/poker/types'
@@ -39,7 +39,7 @@ function prefersReducedMotion(): boolean {
 
 const NO_CARDS: Card[] = []
 
-export function CommunityCards({ cards: playedCards, highlightedCards = [], rabbitCards = NO_CARDS }: CommunityCardsProps) {
+export const CommunityCards = memo(function CommunityCards({ cards: playedCards, highlightedCards = [], rabbitCards = NO_CARDS }: CommunityCardsProps) {
   const playedCount = getVisibleCommunityCardCount(playedCards)
   const rabbitCount = Math.min(rabbitCards.length, 5 - playedCount)
   const cards = rabbitCount > 0 ? [...playedCards.slice(0, playedCount), ...rabbitCards.slice(0, rabbitCount)] : playedCards
@@ -144,4 +144,4 @@ export function CommunityCards({ cards: playedCards, highlightedCards = [], rabb
       })}
     </div>
   )
-}
+})

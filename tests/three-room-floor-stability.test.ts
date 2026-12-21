@@ -59,7 +59,9 @@ describe('desktop room rendering stability', () => {
     expect(sceneSource).toContain('seat.cardMeshes.forEach')
     expect(sceneSource).toContain('wager.chipMeshes.forEach')
     expect(sceneSource).toContain('animatePot(runtime, time, reducedMotion, host)')
-    expect(sceneSource).toContain('seat.winnerHalo.visible = seat.winner')
+    // (Owner: no gold halo or sparkles round the winner.)
+    expect(sceneSource).not.toContain('winnerHalo')
+    expect(sceneSource).not.toContain('winnerSparkles')
     // One always-on accent light follows the winner; toggling per-seat lights
     // changed the light count and recompiled every shader at showdown.
     expect(sceneSource).not.toContain('winnerLight')

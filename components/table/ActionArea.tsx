@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import {
   isPreActionOptionActive,
   type PreActionKind,
@@ -308,7 +308,18 @@ function timerUrgency(timer: ActionAreaHeader['timer']) {
   return timer.percent <= 28 || timer.secondsLeft <= 3 ? 'low' : timer.percent <= 55 ? 'warn' : 'calm'
 }
 
-export function ActionArea({
+/** Everything ActionArea draws, as text. Callbacks and the input ref never change what is drawn. */
+function describeActionArea(props: ActionAreaProps): string {
+  return JSON.stringify(props, (key, value: unknown) => (key === 'inputRef' ? undefined : value))
+}
+
+/** The table re-renders on every snapshot; this only when something in it changed. */
+function sameActionArea(before: Readonly<ActionAreaProps>, after: Readonly<ActionAreaProps>): boolean {
+  return before.onSlot === after.onSlot && before.raise.onStep === after.raise.onStep && before.raise.onSetAmount === after.raise.onSetAmount &&
+    describeActionArea(before) === describeActionArea(after)
+}
+
+export const ActionArea = memo(function ActionArea({
   variant,
   mode,
   slots,
@@ -468,7 +479,7 @@ export function ActionArea({
         ) : (
           <>
             <span>{slot.label}</span>
-            {slot.checkFree ? <small>{slot.sub}</small> : <strong>{slot.sub ?? ' '}</strong>}
+            {slot.checkFree ? <small>{slot.sub}</small> : <strong data-empty={slot.sub ? undefined : ''} data-when={slot.sub === 'on my turn' ? '' : undefined}>{slot.sub ?? ' '}</strong>}
           </>
         )}
       </button>
@@ -493,7 +504,7 @@ export function ActionArea({
       onClick={() => { if (callAnyEnabled) callAny?.onToggle() }}
     >
       <span className="action-slot-box" aria-hidden="true" />
-      {callAny?.option?.kind === 'call_any' ? 'Call any' : 'Call any'}
+      Call any
     </button>
   )
   const copy = (
@@ -515,14 +526,13 @@ export function ActionArea({
         aria-label="Your actions"
         style={style}
       >
-        {header.tip && (
-          <div className="blind-tip action-area-tip" role="note">
-            <p>{header.tip.text}</p>
-            <button type="button" className="blind-tip-dismiss" onClick={header.tip.onDismiss}>Got it</button>
-          </div>
-        )}
         <div className="action-area-head turn-prompt" data-tone={tone}>
-          {copy}
+          {header.tip ? (
+            <div className="blind-tip action-area-tip" role="note">
+              <p>{header.tip.text}</p>
+              <button type="button" className="blind-tip-dismiss" onClick={header.tip.onDismiss}>Got it</button>
+            </div>
+          ) : copy}
           {callAnyToggle}
           {reconnecting ? (
             <span className="betting-tray-reconnecting" role="status" aria-live="polite">
@@ -760,4 +770,4 @@ export function ActionArea({
       </div>
     </div>
   )
-}
+}, sameActionArea)

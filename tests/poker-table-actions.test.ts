@@ -6,7 +6,6 @@ import {
   countUnreadChat,
   formatSeatStack,
   buildPlayerManagementTags,
-  canSaveTableSettings,
   formatPlayerStatsSummary,
   getSpectatorRailState,
   getMobileCheckCallLabel,
@@ -16,6 +15,7 @@ import {
   resolveCheckFoldPreAction,
   updateTargetedQuickEmotes,
 } from '@/components/table/PokerTable'
+import { canSaveTableSettings } from '@/components/table/SettingsModal'
 import type { Card, LobbyPlayer } from '@/lib/poker/types'
 
 function cards(...specs: string[]): Card[] {

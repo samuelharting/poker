@@ -4,7 +4,7 @@ import type { Card } from '@/lib/poker/types'
 import type { ShowCardsMode } from '@/lib/poker/types'
 import type { PokerSoundCueKind } from '@/lib/poker/soundscape'
 import clsx from 'clsx'
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PlayingCard } from '@/components/ui/PlayingCard'
 import { EmojiGlyph } from '@/components/ui/EmojiGlyph'
 import { DEFAULT_PEEK_STYLE } from '@/lib/peekStyle'
@@ -344,7 +344,7 @@ function useCardPeek(
   return { mode: enabled ? mode : ('idle' as PeekMode), peekedOnce, pointerHandlers }
 }
 
-export function OwnHand({
+export const OwnHand = memo(function OwnHand({
   cards,
   isActing,
   isFolded = false,
@@ -550,7 +550,7 @@ export function OwnHand({
         )}
         {showPeekHint && (
           <span className="own-hand-peek-hint" aria-hidden="true">
-            <span className="own-hand-peek-hint-touch">Hold or tap to look</span>
+            <span className="own-hand-peek-hint-touch">Tap to look</span>
             <span className="own-hand-peek-hint-mouse">Hold Space or click to look</span>
           </span>
         )}
@@ -558,4 +558,4 @@ export function OwnHand({
       {showCardsControl && <div className="own-hand-show-cards">{showCardsControl}</div>}
     </div>
   )
-}
+})

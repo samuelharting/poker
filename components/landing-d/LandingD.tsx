@@ -122,7 +122,9 @@ export default function LandingD({ initialStatus }: { initialStatus?: TableStatu
     as: 'image',
     fetchPriority: 'high',
     imageSrcSet: '/landing/home-poster-sm.webp 1x, /landing/home-poster.webp 2x',
+    media: '(min-aspect-ratio: 3.0001 / 4)',
   })
+  preload('/landing/home-poster-tall.webp', { as: 'image', fetchPriority: 'high', media: '(max-aspect-ratio: 3 / 4)' })
   preloadRoomFirstFrameAssets()
   const router = useRouter()
   const tableRead = useTableRead(initialStatus)

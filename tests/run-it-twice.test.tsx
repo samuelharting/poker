@@ -141,7 +141,7 @@ describe('run it twice interface', () => {
       />
     )
 
-    expect(markup).toContain('Both players must say yes.')
+    expect(markup).toContain('Both must say yes.')
     expect(markup).toContain('Yes locked in')
     expect(markup).toContain('Bob')
     expect(markup).toContain('Waiting')

@@ -18,6 +18,7 @@ import {
   createDogPose,
   createRoomDog,
   disposeRoomDog,
+  dogBreath,
   dogHandHash,
   getDogRoutineSeconds,
   getDogPathLength,
@@ -117,6 +118,21 @@ describe('basement dog', () => {
       expect(Math.cos(after.heading)).toBeCloseTo(1, 5)
       expect(Math.sin(after.heading)).toBeCloseTo(0, 5)
     }
+  })
+
+  it('breathes in faster than out, rests, and never jumps', () => {
+    let previous = dogBreath(0)
+    let peak = 0
+    for (let step = 1; step <= 400; step += 1) {
+      const phase = (step / 400) * Math.PI * 2
+      const value = dogBreath(phase)
+      expect(Math.abs(value)).toBeLessThanOrEqual(1)
+      expect(Math.abs(value - previous)).toBeLessThan(0.03)
+      if (value > dogBreath((peak / 400) * Math.PI * 2)) peak = step
+      previous = value
+    }
+    expect(peak / 400).toBeLessThan(0.45)
+    expect(previous).toBeCloseTo(dogBreath(0), 5)
   })
 
   it('reduced motion: it only breathes', () => {
@@ -394,6 +410,31 @@ describe('basement dog model (public/models/dog/dog.glb)', () => {
     expect(worstHead).toBeLessThan(0.1)
   })
 
+  it('asleep: hips and haunches down on the bed, hind feet beside it, chin on the forepaws, tail down, eyes shut', () => {
+    const lying = { front: 0, rear: 0, phase: 0, gait: 0, wag: 0, breath: 0 }
+    model.root.position.set(0, 0, 0)
+    model.root.rotation.y = 0
+    const at = (name: string) => {
+      model.root.updateMatrixWorld(true)
+      return new THREE.Vector3().setFromMatrixPosition(model.bones.get(name)!.matrixWorld)
+    }
+    poseRoomDogModel(model, { ...lying, head: 0 }, 0, false)
+    expect(at('Back').y).toBeLessThan(0.36)
+    expect(at('Head').y).toBeLessThan(0.45)
+    expect(at('Tail6').y).toBeLessThan(0.14)
+    // Hocks no further back than the rump, a foot out on each side.
+    expect(at('BackLowerLegL').z).toBeGreaterThan(at('Tail1').z - 0.05)
+    expect(at('IKBackLegL').x).toBeGreaterThan(0.25)
+    expect(at('IKBackLegR').x).toBeLessThan(-0.25)
+    expect(model.mesh.morphTargetInfluences![1]).toBeCloseTo(1, 5)
+    const hips = at('Back')
+    // Waking lifts the head only; the body stays where it lies.
+    poseRoomDogModel(model, { ...lying, head: 1 }, 1, false)
+    expect(at('Back').distanceTo(hips)).toBeLessThan(1e-4)
+    expect(at('Head').y).toBeGreaterThan(0.8)
+    expect(model.mesh.morphTargetInfluences![1]).toBeLessThan(0.05)
+  })
+
   it('lying it is low and long, standing it is a lab-sized dog', () => {
     model.root.position.set(0, 0, 0)
     model.root.rotation.set(0, 0, 0)
@@ -411,7 +452,7 @@ describe('basement dog model (public/models/dog/dog.glb)', () => {
 
 describe('basement dog set', () => {
   it('shows the bed at once and no dog until its model is in', () => {
-    const context = { createRadialGradient: () => ({ addColorStop() {} }), fillRect() {}, fillStyle: '' }
+    const context = { createRadialGradient: () => ({ addColorStop() {} }), fillRect() {}, save() {}, restore() {}, translate() {}, scale() {}, fillStyle: '' }
     vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => context, addEventListener() {}, removeEventListener() {}, style: {} }) })
     const dog = createRoomDog({ load: false })
     expect(dog.group.getObjectByName('room-dog-bed')).toBeTruthy()

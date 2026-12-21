@@ -9,7 +9,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js'
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
-import { startCompile } from './shaderWarmup'
+import { DeferredPmrem } from './deferredPmrem'
+import { startCompile, type CompileQueue } from './shaderWarmup'
 
 // ---------------------------------------------------------------------------
 // Environment (image-based lighting)
@@ -125,12 +126,12 @@ function disposeEnvironmentScene(scene: THREE.Scene) {
   })
 }
 
-const ENV_PROBE_CAMERA = new THREE.PerspectiveCamera()
-
 export interface EnvironmentLibrary {
   kind: EnvironmentKind
   /** Points scene.environment at `kind`, baking its PMREM on first use (a few ms, cached). */
   use: (kind: EnvironmentKind) => void
+  /** Bakes the maps whose shaders are linked (`force`: all of them, now). True when none is outstanding. */
+  poll: (now: number, force?: boolean) => boolean
   dispose: () => void
 }
 
@@ -142,55 +143,50 @@ export interface EnvironmentLibrary {
  *
  * `initial` is the map baked up front (a bake is a few hundred blocking
  * milliseconds): pass the one the room will open with, so the other is only
- * baked if the player switches to a theme that uses it.
+ * baked if the player switches to a theme that uses it. `deferred`: the maps are
+ * baked by `poll` once their shaders have linked in the background (the caller
+ * polls every frame and draws nothing before the first is in).
  */
 export function applyEnvironmentLighting(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
-  initial: EnvironmentKind = 'room'
+  initial: EnvironmentKind = 'room',
+  deferred = false
 ): EnvironmentLibrary {
-  const targets = new Map<EnvironmentKind, THREE.WebGLRenderTarget>()
-  const bake = (kind: EnvironmentKind) => {
-    const pmrem = new THREE.PMREMGenerator(renderer)
+  const maps = new Map<EnvironmentKind, DeferredPmrem>()
+  const begin = (kind: EnvironmentKind) => {
     const source = kind === 'basement' ? createBasementEnvironment() : new RoomEnvironment()
-    // The bake draws the little environment scene at once, and every program
-    // it needs would link one after the other as it is first drawn. Start all
-    // of those links together first (the bake draws into a linear buffer, so
-    // compile against one): the driver then links them side by side.
-    const probeTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType })
-    try {
-      startCompile(renderer, source, ENV_PROBE_CAMERA, source, probeTarget)
-    } catch {
-      // The bake links them itself.
-    } finally {
-      probeTarget.dispose()
-    }
-    try {
-      return pmrem.fromScene(source, ENV_SIGMA)
-    } finally {
-      disposeEnvironmentScene(source)
-      pmrem.dispose()
-    }
+    return new DeferredPmrem(renderer, { scene: source, sigma: ENV_SIGMA, done: () => disposeEnvironmentScene(source) })
   }
   const library: EnvironmentLibrary = {
     kind: 'room',
     use(kind) {
-      let target = targets.get(kind)
-      if (!target) {
+      let map = maps.get(kind)
+      if (!map) {
         try {
-          target = bake(kind)
+          map = begin(kind)
         } catch (error) {
           console.warn(`Environment '${kind}' could not be baked; keeping the current one.`, error)
           return
         }
-        targets.set(kind, target)
+        maps.set(kind, map)
+        if (!deferred) map.poll(0, true)
       }
       library.kind = kind
-      scene.environment = target.texture
+      // A map still linking takes over once it is in (the first one is only waited for: see `poll`).
+      if (map.baked || !scene.environment) scene.environment = map.target.texture
+    },
+    poll(now, force = false) {
+      let ready = true
+      for (const [kind, map] of maps) {
+        if (!map.poll(now, force)) ready = false
+        else if (kind === library.kind && scene.environment !== map.target.texture) scene.environment = map.target.texture
+      }
+      return ready
     },
     dispose() {
-      targets.forEach(target => target.dispose())
-      targets.clear()
+      maps.forEach(map => map.dispose())
+      maps.clear()
     },
   }
   library.use(initial)
@@ -1109,7 +1105,7 @@ export interface PostFx {
    * chain: its materials' composer-target variants and the AO pass's normal
    * programs. Pair with ProgramGate (shaderWarmup.ts) to know when they are done.
    */
-  startCompile: (root: THREE.Object3D) => void
+  startCompile: (root: THREE.Object3D, queue?: CompileQueue) => void
   /** Retunes the display grade (see GradeSettings); omitted fields keep their value. */
   setGrade: (grade: Partial<GradeSettings>) => void
   /** Live grade uniforms, for tests and debugging. */
@@ -1318,8 +1314,8 @@ export function createPostFx(
       setDepthResolve(focusPull.enabled)
       if (!enabled) ambientOcclusion.releaseTargets()
     },
-    startCompile(root) {
-      startCompile(renderer, root, camera, scene, composer.readBuffer)
+    startCompile(root, queue) {
+      startCompile(renderer, root, camera, scene, composer.readBuffer, queue)
       if (root !== scene) return
       // The passes' own full-screen programs, in every form a quality tier
       // draws them (into a buffer, or onto the canvas when last in the chain).
@@ -1367,9 +1363,12 @@ export function createPostFx(
           ambientOcclusion.blendMaterial
         )
       }
-      for (const material of toBuffer) link(material, composer.readBuffer)
-      link(outputPass.material, null)
-      link(fxaa.material, null)
+      const links: Array<() => void> = toBuffer.map(material => () => link(material, composer.readBuffer))
+      links.push(() => link(outputPass.material, null), () => link(fxaa.material, null))
+      for (const start of links) {
+        if (queue) queue.add(start)
+        else start()
+      }
     },
     precompile(drawAmbientOcclusion = true) {
       const previous = renderer.getRenderTarget()

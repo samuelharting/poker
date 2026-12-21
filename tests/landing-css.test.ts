@@ -22,7 +22,7 @@ describe('landing page stylesheets', () => {
     // Phone calm quiets everything before it, so it stays last.
     const imports = [...tableStyles.matchAll(/^import '(\.[^']+\.css)'/gm)].map(match => match[1])
     expect(imports.length).toBeGreaterThan(20)
-    expect(imports.at(-1)).toBe('./styles/phone-calm.css')
+    expect(imports.at(-1)).toBe('./styles/phone-fit.css')
     expect(imports).toContain('./styles/cards.css')
     expect(imports).toContain('./styles/cards-real.css')
   })

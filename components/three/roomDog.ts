@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { markFarDetail } from './drawBudget'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { DOG_MODEL_SCALE, DOG_STEP_CYCLE, loadRoomDogModel, poseRoomDogModel, type RoomDogModel } from './roomDogModel'
+import { DOG_GROUND, DOG_MODEL_SCALE, DOG_STEP_CYCLE, loadRoomDogModel, poseRoomDogModel, type RoomDogModel } from './roomDogModel'
 
 /**
  * The basement dog. Mostly it sleeps on its bed: slow breaths, now and then a
@@ -246,10 +246,29 @@ export function dogHandHash(hand: number, salt: number) {
 }
 
 /** How fast each lying channel follows its target (per second). */
-const HEAD_UP_RATE = 4.2
-const HEAD_DOWN_RATE = 1.1
+const HEAD_UP_RATE = 5.6
+const HEAD_DOWN_RATE = 1.9
+const HEAD_ROUTINE_RATE = 9
 const EARS_RATE = 6
-const GAZE_RATE = 2.2
+const GAZE_RATE = 4
+
+/** A value with weight: it gathers speed and settles (critically damped, exact for any step), so a head never jerks off the blanket. */
+interface Eased { value: number; speed: number }
+function ease(channel: Eased, target: number, rate: number, dt: number) {
+  const away = channel.value - target
+  const drive = (channel.speed + rate * away) * dt
+  const decay = Math.exp(-rate * dt)
+  channel.speed = (channel.speed - rate * drive) * decay
+  channel.value = target + (away + drive) * decay
+  return channel.value
+}
+
+/** One breath over a phase of 0..2 pi, -1..1: in quickly, out slowly, a rest before the next. */
+export function dogBreath(phase: number) {
+  const t = phase / (Math.PI * 2)
+  if (t < 0.36) return -1 + 2 * smooth(t / 0.36)
+  return 1 - 2 * smooth((t - 0.36) / 0.46)
+}
 
 export class DogBrain {
   /** Where it lies now (or where the running routine started). */
@@ -277,6 +296,8 @@ export class DogBrain {
   private seed: number
   private lastTime = Number.NaN
   private breathPhase = 0
+  private headEase: Eased = { value: 0, speed: 0 }
+  private gazeEase: Eased = { value: 0, speed: 0 }
   /** The hand of the last get-up a cue started (at most one per hand). */
   private cueGetUpHand = Number.NaN
   private wasAwake = false
@@ -460,12 +481,13 @@ export class DogBrain {
     }
     // Channels ease toward their targets (frame-rate independent, no pops on a cue).
     const head = this.pose.head
-    const headRate = headTarget > head ? (routine ? 6 : HEAD_UP_RATE) : routine ? 6 : HEAD_DOWN_RATE
-    pose.head = head + (headTarget - head) * (1 - Math.exp(-dt * headRate))
+    const headRate = routine ? HEAD_ROUTINE_RATE : headTarget > head ? HEAD_UP_RATE : HEAD_DOWN_RATE
+    pose.head = clamp01(ease(this.headEase, headTarget, headRate, dt))
     pose.ears += (earsTarget - pose.ears) * (1 - Math.exp(-dt * EARS_RATE))
-    pose.gaze += (gazeTarget - pose.gaze) * (1 - Math.exp(-dt * GAZE_RATE))
+    pose.gaze = ease(this.gazeEase, gazeTarget, GAZE_RATE, dt)
     pose.scan = scan
     if (reducedMotion) {
+      this.headEase.value = this.headEase.speed = this.gazeEase.value = this.gazeEase.speed = 0
       pose.head = 0
       pose.ears = 0
       pose.gaze = 0
@@ -494,7 +516,7 @@ export class DogBrain {
     // Breath: one phase that only changes speed (asleep slow, awake quicker, up or alert quicker still).
     const period = routine || alert ? DOG_BREATH_ALERT_SECONDS : awake ? DOG_BREATH_AWAKE_SECONDS : DOG_BREATH_SECONDS
     this.breathPhase = (this.breathPhase + (dt / period) * Math.PI * 2) % (Math.PI * 2)
-    pose.breath = Math.sin(this.breathPhase)
+    pose.breath = dogBreath(this.breathPhase)
     pose.act = routine ? (local.bow > 0.05 ? 'stretch' : 'routine') : alert ? 'alert' : awake ? 'awake' : time - this.lookAt < lookSeconds ? 'look' : 'asleep'
     return pose
   }
@@ -573,12 +595,21 @@ export function createDogBedGeometry() {
     return local < 0.22 ? 0.42 : local > 0.9 ? 1.5 : 1
   }
   const plaid = (x: number, _y: number, z: number) => stripe(x - bed.x, 0.9) * stripe(z - bed.z, 0.9)
-  parts.push(tint(new THREE.BoxGeometry(bw, bed.blanket, bl).translate(bed.x, topY - bed.blanket / 2 - 0.004, bed.z), '#5e2320'))
-  parts.push(tint(new THREE.PlaneGeometry(bw, bl, 28, 44).rotateX(-Math.PI / 2).translate(bed.x, topY, bed.z), '#96332c', plaid))
+  parts.push(tint(new THREE.BoxGeometry(bw, bed.blanket, bl).translate(bed.x, topY - bed.blanket / 2 - 0.03, bed.z), '#5e2320'))
+  // The top lies in soft folds (only ever down from the flat: paws rest on it), so the lamp shades it.
+  const top = new THREE.PlaneGeometry(bw, bl, 28, 44).rotateX(-Math.PI / 2)
+  const folds = top.getAttribute('position')
+  for (let index = 0; index < folds.count; index += 1) {
+    const x = folds.getX(index)
+    const z = folds.getZ(index)
+    folds.setY(index, -0.0125 + 0.0075 * Math.sin(x * 5.1 + z * 2.3) + 0.005 * Math.sin(z * 7.7 - x * 3.4 + 1))
+  }
+  top.computeVertexNormals()
+  parts.push(tint(top.translate(bed.x, topY, bed.z), '#ab3b32', plaid))
   // A corner of the blanket hangs over the room side.
   parts.push(tint(
     new THREE.PlaneGeometry(2.2, 0.42, 20, 3).rotateY(-Math.PI / 2).translate(bed.x - bed.width / 2 + 0.03, topY - 0.24, bed.z + 0.9),
-    '#96332c',
+    '#ab3b32',
     plaid
   ))
   parts.push(tint(new THREE.SphereGeometry(0.09, 10, 8).translate(bed.x - 1.2, topY + 0.09, bed.z + 2.1), '#b9c93a'))
@@ -603,6 +634,40 @@ function createBlobTexture() {
   return texture
 }
 
+/**
+ * The lying dog's contact shadow: tight and dark under the trunk, the haunches,
+ * the forelegs and the chin, soft at the edge (one ellipse read as a dark plate
+ * the dog hovered over). Canvas down is the dog's front.
+ */
+function createDogShadowTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 128
+  const context = canvas.getContext('2d')
+  if (context) {
+    // Centre and reach as shares of the plane, then darkness.
+    for (const [x, y, rx, ry, dark] of [
+      [0.5, 0.45, 0.4, 0.42, 0.62], [0.5, 0.42, 0.3, 0.32, 0.75], [0.3, 0.3, 0.17, 0.13, 0.6], [0.7, 0.3, 0.17, 0.13, 0.6],
+      [0.41, 0.8, 0.12, 0.17, 0.6], [0.59, 0.8, 0.12, 0.17, 0.6], [0.4, 0.07, 0.12, 0.09, 0.4],
+    ] as const) {
+      context.save()
+      context.translate(x * 128, y * 128)
+      context.scale(rx * 128, ry * 128)
+      const gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1)
+      gradient.addColorStop(0, `rgba(0,0,0,${dark})`)
+      gradient.addColorStop(0.5, `rgba(0,0,0,${dark * 0.62})`)
+      gradient.addColorStop(0.8, `rgba(0,0,0,${dark * 0.16})`)
+      gradient.addColorStop(1, 'rgba(0,0,0,0)')
+      context.fillStyle = gradient
+      context.fillRect(-1, -1, 2, 2)
+      context.restore()
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
 export interface RoomDog {
   group: THREE.Group
   brain: DogBrain
@@ -613,6 +678,9 @@ export interface RoomDog {
   disposables: Array<{ dispose: () => void }>
   /** Set once the model failed to load: the bed stays, with no dog on it. */
   failed: boolean
+  /** When it was last posed, and how it held its head then (see updateRoomDog). */
+  posedAt?: number
+  posedStir?: number
   /** Fade-in after the reveal: room time it started (null = not started), done once past DOG_FADE_SECONDS. */
   fade: { start: number | null; done: boolean; base: DogMaterialBase[] } | null
 }
@@ -626,6 +694,8 @@ interface DogMaterialBase {
   envMapIntensity: number
 }
 
+/** How often a dog that is only breathing is posed. */
+const DOG_QUIET_SECONDS = 1 / 12
 /** The dog comes up out of the dark corner over this long once it is in. */
 const DOG_FADE_SECONDS = 0.8
 
@@ -666,9 +736,10 @@ export function createRoomDog(options: RoomDogOptions = {}): RoomDog {
 
   const blob = createBlobTexture()
   const floorShade = new THREE.MeshBasicMaterial({ map: blob, color: '#000000', transparent: true, opacity: 0.5, depthWrite: false })
-  const shadowMaterial = new THREE.MeshBasicMaterial({ map: blob, color: '#000000', transparent: true, opacity: 0.45, depthWrite: false })
+  const dogBlob = createDogShadowTexture()
+  const shadowMaterial = new THREE.MeshBasicMaterial({ map: dogBlob, color: '#000000', transparent: true, opacity: 0.45, depthWrite: false })
   const plane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
-  disposables.push(blob, floorShade, shadowMaterial, plane)
+  disposables.push(blob, dogBlob, floorShade, shadowMaterial, plane)
   const under = new THREE.Mesh(plane, floorShade)
   under.position.set(DOG_BED.x - 0.15, FLOOR_Y + 0.012, DOG_BED.z)
   under.scale.set(DOG_BED.width + 1.5, 1, DOG_BED.length + 1.5)
@@ -702,6 +773,7 @@ function loadDog(dog: RoomDog, options: RoomDogOptions) {
         return
       }
       dog.model = model
+      DOG_GROUND.value = DOG_GROUND_Y
       dog.disposables.push(model)
       model.root.visible = false
       model.root.position.y = DOG_GROUND_Y
@@ -764,8 +836,16 @@ export function updateRoomDog(dog: RoomDog, time: number, reducedMotion: boolean
     applyDogFade(dog, fade)
     if (fade >= 1) dog.fade.done = true
   }
-  dog.shadowMaterial.opacity = lerp(0.5, 0.3, stand) * fade
-  if (dog.model) placeModel(dog.model, pose, time, reducedMotion)
+  dog.shadowMaterial.opacity = lerp(0.92, 0.35, stand) * fade
+  if (!dog.model) return
+  // Lying quietly it only breathes: a dozen poses a second look the same as every frame's.
+  const stir = Math.abs(pose.head) + Math.abs(pose.gaze ?? 0) + (pose.ears ?? 0)
+  const quiet = pose.front < 0.01 && pose.rear < 0.01 && fade >= 1 && Math.abs(stir - (dog.posedStir ?? Infinity)) < 0.01
+    && !(pose.gait > 0.01) && !((pose.thump ?? 0) > 0.01) && !((pose.flick ?? 0) > 0.01) && !((pose.paddle ?? 0) > 0.01) && !((pose.bow ?? 0) > 0.01)
+  if (quiet && time >= (dog.posedAt ?? Infinity) && time - dog.posedAt! < DOG_QUIET_SECONDS) return
+  dog.posedAt = time
+  dog.posedStir = stir
+  placeModel(dog.model, pose, time, reducedMotion)
 }
 
 function placeModel(model: RoomDogModel, pose: DogWorldPose, time: number, reducedMotion: boolean) {

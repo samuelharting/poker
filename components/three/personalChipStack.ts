@@ -2,22 +2,9 @@ import * as THREE from 'three'
 import { sparkleTextureData } from './companion3D'
 
 /**
- * The player's own chips on the felt. The stack shows at a glance how rich or
- * short the player is against the table's buy-in (the starting stack):
- *
- *  - crumbs (< 0.08x): a chip or two lying loose
- *  - short  (< 0.25x): one sad little pile and a loose chip or two beside it
- *  - low    (< 0.6x):  two short piles and a stray chip
- *  - neat   (< 1.4x):  a few tidy piles (red, blue, green): the buy-in look
- *  - rich   (< 2.2x):  a full 2x2 block, the big denominations behind
- *  - towers (< 3.5x):  the block grows into four towers and a third row of
- *                      purple ones starts in front of it (toward the pot)
- *  - wall   (>= 3.5x): six towers in three rows, stepped like stairs: tallest
- *                      at the player, lower toward the middle of the table,
- *                      capped with the high colours. Keeps growing to 10x.
- *
- * The table's clear chip leader (see `leader`) gets a pyramid instead: the
- * block levelled into a plinth with a crowned tower on top of it.
+ * The player's own chips on the felt. Every chip is worth the same and a buy-in is 50 of them ($20 chips), so
+ * the size of the pile is the money: a short stack is a chip or two, five buy-ins is five times
+ * the chips, standing in six towers. All one colour, except a few black chips on top of a big stack.
  *
  * It grows toward the middle of the table and in height, never sideways: the
  * footprint stays two columns wide, between the player's own hole cards and
@@ -30,14 +17,11 @@ import { sparkleTextureData } from './companion3D'
  */
 
 /** Hard cap on visible chips per seat. */
-export const PERSONAL_STACK_MAX_CHIPS = 96
+export const PERSONAL_STACK_MAX_CHIPS = 168
 
-/** Denomination indices into CHIP_DENOMINATIONS, low value to high. */
+/** Everybody's chips are red; a big stack wears a few black ones on top (indices into CHIP_DENOMINATIONS). */
 const RED = 0
-const BLUE = 1
-const GREEN = 2
 const BLACK = 3
-const PURPLE = 4
 
 /** Centre-to-centre spacing of neighbouring columns. */
 const PITCH = 0.272
@@ -50,9 +34,6 @@ const FRONT = BLOCK_Z + PITCH / 2
 const BACK = BLOCK_Z - PITCH / 2
 /** The third row, in front of the block (toward the pot). */
 const THIRD = BACK - PITCH
-/** Where stray chips lie beside a short pile (inside the block's footprint, a chip clear of the pile and of each other). */
-const LOOSE_A = [RIGHT + 0.03, FRONT - 0.07] as const
-const LOOSE_B = [BLOCK_X - 0.05, BACK - 0.03] as const
 
 export type PersonalStackTier = 'empty' | 'crumbs' | 'short' | 'low' | 'neat' | 'rich' | 'towers' | 'wall'
 
@@ -78,8 +59,6 @@ export interface PersonalStackLayout {
 export interface PersonalStackLayoutOptions {
   /** Height cap in chip levels (the hero's own stack sits right under the camera). */
   maxLevels?: number
-  /** The table's clear chip leader: the block becomes a plinth with a crowned tower on it. */
-  leader?: boolean
   /**
    * The viewer's own stack, seen from right above it behind the rail: a short one is stood up
    * as one taller column (a chip or two lying flat there is all but hidden by the rail).
@@ -116,10 +95,36 @@ function column(
   }
 }
 
-const solid = (denomination: number) => () => denomination
-/** A column of one colour with its top `cap` chips in a higher one. */
-const capped = (base: number, top: number, cap: number) => (level: number, levels: number) => (levels - level <= cap ? top : base)
+/** Red, with the top `black` chips black. */
+const crowned = (black: number) => (level: number, levels: number) => (levels - level <= black ? BLACK : RED)
 
+/** Chips on the felt for one starting stack. Every chip is worth the same: twice the money is twice the chips. */
+export const CHIPS_PER_BUY_IN = 50
+
+/** Where the piles go, in the order they are started, and each one's share of the chips once all six stand. */
+const SPOTS = [
+  { key: 'a:left', x: LEFT, z: FRONT, share: 1.18 },
+  { key: 'a:right', x: RIGHT, z: FRONT, share: 1.18 },
+  { key: 'b:left', x: LEFT, z: BACK, share: 1 },
+  { key: 'b:right', x: RIGHT, z: BACK, share: 1 },
+  { key: 'c:left', x: LEFT, z: THIRD, share: 0.82 },
+  { key: 'c:right', x: RIGHT, z: THIRD, share: 0.82 },
+] as const
+
+/** Piles for this many chips: one short pile, then pairs, then rows of towers. */
+function pileCount(chips: number) {
+  return chips <= 8 ? 1 : chips <= 24 ? 2 : chips <= 40 ? 3 : chips <= 75 ? 4 : chips <= 95 ? 5 : 6
+}
+
+function tierOf(ratio: number): PersonalStackTier {
+  return ratio < 0.08 ? 'crumbs' : ratio < 0.25 ? 'short' : ratio < 0.6 ? 'low' : ratio < 1.4 ? 'neat' : ratio < 2.2 ? 'rich' : ratio < 3.5 ? 'towers' : 'wall'
+}
+
+/**
+ * The stack as chips. The size of the pile IS the money: 50 chips a buy-in, all worth the same,
+ * so five buy-ins stand five times as big as one and a short stack is a chip or two. Only the
+ * height cap (and PERSONAL_STACK_MAX_CHIPS) stops a monster stack from growing further.
+ */
 export function getPersonalStackLayout(
   stack: number,
   startingStack: number,
@@ -128,109 +133,31 @@ export function getPersonalStackLayout(
   if (!(stack > 0)) return { tier: 'empty', ratio: 0, columns: [], total: 0 }
   const ratio = stack / Math.max(1, startingStack)
   const maxLevels = Math.max(4, options.maxLevels ?? Number.POSITIVE_INFINITY)
-  const grow = (from: number, to: number, t: number) => Math.min(maxLevels, Math.round(from + (to - from) * THREE.MathUtils.clamp(t, 0, 1)))
-  let tier: PersonalStackTier
-  let columns: PersonalStackColumn[]
-  // Every step off the buy-in shows: a short stack is down to a few stray chips,
-  // a winner's keeps spreading and climbing all the way to 10x the buy-in.
-  // The hero's last chips stand a row further out on the felt (own keys: they are other chips'
+  const wanted = Math.min(PERSONAL_STACK_MAX_CHIPS, Math.max(1, Math.round(ratio * CHIPS_PER_BUY_IN)))
+  // A capped stack goes wide sooner, so it still shows every chip it can.
+  const piles = Math.min(SPOTS.length, Math.max(pileCount(wanted), Math.ceil(wanted / maxLevels)))
+  const spots = SPOTS.slice(0, piles)
+  // The hero's last chips stand a row further out on the felt (own key: they are other chips'
   // places): in the front row, seen from the hero's own low seat, the rail's padding hid them.
-  const out = options.standShort ? BACK - FRONT : 0
-  const own = options.standShort ? 'far:' : ''
-  if (ratio < 0.08) {
-    tier = 'crumbs'
-    columns = [column(`${own}a:red`, LEFT, FRONT + out, options.standShort ? (ratio >= 0.04 ? 3 : 2) : 1, solid(RED))]
-    if (ratio >= 0.04) columns.push(column(`${own}loose:a`, LOOSE_A[0], LOOSE_A[1] + out, 1, solid(RED)))
-  } else if (ratio < 0.25) {
-    tier = 'short'
-    const t = (ratio - 0.08) / 0.17
-    columns = [
-      column(`${own}a:red`, LEFT, FRONT + out, options.standShort ? grow(4, 6, t) : grow(2, 4, t), options.standShort ? capped(RED, BLUE, 1) : solid(RED)),
-      column(`${own}loose:a`, LOOSE_A[0], LOOSE_A[1] + out, 1, solid(RED)),
-    ]
-    if (ratio >= 0.17) columns.push(column(`${own}loose:b`, LOOSE_B[0], LOOSE_B[1] + out * 0.5, 1, solid(BLUE)))
-  } else if (ratio < 0.6) {
-    tier = 'low'
-    const t = (ratio - 0.25) / 0.35
-    columns = [
-      column('a:red', LEFT, FRONT, options.standShort ? grow(6, 7, t) : grow(4, 6, t), solid(RED)),
-      column('a:blue', RIGHT, FRONT, grow(2, 5, t), solid(BLUE)),
-      column('loose:b', LOOSE_B[0], LOOSE_B[1], 1, solid(BLUE)),
-    ]
-  } else if (ratio < 1.4) {
-    tier = 'neat'
-    const t = (ratio - 0.6) / 0.8
-    columns = [
-      column('a:red', LEFT, FRONT, grow(6, 9, t), solid(RED)),
-      column('a:blue', RIGHT, FRONT, grow(5, 8, t), solid(BLUE)),
-      column('b:green', LEFT, BACK, grow(4, 8, t), solid(GREEN)),
-    ]
-  } else if (ratio < 2.2) {
-    tier = 'rich'
-    // The block fills in: low chips at the player, the big ones in front.
-    const t = (ratio - 1.4) / 0.8
-    columns = [
-      column('a:red', LEFT, FRONT, grow(9, 12, t), solid(RED)),
-      column('a:blue', RIGHT, FRONT, grow(9, 12, t), solid(BLUE)),
-      column('b:green', LEFT, BACK, grow(8, 12, t), solid(GREEN)),
-      column('b:black', RIGHT, BACK, grow(5, 11, t), solid(BLACK)),
-    ]
-  } else if (ratio < 3.5) {
-    tier = 'towers'
-    const t = (ratio - 2.2) / 1.3
-    columns = [
-      column('a:red', LEFT, FRONT, grow(12, 15, t), solid(RED)),
-      column('a:blue', RIGHT, FRONT, grow(12, 15, t), solid(BLUE)),
-      column('b:green', LEFT, BACK, grow(12, 15, t), solid(GREEN)),
-      column('b:black', RIGHT, BACK, grow(11, 15, t), solid(BLACK)),
-      column('c:left', LEFT, THIRD, grow(4, 12, t), capped(PURPLE, BLACK, 2)),
-      column('c:right', RIGHT, THIRD, grow(0, 10, t), capped(PURPLE, BLACK, 2)),
-    ]
-  } else {
-    tier = 'wall'
-    // Three rows of towers, stepped down toward the middle of the table and
-    // capped with the high colours. Grows on a log scale to 10x.
-    const t = THREE.MathUtils.clamp(Math.log(ratio / 3.5) / Math.log(10 / 3.5), 0, 1)
-    columns = [
-      column('a:red', LEFT, FRONT, grow(16, 20, t), capped(RED, GREEN, 4)),
-      column('a:blue', RIGHT, FRONT, grow(16, 20, t), capped(BLUE, BLACK, 4)),
-      column('b:green', LEFT, BACK, grow(14, 16, t), capped(GREEN, BLACK, 3)),
-      column('b:black', RIGHT, BACK, grow(14, 16, t), capped(BLACK, PURPLE, 3)),
-      column('c:left', LEFT, THIRD, grow(12, 12, t), capped(PURPLE, BLACK, 3)),
-      column('c:right', RIGHT, THIRD, grow(12, 12, t), capped(PURPLE, BLACK, 3)),
-    ]
-  }
-  if (options.leader && columns.length >= 4 && tier !== 'neat') {
-    // The chip leader's pyramid: the four columns of the block levelled into a
-    // plinth (so the tower sits flat) and a purple tower on its middle, crowned
-    // with gold-spot blacks. Same chips, give or take: a shape nobody else has.
-    const block = columns.slice(0, 4)
-    const chips = block.reduce((sum, entry) => sum + entry.denominations.length, 0)
-    let crown = THREE.MathUtils.clamp(Math.round(3 + ratio), 5, 8)
-    let plinth = Math.max(3, Math.round((chips - crown) / 4))
-    if (plinth + crown > maxLevels) {
-      crown = Math.max(3, Math.min(crown, maxLevels - 3))
-      plinth = Math.max(3, maxLevels - crown)
-    }
-    const colours = [RED, BLUE, GREEN, BLACK]
-    columns = [
-      ...block.map((entry, index) => column(entry.key, entry.x, entry.z, plinth, solid(colours[index]!))),
-      ...columns.slice(4),
-      column('crown', BLOCK_X, BLOCK_Z, crown, capped(PURPLE, BLACK, 3), plinth),
-    ]
-  }
-  columns = columns.filter(entry => entry.denominations.length > 0)
-  let total = columns.reduce((sum, entry) => sum + entry.denominations.length, 0)
-  // (The tiers above stay under the cap; this only guards the sums.)
-  for (let index = columns.length - 1; total > PERSONAL_STACK_MAX_CHIPS && index >= 0; index -= 1) {
-    const entry = columns[index]!
-    const drop = Math.min(entry.denominations.length - 1, total - PERSONAL_STACK_MAX_CHIPS)
-    if (drop > 0) {
-      entry.denominations.splice(0, drop)
-      total -= drop
+  const far = Boolean(options.standShort) && piles === 1
+  const heights = spots.map(() => 0)
+  const shares = spots.reduce((sum, spot) => sum + spot.share, 0)
+  spots.forEach((spot, index) => { heights[index] = Math.min(maxLevels, Math.floor((wanted * spot.share) / shares)) })
+  // The chips rounding left over: on the front piles first, wherever there is room.
+  let left = wanted - heights.reduce((sum, height) => sum + height, 0)
+  while (left > 0 && heights.some(height => height < maxLevels)) {
+    for (let index = 0; index < heights.length && left > 0; index += 1) {
+      if (heights[index]! >= maxLevels) continue
+      heights[index]! += 1
+      left -= 1
     }
   }
-  return { tier, ratio, columns, total }
+  // From one and a half buy-ins up: a couple of black chips, more the richer, never more than three a pile.
+  const black = ratio < 1.5 ? 0 : Math.min(piles * 3, Math.round((ratio - 1) * 4))
+  const columns = spots
+    .map((spot, index) => column(far ? 'far:a' : spot.key, spot.x, spot.z + (far ? BACK - FRONT : 0), heights[index]!, crowned(Math.floor(black / piles) + (index < black % piles ? 1 : 0))))
+    .filter(entry => entry.denominations.length > 0)
+  return { tier: tierOf(ratio), ratio, columns, total: columns.reduce((sum, entry) => sum + entry.denominations.length, 0) }
 }
 
 /** Height of a column's top, in chip levels. */
@@ -252,6 +179,8 @@ const FALL_SECONDS = 0.3
 const BOUNCE_SECONDS = 0.14
 const LEAVE_SECONDS = 0.26
 const GLOW_SECONDS = 0.75
+/** Chips that go into a bet: the pushed pile starts where they stood, so they hand over to it at once. */
+const TAKEN_SECONDS = 0.05
 
 interface Slot {
   key: string
@@ -276,18 +205,21 @@ export class PersonalChipStack {
   readonly chips: THREE.Mesh[]
   private readonly state: Uint8Array
   private readonly startAt: Float32Array
+  private readonly leaveSeconds: Float32Array
   private readonly slotKey: string[]
   private readonly targets: THREE.Vector3[]
   private readonly yaw: Float32Array
   /** Per-chip lean (radians, x then z): a stack of loose chips is never perfectly plumb. */
   private readonly tilt: Float32Array
   private readonly landed: Uint8Array
+  /** Chips set down by a pot chip that landed on their very spot (no drop of their own). */
+  private readonly placed: Uint8Array
+  /** The chips the last sync added, bottom first. */
+  private arrivals: number[] = []
   layout: PersonalStackLayout = { tier: 'empty', ratio: 0, columns: [], total: 0 }
   private layoutSignature = ''
   /** The table's chip leader gets a slow gold glint running up the stack. */
   private leader = false
-  /** Built as the leader's pyramid at the last sync (feeds the hysteresis of the next one). */
-  leaderShape = false
   private busyUntil = Number.NEGATIVE_INFINITY
   private readonly glintPhase: number
 
@@ -301,7 +233,9 @@ export class PersonalChipStack {
     const count = chips.length
     this.state = new Uint8Array(count)
     this.startAt = new Float32Array(count)
+    this.leaveSeconds = new Float32Array(count).fill(LEAVE_SECONDS)
     this.landed = new Uint8Array(count)
+    this.placed = new Uint8Array(count)
     this.slotKey = Array.from({ length: count }, () => '')
     this.targets = chips.map(() => new THREE.Vector3())
     this.yaw = new Float32Array(count)
@@ -391,11 +325,11 @@ export class PersonalChipStack {
    * Re-lays the stack for a new chip count. Chips whose slot survives stay put,
    * chips of a denomination that is still wanted glide to their new slot,
    * surplus chips leave from the top down and new ones drop in bottom first
-   * (after `delay` seconds, e.g. while payout chips are still in the air).
+   * (after `delay` seconds, e.g. while payout chips are still in the air). Chips that go into a bet
+   * stay put for `leaveDelay` seconds, until the hand has hold of them.
    */
-  sync(stack: number, startingStack: number, time: number, options: { delay?: number; maxLevels?: number; leader?: boolean; standShort?: boolean; reducedMotion?: boolean } = {}) {
-    this.leaderShape = Boolean(options.leader)
-    const layout = getPersonalStackLayout(stack, startingStack, { maxLevels: options.maxLevels, leader: options.leader, standShort: options.standShort })
+  sync(stack: number, startingStack: number, time: number, options: { delay?: number; leaveDelay?: number; maxLevels?: number; standShort?: boolean; reducedMotion?: boolean } = {}) {
+    const layout = getPersonalStackLayout(stack, startingStack, { maxLevels: options.maxLevels, standShort: options.standShort })
     const signature = layout.columns.map(entry => `${entry.key}=${entry.denominations.join('')}`).join('|')
     if (signature === this.layoutSignature) return
     this.layoutSignature = signature
@@ -443,10 +377,13 @@ export class PersonalChipStack {
     }
     // 3) Standing chips nobody wants leave, top of the stack first.
     const leaving = standing.filter(({ index }) => !claimed[index]).sort((a, b) => this.targets[b.index]!.y - this.targets[a.index]!.y)
-    const leaveStep = Math.min(0.03, 0.35 / Math.max(1, leaving.length))
+    const leaveDelay = options.leaveDelay ?? 0
+    // Taken by a hand they go as one stack; otherwise they peel off the top.
+    const leaveStep = leaveDelay > 0 ? 0 : Math.min(0.03, 0.35 / Math.max(1, leaving.length))
     leaving.forEach(({ chip, index }, rank) => {
       this.state[index] = LEAVING
-      this.startAt[index] = time + rank * leaveStep
+      this.startAt[index] = time + leaveDelay + rank * leaveStep
+      this.leaveSeconds[index] = leaveDelay > 0 ? TAKEN_SECONDS : LEAVE_SECONDS
       this.slotKey[index] = ''
       chip.userData.level = -1
     })
@@ -465,8 +402,10 @@ export class PersonalChipStack {
     arrivals.sort((a, b) => slots[a]!.level - slots[b]!.level || slots[a]!.column - slots[b]!.column)
     const arriveStep = Math.min(0.04, 0.6 / Math.max(1, arrivals.length))
     const delay = options.delay ?? 0
+    this.arrivals = arrivals.map(slotIndex => assigned[slotIndex]!)
     arrivals.forEach((slotIndex, rank) => {
       const index = assigned[slotIndex]!
+      this.placed[index] = 0
       this.state[index] = ARRIVING
       this.startAt[index] = time + delay + rank * arriveStep
       this.landed[index] = 0
@@ -498,9 +437,36 @@ export class PersonalChipStack {
     this.busyUntil = Math.max(
       this.busyUntil,
       time + delay + arrivals.length * arriveStep + FALL_SECONDS + BOUNCE_SECONDS + GLOW_SECONDS,
-      time + leaving.length * leaveStep + LEAVE_SECONDS,
+      time + leaveDelay + leaving.length * leaveStep + LEAVE_SECONDS,
       time + 1
     )
+  }
+
+  /** Chips the last sync added that are still on their way in. */
+  get arrivalCount() {
+    return this.arrivals.filter(index => this.state[index] === ARRIVING && !this.landed[index]).length
+  }
+
+  /** Stack-local place of the `rank`th of them (0 = lowest). */
+  getArrivalPoint(rank: number, out: THREE.Vector3) {
+    const index = this.arrivals[Math.min(this.arrivals.length - 1, Math.max(0, rank))]
+    return index === undefined ? this.getLandingPoint(out) : out.copy(this.targets[index]!)
+  }
+
+  /**
+   * A pot chip lands on each new chip's place at `at(rank)` (scene s): the new chip is simply there
+   * from then on, with a small settle, instead of dropping in by itself.
+   */
+  bookArrivals(at: (rank: number) => number, time: number) {
+    let last = time
+    this.arrivals.forEach((index, rank) => {
+      if (this.state[index] !== ARRIVING || this.landed[index]) return
+      const when = at(rank)
+      this.startAt[index] = when
+      this.placed[index] = 1
+      last = Math.max(last, when)
+    })
+    this.busyUntil = Math.max(this.busyUntil, last + BOUNCE_SECONDS + GLOW_SECONDS)
   }
 
   /** Any chip still mid drop-in or mid leave. */
@@ -567,13 +533,14 @@ export class PersonalChipStack {
         }
         chip.visible = true
         chip.scale.setScalar(1)
-        if (elapsed < FALL_SECONDS) {
+        const fall = this.placed[index] ? 0 : FALL_SECONDS
+        if (elapsed < fall) {
           const p = elapsed / FALL_SECONDS
           chip.position.set(target.x, target.y + DROP_HEIGHT * (1 - p * p), target.z)
           chip.rotation.set(Math.sin(p * Math.PI) * 0.35, this.yaw[index]! + (1 - p) * 2.2, 0)
         } else {
-          const q = Math.min(1, (elapsed - FALL_SECONDS) / BOUNCE_SECONDS)
-          chip.position.set(target.x, target.y + Math.sin(q * Math.PI) * 0.022, target.z)
+          const q = Math.min(1, (elapsed - fall) / BOUNCE_SECONDS)
+          chip.position.set(target.x, target.y + Math.sin(q * Math.PI) * (fall > 0 ? 0.022 : 0.012), target.z)
           chip.rotation.set(this.tilt[index * 2]!, this.yaw[index]!, this.tilt[index * 2 + 1]!)
           if (!this.landed[index]) {
             this.landed[index] = 1
@@ -585,12 +552,13 @@ export class PersonalChipStack {
               sparkles.spawn(sparkleWorld, time, 1)
             }
           }
-          if (q >= 1 && elapsed - FALL_SECONDS - BOUNCE_SECONDS > GLOW_SECONDS) this.state[index] = LIVE
+          if (q >= 1 && elapsed - fall - BOUNCE_SECONDS > GLOW_SECONDS) this.state[index] = LIVE
         }
-        const sinceLanding = elapsed - FALL_SECONDS
+        const sinceLanding = elapsed - fall
         glow = !CHIP_GLOW_FX || sinceLanding < 0 ? 0 : Math.max(0, 1 - sinceLanding / GLOW_SECONDS) ** 1.5
       } else if (state === LEAVING) {
-        const p = (time - this.startAt[index]!) / LEAVE_SECONDS
+        const taken = this.leaveSeconds[index]! < LEAVE_SECONDS
+        const p = (time - this.startAt[index]!) / this.leaveSeconds[index]!
         if (p >= 1) {
           this.state[index] = FREE
           chip.visible = false
@@ -600,8 +568,8 @@ export class PersonalChipStack {
         }
         chip.visible = true
         const eased = Math.max(0, p) ** 2
-        chip.position.set(chip.position.x, target.y + Math.max(0, p) * 0.06, chip.position.z)
-        chip.scale.setScalar(Math.max(0.001, 1 - eased))
+        chip.position.set(chip.position.x, taken ? chip.position.y : target.y + Math.max(0, p) * 0.06, chip.position.z)
+        chip.scale.setScalar(taken ? 1 : Math.max(0.001, 1 - eased))
       } else {
         chip.visible = true
         chip.scale.setScalar(1)

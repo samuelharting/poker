@@ -236,22 +236,24 @@ let sweepX = 0
 let sweepZ = 0
 let sweepCount = 0
 let sweepSeconds = 0
+let sweepDelay = 0
 
 /**
- * A bet being raked off the betting line. Every bet on the table is swept in
- * the same instant, so they are gathered into one rattle from the middle of them.
+ * A bet being raked off the betting line (`delay` seconds from now). Every bet on the table is swept
+ * together, so they are gathered into one rattle from the middle of them.
  */
-export function emitSweepSound(x: number, z: number, chips: number, seconds: number): void {
+export function emitSweepSound(x: number, z: number, chips: number, seconds: number, delay = 0): void {
   if (listeners.length === 0) return
   sweepChips += chips
   sweepX += x
   sweepZ += z
   sweepSeconds = seconds
+  sweepDelay = sweepCount === 0 ? delay : Math.min(sweepDelay, delay)
   sweepCount += 1
   if (sweepCount > 1) return
   queueMicrotask(() => {
     const count = Math.max(1, sweepCount)
-    emitTableSound('chips_sweep', 0, sweepX / count, sweepZ / count, sweepChips, 0, sweepSeconds)
+    emitTableSound('chips_sweep', sweepDelay, sweepX / count, sweepZ / count, sweepChips, 0, sweepSeconds)
     sweepChips = 0
     sweepX = 0
     sweepZ = 0
@@ -265,6 +267,24 @@ export function emitHoleDealSound(firstDelay: number, secondDelay: number, x: nu
   // They land on the felt in front of the player, not in their lap.
   emitTableSound('card_deal', firstDelay, x * 0.78, z * 0.78, 0, 0, flightSeconds)
   emitTableSound('card_deal', secondDelay, x * 0.78, z * 0.78, 0, 0, flightSeconds)
+}
+
+/**
+ * A folded hand leaving the fingers: `release` seconds from now, sliding for `slide` seconds (the room
+ * knows both once the seat has picked how it folds: avatarFoldStyles.ts).
+ */
+export function emitFoldSound(x: number, z: number, release: number, slide: number): void {
+  if (listeners.length === 0) return
+  emitTableSound('card_fold', Math.max(0, release), x * 0.7, z * 0.7, 0, 0, slide)
+}
+
+/** The card_flip sound's own snap comes this long after its start. */
+const FLIP_SNAP_SECONDS = 0.09
+
+/** A hole card turned over at showdown: heard as it slaps down, `slapIn` seconds from now. */
+export function emitShowdownFlipSound(x: number, z: number, slapIn: number): void {
+  if (listeners.length === 0) return
+  emitTableSound('card_flip', Math.max(0, slapIn - FLIP_SNAP_SECONDS), x * 0.78, z * 0.78)
 }
 
 /** A fold (the cards are tossed in) or a check (knuckles on the felt); bets are heard through emitWagerSound. */

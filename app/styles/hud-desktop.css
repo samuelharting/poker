@@ -66,21 +66,7 @@
     transform: scale(0.92);
   }
 
-  .room-shell .room-hud .hud-dock-btn:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px var(--c-ink-900, #0b1112), 0 0 0 4px var(--c-brass-400, #f2c766);
-  }
-
   /* Muted: a red slashed speaker on a faint red wash, readable at a glance. */
-  .room-shell .room-hud .hud-dock-btn.is-muted {
-    background: rgba(226, 80, 92, 0.16);
-    color: #ff8a94;
-  }
-
-  .room-shell .room-hud .hud-dock-btn.is-muted:hover {
-    background: rgba(226, 80, 92, 0.26);
-    color: #ffb3b9;
-  }
 
   .room-shell .room-hud .hud-dock-btn.is-leaders:hover {
     color: var(--c-brass-400, #f2c766);
@@ -169,14 +155,6 @@
     bottom: 20px;
     left: auto;
     width: 440px;
-    padding: 14px;
-    border: 1px solid var(--line);
-    border-radius: 24px;
-    background:
-      linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 40%),
-      var(--surface-glass-strong);
-    box-shadow: var(--shadow-3);
-    backdrop-filter: blur(16px) saturate(1.2);
     animation: tray-rise var(--dur-slow) var(--ease-pop) both;
   }
 
@@ -189,13 +167,6 @@
       opacity: 1;
       transform: none;
     }
-  }
-
-  .table-scene[data-desktop-three='true'] .betting-tray-header {
-    min-height: 0;
-    padding: 0 4px;
-    border: 0;
-    background: none;
   }
 
   .table-scene[data-desktop-three='true'] .betting-tray-kicker {
@@ -218,49 +189,21 @@
     display: grid;
     gap: 6px;
     min-width: 140px;
-    padding: 6px 10px;
     border: 1px solid var(--line-soft);
-    border-radius: var(--r-md);
     background: rgba(255, 255, 255, 0.04);
   }
 
-  .table-scene[data-desktop-three='true'] .timer-bar-header {
-    display: flex;
-    justify-content: space-between;
-    color: var(--c-text-3);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-  }
-
-  .table-scene[data-desktop-three='true'] .timer-bar-header span:last-child {
-    color: var(--c-sky-400);
-    font-variant-numeric: tabular-nums;
-  }
-
   .table-scene[data-desktop-three='true'] .timer-bar {
-    height: 4px;
     overflow: hidden;
-    border-radius: var(--r-pill);
-    background: rgba(255, 255, 255, 0.08);
   }
 
   .table-scene[data-desktop-three='true'] .timer-bar-fill {
     height: 100%;
     border-radius: inherit;
-    background: linear-gradient(90deg, var(--c-sky-400), var(--c-felt-300));
     box-shadow: 0 0 10px rgba(116, 232, 189, 0.6);
     /* Drained by transform (compositor only), eased across the 1s clock ticks. */
     transform-origin: left center;
-    transition: transform 1s linear;
     animation: none;
-  }
-
-  .table-scene[data-desktop-three='true'] .timer-bar-fill.timer-low {
-    background: linear-gradient(90deg, var(--c-ember-500), var(--c-ruby-500));
-    box-shadow: 0 0 12px rgba(255, 122, 61, 0.7);
-    animation: timer-panic 0.6s ease-in-out infinite alternate;
   }
 
   @keyframes timer-panic {
@@ -378,14 +321,6 @@
     display: grid;
     grid-template-columns: 0.8fr 1.25fr 1.25fr 1fr;
     gap: 8px;
-  }
-
-  .table-scene[data-desktop-three='true'] .bet-action-row[data-count='3'] {
-    grid-template-columns: 0.8fr 1.3fr 1.3fr;
-  }
-
-  .table-scene[data-desktop-three='true'] .bet-action-row[data-count='2'] {
-    grid-template-columns: 0.8fr 1.6fr;
   }
 
   .table-scene[data-desktop-three='true'] .btn-action {
@@ -575,19 +510,10 @@
   }
 
   .table-scene[data-desktop-three='true'] .own-hand-strength {
-    padding: 6px 16px;
-    border: 1px solid var(--line-brass);
     border-radius: var(--r-pill);
-    background: var(--surface-glass-strong);
-    box-shadow: var(--shadow-1);
   }
 
   .table-scene[data-desktop-three='true'] .own-hand-strength-value {
-    color: var(--c-brass-200);
-    font-family: var(--font-display);
-    font-size: 15px;
-    font-weight: 700;
-    letter-spacing: 0.02em;
     white-space: nowrap;
   }
 
@@ -612,16 +538,7 @@
   }
 
   .table-scene[data-desktop-three='true'] .hero-bottom-summary {
-    padding: 8px 16px;
-    border: 1px solid var(--line);
     border-radius: var(--r-pill);
-    background: var(--surface-glass-strong);
-    box-shadow: var(--shadow-2);
-  }
-
-  .table-scene[data-desktop-three='true'] .hero-bottom-summary.is-acting {
-    border-color: rgba(116, 232, 189, 0.7);
-    box-shadow: var(--shadow-2), var(--glow-sky);
   }
 
   .table-scene[data-desktop-three='true'] .hero-bottom-summary-name {
@@ -639,20 +556,9 @@
   /* Social toggle */
 
   .room-shell .social-dock-toggle {
-    height: 44px;
-    padding: 0 16px 0 6px;
-    border: 1px solid var(--line);
     border-radius: var(--r-pill);
-    background: var(--surface-glass-strong);
-    box-shadow: var(--shadow-2);
     color: var(--c-text-1);
     font-weight: 700;
-    transition: transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
-  }
-
-  .room-shell .social-dock-toggle:hover {
-    border-color: var(--line-brass);
-    transform: translateY(-2px);
   }
 }
 
@@ -665,11 +571,6 @@
   .table-scene[data-desktop-three='true'] .own-hand-area {
     transform-origin: 50% 100%;
     scale: 0.8;
-  }
-
-  .table-scene[data-desktop-three='true'] .hero-bottom-summary {
-    padding: 6px 12px;
-    font-size: 13px;
   }
 
   .table-scene[data-desktop-three='true'] .betting-tray {
@@ -705,16 +606,6 @@
   flex: none;
   width: auto;
   max-width: max-content;
-}
-
-@media (min-width: 1024px) and (max-width: 1180px) {
-  .table-scene[data-desktop-three='true'] .betting-tray {
-    width: 348px;
-  }
-
-  .table-scene[data-desktop-three='true'] .raise-slider-row {
-    grid-template-columns: 1fr 76px;
-  }
 }
 
 /* Only the narrowest desktop windows drop the drink words; the buttons keep
@@ -805,18 +696,7 @@
     font-size: 12px;
   }
 
-  .table-scene[data-desktop-three='true'] .btn-action.btn-fold.is-check-free .btn-action-sub {
-    font-size: 10px;
-    white-space: nowrap;
-  }
-
   /* Reconnecting: the decision stays visible but nothing can be pressed. */
-  .table-scene[data-desktop-three='true'] .betting-tray-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
 
   .table-scene[data-desktop-three='true'] .betting-tray-reconnecting {
     display: inline-flex;
@@ -958,10 +838,6 @@
 /* Narrow desktop (1024-1180): a slimmer tray with a 2x2 action grid so it
    clears the hero's cards and every label fits. */
 @media (min-width: 1024px) and (max-width: 1180px) {
-  .table-scene[data-desktop-three='true'] .betting-tray {
-    width: 312px;
-    padding: 10px;
-  }
 
   .table-scene[data-desktop-three='true'] .raise-slider-row {
     grid-template-columns: 1fr 72px;
@@ -1057,77 +933,10 @@
 }
 
 /* Rabbit hunt: the unplayed streets are named, clearly marked as not played. */
-.table-rabbit-tag {
-  position: fixed;
-  z-index: 40;
-  left: calc(50% + 200px);
-  top: 47%;
-  translate: 0 -50%;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 12px;
-  border: 1px dashed rgba(255, 255, 255, 0.32);
-  border-radius: var(--r-pill, 999px);
-  background: rgba(8, 12, 12, 0.72);
-  color: var(--c-text-2, #d8d2c4);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  pointer-events: none;
-  backdrop-filter: blur(8px);
-  animation: rabbit-tag-in 360ms var(--ease-out, ease-out) both;
-}
-
-.table-rabbit-tag-cards {
-  display: inline-flex;
-  gap: 6px;
-}
-
-.table-rabbit-tag {
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px 10px;
-  border-radius: 14px;
-}
-
-.table-rabbit-card {
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
-  height: 46px;
-  border: 1px solid rgba(0, 0, 0, 0.3);
-  border-radius: 6px;
-  background: #f4f0e6;
-  color: #1b1b1b;
-  font-family: var(--font-display);
-  line-height: 1;
-  opacity: 0.62;
-  filter: saturate(0.6);
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4);
-}
-
-.table-rabbit-card b {
-  font-size: 15px;
-}
-
-.table-rabbit-card i {
-  font-style: normal;
-  font-size: 14px;
-}
-
-.table-rabbit-card.is-hearts,
-.table-rabbit-card.is-diamonds {
-  color: #b3152a;
-}
 
 @keyframes rabbit-tag-in {
   from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: none; }
-}
-
-.table-scene[data-layout='2d'] .table-rabbit-tag {
-  display: none;
 }
 
 /* "See / Ask" for a folded viewer: one quiet control per plate that only
@@ -1150,22 +959,3 @@
 
 
 /* The room code copies on click */
-.room-hud-room-pill.is-copyable {
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  transition: border-color var(--dur-base) var(--ease-out), background var(--dur-base) var(--ease-out);
-}
-
-.room-hud-room-pill.is-copyable:hover {
-  border-color: rgba(233, 199, 116, 0.5);
-}
-
-.room-hud-room-pill.is-copyable:focus-visible {
-  outline: 2px solid var(--c-sky-400);
-  outline-offset: 2px;
-}
-
-.room-hud-room-pill.is-copied .room-hud-room-label {
-  color: var(--c-emerald-300, #6ee7b7);
-}

@@ -17,7 +17,7 @@ import {
   subscribeTableSound,
   subscribeTableSoundRoom,
 } from '@/lib/audio/tableSoundBus'
-import { TableSoundEngine, measureTableSoundsOffline, type TableSoundDebug } from '@/lib/audio/tableSoundEngine'
+import type { TableSoundDebug, TableSoundEngine } from '@/lib/audio/tableSoundEngine'
 import {
   FLAT_TABLE_PAN_WIDTH,
   SHUFFLE_DELAY_SECONDS,
@@ -65,7 +65,7 @@ const ROOM_SETTLE_MS = 1200
 interface PokerAudioDebugWindow {
   __pokerAudioDebug?: TableSoundDebug & {
     contextState: () => string
-    measure: typeof measureTableSoundsOffline
+    measure: typeof import('@/lib/audio/tableSoundEngine').measureTableSoundsOffline
   }
 }
 
@@ -140,6 +140,7 @@ export function usePokerSoundscape(
       window.removeEventListener('touchstart', unlock, true)
     }
     const unlock = () => {
+      engine.noteGesture()
       void engine.unlock().then(unlocked => {
         if (unlocked) stopListeningForUnlock()
       })
@@ -264,6 +265,8 @@ class PokerAudioOutput {
   private context: AudioContext | null = null
   private engine: TableSoundEngine | null = null
   private unlocked = false
+  /** The player has touched the page: unmuting later may start the sound at once. */
+  private hasGesture = false
   private visible = true
   private ambience: TableAmbienceMode = 'room'
   private output: SoundscapeOutputState = {
@@ -276,7 +279,12 @@ class PokerAudioOutput {
       enabled: output.enabled,
       ...normalizePokerSoundPreferences(output),
     }
+    if (!this.unlocked && this.hasGesture && this.isAudible()) void this.unlock()
     this.applyOutput()
+  }
+
+  noteGesture(): void {
+    this.hasGesture = true
   }
 
   setVisible(visible: boolean): void {
@@ -290,6 +298,9 @@ class PokerAudioOutput {
   }
 
   async unlock(): Promise<boolean> {
+    // Muted (the default): no AudioContext, no room reverb to build (about
+    // 190 ms on the first tap) and no synth download until it can be heard.
+    if (!this.isAudible()) return false
     const context = this.ensureContext()
     if (!context) return false
 
@@ -297,6 +308,8 @@ class PokerAudioOutput {
       if (context.state === 'suspended') {
         await context.resume()
       }
+      await this.ensureEngine(context)
+      if (this.context !== context) return false
       this.unlocked = context.state === 'running'
       this.applyOutput()
       return this.unlocked
@@ -364,19 +377,26 @@ class PokerAudioOutput {
 
     try {
       const context = new AudioContextConstructor()
-      const engine = new TableSoundEngine(context)
       this.context = context
-      this.engine = engine
-      if (process.env.NODE_ENV !== 'production') {
-        // Development-only: what has been played, and an offline render of every sound.
-        ;(window as PokerAudioDebugWindow).__pokerAudioDebug = Object.assign(engine.debug, {
-          contextState: () => context.state,
-          measure: measureTableSoundsOffline,
-        })
-      }
       return context
     } catch {
       return null
+    }
+  }
+
+  /** The synth and mix bus are their own chunk. */
+  private async ensureEngine(context: AudioContext): Promise<void> {
+    if (this.engine) return
+    const { TableSoundEngine, measureTableSoundsOffline } = await import('@/lib/audio/tableSoundEngine')
+    if (this.engine || this.context !== context) return
+    const engine = new TableSoundEngine(context)
+    this.engine = engine
+    if (process.env.NODE_ENV !== 'production') {
+      // Development-only: what has been played, and an offline render of every sound.
+      ;(window as PokerAudioDebugWindow).__pokerAudioDebug = Object.assign(engine.debug, {
+        contextState: () => context.state,
+        measure: measureTableSoundsOffline,
+      })
     }
   }
 

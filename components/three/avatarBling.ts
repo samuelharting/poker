@@ -1192,6 +1192,41 @@ function measureRocketboxChest(
   const b = new THREE.Vector3()
   const c = new THREE.Vector3()
 
+  // Every ray below runs level (at one height up the body), so only the triangles that cross that
+  // height can be hit: they are sorted into thin slices once. Testing the whole body for each of the
+  // few hundred rays of a chain set was a third of a second per player.
+  const triangleCount = tris.length / 9
+  const spans = new Float64Array(triangleCount * 4)
+  let lowest = Infinity
+  let highest = -Infinity
+  for (let t = 0; t < triangleCount; t += 1) {
+    let hLo = Infinity, hHi = -Infinity, rLo = Infinity, rHi = -Infinity
+    for (let corner = 0; corner < 9; corner += 3) {
+      a.set(tris[t * 9 + corner]!, tris[t * 9 + corner + 1]!, tris[t * 9 + corner + 2]!).sub(neckOrigin)
+      const h = a.dot(up)
+      const r = a.dot(right)
+      hLo = Math.min(hLo, h)
+      hHi = Math.max(hHi, h)
+      rLo = Math.min(rLo, r)
+      rHi = Math.max(rHi, r)
+    }
+    // (A hair of slack: the dot products round differently from the ray test.)
+    const slack = unit * 1e-4
+    spans[t * 4] = hLo - slack
+    spans[t * 4 + 1] = hHi + slack
+    spans[t * 4 + 2] = rLo - slack
+    spans[t * 4 + 3] = rHi + slack
+    lowest = Math.min(lowest, hLo - slack)
+    highest = Math.max(highest, hHi + slack)
+  }
+  const SLICES = 160
+  const sliceOf = (h: number) => Math.min(SLICES - 1, Math.max(0, Math.floor(((h - lowest) / (highest - lowest)) * SLICES)))
+  const slices: number[][] = Array.from({ length: SLICES }, () => [])
+  for (let t = 0; t < triangleCount; t += 1) {
+    const last = sliceOf(spans[t * 4 + 1]!)
+    for (let slice = sliceOf(spans[t * 4]!); slice <= last; slice += 1) slices[slice]!.push(t)
+  }
+
   const frontAt = (r: number, h: number): number => {
     rayOrigin.copy(neckOrigin)
       .addScaledVector(right, r)
@@ -1199,7 +1234,9 @@ function measureRocketboxChest(
       .addScaledVector(forward, unit * 1.4)
     ray.set(rayOrigin, rayDir)
     let best = -Infinity
-    for (let i = 0; i < tris.length; i += 9) {
+    for (const t of slices[sliceOf(h)]!) {
+      if (h < spans[t * 4]! || h > spans[t * 4 + 1]! || r < spans[t * 4 + 2]! || r > spans[t * 4 + 3]!) continue
+      const i = t * 9
       a.set(tris[i]!, tris[i + 1]!, tris[i + 2]!)
       b.set(tris[i + 3]!, tris[i + 4]!, tris[i + 5]!)
       c.set(tris[i + 6]!, tris[i + 7]!, tris[i + 8]!)
@@ -1216,7 +1253,9 @@ function measureRocketboxChest(
     radDir.copy(out).negate()
     ray.set(rayOrigin, radDir)
     let best = -Infinity
-    for (let i = 0; i < tris.length; i += 9) {
+    for (const t of slices[sliceOf(h)]!) {
+      if (h < spans[t * 4]! || h > spans[t * 4 + 1]!) continue
+      const i = t * 9
       a.set(tris[i]!, tris[i + 1]!, tris[i + 2]!)
       b.set(tris[i + 3]!, tris[i + 4]!, tris[i + 5]!)
       c.set(tris[i + 6]!, tris[i + 7]!, tris[i + 8]!)
@@ -3280,6 +3319,18 @@ export function getJewelryEnvMap(): THREE.DataTexture {
   return texture
 }
 
+/**
+ * The studio already filtered for one renderer (deferredPmrem.ts). Without it three filters the
+ * equirectangular map itself on the first draw: a second-long freeze as the first player sits down.
+ */
+let bakedJewelryEnv: THREE.Texture | null = null
+export function setBakedJewelryEnv(texture: THREE.Texture | null) {
+  bakedJewelryEnv = texture
+}
+export function clearBakedJewelryEnv(texture: THREE.Texture) {
+  if (bakedJewelryEnv === texture) bakedJewelryEnv = null
+}
+
 /** Light levels of the painted studio (1 = paper white). */
 export const JEWELRY_ENV_TOP_LIGHT = 1.1
 export const JEWELRY_ENV_STRIP_LIGHT = 1.7
@@ -3728,21 +3779,50 @@ export function createAvatarBling(
   options: { detail?: BlingDetail } = {}
 ): AvatarBling | null {
   if (!isBlingPersonId(personId)) return null
+  const steps = buildAvatarBling(avatarRoot, bones, personId, variant)
+  for (;;) {
+    const step = runBlingStep(steps, options.detail)
+    if (step.done) return step.value
+  }
+}
+
+/**
+ * The same set, one piece per `pause` (the chains, the head, the wrists...): a full table's worth
+ * built in one go held the page for a second and a half. `pause` resolves false to give up.
+ */
+export async function createAvatarBlingInSteps(
+  avatarRoot: THREE.Object3D,
+  bones: ReadonlyMap<string, THREE.Bone>,
+  personId: string | null | undefined,
+  variant: string | number | null | undefined,
+  pause: () => Promise<boolean>
+): Promise<AvatarBling | null> {
+  if (!isBlingPersonId(personId)) return null
+  const steps = buildAvatarBling(avatarRoot, bones, personId, variant)
+  for (;;) {
+    const step = runBlingStep(steps)
+    if (step.done) return step.value
+    if (!await pause()) return null
+  }
+}
+
+/** One step of a build, at its own level of detail (several builds may be under way). */
+function runBlingStep(steps: Generator<void, AvatarBling>, detail: BlingDetail = 'seated') {
   const before = buildDetail
-  buildDetail = options.detail ?? 'seated'
+  buildDetail = detail
   try {
-    return buildAvatarBling(avatarRoot, bones, personId, variant)
+    return steps.next()
   } finally {
     buildDetail = before
   }
 }
 
-function buildAvatarBling(
+function* buildAvatarBling(
   avatarRoot: THREE.Object3D,
   bones: ReadonlyMap<string, THREE.Bone>,
   personId: BlingPersonId,
   variant?: string | number | null
-): AvatarBling {
+): Generator<void, AvatarBling> {
 
   const look = getBlingLook(personId, variant)
   const palette = resolvePalette(personId, look)
@@ -3753,7 +3833,7 @@ function buildAvatarBling(
 
   // Polished metal (full metalness) and icy faceted stones, reflecting the jewelry's own small
   // studio. No emissive anywhere: nothing glows, it only reflects.
-  const jewelryEnv = getJewelryEnvMap()
+  const jewelryEnv = bakedJewelryEnv ?? getJewelryEnvMap()
 
   // What each piece is made of. The builders hand these to the pieces they model; they are
   // never drawn themselves: `consolidateBling` folds the pieces into the four drawn materials below.
@@ -3852,6 +3932,7 @@ function buildAvatarBling(
     disposables
   )
   if (chestGroup) groups.push(chestGroup)
+  yield
 
   const headBuilt = buildHeadBling(
     avatarRoot,
@@ -3871,6 +3952,7 @@ function buildAvatarBling(
     disposables
   )
   if (headBuilt) groups.push(headBuilt.headGroup)
+  yield
 
   const wristGroups = buildWristWatchAndBracelet(
     avatarRoot,
@@ -3884,6 +3966,7 @@ function buildAvatarBling(
     disposables
   )
   groups.push(...wristGroups)
+  yield
 
   const ringGroups = buildFingerRings(
     avatarRoot,
@@ -3896,6 +3979,7 @@ function buildAvatarBling(
     disposables
   )
   groups.push(...ringGroups)
+  yield
 
   const primaryGroup = chestGroup ?? headBuilt?.headGroup ?? groups[0] ?? new THREE.Group()
   const consolidated = consolidateBling(
