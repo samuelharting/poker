@@ -141,15 +141,22 @@ import { applyTableTheme, disposeTableTheme, getThemeBloomScale, setThemeQuality
 import { applyFarDetail } from './drawBudget'
 import { readStoredTableTheme } from './tableThemes'
 import { useTableThemeId } from './useTableTheme'
-import { ensureSafeCamera, getSafePixelRatio, getSafeViewportSize } from './cameraSafety'
-import { getDeviceTier, lowEndWorkOff } from './deviceTier'
-import { createBakedRoom, loadBakedRoom, wantsBakedRoom, type BakedRoom } from './bakedRoom'
+import { ensureSafeCamera, getSafeViewportSize } from './cameraSafety'
+import { getDeviceTier, getStartRung, gpuName, lowEndWorkOff } from './deviceTier'
+import { BAKED_ROOM_MIN_TIER, createBakedRoom, loadBakedRoom, wantsBakedRoom, type BakedRoom } from './bakedRoom'
+import { GpuFrameTimer } from './gpuFrameTimer'
+import { QUALITY_LADDER, findRung, rungPixelRatio, type QualityView } from './qualityLadder'
+import { applyLowTierPolish } from './lowTierPolish'
 import { createFoldStyleTossSample, foldStyleIndex, getFoldPushDistance, FOLD_SPIN, FOLD_STYLES, getFoldStyleTiming, sampleFoldStyleToss } from './avatarFoldStyles'
-import { AdaptiveFrameBudget, boostPixelRatio } from './adaptiveFrameBudget'
+import { AdaptiveFrameBudget } from './adaptiveFrameBudget'
+import { isAvatarFileOf } from './avatarLod'
 import {
   activateThreeFallback,
   createRenderFailureTracker,
   isWebGLUnavailableError,
+  clearFlatTableOffer,
+  clearLoadingOffer,
+  offerFlatTable,
   type ThreeFallbackReason,
 } from './threeFallback'
 import {
@@ -245,7 +252,6 @@ import {
   createStageLights,
   FOCUS_FAR_MARGIN,
   FOCUS_SEAT_POINTS,
-  FINE_QUALITY_STEPS,
   QualityChangeGate,
   KEY_SWAY_FOLLOW,
   setKeyShadowQuality,
@@ -577,10 +583,8 @@ interface WagerRuntime {
 
 /** Seconds after the last thing that set the table moving (an action, a street, a payout) that it counts as still. */
 const TABLE_STILL_SECONDS = 2.4
-/** Potato tier (3): render scale on the CSS pixels. */
-const POTATO_RENDER_SCALE = 0.7
-/** Key shadow refresh period per quality tier (seconds). */
-const SHADOW_REFRESH_SECONDS = [1 / 30, 1 / 20, 1 / 15, 1 / 8] as const
+/** A room that has not drawn after this long offers the 2D table (ms). */
+const SLOW_LOAD_OFFER_MS = 20_000
 /** 30 fps cap: draw when this long has passed since the last drawn frame (ms; under 33.3 so a 60Hz vsync is never missed). */
 const FPS_CAP_INTERVAL_MS = 1000 / 30 - 4
 
@@ -2155,7 +2159,7 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     // A realistic body also reloads when the player's person changes (a new pick, or a twin resolved).
     const wantPerson = player.avatarProfile.realisticPerson
     const personChanged = Boolean(wantPerson) && seat.avatarLoadStatus === 'loaded' && Boolean(seat.avatar) &&
-      isRealisticAvatarRig(seat.avatar!.root) && seat.avatar!.path !== ROCKETBOX_AVATAR_MODELS[wantPerson!].path
+      isRealisticAvatarRig(seat.avatar!.root) && !isAvatarFileOf(seat.avatar!.path, ROCKETBOX_AVATAR_MODELS[wantPerson!].path)
     const avatarKeyChanged = seat.requestedAvatarKey !== player.avatarProfile.modelKey || personChanged
     const retryReady = seat.avatarLoadStatus === 'failed' && performance.now() >= seat.avatarRetryAt
     if (
@@ -6051,7 +6055,6 @@ function createSceneRuntime(
     alpha: false,
     powerPreference: 'high-performance',
   })
-  renderer.setPixelRatio(getSafePixelRatio(window.devicePixelRatio, 0, false))
   const deviceTier = getDeviceTier(renderer.getContext())
   const lowEndOff = lowEndWorkOff()
   host.dataset.deviceTier = String(deviceTier)
@@ -6061,10 +6064,20 @@ function createSceneRuntime(
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.0
+  // The canvas in CSS pixels and the screen's pixel ratio: what the quality ladder works its resolutions out from.
+  const readQualityView = (width: number, height: number): QualityView => ({ width, height, dpr: window.devicePixelRatio })
+  const startRung = getStartRung(renderer.getContext())
+  const frameBudget = new AdaptiveFrameBudget(0, {
+    startLevel: startRung.level,
+    startFine: startRung.fine,
+    view: readQualityView(host.clientWidth || window.innerWidth, host.clientHeight || window.innerHeight),
+    device: gpuName(renderer.getContext()),
+  })
+  const gpuTimer = new GpuFrameTimer(renderer.getContext())
+  renderer.setPixelRatio(rungPixelRatio(frameBudget.rung, readQualityView(host.clientWidth || window.innerWidth, host.clientHeight || window.innerHeight)))
   // Weak tiers start on the baked room (bakedRoom.ts): decided once, from the rung the
   // budget really starts on (it restores the last one that held), before any program links.
-  const frameBudget = new AdaptiveFrameBudget(0, { startLevel: deviceTier })
-  const bakedRoomOn = !lowEndOff && wantsBakedRoom(frameBudget.level)
+  const bakedRoomOn = !lowEndOff && wantsBakedRoom(frameBudget.baked ? BAKED_ROOM_MIN_TIER : 0)
   if (bakedRoomOn) void loadBakedRoom()
   host.dataset.bakedRoom = bakedRoomOn ? 'loading' : 'off'
   renderer.shadowMap.enabled = !bakedRoomOn
@@ -6454,13 +6467,17 @@ function createSceneRuntime(
   let baseFov: number = DESKTOP_CAMERA_FRAMING.fov
   /** Adaptive render quality from the frame budget (see AdaptiveFrameBudget; it starts on the rung that held last visit). */
   let quality: RenderQuality = runtime.frameBudget.level
-  /** The fine step inside the top tier that is applied right now (FINE_QUALITY_STEPS; -1 is the full-DPR boost). */
+  /** The step inside the tier that is applied right now (qualityLadder.ts; 0.-1 is the full-resolution boost). */
   let fineQuality = runtime.frameBudget.fine
   /** What the frame budget has asked for; applied by resize() once the table is still. */
   let wantedQuality: RenderQuality = quality
   let wantedFine = fineQuality
   chipTricksEnabled = quality < 2
   const qualityGate = new QualityChangeGate()
+  let shadowSeconds = 1 / 30
+  /** What the last drawn frame cost the main thread (ms), for the frame budget. */
+  let lastFrameCpu: number | undefined
+  let shownStats = ''
   const resize = () => {
     // A host that collapses to 0x0 for a moment (hidden, mid-layout) keeps the
     // last real size: a 1x1 canvas and a NaN-prone aspect read as a black table.
@@ -6471,37 +6488,34 @@ function createSceneRuntime(
     const { width, height } = viewport
     viewportWidth = width
     viewportHeight = height
-    const fine = FINE_QUALITY_STEPS[quality === 0 ? Math.max(0, fineQuality) : 0]!
-    const cappedRatio = getSafePixelRatio(window.devicePixelRatio, width * height, quality >= 1)
-    const fullRatio = boostPixelRatio(window.devicePixelRatio, width, height, cappedRatio)
-    // The boost rung only exists where the device has more pixels than the capped ratio draws.
-    runtime.frameBudget.boostAvailable = fullRatio > cappedRatio * 1.08
-    const pixelRatio = quality === 0 && fineQuality < 0
-      ? fullRatio
-      : quality >= 3
-        // Potato: about 0.7 of the CSS pixels (the HUD and plates are DOM, still sharp).
-        ? Math.max(0.5, Math.min(cappedRatio, 1) * POTATO_RENDER_SCALE)
-        : Math.max(0.75, cappedRatio * fine.pixelRatio)
+    const view = readQualityView(width, height)
+    runtime.frameBudget.setView(view)
+    const rung = QUALITY_LADDER[findRung(quality, fineQuality)]!
+    shadowSeconds = 1 / rung.shadowHz
+    const pixelRatio = rungPixelRatio(rung, view)
     renderer.setPixelRatio(pixelRatio)
     renderer.setSize(width, height, false)
     runtime.staticBackdrop.invalidate()
     // Top tier: 4x MSAA on the composer (crisp card, chip and rail edges);
     // lower tiers keep single-sample targets and the cheap FXAA pass.
-    runtime.postFx?.setMultisample(quality === 0 ? fine.msaa : 0)
-    runtime.postFx?.setAmbientOcclusionDetail(fine.ao)
+    runtime.postFx?.setMultisample(rung.msaa)
+    runtime.postFx?.setAmbientOcclusionDetail(rung.ao)
     runtime.postFx?.setSize(width, height, pixelRatio)
     runtime.postFx?.setReducedBloom(quality >= 1)
     // Lowest tier: scene pass + output pass only (same programs as every other tier).
     runtime.postFx?.setEffectsEnabled(quality < 2)
     // Contact-shadow AO and the 2048 key shadow are top-tier only.
     runtime.postFx?.setAmbientOcclusion(quality === 0)
+    applyLowTierPolish(runtime.postFx, quality)
     if (setKeyShadowQuality(lights.key, quality)) renderer.shadowMap.needsUpdate = true
     setThemeQuality(runtime, quality)
     // Tier 2 and 3 stop drawing far detail (layer only, no material change: see drawBudget).
     applyFarDetail(camera, quality)
     host.dataset.postFx = !runtime.postFx || quality >= 2 ? 'off' : quality === 1 ? 'reduced' : 'on'
-    host.dataset.qualityStep = `${quality}.${quality === 0 ? fineQuality : 0}`
-    runtime.frameBudget.settle((performance.now() - runtime.startTime) / 1000, 1.5)
+    host.dataset.qualityStep = `${rung.level}.${rung.fine}`
+    // The frames in flight were drawn at the old size.
+    gpuTimer.drop()
+    runtime.frameBudget.settle((performance.now() - runtime.startTime) / 1000, 0.5)
     camera.aspect = width / height
     // Narrow windows widen the lens so the far seats stay in view.
     camera.fov = camera.aspect < 1.28
@@ -6531,10 +6545,8 @@ function createSceneRuntime(
 
   let lastTime = (performance.now() - runtime.startTime) / 1000
   let lastShadowAt = Number.NEGATIVE_INFINITY
-  /** 30 fps cap bookkeeping (see animate): when the last frame was drawn, and what it cost. */
-  let lastDrawnAt = -1
-  let drawnCostTaken = true
-  let cappedCost: number | null = null
+  /** 30 fps cap bookkeeping (see animate): when the last frame was drawn. */
+  let lastDrawnAt = Number.NEGATIVE_INFINITY
   /** Potato tier: which half of the idle seats poses this frame (see the seat loop). */
   let lazySeatTick = 0
   let renderedFrames = 0
@@ -6565,22 +6577,13 @@ function createSceneRuntime(
       host.dataset.bakedRoom = runtime.bakedRoom.state === 'live' ? 'on' : runtime.bakedRoom.state === 'off' ? 'failed' : 'loading'
     }
     if (!linksReady(runtime.lastFrameAt)) return
-    // 30 fps cap (bottom tier, or tier 2 while it is slow): an even 33 ms beat
-    // instead of a ragged 35-50 fps. The vsync right after a drawn frame tells
-    // what that frame cost; the budget judges that (see AdaptiveFrameBudget).
-    if (runtime.frameBudget.capFps && !lowEndOff) {
-      if (lastDrawnAt >= 0 && !drawnCostTaken) {
-        drawnCostTaken = true
-        if (tickAt - lastDrawnAt < FPS_CAP_INTERVAL_MS) cappedCost = (tickAt - lastDrawnAt) / 1000
-      }
-      if (tickAt - lastDrawnAt < FPS_CAP_INTERVAL_MS) return
-    } else {
-      cappedCost = null
-    }
+    // 30 fps cap (a machine that cannot hold about 45 on the last rung): an even
+    // 33 ms beat instead of a ragged 35.
+    if (runtime.frameBudget.capFps && !lowEndOff && tickAt - lastDrawnAt < FPS_CAP_INTERVAL_MS) return
     lastDrawnAt = tickAt
-    drawnCostTaken = false
     try {
       renderFrame()
+      lastFrameCpu = performance.now() - tickAt
     } catch (error) {
       // One bad update (a half-synced seat, a missing bone) must never leave the
       // canvas frozen or black: report it once and still draw the scene.
@@ -6668,11 +6671,18 @@ function createSceneRuntime(
     // be on its canvas before the frame that samples it.
     if (pendingTexturePaints() > 0) flushTexturePaints()
     if (linkWaiters.length > 0) {
+      // People still sitting down (links, uploads): not what this machine runs at.
+      const at = (now - runtime.startTime) / 1000
+      if (at < 45) runtime.frameBudget.settle(at, 1.2)
       // A big texture takes 30-80 ms to hand over however small the budget: not while a card or a
       // chip is moving, unless the wait gets long.
       const calm = liveUploads.length === 0 || now - liveUploadsSince > LIVE_UPLOAD_PATIENCE_MS || !isTableBusy(runtime, (now - runtime.startTime) / 1000)
       const uploading = calm ? uploadTextures(renderer, liveUploads, LIVE_UPLOAD_BUDGET_MS) : liveUploads.length
       programGate.poll(now)
+      // One per frame: each first draw still uploads that object's geometry. A long queue (a table
+      // filling up; seats set up again leave empty turns in it) goes faster, or a slow machine
+      // would look at stand-ins for many seconds after everything is in.
+      let turns = linkWaiters.length > 8 ? 4 : 1
       for (let index = 0; index < linkWaiters.length; index += 1) {
         const waiter = linkWaiters[index]!
         if ((uploading > 0 || !programGate.readyThrough(waiter.through)) && now < waiter.deadline) continue
@@ -6682,8 +6692,9 @@ function createSceneRuntime(
         } catch (error) {
           console.warn('A deferred 3D swap failed.', error)
         }
-        // One per frame: each first draw still uploads that object's geometry.
-        break
+        turns -= 1
+        if (turns <= 0) break
+        index -= 1
       }
       // Nobody is waiting any more: whatever was not uploaded goes up on first draw
       // (and a texture disposed in the meantime must not be uploaded again).
@@ -6699,29 +6710,31 @@ function createSceneRuntime(
     lastTime = time
     const reducedMotion = runtime.reducedMotion
 
-    // Shadow casters move slowly (idle avatars, chips): a fixed 30Hz refresh
-    // (20Hz once quality steps down) keeps them smooth for far fewer passes.
-    // Tier 2 refreshes at 15Hz, the potato tier at 8Hz (a 512 map: its own soft blur hides the steps).
-    if (time - lastShadowAt >= (lowEndOff ? (quality === 0 ? 1 / 30 : 1 / 20) : SHADOW_REFRESH_SECONDS[quality]) - 0.002) {
+    // Shadow casters move slowly (idle avatars, chips): a fixed 30Hz refresh keeps them smooth
+    // for far fewer passes, down to 6Hz on the last rung (qualityLadder.ts; its own soft blur hides the steps).
+    if (time - lastShadowAt >= (lowEndOff ? (quality === 0 ? 1 / 30 : 1 / 20) : shadowSeconds) - 0.002) {
       renderer.shadowMap.needsUpdate = true
       lastShadowAt = time
     }
     // Automatic quality. The budget decides; the change itself waits until nothing on the table is
     // moving (a deal, a flip, chips in flight, the hero's own hands), so it is never seen mid-animation.
     // While a change is waiting the budget is not fed: it would be judging the old picture.
-    // Under the 30 fps cap it is fed what the last drawn frame cost (see animate), not the capped interval.
-    const budgetSeconds = cappedCost ?? frameSeconds
-    cappedCost = null
     if (!qualityGate.pending) {
-      const nextQuality = runtime.frameBudget.push(budgetSeconds, time)
+      const nextQuality = runtime.frameBudget.push(frameSeconds, time, { cpuMs: lastFrameCpu, gpu: gpuTimer.take() })
       if (nextQuality !== null) wantedQuality = nextQuality
       wantedFine = runtime.frameBudget.fine
-      if (wantedQuality !== quality || (wantedQuality === 0 && wantedFine !== fineQuality)) qualityGate.request(time)
+      if (wantedQuality !== quality || wantedFine !== fineQuality) qualityGate.request(time)
+      if (shownStats !== runtime.frameBudget.stats) {
+        shownStats = runtime.frameBudget.stats
+        host.dataset.qualityStats = shownStats
+      }
+      if (runtime.frameBudget.hopeless) offerFlatTable('slow')
     }
-    // A whole tier swaps shadows and materials, so it waits much longer for a
-    // still table than a small pixel-ratio step does.
-    // (A fast drop, under 30 fps, waits no longer than a fine step does.)
-    if (qualityGate.release(time, isTableBusy(runtime, time), wantedQuality !== quality && !runtime.frameBudget.urgent ? 45 : undefined)) {
+    // A step inside a tier only changes the resolution a little, so it waits a moment at most; a whole
+    // tier swaps shadows and passes and waits much longer for a still table. A machine that is
+    // stuttering right now waits for neither.
+    const wait = wantedQuality !== quality ? (runtime.frameBudget.urgent ? 3 : 12) : (runtime.frameBudget.urgent ? 0.8 : 6)
+    if (qualityGate.release(time, isTableBusy(runtime, time), wait)) {
       quality = wantedQuality
       chipTricksEnabled = quality < 2
       fineQuality = wantedFine
@@ -7028,6 +7041,7 @@ function createSceneRuntime(
     // room goes down first, only the live meshes draw. Never at tier 0 (scene MSAA, contact-shadow pass).
     hideChipGroups()
     runtime.staticBackdrop.prepare(quality >= 1 && staticBackdropWanted(quality), runtime.postFx?.composer.readBuffer ?? null)
+    gpuTimer.begin()
     try {
     if (runtime.postFx && quality >= 2) {
       // Lowest tier: no effects, but still through the composer (scene pass +
@@ -7068,6 +7082,7 @@ function createSceneRuntime(
       renderer.render(scene, camera)
     }
     } finally {
+      gpuTimer.end()
       showChipGroups()
       runtime.staticBackdrop.finish()
     }
@@ -7584,8 +7599,12 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
     // probe frame tells the two apart.
     let rafAliveAt = performance.now()
     let rafProbe = 0
+    const startedAt = performance.now()
     const watchdog = window.setInterval(() => {
       const runtime = runtimeRef.current
+      // Still nothing on screen after a long wait (software rendering, a very old GPU): offer the 2D table.
+      if (host.dataset.sceneReady === 'true') clearLoadingOffer()
+      else if (!disposed && !document.hidden && performance.now() - startedAt > SLOW_LOAD_OFFER_MS) offerFlatTable('loading')
       window.cancelAnimationFrame(rafProbe)
       rafProbe = window.requestAnimationFrame(() => {
         rafAliveAt = performance.now()
@@ -7628,6 +7647,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       window.cancelAnimationFrame(rafProbe)
       canvas.removeEventListener('webglcontextlost', handleContextLost)
       canvas.removeEventListener('webglcontextrestored', handleContextRestored)
+      clearFlatTableOffer()
       const finished = runtimeRef.current
       finished?.dispose()
       runtimeRef.current = null
@@ -7803,7 +7823,8 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       )}
       {webGLStatus === 'error' && (
         <div className="three-webgl-status is-error" role="alert">
-          The 3D table was interrupted. Restoring automatically; reload if this message stays.
+          <span>The 3D table was interrupted. Restoring it now.</span>
+          <button type="button" className="three-status-flat" onClick={() => activateThreeFallback('context-lost')}>Use the 2D table</button>
         </div>
       )}
       <div className="cinematic-seats" aria-label="Poker players">

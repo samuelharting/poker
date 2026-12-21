@@ -15,6 +15,7 @@
 //    stands in for (by scene path and vertex count, so a changed room falls back
 //    to its realtime meshes instead of drawing stale geometry).
 // Re-run both steps after the static room changes (props, layout, lights).
+// Then run scripts/calibrate-baked-room.mjs (dev server): it matches the bake to the realtime room's colours.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
