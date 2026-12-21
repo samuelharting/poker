@@ -160,7 +160,7 @@ export const CountUpAmount = memo(function CountUpAmount({
  * green wash when it grows and a faint red one when it shrinks. Nothing
  * happens on the first render, so a seat that appears never flashes.
  */
-export function TickingAmount({
+export const TickingAmount = memo(function TickingAmount({
   value,
   format,
   className,
@@ -189,4 +189,4 @@ export function TickingAmount({
       )}
     </span>
   )
-}
+})

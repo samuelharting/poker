@@ -70,6 +70,8 @@ for (const { person, head } of seats) {
     if (!window.__dbgTimer) window.__dbgTimer = setInterval(() => {
       const runtime = document.querySelector('.desktop-3d-stage')?.__pokerRuntime
       if (runtime) runtime.debugCamera = window.__dbgCam
+      // Your own hands hang in front of this camera: out of the picture.
+      runtime?.scene.traverse(object => { if (/^first-person/.test(object.name)) object.visible = false })
     }, 30)
   }, camera)
   await page.waitForTimeout(1600)
