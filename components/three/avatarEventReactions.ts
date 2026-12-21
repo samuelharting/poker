@@ -108,12 +108,15 @@ const HEAT_FAVOURS: Record<ReactionFamily, readonly number[]> = {
  * Which style this reaction gets. The same on every client: from the player and the event's own key
  * (a server value: the hand number, the action key). Each player has a favourite (three times as
  * likely) and, in families of three or more, a style they never use; `heat` (0..1) makes the
- * family's intense styles likelier. Never the same style twice in a row for one player
- * (`previous`, -1 for none). A family of one style always gets it.
+ * family's intense styles likelier. In families of three or more, never the same style twice in
+ * a row for one player (`previous`, -1 for none); a two-style family ignores `previous` (it would
+ * only alternate, and a client that missed a hand would stay out of step). A family of one style
+ * always gets it.
  */
 export function pickReaction(family: ReactionFamily, playerId: string, eventKey: string, heat: number, previous: number): number {
   const count = REACTION_STYLES[family].length
   if (count <= 1) return 0
+  if (count < 3) previous = -1
   const favourite = Math.floor(reactionHash(`${family}-fav:${playerId}`) * count)
   const never = count >= 3
     ? (favourite + 1 + Math.floor(reactionHash(`${family}-never:${playerId}`) * (count - 1))) % count

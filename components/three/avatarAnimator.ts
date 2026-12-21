@@ -1371,7 +1371,7 @@ function isFreeToChat(state: AvatarAnimatorState, input: AvatarAnimatorInput) {
     input.blackoutElapsed == null && input.dazedElapsed == null &&
     input.tableHeat < 0.3 && (input.boardRevealAge ?? Number.POSITIVE_INFINITY) > 2.2 &&
     !Number.isFinite(state.peekStartedAt) && !Number.isFinite(state.bigIdleStartedAt) && !Number.isFinite(state.microStartedAt) &&
-    !Number.isFinite(state.livePeekSince) && !(input.time - state.livePeekEndedAt < 1)
+    !Number.isFinite(state.livePeekSince) && !(input.time - state.livePeekEndedAt < 1) && !(state.allInHold > 0.01)
 }
 
 /**
@@ -1471,14 +1471,16 @@ export function computeAvatarTargetPose(
     }
   }
   // (Players alive round) All-in: how this player goes all in (avatarEventReactions ALL_IN_*),
-  // picked once per all-in action from the server's action key, so every client agrees.
+  // picked once per hand from the server's hand number (the action key as a fallback), so every
+  // client agrees and the style holds through every street of the hand.
   const allInForced = reaction?.family === 'allin' ? reaction.style : -1
+  const allInKey = input.handKey || input.actionKey
   if (allInForced >= 0) {
     state.allInStyle = allInForced
-    state.allInKey = input.actionKey
-  } else if (((input.cue === 'all_in' && input.cueActive) || input.social?.allIn) && state.allInKey !== input.actionKey) {
-    state.allInKey = input.actionKey
-    state.allInStyle = pickReaction('allin', reactionWho(state, input), input.actionKey || `local${state.eventCount}`, input.wagerIntensity, state.lastAllIn)
+    state.allInKey = allInKey
+  } else if (((input.cue === 'all_in' && input.cueActive) || input.social?.allIn) && state.allInKey !== allInKey) {
+    state.allInKey = allInKey
+    state.allInStyle = pickReaction('allin', reactionWho(state, input), allInKey || `local${state.eventCount}`, input.wagerIntensity, state.lastAllIn)
     state.lastAllIn = state.allInStyle
   }
   if (input.tableHeat > state.lastHeat + 0.2) state.heatSince = time
@@ -1651,7 +1653,9 @@ export function computeAvatarTargetPose(
   const chat = input.chat ?? null
   const chatOn = chat !== null && motion > 0 && !quiet && isFreeToChat(state, input)
   state.chatOn = chatOn
-  const canIdle = !quiet && !chatOn && !input.idleBlocked && !input.acting && !input.cueActive && !input.folded && !input.winner && !input.loser && !input.passedOut && !input.punch && input.punchedElapsed == null
+  // (Players alive round: not while all in and holding the waiting pose, either.)
+  const canIdle = !quiet && !chatOn && !input.idleBlocked && !input.acting && !input.cueActive && !input.folded && !input.winner && !input.loser && !input.passedOut && !input.punch && input.punchedElapsed == null &&
+    !(state.allInHold > 0.01)
   // (Round 5: the random idle peek is off. A peek pose now always means a real look at the
   // cards, human or bot, so the tell can be trusted. The server gives bots real peeks.)
   if (IDLE_FAKE_PEEKS && canIdle && input.hasCards && time >= state.nextPeekAt && !Number.isFinite(state.peekStartedAt)) {
@@ -1860,7 +1864,7 @@ export function computeAvatarTargetPose(
     if (Number.isFinite(state.chipTrickAt)) {
       const e = time - state.chipTrickAt
       const duration = CHIP_TRICK_SECONDS[state.chipTrickKind] ?? 6
-      const on = trickFree && !input.acting && !input.cueActive && !chatOn && !input.idleBlocked && !input.winner && !input.loser
+      const on = trickFree && !input.acting && !input.cueActive && !chatOn && !input.idleBlocked && !input.winner && !input.loser && !(state.allInHold > 0.01)
       if (e > duration || !on) {
         state.chipTrickAt = Number.NEGATIVE_INFINITY
         state.nextChipTrickAt = time + (28 + state.random() * 40) * (calmMode ? 1.6 : 1)

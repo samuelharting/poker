@@ -89,7 +89,7 @@ describe('players alive: the reaction picker', () => {
     }
   })
 
-  it('never repeats the previous style, and never plays a player\'s never-style', () => {
+  it('never repeats the previous style (families of three or more), and never plays a player\'s never-style', () => {
     for (const family of FAMILIES) {
       const count = REACTION_STYLES[family].length
       for (const id of PLAYERS) {
@@ -97,7 +97,7 @@ describe('players alive: the reaction picker', () => {
         let previous = -1
         for (let hand = 0; hand < 40; hand += 1) {
           const style = pickReaction(family, id, `k${hand}`, (hand % 5) / 4, previous)
-          if (count > 1) expect(style).not.toBe(previous)
+          if (count > 2) expect(style).not.toBe(previous)
           if (never >= 0) expect(style).not.toBe(never)
           previous = style
         }
@@ -311,6 +311,51 @@ describe('players alive: every variant', () => {
     const step = maxStep(poses)
     expect(step.bone).toBeLessThan(0.06)
     expect(step.hand).toBeLessThan(0.1)
+  })
+})
+
+describe('players alive: the all-in hold', () => {
+  it('keeps one style for the whole hand, even as the action key changes street to street', () => {
+    for (const id of PLAYERS.slice(0, 8)) {
+      const state = createAvatarAnimatorState(id)
+      const social = { ...createAvatarSocialInput(), allIn: true }
+      let time = 10
+      computeAvatarTargetPose(state, input({ time, playerId: id, handKey: '12', actionKey: `${id}:a1`, cue: 'all_in', cueActive: true, social }))
+      const style = state.allInStyle
+      expect(style).toBeGreaterThanOrEqual(0)
+      for (const key of ['a2', 'a3', 'legacy:12:turn', 'legacy:12:river']) {
+        time += 5
+        computeAvatarTargetPose(state, input({ time, playerId: id, handKey: '12', actionKey: `${id}:${key}`, social }))
+        expect(state.allInStyle).toBe(style)
+      }
+      // A client that joined late (fresh state) picks the same style for this hand.
+      const late = createAvatarAnimatorState(id)
+      computeAvatarTargetPose(late, input({ time, playerId: id, handKey: '12', actionKey: `${id}:legacy:12:river`, social }))
+      expect(late.allInStyle).toBe(style)
+    }
+  })
+
+  it('holds for 30 s with the random idles on: no idle, fidget or chip trick starts, the cards stay down', () => {
+    for (const style of [0, 1]) {
+      const state = createAvatarAnimatorState(`p-hold-${style}`)
+      const social = { ...createAvatarSocialInput(), allIn: true }
+      let time = 10
+      for (let i = 0; i < 30 * 32; i += 1) {
+        const cueMs = time < 11 ? (time - 10) * 1000 : 2000
+        const pose = updateAvatarAnimator(state, input({
+          time, delta: 1 / 30, playerId: `p-hold-${style}`, handKey: '5', actionKey: 'x', social, chipTricks: true, stackHeight: 0.12, canSip: true,
+          cue: 'all_in', cueElapsedMs: cueMs, cueActive: cueMs < 980, reaction: { family: 'allin', style },
+        }))
+        if (state.allInHold > 0.5) {
+          expect(Number.isFinite(state.bigIdleStartedAt)).toBe(false)
+          expect(Number.isFinite(state.chipTrickAt)).toBe(false)
+          expect(Number.isFinite(state.cardFidgetStartedAt)).toBe(false)
+          expect(pose.cardLift + pose.cardCorner + pose.cardTap + pose.cardHold).toBe(0)
+        }
+        time += 1 / 30
+      }
+      expect(state.allInHold).toBeGreaterThan(0.99)
+    }
   })
 })
 
