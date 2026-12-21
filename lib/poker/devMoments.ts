@@ -58,7 +58,8 @@ export const DEV_MOMENT_PRESETS: Record<string, DevRunoutOptions> = {
   // A royal flush.
   royal: { hands: [['Ah', 'Kh'], ['Qs', 'Qd']], board: ['Qh', 'Jh', '3c', 'Th', '2s'], allInAt: 'preflop', potBlinds: 150 },
   // A monster pot that the favourite simply wins (the payout stream).
-  bigpot: { hands: [['Kh', 'Ks'], ['Jc', 'Td']], board: ['Kd', '7s', '4c', '2h', '9d'], allInAt: 'flop', potBlinds: 220 },
+  // (The other seat wins: when you win, your own hands rake the pot instead.)
+  bigpot: { hands: [['Jc', 'Td'], ['Kh', 'Ks']], board: ['Kd', '7s', '4c', '2h', '9d'], allInAt: 'flop', potBlinds: 220 },
   // Run it twice from the flop: the two runs split.
   twice: { hands: [['Ah', 'Kh'], ['Qs', 'Qd']], board: ['Kc', '8h', '3s', '5d', '2c'], secondBoard: ['Kc', '8h', '3s', 'Qc', '4d'], allInAt: 'flop', potBlinds: 100 },
 }
@@ -127,7 +128,9 @@ export function buildDevRunoutScript(base: TableState, yourId: string, options: 
       bet: 0,
       totalInPot: pot / 2,
       stack: stacksAfter?.get(player.id) ?? 0,
-      lastAction: live ? 'All-in' : player.lastAction,
+      lastAction: 'All-in',
+      // One id for the shove, so the ALL IN banner plays once (not again on every street).
+      lastActionId: `dev-${handNumber}-${player.id}-all-in`,
       isPeeking: false,
     }
   })

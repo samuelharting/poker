@@ -400,7 +400,9 @@ export function useRoom(
       }
       run()
       const length = steps[steps.length - 1]!.atMs
-      releaseTimer = window.setTimeout(releaseDevMoment, length + 9_000)
+      // Run it twice plays its own longer show after the last step.
+      const tail = steps[steps.length - 1]!.state.runItTwice ? 18_000 : 9_000
+      releaseTimer = window.setTimeout(releaseDevMoment, length + tail)
       return length
     }
     ;(window as unknown as { __pokerDev?: typeof dev }).__pokerDev = dev
