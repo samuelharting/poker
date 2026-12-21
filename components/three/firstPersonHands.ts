@@ -9,6 +9,7 @@ import {
   evaluateHeroHands,
   getHeroGestureSeconds,
   REST_X,
+  REST_Y,
   followHandPose,
   HAND_DEPTH,
   REST_PITCH,
@@ -947,7 +948,9 @@ function getShadowPlane(mesh: THREE.Mesh, look: number) {
 /** 1 for a hand lying on the rail, falling to 0 as it rises off it (fists in the air on a win). */
 function getGrounded(pose: HandPose) {
   const lifted = (pose.y - MAX_REACH_Y) / 0.08
-  return (1 - (lifted <= 0 ? 0 : lifted >= 1 ? 1 : lifted * lifted * (3 - 2 * lifted))) * (pose.show < 1 ? Math.max(0, pose.show) : 1) * (1 - clamp(pose.punch, 0, 1))
+  // (A hand gone down below the view, for the cigarette or a glass, leaves no shadow lying on the rail.)
+  const below = smoothstep01((REST_Y - 0.12 - pose.y) / 0.2)
+  return (1 - (lifted <= 0 ? 0 : lifted >= 1 ? 1 : lifted * lifted * (3 - 2 * lifted))) * (pose.show < 1 ? Math.max(0, pose.show) : 1) * (1 - clamp(pose.punch, 0, 1)) * (1 - below)
 }
 
 /**
