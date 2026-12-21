@@ -29,7 +29,7 @@ export const NEON_LETTER_CYCLE = 19
 /** About this share of cycles has a flicker. */
 export const NEON_LETTER_CHANCE = 0.7
 /** The flicker never drops the letter below this (it is a tired tube, not a dead one). */
-export const NEON_LETTER_FLOOR = 0.38
+export const NEON_LETTER_FLOOR = 0.12
 /** The lamp's lift on a huge pot (share of the bulb's glow) and the all-in hush on the edges. */
 export const LAMP_SWELL_GAIN = 0.22
 export const WASH_SWELL_GAIN = 0.12
@@ -60,7 +60,7 @@ export function neonLetterFlicker(time: number): number {
   if (pattern === 1) {
     // Sag: the tube dims over a beat, chattering, and comes back.
     const sag = Math.sin(Math.min(1, local / 0.9) * Math.PI)
-    return 1 - sag * (0.42 + 0.14 * Math.sin(local * 63))
+    return 1 - sag * (0.62 + 0.18 * Math.sin(local * 63))
   }
   // Double blink.
   return local < 0.05 ? f : local < 0.17 ? 1 : local < 0.24 ? f : 1
@@ -195,7 +195,7 @@ export class RoomLife {
       // The letter's glass sleeve dims with its core.
       if (material.userData.neonLetter) {
         const sleeve = NEON_LETTER_SLEEVES.get(material)
-        if (sleeve) sleeve.material.color.copy(sleeve.base).multiplyScalar((0.35 + 0.65 * own) * (1 - NEON_HUSH_DIM * hush))
+        if (sleeve) sleeve.material.color.copy(sleeve.base).multiplyScalar((0.15 + 0.85 * own) * (1 - NEON_HUSH_DIM * hush))
       }
     }
   }

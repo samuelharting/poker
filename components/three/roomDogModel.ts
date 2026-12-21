@@ -456,9 +456,9 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
   const flick = reducedMotion ? 0 : pose.flick ?? 0
   for (const side of SIDES) {
     const s = side > 0 ? 'L' : 'R'
-    const flap = side > 0 ? flick * (0.55 + 0.25 * Math.sin(time * 38)) : 0
-    turn(model, bone(`Ear1${s}`), Z, side * (0.1 * asleep * (1 - ears) + 0.35 * twitch + 0.26 * ears + flap))
-    turn(model, bone(`Ear1${s}`), X, -0.22 * ears)
+    const flap = side > 0 ? flick * (0.42 + 0.2 * Math.sin(time * 38)) : 0
+    turn(model, bone(`Ear1${s}`), Z, side * (0.1 * asleep * (1 - ears) + 0.35 * twitch + 0.12 * ears + flap))
+    turn(model, bone(`Ear1${s}`), X, -0.32 * ears)
     turn(model, bone(`Ear2${s}`), X, 0.1 * asleep * (1 - ears) - 0.12 * ears)
   }
 

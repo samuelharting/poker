@@ -1353,10 +1353,14 @@ function densePolyline(points: ReadonlyArray<THREE.Vector3>, step: number) {
  */
 export const NEON_LETTER_SLEEVES = new WeakMap<THREE.Material, { material: THREE.MeshBasicMaterial; base: THREE.Color }>()
 
-/** Which letter of the sign flickers: the last one ("HOME GAM_"). */
+/**
+ * Which letter of the sign flickers: the last of the first word ("HOM_ GAME").
+ * (The sign's last letter sits behind the bare bulb's glow from the seats.)
+ */
 function flickerLetterIndex(text: string) {
-  for (let index = text.length - 1; index >= 0; index -= 1) if (text[index] !== ' ') return index
-  return -1
+  const space = text.indexOf(' ')
+  const end = space > 0 ? space : text.length
+  return end - 1
 }
 
 /**
