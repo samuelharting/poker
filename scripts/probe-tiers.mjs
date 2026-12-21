@@ -12,6 +12,7 @@
 //   STORED='{...}'    seed poker-night:render-step (a returning player)
 //   NO_TIMER=1        hide the GPU timer extension
 //   LOSE=1            lose the WebGL context for good after the run, to see the 2D way out
+//   PARTY=localhost:1998  another local game server
 //   PERF_LOCK=<file>  one browser at a time; PERF_SHOT=<png>
 import { chromium } from '@playwright/test'
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -47,7 +48,7 @@ page.on('console', message => { if (/error|warning/.test(message.type())) errors
 await page.addInitScript(options => {
   const Native = window.WebSocket
   function Patched(url, protocols) {
-    const next = typeof url === 'string' ? url.replace(/(\/part(?:y|ies)\/[^/]+\/)1(\?|$)/i, `$1${options.id}$2`) : url
+    const next = typeof url === "string" ? url.replace("localhost:1999", options.party).replace(/(\/part(?:y|ies)\/[^/]+\/)1(\?|$)/i, `$1${options.id}$2`) : url
     return protocols === undefined ? new Native(next) : new Native(next, protocols)
   }
   Patched.prototype = Native.prototype
@@ -70,7 +71,7 @@ await page.addInitScript(options => {
   requestAnimationFrame(tick)
 }, {
   id: `tier${Math.random().toString(36).slice(2, 8)}`, pin: env.PIN, stored: env.STORED, gpu: env.FAKE_GPU,
-  cores: Number(env.FAKE_CORES ?? 0), memory: Number(env.FAKE_MEMORY ?? 0), noTimer: Boolean(env.NO_TIMER),
+  cores: Number(env.FAKE_CORES ?? 0), memory: Number(env.FAKE_MEMORY ?? 0), noTimer: Boolean(env.NO_TIMER), party: env.PARTY ?? 'localhost:1999',
 })
 const client = await context.newCDPSession(page)
 if (env.PERF_CPU) await client.send('Emulation.setCPUThrottlingRate', { rate: Number(env.PERF_CPU) })

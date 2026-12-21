@@ -976,6 +976,8 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
       }
     }
     host.dataset.quality = `${quality}.${fine}`
+    // Under about 15 fps with nothing left to cut: the drawn room looks better than a slide show.
+    if (frameBudget.hopeless) host.dataset.sceneFailed = 'true'
   }
 
   const updateRunning = () => {
@@ -1011,6 +1013,8 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     event.preventDefault()
     running = false
     cancelAnimationFrame(frame)
+    // The page swaps in its drawn room (LandingD), never a black box.
+    host.dataset.sceneFailed = 'true'
   }
   canvas.addEventListener('webglcontextlost', handleContextLost)
 

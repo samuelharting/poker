@@ -6310,7 +6310,7 @@ function createSceneRuntime(
     // A step inside a tier only changes the resolution a little, so it waits a moment at most; a whole
     // tier swaps shadows and passes and waits much longer for a still table. A machine that is
     // stuttering right now waits for neither.
-    const wait = wantedQuality !== quality ? (runtime.frameBudget.urgent ? 3 : 30) : (runtime.frameBudget.urgent ? 0.8 : 6)
+    const wait = wantedQuality !== quality ? (runtime.frameBudget.urgent ? 3 : 12) : (runtime.frameBudget.urgent ? 0.8 : 6)
     if (qualityGate.release(time, isTableBusy(runtime, time), wait)) {
       quality = wantedQuality
       chipTricksEnabled = quality < 2
