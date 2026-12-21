@@ -44,9 +44,9 @@ export const TABLE_WAGER_SEMI_AXIS_Z = 1.63
 /** Matches FELT_TOP_Y in tableArt.ts: chip stacks sit directly on the felt. */
 export const TABLE_WAGER_Y = 0.4
 /** Enough for a pushed all-in to read as a real pile (see getWagerChipCount). */
-export const MAX_WAGER_CHIPS = 30
+export const MAX_WAGER_CHIPS = 45
 /** Chips per wager column before the pile spreads into another column. */
-export const WAGER_CHIPS_PER_COLUMN = 6
+export const WAGER_CHIPS_PER_COLUMN = 9
 
 /**
  * The collected pot sits front-left of the board, between it and the hero's
@@ -82,8 +82,8 @@ export function getTableWagerStartPoint(visualSeat: TableVisualSeat): TableVec3 
 /**
  * Converts a monetary wager into a readable, bounded number of physical chips.
  * The displayed amount remains authoritative; this count is visual density.
- * Log-scaled in big blinds so size reads at a glance: a blind is 3-5 chips, a
- * pot-sized raise about a dozen, and a 50bb+ shove a spread pile of 20-30.
+ * Grows with the square root of the bet, so size reads at a glance: a blind is a few chips,
+ * a pot-sized raise about ten, a buy-in twenty, and a monster shove a spread pile of 40.
  */
 export function getWagerChipCount(
   bet: number,
@@ -97,16 +97,21 @@ export function getWagerChipCount(
     ? Math.max(1, Math.floor(maxChips))
     : MAX_WAGER_CHIPS
 
-  const count = Math.round(1 + 3.6 * Math.log2(1 + bet / chipUnit))
+  const count = Math.round(0.6 + 2.8 * Math.sqrt(bet / chipUnit))
   return Math.min(cap, Math.max(1, count))
 }
+
+/** The two chip styles in play (indices into CHIP_DENOMINATIONS): red, and a few black ones in big piles. */
+export const CHIP_STYLES = [0, 3] as const
+/** From this many chips on, a bet or the pot shows some black ones. */
+const BIG_PILE = 18
 
 export interface WagerChipSlot {
   /** Local offsets: +x runs along the betting line, -z in toward the table centre. */
   x: number
   z: number
   level: number
-  /** Index into CHIP_DENOMINATIONS (0 red, 1 blue, 2 green, 3 black, 4 purple). */
+  /** Index into CHIP_DENOMINATIONS (see CHIP_STYLES). */
   denomination: number
 }
 
@@ -125,16 +130,12 @@ const WAGER_COLUMN_SPOTS: ReadonlyArray<ReadonlyArray<readonly [number, number]>
 /**
  * Physical layout for `count` wager chips: neat columns of up to six that
  * spread along the betting line as the bet grows (a big bet or all-in is a
- * pushed-out pile, not a taller tower). Bigger bets bring in bigger
- * denominations, so the colours also hint at size.
+ * pushed-out pile, not a taller tower). All one colour.
  */
 export function getWagerChipLayout(count: number, pitch: number): WagerChipSlot[] {
   const total = Math.max(0, Math.min(MAX_WAGER_CHIPS, Math.floor(count)))
   const columns = Math.max(1, Math.min(WAGER_COLUMN_SPOTS.length, Math.ceil(total / WAGER_CHIPS_PER_COLUMN)))
   const spots = WAGER_COLUMN_SPOTS[columns - 1]!
-  // Denominations present grow with the bet: reds/blues for blinds, greens
-  // from a real raise, blacks for big bets and purple for a shove.
-  const palette = total <= 5 ? [0, 1] : total <= 12 ? [1, 0, 2] : total <= 20 ? [2, 1, 3, 0] : [3, 4, 2, 1, 3]
   const slots: WagerChipSlot[] = []
   for (let index = 0; index < total; index += 1) {
     const column = index % columns
@@ -144,8 +145,7 @@ export function getWagerChipLayout(count: number, pitch: number): WagerChipSlot[
       x: spotX * pitch,
       z: spotZ * pitch,
       level,
-      // Each column is mostly one colour with a contrasting cap every few chips.
-      denomination: palette[(column + (level >= 4 ? 1 : 0)) % palette.length]!,
+      denomination: CHIP_STYLES[0],
     })
   }
   return slots
@@ -298,10 +298,6 @@ export interface WagerSplashOptions {
   pushZ?: number
 }
 
-/** Column base colours, low to high, and the contrasting cap each column wears above its fourth chip. */
-const SPLASH_COLUMN_DENOMINATIONS = [0, 1, 2, 3, 4] as const
-const SPLASH_COLUMN_CAPS = [1, 0, 3, 4, 3] as const
-
 /**
  * The area chip CENTRES may rest in, in layout space: exactly the footprint of
  * the widest column layout (getWagerChipLayout's five columns), so a messy bet
@@ -384,7 +380,8 @@ export function getWagerSplashLayout(count: number, options: WagerSplashOptions)
         ry: motionUnit(chipSeed, 1) * Math.PI * 2,
         rz: 0,
         level: slot,
-        denomination: slot >= 4 ? SPLASH_COLUMN_CAPS[column]! : SPLASH_COLUMN_DENOMINATIONS[column]!,
+        // A big bet carries a black chip on top of each full column.
+        denomination: CHIP_STYLES[total >= BIG_PILE && slot === WAGER_CHIPS_PER_COLUMN - 1 ? 1 : 0],
         loose: false,
         neatX: spots[column]![0] * pitch,
         neatY: height / 2 + slot * levelHeight,
@@ -653,7 +650,7 @@ export function getPotPileLayout(count: number, options: PotPileOptions): PotPil
       ry: motionUnit(chipSeed, 20) * Math.PI * 2,
       rz: 0,
       level: 0,
-      denomination: Math.min(4, Math.floor(motionUnit(chipSeed, 21) * Math.min(5, 2 + index / 5))),
+      denomination: CHIP_STYLES[index >= BIG_PILE && motionUnit(chipSeed, 21) < 0.3 ? 1 : 0],
     }
     if (supports > 0) {
       supportX /= supports

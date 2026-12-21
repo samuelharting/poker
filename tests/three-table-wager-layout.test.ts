@@ -102,11 +102,8 @@ describe('desktop table wager layout', () => {
     const blindLayout = getWagerChipLayout(blind, 0.274)
     const columns = (slots: ReturnType<typeof getWagerChipLayout>) => new Set(slots.map(slot => `${slot.x},${slot.z}`)).size
     expect(columns(blindLayout)).toBe(1)
-    expect(columns(shoveLayout)).toBeGreaterThanOrEqual(4)
+    expect(columns(shoveLayout)).toBeGreaterThanOrEqual(3)
     expect(Math.max(...shoveLayout.map(slot => slot.level))).toBeLessThan(WAGER_CHIPS_PER_COLUMN)
-    // Big bets bring in the big denominations (black 3 / purple 4).
-    expect(shoveLayout.some(slot => slot.denomination >= 3)).toBe(true)
-    expect(blindLayout.every(slot => slot.denomination <= 1)).toBe(true)
     // A second row only ever grows in toward the centre, never onto the player's cards.
     expect(shoveLayout.every(slot => slot.z <= 0)).toBe(true)
   })

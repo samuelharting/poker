@@ -304,6 +304,7 @@ import {
   getDealerPuckFaceTexture,
 } from './tableChipGeometry'
 import {
+  CHIP_STYLES,
   CHIP_SETTLE_SECONDS,
   createChipPose,
   getFeltHopLift,
@@ -2064,8 +2065,6 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       // The hero's own stack sits just below the camera: keep it low.
       maxLevels: player.isHero ? HERO_STACK_MAX_LEVELS : OPPONENT_STACK_MAX_LEVELS,
       standShort: player.isHero,
-      // The clear chip leader's stack is built as a pyramid nobody else has.
-      leader: isClearChipLeader(view.players, player, seat.stackFx.leaderShape),
       reducedMotion: runtime.reducedMotion,
     })
     seat.lastStackAmount = player.stack
@@ -2105,20 +2104,21 @@ function isDealerRigLoaded(seat: SeatRuntime) {
 }
 
 const CHIP_RADIUS = 0.13
-const CHIP_HEIGHT = 0.042
+/** A real clay chip is about a tenth as thick as it is wide. */
+const CHIP_HEIGHT = 0.026
 const CHIPS_PER_COLUMN = 5
-const WAGER_CHIPS_PER_COLUMN = 6
+const WAGER_CHIPS_PER_COLUMN = 9
 /**
  * Tallest column the hero's own stack may build. It sits right under the camera, where a
  * chip is drawn several times the size of one across the table: a rich hero's stack shows
  * its size in its rows of towers, and stays below the board and the pot in the view.
  */
-const HERO_STACK_MAX_LEVELS = 9
+const HERO_STACK_MAX_LEVELS = 20
 /**
  * Tallest column an opponent's stack may build: a chip leader's tower stands in front of
  * their chest from the hero's seat and must stop under the chin, never over the face.
  */
-const OPPONENT_STACK_MAX_LEVELS = 18
+const OPPONENT_STACK_MAX_LEVELS = 28
 /** How far right of the hero's chair their own stack sits. */
 const HERO_STACK_SIDE = 0.95
 /**
@@ -2146,7 +2146,7 @@ const OPPONENT_STACK_SIDES: Record<TableVisualSeat, number> = {
 const PROTECTOR_SCALE = 0.55
 function createCardProtector(playerId: string) {
   const materials = getSharedChipMaterials()
-  const denomination = hashMotionSeed(`protector:${playerId}`) % CHIP_DENOMINATIONS.length
+  const denomination = CHIP_STYLES[hashMotionSeed(`protector:${playerId}`) % 2]!
   const chip = new THREE.Mesh(getChipGeometry(), [materials[denomination * 2]!, materials[denomination * 2 + 1]!, materials[denomination * 2 + 1]!])
   chip.name = 'card-protector'
   chip.userData.denomination = denomination
@@ -2567,7 +2567,7 @@ function getContactShadowTexture() {
   return contactShadowTexture
 }
 
-const CHIP_INSTANCE_CAPACITY = 520
+const CHIP_INSTANCE_CAPACITY = 1100
 
 function createChipInstancer(scene: THREE.Scene): ChipInstancer {
   const materials = getSharedChipMaterials()
@@ -2846,9 +2846,7 @@ function createChipSet(maxChips: number, layout: 'mound' | 'stack' = 'mound') {
     const perColumn = neat ? WAGER_CHIPS_PER_COLUMN : CHIPS_PER_COLUMN
     const column = Math.floor(index / perColumn)
     const level = index % perColumn
-    const styleIndex = neat
-      ? (column * 2 + Math.floor(level / 3)) % CHIP_DENOMINATIONS.length
-      : column % CHIP_DENOMINATIONS.length
+    const styleIndex: number = CHIP_STYLES[0]
     const edgeMaterial = materials[styleIndex * 2]!
     const faceMaterial = materials[styleIndex * 2 + 1]!
     // Columns sit in a tight cluster; each chip is nudged so stacks look hand-placed.
@@ -2889,21 +2887,6 @@ const leaderStacks: SeatRuntime[] = []
  * Personal stacks: drop-in growth, shrinking bets, and a gold glint loop on
  * the chip leader's stack (only when they are clearly ahead of the table).
  */
-/**
- * Is this player the table's chip leader by a clear margin (15% over the next stack to take the
- * lead, 4% to keep it: see isClearLeaderStack)? The same rule as the leader's glint.
- */
-function isClearChipLeader(players: ReadonlyArray<{ id: string; stack: number }>, player: { id: string; stack: number }, wasLeader: boolean) {
-  if (players.length < 2) return false
-  let runnerUp = 0
-  for (const other of players) {
-    if (other.id === player.id) continue
-    if (other.stack > player.stack) return false
-    if (other.stack > runnerUp) runnerUp = other.stack
-  }
-  return isClearLeaderStack(player.stack, runnerUp, wasLeader)
-}
-
 function animatePersonalStacks(runtime: SceneRuntime, time: number, delta: number, reducedMotion: boolean) {
   leaderStacks.length = 0
   let best = 0

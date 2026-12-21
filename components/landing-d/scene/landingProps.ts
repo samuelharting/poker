@@ -13,7 +13,7 @@ import type { TableVisualSeat } from '@/components/three/tableWagerLayout'
 
 /** Same chip size as the game (DesktopPokerRoom3D CHIP_RADIUS / CHIP_HEIGHT). */
 export const CHIP_RADIUS = 0.13
-export const CHIP_HEIGHT = 0.042
+export const CHIP_HEIGHT = 0.026
 
 /** One stack: felt position, denomination, chip count and the seat (0..7) it belongs to. */
 interface StackSpec { x: number; z: number; denom: number; count: number; seat: number }

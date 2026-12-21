@@ -120,9 +120,7 @@ import { getBlindLevelMs, getBlindSchedule, getRaisedSmallBlind, type BlindSched
 import {
   DEFAULT_BUY_IN_DOLLARS,
   DEFAULT_LEDGER_SETTINGS,
-  MAX_CHIP_VALUE,
   MAX_REBUYS_LIMIT,
-  MIN_CHIP_VALUE,
   buildLedgerPayments,
   createLedger,
   describeRebuyBlock,
@@ -244,6 +242,7 @@ interface RoomData {
   hyperDefaultApplied?: boolean
   /** Rabbit hunting became on by default: a saved table switches it on once; the host can turn it off after. */
   rabbitDefaultOnApplied?: boolean
+  fixedBuyInApplied?: boolean
 }
 
 /**
@@ -613,6 +612,7 @@ export default class PokerRoom implements PartyServer {
       drinkDefaultOffApplied: true,
       hyperDefaultApplied: true,
       rabbitDefaultOnApplied: true,
+      fixedBuyInApplied: true,
     }
   }
 
@@ -676,6 +676,12 @@ export default class PokerRoom implements PartyServer {
       if (!restored.hyperDefaultApplied) {
         this.data.tableSettings = { ...this.data.tableSettings, blindSchedule: 'hyper', blindsLevelStartedAt: undefined }
         this.data.hyperDefaultApplied = true
+      }
+      // A buy-in is always $5: forget a chip price a host typed in before (only once, so a price
+      // locked in later by a new starting stack stays, see applyTableSettings).
+      if (!restored.fixedBuyInApplied) {
+        this.data.tableSettings = { ...this.data.tableSettings, chipValue: undefined }
+        this.data.fixedBuyInApplied = true
       }
       // Rabbit hunting is now on by default (shown on the board, no prompt): switch a saved table on once.
       if (!restored.rabbitDefaultOnApplied) {
@@ -2007,16 +2013,13 @@ export default class PokerRoom implements PartyServer {
       const maxRebuysValid = msg.maxRebuys === undefined || (
         Number.isSafeInteger(msg.maxRebuys) && msg.maxRebuys >= 0 && msg.maxRebuys <= MAX_REBUYS_LIMIT
       )
-      const chipValueValid = msg.chipValue === undefined || (
-        Number.isFinite(msg.chipValue) && msg.chipValue >= MIN_CHIP_VALUE && msg.chipValue <= MAX_CHIP_VALUE
-      )
-      if (!maxRebuysValid || !chipValueValid) {
-        this.sendActionFailed(conn, `Use 0-${MAX_REBUYS_LIMIT} max rebuys (0 = unlimited) and a chip value above $0.`)
+      if (!maxRebuysValid) {
+        this.sendActionFailed(conn, `Use 0-${MAX_REBUYS_LIMIT} max rebuys (0 = unlimited).`)
         return
       }
       if (msg.allowRebuys !== undefined) this.data.tableSettings.allowRebuys = msg.allowRebuys
       if (msg.maxRebuys !== undefined) this.data.tableSettings.maxRebuys = msg.maxRebuys
-      if (msg.chipValue !== undefined) this.data.tableSettings.chipValue = msg.chipValue
+      // (chipValue from an old client is ignored: one buy-in is always $5.)
       if (Object.keys(msg).every(key => key === 'type' || ledgerSettingKeys.includes(key))) {
         this.sendActionResult(conn, 'Rebuy and settle-up settings saved.')
         this.broadcastState()

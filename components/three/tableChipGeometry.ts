@@ -160,10 +160,10 @@ const CHIP_MOULD_COUNT = 24
  * 1 = both faces (a [edge, face, face] material array still fits: the third entry
  * is simply unused), so a denomination is two draws.
  *
- * Triangle budget: about 450 a chip (it was 1,344, and a full table holds some 180 chips,
+ * Triangle budget: about 340 a chip (it was 1,344, and a full table holds some 180 chips,
  * each drawn again into the shadow map). 28 sides keep the outline round to two thirds of a
  * percent of the radius, well under a pixel even on the player's own stack; the rolled rim
- * is 2 steps a side, shaded by its exact normals; the underside is a plain fan.
+ * is one step a side, shaded by its exact normals; the underside is a plain fan.
  */
 export const CHIP_MAX_SEGMENTS = 28
 
@@ -171,7 +171,7 @@ export function createBeveledChipGeometry(radius: number, height: number, radial
   const segments = Math.max(24, Math.min(radialSegments, CHIP_MAX_SEGMENTS))
   const fillet = Math.min(height * 0.24, radius * 0.09)
   const recess = height * 0.05
-  return buildPuckGeometry(radius, height, segments, fillet, 2, [
+  return buildPuckGeometry(radius, height, segments, fillet, 1, [
     { r: 0.0, sink: recess },
     { r: CHIP_INLAY_RADIUS - 0.012, sink: recess },
     { r: CHIP_INLAY_RADIUS + 0.022, sink: 0 },
@@ -429,7 +429,8 @@ export function getChipEdgeNormalTexture() {
 }
 
 /** Printed values, low to high (red, blue, green, black, purple). Decorative: chip counts show bet size, not exact change. */
-const CHIP_DENOMINATION_LABELS = ['5', '10', '25', '100', '500'] as const
+/** Every chip on the table is worth the same (the size of a pile is the money), so they all read 20. */
+const CHIP_DENOMINATION_LABELS = ['20', '20', '20', '20', '20'] as const
 
 /** Chip side band: clay body with six flush inserts running rim to rim. */
 export function getChipEdgeTexture(index: number) {

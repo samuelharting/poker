@@ -21,6 +21,16 @@ const input = (over: Partial<SessionPlayerInput> & { key: string }): SessionPlay
   ...over,
 })
 
+describe('nights stored before the fixed buy-in', () => {
+  it('prices them at $5 for 1,000 chips once, and leaves newer stores alone', () => {
+    const record = { key: 'test', name: 'test', handsPlayed: 66, wins: 10, netChips: -1000, netCents: -200, biggestPot: 1700, sessionsPlayed: 1, lastPlayedAt: 1 }
+    const old = parseLifetimeStore({ version: 1, records: { test: record }, foldedSessionIds: ['a'] })
+    expect(old.records.test!.netCents).toBe(-500)
+    expect(parseLifetimeStore(JSON.stringify(old)).records.test!.netCents).toBe(-500)
+    expect(parseLifetimeStore({ version: 2, records: { test: { ...record, netCents: -123 } }, foldedSessionIds: [] }).records.test!.netCents).toBe(-123)
+  })
+})
+
 describe('leaderboard math', () => {
   it('folds a session: P&L is cash out minus bought in, in chips and at the session chip value', () => {
     const store = createLifetimeStore()
