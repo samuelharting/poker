@@ -30,7 +30,7 @@ export interface ReactionFeedSeat {
 }
 
 type FeedInput = Pick<AvatarAnimatorInput, 'handKey' | 'turnKey' | 'potBlinds' | 'tvBearing' | 'idleCrowd' | 'reaction'>
-type DevInput = FeedInput & Pick<AvatarAnimatorInput, 'winner' | 'loser' | 'acting' | 'cue' | 'cueElapsedMs' | 'cueActive'>
+type DevInput = FeedInput & Pick<AvatarAnimatorInput, 'winner' | 'loser' | 'acting' | 'cue' | 'cueElapsedMs' | 'cueActive' | 'peeking'>
 
 /** The wall TV's screen (roomTv.ts, world space). */
 export const TV_WORLD = new THREE.Vector3(3.0, 5.25, -9.45)
@@ -60,7 +60,7 @@ function feedOf(seat: ReactionFeedSeat): SeatFeed {
   if (known) return known
   const feed: SeatFeed = {
     base: { handKey: '', turnKey: '', potBlinds: 0, tvBearing: null, idleCrowd: null, reaction: null },
-    dev: { handKey: '', turnKey: '', potBlinds: 0, tvBearing: null, idleCrowd: null, reaction: null, winner: false, loser: false, acting: false, cue: 'ready', cueElapsedMs: 0, cueActive: false },
+    dev: { handKey: '', turnKey: '', potBlinds: 0, tvBearing: null, idleCrowd: null, reaction: null, winner: false, loser: false, acting: false, cue: 'ready', cueElapsedMs: 0, cueActive: false, peeking: false },
     devReaction: { family: 'bigwin', style: 0 },
     crowd: { count: 0, kinds: 0 },
     tv: [0, 0],
@@ -175,6 +175,8 @@ function applyDevReaction(feed: SeatFeed, dev: DevReaction, time: number) {
   input.winner = dev.family === 'bigwin'
   input.loser = dev.family === 'bigloss'
   input.acting = dev.family === 'facing'
+  // (A bot's real peek would take both hands to the cards over the pose under review.)
+  input.peeking = false
   if (dev.family === 'allin' || dev.family === 'check') {
     input.cue = dev.family === 'allin' ? 'all_in' : 'check'
     input.cueElapsedMs = Math.max(0, elapsed * 1000)

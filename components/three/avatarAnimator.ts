@@ -2099,7 +2099,7 @@ export function computeAvatarTargetPose(
         add(bones.ShoulderL, 0, 0, -0.04 + 0.05 * exhale, think)
         // Wrists under the chin and in front of it, a palm's width apart: the fingers meet over the
         // lips (realistic heads: well in front of the jaw, as the chin rest is).
-        const hands = offset(anchors.chin, 0, (input.realistic ? -0.15 : -0.09) - 0.01 * exhale, input.realistic ? -0.17 : -0.07)
+        const hands = offset(anchors.chin, 0, (input.realistic ? -0.2 : -0.11) - 0.01 * exhale, input.realistic ? -0.17 : -0.07)
         blendTo(pose.handR, offset(hands, 0.045, 0, 0), think)
         blendTo(pose.handL, offset(hands, -0.045, 0, 0), think)
         pose.headFollow = Math.max(pose.headFollow, think * 0.8)
@@ -2115,13 +2115,14 @@ export function computeAvatarTargetPose(
         break
       }
       case 4: {
-        // Rubs the back of the neck: one hand comes up from the side (the elbow stays down) and
-        // kneads the nape, the head tipping forward and away into it; the other stays on the rail.
+        // Rubs the neck: one hand comes up from the side (the elbow stays down) and kneads the side
+        // of the neck under the ear, the head tipping forward and away into it; the other stays on
+        // the rail. (Probed: on the nape the hand hid behind the head from across the table.)
         const side: 1 | -1 = seed < 0.5 ? 1 : -1
         const letter: Side = side === 1 ? 'R' : 'L'
         const hand = side === 1 ? pose.handR : pose.handL
         const rub = Math.sin(time * 5.2 + seed * 4) * motion
-        const spot = offset(anchors.chin, 0.17 * side, -0.05 + 0.012 * rub, 0.34)
+        const spot = offset(anchors.chin, 0.19 * side, -0.07 + 0.012 * rub, 0.24)
         blendTo(hand, spot, think)
         aroundHead(hand, think, side)
         pose.headFollow = Math.max(pose.headFollow, think)
@@ -3426,7 +3427,10 @@ export function computeAvatarTargetPose(
         const slowShake = Math.sin((e - 1.2) * 3.3) * envelope(e - 1.2, 2.0, 0.4, 0.6) * motion
         for (const s of [1, -1] as const) {
           const hand = s === 1 ? pose.handR : pose.handL
-          blendTo(hand, offset(anchors.chin, 0.155 * s, -0.04 - 0.06 * slide, -0.02 - 0.03 * slide), g)
+          // (Probed on a realistic rig: further forward the palms covered the glasses; at the sides
+          // of the head, by the temples, they frame the face instead. The arm solve's head carry
+          // puts these about a head's depth further forward on those rigs.)
+          blendTo(hand, offset(anchors.chin, 0.2 * s, -0.03 - 0.05 * slide, 0.15 - 0.05 * slide), g)
           aroundHead(hand, g, s)
           handShape(pose, s === 1 ? 'R' : 'L', 'rub', g)
           handFrame(pose, s === 1 ? 'R' : 'L', g, 0.25, 1.35 - 0.2 * slide, 1.45)
