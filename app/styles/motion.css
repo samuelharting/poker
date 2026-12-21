@@ -67,7 +67,7 @@
 }
 
 /* "Call", "Raise", "All-in" under a seat: a small rise as it changes. */
-.room-shell[data-skin='pn'] .table-scene .mobile-seat-status .mobile-seat-action {
+.room-shell[data-skin='pn'] .table-scene .mobile-seat-status > .mobile-seat-action.mobile-seat-action {
   animation: mo-tag-in var(--motion-enter) var(--motion-ease-out) both;
 }
 
@@ -95,6 +95,7 @@
 .motion-amount {
   position: relative;
   display: inline-block;
+  isolation: isolate;
 }
 
 .motion-amount-flash {
@@ -206,9 +207,13 @@
 
 /* Your own clock (action area): the bar warms as it runs down and the
    seconds figure pulses gently in the last seconds. */
-.table-scene .action-area .action-area-timer[data-mine='true'][data-urgency='low'] .timer-bar-seconds b,
-.table-scene .action-area .mobile-tray-timer[data-mine='true'].is-low .mobile-tray-timer-label {
+.table-scene .action-area .action-area-timer[data-mine='true'][data-urgency='low'] .timer-bar-seconds b {
   display: inline-block;
+  animation: mo-urgent-scale 900ms ease-in-out infinite alternate;
+}
+
+/* The phone tray label is already a centred grid box: scale it as it is. */
+.table-scene .action-area .mobile-tray-timer[data-mine='true'].is-low .mobile-tray-timer-label {
   animation: mo-urgent-scale 900ms ease-in-out infinite alternate;
 }
 
@@ -478,7 +483,7 @@
     animation: none !important;
   }
 
-  .room-shell[data-skin='pn'] .table-scene .mobile-seat-status .mobile-seat-action,
+  .room-shell[data-skin='pn'] .table-scene .mobile-seat-status > .mobile-seat-action.mobile-seat-action,
   .desktop-3d-stage .cinematic-seat .cinematic-seat-meta small[data-all-in='true'],
   .motion-amount-flash,
   .pot-display-card[data-tick],

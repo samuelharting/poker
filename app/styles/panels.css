@@ -3432,7 +3432,7 @@
 /* Both layouts: fade and lift away (uses translate, so it composes with each
    layout's own transform). Repeated class outranks the 2D entrance override. */
 .bounty-toast.bounty-toast.bounty-toast.is-leaving {
-  animation: bounty-leave 280ms var(--ease-out) both;
+  animation: bounty-leave var(--motion-bubble-out) var(--motion-ease-in) both;
 }
 
 @keyframes bounty-leave {

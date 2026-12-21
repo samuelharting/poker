@@ -104,6 +104,7 @@
   to { opacity: 1; }
 }
 
+/* One arrival time for every toast and prompt (motion tokens, tokens.css). */
 .bounty-toast,
 .lady-luck-toast,
 .drink-toast,
@@ -111,7 +112,7 @@
 .mobile-reconnect-banner,
 .run-it-twice-prompt,
 .card-reveal-consent {
-  animation-duration: 180ms;
+  animation-duration: var(--motion-enter);
 }
 
 /* The lady-luck line keeps its read time, just without the motion. */

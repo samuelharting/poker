@@ -69,6 +69,7 @@ export function CountUpAmount({
   durationMs = 650,
   className,
   countFrom,
+  align = 'center',
 }: {
   value: number
   format: (amount: number) => string
@@ -76,6 +77,8 @@ export function CountUpAmount({
   durationMs?: number
   className?: string
   countFrom?: number | 'shown'
+  /** Where the figure sits in its reserved width ('start' keeps a left edge still). */
+  align?: 'center' | 'start'
 }) {
   const [shown, setShown] = useState(value)
   const shownRef = useRef(value)
@@ -126,7 +129,7 @@ export function CountUpAmount({
   const sizer: CSSProperties = {
     display: 'inline-block',
     minWidth: `calc(${digits}ch + ${others * 0.42}em)`,
-    textAlign: 'center',
+    textAlign: align,
     fontVariantNumeric: 'tabular-nums',
   }
   return (
@@ -162,7 +165,7 @@ export function TickingAmount({
   }
   return (
     <span className={`motion-amount${className ? ` ${className}` : ''}`}>
-      <CountUpAmount value={value} format={format} countFrom="shown" durationMs={durationMs} />
+      <CountUpAmount value={value} format={format} countFrom="shown" durationMs={durationMs} align="start" />
       {flash && change && (
         <span key={change.n} className="motion-amount-flash" data-trend={change.trend} aria-hidden="true" />
       )}

@@ -3,14 +3,15 @@
 import { useEffect, useState } from 'react'
 import type { BountyMetadata, SeatPlayer } from '@/lib/poker/types'
 import { useBannerLane } from '@/lib/bannerLane'
+import { MOTION_MS } from '@/lib/motion'
 
 function formatAmount(amount: number): string {
   return `$${amount.toLocaleString()}`
 }
 
 const BOUNTY_TOAST_MS = 4000
-/** The last stretch plays the exit (fade + lift) instead of a one-frame cut. */
-const BOUNTY_TOAST_EXIT_MS = 280
+/** The last stretch plays the exit (fade + lift, --motion-bubble-out) instead of a one-frame cut. */
+const BOUNTY_TOAST_EXIT_MS = MOTION_MS.bubbleOut
 
 /** Builds the headline for a paid 7-2 bounty, or null when nothing was paid. */
 export function getBountyToastCopy(
