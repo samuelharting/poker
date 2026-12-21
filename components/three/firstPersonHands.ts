@@ -46,7 +46,9 @@ import {
   getHandMorphSlots,
   setHandMorphSlots,
 } from './firstPersonHandMesh'
-import { getActionPlaybackSnapshot, type ThreeActionPlaybackState } from './actionPlayback'
+import { type ThreeActionPlaybackState } from './actionPlayback'
+import { createHeroActionClock, createHeroActionClockOut, resetHeroActionClock, stepHeroActionClock, type HeroActionClock, type HeroActionClockOut } from './heroActionClock'
+import { readHeroActionIntent } from '@/lib/heroActionIntent'
 import { loadRocketboxSource } from './avatarAssetLoader'
 import { ROCKETBOX_BODY_SKIN_TONE, type RocketboxAvatarModelId } from './avatarModelCatalog'
 import { setAvatarSkinTone } from './avatarStyle'
@@ -307,6 +309,12 @@ export interface FirstPersonHands {
   wasHidden: boolean
   winnerSince: number
   /**
+   * The hero's own action gesture's clock: it starts on the button press (lib/heroActionIntent.ts),
+   * not on the server's answer, and carries on from there when the answer comes (heroActionClock.ts).
+   */
+  actionClock: HeroActionClock
+  actionClockOut: HeroActionClockOut
+  /**
    * Another module's hold on a hand (the first-person smoke): each given pose field is eased toward
    * by `weight` on the drawn pose, and `shape` takes over the fingers by it. Null or weight 0: the
    * hand is this rig's alone. Set it every frame before updateHeroHands.
@@ -348,7 +356,7 @@ export interface FirstPersonHands {
    * Development builds only (never read in production): a gesture forced on a fixed clock for
    * capture scripts. It cannot look at the cards: a peek is only ever the real one.
    */
-  debugForce: { cue: ThreeActionCue; elapsedMs: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number; punch?: { seconds: number; x: number; y: number }; received?: { seconds: number; count: number }; winStyle?: number; loseSeconds?: number; loseStyle?: number } | null
+  debugForce: { cue: ThreeActionCue; elapsedMs: number; wagerShare?: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number; punch?: { seconds: number; x: number; y: number }; received?: { seconds: number; count: number }; winStyle?: number; loseSeconds?: number; loseStyle?: number } | null
   /** Development builds only (not created in production): live tuning tables and a rebuild of the hand shapes. */
   dev?: Record<string, unknown>
 }
@@ -508,6 +516,8 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     layoutTarget: { dealRightX: DEAL_RIGHT_X, dealLeftX: DEAL_LEFT_X, restRightX: REST_X, restLeftX: -REST_X },
     wasHidden: true,
     winnerSince: -1,
+    actionClock: createHeroActionClock(),
+    actionClockOut: createHeroActionClockOut(),
     override: { right: null, left: null },
     busy: { right: true, left: true },
     wins: 0,
@@ -1780,7 +1790,7 @@ export interface HeroHandsFrame {
   height: number
   reducedMotion: boolean
   /** The hero is seated at the table (not a spectator). */
-  hero: { id: string; avatarProfile: { skinColor: string; sleeveColor: string; realisticPerson?: RocketboxAvatarModelId } } | null
+  hero: { id: string; stack?: number; bet?: number; avatarProfile: { skinColor: string; sleeveColor: string; realisticPerson?: RocketboxAvatarModelId } } | null
   /** The camera is the hero's eyes (not the full-table spectator view). */
   firstPerson: boolean
   /** It is the hero's turn to act. */
@@ -1946,6 +1956,11 @@ export function getPileOffset(wager: HeroWagerLike, out: THREE.Vector3): THREE.V
   return out.set(cx * cos + cz * sin, 0, -cx * sin + cz * cos)
 }
 
+/** A wager the table made without a press here (another tab, a reconnect): the street's bet over what the hero had. */
+export function getStreetShare(stack: number, bet: number): number {
+  return stack + bet > 0 ? Math.max(0, Math.min(1, bet / (stack + bet))) : 0
+}
+
 const flickScan = { latest: -1, time: 0 }
 /** Module-level so the per-frame scan allocates no closure. */
 function scanFlick(flick: { fromHero: boolean; startedAt: number }) {
@@ -2047,11 +2062,16 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   }
 
   const input = hands.input
-  const nowMs = frame.time * 1000
   const forced = DEV_HOOKS ? hands.debugForce : null
+  // The gesture's own clock: from the button press when there was one (see heroActionClock.ts).
+  const clock = hands.actionClockOut
   if (forced) {
+    resetHeroActionClock(hands.actionClock, readHeroActionIntent())
+    clock.local = false
+    clock.pending = false
     input.cue = forced.cue
     input.elapsedMs = forced.elapsedMs
+    input.wagerShare = forced.wagerShare ?? (forced.cue === 'all_in' ? 1 : 0)
     input.peeking = false
     input.winnerSeconds = forced.winnerSeconds ?? -1
     input.winStyle = forced.winStyle ?? 0
@@ -2059,10 +2079,17 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     input.loseStyle = forced.loseStyle ?? 0
     input.flickSeconds = forced.flickSeconds ?? -1
   } else {
-    const snapshot = getActionPlaybackSnapshot(heroSeat.playback, nowMs)
-    input.cue = snapshot.cue
-    input.elapsedMs = snapshot.elapsedMs
-    input.pileless = isPileless(input.cue, input.elapsedMs / 1000, frame.time, wager)
+    const intent = readHeroActionIntent()
+    const playback = heroSeat.playback
+    // (The press is stamped on performance.now(); the room's clock is the same one, offset.)
+    const intentAt = frame.time - (performance.now() - intent.atMs) / 1000
+    stepHeroActionClock(hands.actionClock, intent, intentAt, playback.key, playback.cue, playback.startedAtMs / 1000, frame.time, clock)
+    input.cue = clock.cue
+    input.elapsedMs = clock.elapsed * 1000
+    // (Pressed but not answered: no chips are out yet, and none may be judged missing.)
+    input.pileless = !clock.pending && isPileless(input.cue, clock.serverElapsed, frame.time, wager)
+    // How much of the stack goes in (two hands for a big one): the press's own figure, else the table's.
+    input.wagerShare = clock.local ? hands.actionClock.share : input.cue === 'all_in' ? 1 : getStreetShare(frame.hero.stack ?? 0, frame.hero.bet ?? 0)
     input.peeking = heroSeat.peeking
     if (heroSeat.winner) {
       if (hands.winnerSince < 0) {
@@ -2088,10 +2115,15 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   const dealPose = heroSeat.dealPose
   // (An action taken mid-deal shares the hands: see evaluateHeroHands. The deal keeps its weight, so the cards
   // still leave drawn fingertips: the free left hand's, or the deck's spot when both hands are busy.)
+  // A pressed gesture keeps the styles it started with (a fold's flick, a check's knock: the server's
+  // key would pick others mid-gesture). A wager takes the table's once it is answered: its chips go out
+  // on the table's style, and the hand rides them.
+  const pressedWager = input.cue === 'call' || input.cue === 'bet' || input.cue === 'raise' || input.cue === 'all_in'
+  const pressKey = clock.local && !(pressedWager && !clock.pending) ? `press:${hands.actionClock.seq}` : heroSeat.actionKey
   const profile = getPokerActionMotionProfile(input.cue, {
-    actionKey: heroSeat.actionKey,
+    actionKey: pressKey,
     playerId: heroSeat.playerId,
-    wagerIntensity: heroSeat.wagerIntensity,
+    wagerIntensity: clock.local && clock.pending ? hands.actionClock.intensity : heroSeat.wagerIntensity,
   })
   hands.deal.weight = 0
   if (!forced && !frame.reducedMotion && scene.dealer?.seatId === heroSeat.playerId && dealPose && dealPose.weight > 0) {
