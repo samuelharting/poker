@@ -33,7 +33,7 @@ export const PEEK_STYLE_3D_LABELS: Record<PeekStyle3D, { name: string; blurb: st
   lift: { name: 'Thumb lift', blurb: 'One hand bends the near ends up, the other guards' },
   corner: { name: 'Sideways', blurb: 'Turn the cards sideways under your hands and bend the corners up' },
   pickup: { name: 'Pick up', blurb: 'Pick both cards up, tilt them to your eyes, lay them back' },
-  glance: { name: 'Quick glance', blurb: 'One hand cups the cards and the thumb flicks the corners up' },
+  glance: { name: 'Quick glance', blurb: 'A quick thumb flick at the corners, the other hand still guards' },
   cupped: { name: 'Cupped hands', blurb: 'Both hands cup round the cards while a thumb lifts the corners' },
 }
 

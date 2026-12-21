@@ -1030,11 +1030,12 @@ function poseIdle(input: HeroHandsInput, out: HeroHandsPose) {
  * between thumb and fingers, lifts them and lets them drop back (a quick cascade or slow clicks;
  * the room moves the chips on the shared timeline, getChipTrickCarry and getChipTrickLift), then
  * comes home. The chips never leave their column, so nothing passes through the stack or the hand.
- * Lengths per kind (s), and where the wrist sits from the top chip (NDC): a touch left of it and
- * `below` under it, so the pinched fingertips are on the chip.
+ * Lengths per kind (s), and where the wrist sits from the top chip (NDC): left of the column and
+ * `below` under its top, so the pinching fingertips are at its side and the chips going up and
+ * dropping back show past them (with the hand over the column they were hidden behind it).
  */
 export const HERO_CHIP_TRICK_SECONDS = [4.6, 5.4] as const
-export const HERO_CHIP_TRICK_WRIST = { left: 0.035, below: 0.2, pitch: 0.12 }
+export const HERO_CHIP_TRICK_WRIST = { left: 0.08, below: 0.22, pitch: 0.12 }
 
 function poseChipTrick(trick: { seconds: number; kind: number; x: number; y: number }, input: HeroHandsInput, hand: HandPose) {
   const length = HERO_CHIP_TRICK_SECONDS[trick.kind] ?? HERO_CHIP_TRICK_SECONDS[0]

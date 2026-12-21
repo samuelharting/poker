@@ -159,4 +159,16 @@ describe('3D peek styles', () => {
       expect(spec.timing.bend[0]).toBeGreaterThanOrEqual(spec.timing.reach[0])
     }
   })
+
+  it('no style pops: each part of the look takes at least 0.16 s, up and down (the quick glance too)', () => {
+    // (The peek parts drive the hand and cards straight, past the spring: a short window is a jump.)
+    for (const style of PEEK_STYLES_3D) {
+      const { timing } = PEEK_STYLE_SPECS[style]
+      for (const part of [timing.reach, timing.slide, timing.bend, timing.guard]) {
+        const width = part[1]! - part[0]!
+        expect(width * timing.up, `${style} up`).toBeGreaterThanOrEqual(0.16)
+        expect(width * timing.down, `${style} down`).toBeGreaterThanOrEqual(0.16)
+      }
+    }
+  })
 })

@@ -203,15 +203,15 @@ export const PEEK_STYLE_SPECS: Record<PeekStyle3D, PeekStyleSpec> = {
     guard: null,
     timing: { up: 1.05, down: 0.6, reach: [0, 0.4], slide: [0.3, 0.85], bend: [0.55, 1], guard: [0.6, 1] },
   },
-  // Quick glance: the thumb lift done fast and small, one hand. The cards are hardly drawn in (they
-  // stay near where they lie), the corners come up a little less, and the right hand cupped over them
-  // is the shield; the left stays where it rests beside them (thrown over in a few tenths it flailed).
+  // Quick glance: the thumb lift done fast and small. The cards are hardly drawn in (they stay near
+  // where they lie), the corners come up a little less, and the other hand still guards the far side,
+  // a touch nearer and late in the look (early, at this pace, it was thrown across the cards).
   glance: {
     side: 1,
     cards: { ...PEEK_CARDS, angle: 1.85, depth: 0.71, arc: 0.4 },
     grip: { ...GRIP, lift: 0.03 },
-    guard: null,
-    timing: { up: 0.42, down: 0.32, reach: [0, 0.5], slide: [0.2, 0.62], bend: [0.48, 1], guard: [0.3, 0.95] },
+    guard: { ...GUARD, lift: 0.03, forward: 0.07 },
+    timing: { up: 0.5, down: 0.4, reach: [0, 0.5], slide: [0.2, 0.62], bend: [0.48, 1], guard: [0.4, 1] },
   },
   // Cupped hands: both hands come in at once and cup round the cards from either side, the left
   // close in at their near-left corner, leaning over them (not standing off beyond them); the right
