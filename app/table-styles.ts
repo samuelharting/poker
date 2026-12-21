@@ -31,9 +31,10 @@ import './styles/pokernow-round8.css'
 import './styles/cards-real.css'
 import './styles/run-it-twice.css'
 import './styles/split-pot.css'
-// Phone calm: quiets the 2D table on phones and tablets. Only motion.css follows it.
-import './styles/phone-calm.css'
-// How the table UI moves (one motion token set); last so its timings win.
+// How the table UI moves (one motion token set). Its few !important rules beat
+// older loops; phone calm still comes after it and keeps the last word.
 import './styles/motion.css'
+// Phone calm: quiets the 2D table on phones and tablets. Keep it last.
+import './styles/phone-calm.css'
 
 export {}

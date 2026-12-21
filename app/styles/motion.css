@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Motion: how the table UI moves (2026-12-21). Loaded last (app/table-styles.ts).
+   Motion: how the table UI moves (2026-12-21). Loaded just before phone-calm.css (app/table-styles.ts), which keeps the last word on phones.
 
    One token set (tokens.css, --motion-*), transforms and opacity only.
    Rules of the house, kept from the owner's earlier calls:

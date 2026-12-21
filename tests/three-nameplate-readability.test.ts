@@ -12,7 +12,8 @@ describe('desktop opponent panel readability', () => {
     expect(sceneSource).toContain('className="cinematic-seat-topline"')
     expect(sceneSource).toContain('className="cinematic-seat-meta"')
     expect(sceneSource).toContain('{player.nickname}')
-    expect(sceneSource).toContain('player.stack.toLocaleString()')
+    // The stack ticks to new values (TickingAmount) instead of jumping.
+    expect(sceneSource).toContain('<TickingAmount value={player.stack}')
     expect(sceneSource).toContain('statusLabel ? (')
     expect(sceneSource).toContain('className="cinematic-winner-label"')
     expect(styleSource).toContain('.cinematic-seat-meta .cinematic-winner-label')
