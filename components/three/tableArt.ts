@@ -549,7 +549,21 @@ export function createStylizedTable(): TableArt {
       .replace(
         '#include <map_fragment>',
         /* glsl */ `#include <map_fragment>
-      diffuseColor.rgb *= 1.0 - 0.42 * (1.0 - smoothstep(0.15, 0.215, railCup));`
+      diffuseColor.rgb *= 1.0 - 0.42 * (1.0 - smoothstep(0.15, 0.215, railCup));
+      // Years of forearms: along the crown the dye is rubbed paler and the grain polished
+      // flat, more in front of some seats than others; the dye is uneven the whole way
+      // round. Driven by the angle, so it never shows the hide map's 2.2-unit repeat.
+      float railAngle = atan(vRailPosition.z / ${TABLE_FELT_SEMI_AXIS_Z.toFixed(3)}, vRailPosition.x / ${TABLE_FELT_SEMI_AXIS_X.toFixed(3)});
+      float railPatch = 0.5 + 0.22 * sin(railAngle * 5.0 + 0.9) + 0.17 * sin(railAngle * 13.0 + 2.2) + 0.13 * sin(railAngle * 29.0 + vMapUv.y * 9.0);
+      float railCrown = exp(-pow((vMapUv.y - 0.46) / 0.2, 2.0));
+      float railWear = clamp(railCrown * smoothstep(0.2, 0.95, railPatch), 0.0, 1.0);
+      diffuseColor.rgb *= 0.86 + 0.2 * railPatch;
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.3, 1.26, 1.2) + vec3(0.012, 0.009, 0.006), 0.75 * railWear);`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        /* glsl */ `#include <normal_fragment_maps>
+      normal = normalize(mix(normal, nonPerturbedNormal, 0.5 * railWear));`
       )
       // Soft cap on the waxed coat's direct highlights: point and spot lights
       // (front fill, rims) left hot white dots on the polished crest.
@@ -561,7 +575,7 @@ export function createStylizedTable(): TableArt {
       #endif`
       )
   }
-  railMaterial.customProgramCacheKey = () => `poker-rail-cups-v2-${cupList}`
+  railMaterial.customProgramCacheKey = () => `poker-rail-cups-v3-${cupList}`
   const rail = new THREE.Mesh(
     sweepAroundEllipse(railCushionProfile(), { segments: 192, uTile: 2.2 }),
     railMaterial

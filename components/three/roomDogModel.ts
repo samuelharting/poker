@@ -125,15 +125,16 @@ export function tuneDogMaterial(material: THREE.MeshPhysicalMaterial) {
   material.metalnessMap = null
   material.roughness = 1
   // The basement light is warm orange: a slightly cool, paler multiplier keeps
-  // the coat a cream-gold lab instead of an orange one.
-  material.color.set('#eee9e6')
+  // the coat a cream-gold lab instead of an orange one. Over 1: the bed is in the room's
+  // darkest corner, and at the map's own value the dog melted into the paneling.
+  material.color.set('#eee9e6').multiplyScalar(1.55)
   material.specularIntensity = 0.25
   material.specularColor.set('#fff4e4')
   // Short fur: a soft, pale rim (sheen) rather than a hard highlight.
   material.sheen = 0.4
   material.sheenRoughness = 0.5
   material.sheenColor.set('#efe0c4')
-  material.envMapIntensity = 0.8
+  material.envMapIntensity = 1.2
   if (material.normalMap) material.normalScale.set(0.35, 0.35)
   material.needsUpdate = true
 }

@@ -136,6 +136,33 @@ export interface PbrRecipe {
   normalStrength: number
   /** Skip the roughness texture (uniform surfaces use the material scalar). */
   noRoughness?: boolean
+  /**
+   * Maps handed back at half the baked size (the pattern is still drawn at full
+   * size): a quarter of the GPU memory where nobody can tell from the seats.
+   */
+  half?: ReadonlyArray<'albedo' | 'normal' | 'roughness'>
+}
+
+/** Pixel size of one of a recipe's maps. */
+export function recipeMapSize(recipe: PbrRecipe, map: 'albedo' | 'normal' | 'roughness'): readonly [number, number] {
+  return recipe.half?.includes(map) ? [recipe.width / 2, recipe.height / 2] : [recipe.width, recipe.height]
+}
+
+/** 2x2 box average of RGBA bytes (tiles stay tileable). */
+function halved(pixels: Uint8ClampedArray, width: number, height: number) {
+  const w = width / 2
+  const h = height / 2
+  const out = new Uint8ClampedArray(w * h * 4)
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const from = (y * 2 * width + x * 2) * 4
+      const to = (y * w + x) * 4
+      for (let c = 0; c < 4; c += 1) {
+        out[to + c] = (pixels[from + c]! + pixels[from + 4 + c]! + pixels[from + width * 4 + c]! + pixels[from + width * 4 + 4 + c]!) / 4
+      }
+    }
+  }
+  return out
 }
 
 /** Tileable Sobel normal map (wraps at the edges so tile seams stay invisible). OpenGL (+Y up) convention. */
@@ -195,7 +222,13 @@ export function computePbrPixels(recipe: PbrRecipe): BakedPbrPixels {
       roughness[index * 4 + 3] = 255
     }
   }
-  return { albedo: fields.albedo, normal, roughness }
+  const sized = (map: 'albedo' | 'normal' | 'roughness', pixels: Uint8ClampedArray) =>
+    recipe.half?.includes(map) ? halved(pixels, width, height) : pixels
+  return {
+    albedo: sized('albedo', fields.albedo),
+    normal: sized('normal', normal),
+    roughness: roughness && sized('roughness', roughness),
+  }
 }
 
 function setPixel(fields: PbrFields, index: number, r: number, g: number, b: number) {
@@ -210,10 +243,11 @@ function setPixel(fields: PbrFields, index: number, r: number, g: number, b: num
 
 /**
  * 1970s tongue-and-groove paneling, one 1024 tile = ten boards of uneven width
- * (6.4 x 10 world units on the back wall, so the tile's top seam sits above the
- * ceiling). Real V-grooves with bevelled shoulders, flat-sawn and cathedral
- * grain, pores, knots, a satin varnish whose sheen varies board to board, and
- * kick scuffs plus damp darkening along the bottom where it meets the floor.
+ * (6.4 x 10 world units on the wall). It wraps both ways, so every board on the
+ * wall can start anywhere along its own length (themeProps): no knot or
+ * cathedral arch ever lines up with its neighbour's. Narrow V-grooves that fall
+ * into warm shadow, not black; growth rings of uneven weight over long fibre
+ * streaks; pores, knots and a satin varnish whose sheen varies board to board.
  */
 function generatePaneling(fields: PbrFields) {
   const { width: W, height: H, relief, roughness } = fields
@@ -221,7 +255,7 @@ function generatePaneling(fields: PbrFields) {
   const weights = Array.from({ length: 10 }, () => 0.72 + random() * 0.56)
   const total = weights.reduce((sum, value) => sum + value, 0)
   let cursor = 0
-  const planks = weights.map(weight => {
+  const planks = weights.map((weight, index) => {
     const x0 = Math.round(cursor)
     cursor += (weight / total) * W
     const x1 = Math.round(cursor)
@@ -229,92 +263,92 @@ function generatePaneling(fields: PbrFields) {
       x0,
       x1,
       tone: random(),
-      cathedral: random() > 0.45,
-      center: 0.3 + random() * 0.4,
-      apex: H * (0.08 + random() * 0.75),
-      period: 6 + random() * 7,
+      hue: random() - 0.5,
+      cathedral: random() > 0.5,
+      center: 0.25 + random() * 0.5,
+      apex: H * random(),
+      period: 9 + random() * 9,
       sheen: random(),
-      seed: Math.floor(random() * 100000),
+      seed: 0x51 + index * 977,
+      shift: Math.floor(random() * H),
     }
   })
   planks[planks.length - 1]!.x1 = W
-  // Shared noise, decorrelated per board by a vertical shift (the tile wraps in y).
   const warpFbm = fbm(16, 4, 0x3a1, 3)
   const warpNoise = gridded(W, H, 8, (x, y) => warpFbm(x / 64, y / 256))
   const detailNoise = valueNoise(64, 32, 0x3a2)
-  const poreNoise = valueNoise(512, 64, 0x3a3)
+  // Fibres: a pixel or two wide, a hand long.
+  const fibreNoise = valueNoise(512, 8, 0x3a3)
+  const streakNoise = valueNoise(128, 4, 0x3a4)
+  const poreNoise = valueNoise(512, 64, 0x3a5)
   const toneFbm = fbm(8, 8, 99, 3)
   const toneNoise = gridded(W, H, 8, (x, y) => toneFbm(x / 128, y / 128))
-  const shifts = planks.map(plank => (plank.seed % 997) / 997 * H)
-  const scuffNoise = valueNoise(32, 512, 451)
   const owner = new Int16Array(W)
   planks.forEach((plank, index) => owner.fill(index, plank.x0, plank.x1))
-  const knots = Array.from({ length: 6 }, () => {
+  const knots = Array.from({ length: 5 }, () => {
     const plank = planks[Math.floor(random() * planks.length)]!
     return {
-      x: plank.x0 + (plank.x1 - plank.x0) * (0.25 + random() * 0.5),
-      y: H * (0.1 + random() * 0.78),
-      r: 5 + random() * 8,
+      x: plank.x0 + (plank.x1 - plank.x0) * (0.3 + random() * 0.4),
+      y: H * random(),
+      r: 4 + random() * 7,
       plank,
     }
   })
+  /** Signed distance down the tile, the short way round. */
+  const wrapped = (d: number) => d - Math.round(d / H) * H
 
   for (let y = 0; y < H; y += 1) {
-    const v = y / H
-    // Kick zone just above the baseboard (world y about -1.7..-1.1) and damp at the very bottom.
-    const kickZone = smooth(0.88, 0.93, v) * (1 - smooth(0.975, 0.99, v))
-    const damp = smooth(0.86, 1, v)
-    const ceilingShade = 1 - 0.14 * (1 - smooth(0.04, 0.1, v))
     for (let x = 0; x < W; x += 1) {
       const index = y * W + x
       const plank = planks[owner[x]!]!
-      const shift = shifts[owner[x]!]!
+      const sy = y + plank.shift
       const u = x - plank.x0
       const plankWidth = plank.x1 - plank.x0
-      // V-groove: 2px floor, 4px bevelled shoulder on each board edge.
       const edge = Math.min(u + 0.5, plankWidth - u - 0.5)
-      const face = smooth(1.5, 6, edge)
+      // V-groove: under two pixels of floor, a short bevel, then a rounded-over face.
+      const face = smooth(0.6, 4, edge)
+      const roll = smooth(0, 16, edge)
 
-      const warp = (warpNoise(x, y + shift) - 0.5) * 28 + (detailNoise(x / 16, (y + shift) / 32) - 0.5) * 5
-      let field: number
+      const warp = (warpNoise(x, sy) - 0.5) * 34 + (detailNoise(x / 16, sy / 32) - 0.5) * 6
+      let field = u + warp
       if (plank.cathedral) {
         const du = u - plankWidth * plank.center
-        const rise = Math.max(0, plank.apex - y) * 0.16
+        const rise = Math.abs(wrapped(y - plank.apex)) * 0.15
         field = Math.sqrt(du * du + rise * rise) + warp
-      } else {
-        field = u + warp
       }
       let knotCore = 0
       for (const knot of knots) {
         if (knot.plank !== plank) continue
         const dx = (x - knot.x) / knot.r
-        const dy = (y - knot.y) / (knot.r * 1.7)
+        const dy = wrapped(y - knot.y) / (knot.r * 1.7)
         const d2 = dx * dx + dy * dy
         if (d2 > 16) continue
         field += 14 * Math.exp(-d2 * 0.35)
-        knotCore = Math.max(knotCore, 1 - smooth(0.5, 1.1, Math.sqrt(d2)))
+        knotCore = Math.max(knotCore, 1 - smooth(0.4, 1.2, Math.sqrt(d2)))
       }
-      const ring = 0.5 + 0.5 * Math.sin((field / plank.period) * Math.PI * 2)
-      const ring2 = ring * ring
-      const late = ring2 * ring2 * ring
-      const pore = smooth(0.72, 0.95, poreNoise(x / 2, (y + shift) / 16))
-      const tone = toneNoise(x, y)
-      const scuff = kickZone > 0 ? kickZone * smooth(0.62, 0.8, scuffNoise(x / 32, y / 2)) : 0
+      // Each growth ring has its own weight: even stripes read as corduroy, not wood.
+      const ringAt = field / plank.period
+      const ringIndex = Math.round(ringAt)
+      const ring = 0.5 + 0.5 * Math.cos((ringAt - ringIndex) * Math.PI * 2)
+      const late = ring * ring * ring * (0.15 + 0.85 * hash3(ringIndex, 3, plank.seed))
+      const fibre = fibreNoise(x / 2, sy / 128) - 0.5
+      const streak = streakNoise((x + warp * 0.6) / 8, sy / 256) - 0.5
+      const pore = smooth(0.76, 0.97, poreNoise(x / 2, sy / 16))
+      const tone = toneNoise(x, sy) - 0.5
 
-      // Grain kept soft: at full contrast the cathedral figure read as a cartoon woodcut from the seats.
-      let shade = 0.94 - 0.2 * late - 0.1 * pore + (tone - 0.5) * 0.2 + 0.04 * (1 - ring)
-      shade *= 1 - 0.55 * knotCore
-      shade *= 0.32 + 0.68 * face
-      shade *= (1 - 0.2 * damp) * ceilingShade
-      shade += scuff * 0.16
-      const r = (104 + plank.tone * 36) * shade
-      const g = (65 + plank.tone * 24) * shade
-      const b = (37 + plank.tone * 14) * shade
+      let shade = 0.92 - 0.2 * late + 0.13 * fibre + 0.2 * streak - 0.1 * pore + tone * 0.2
+      shade *= 1 - 0.5 * knotCore
+      shade *= 0.9 + 0.1 * roll
+      const groove = 0.42 + 0.58 * face
+      const redder = 1 + plank.hue * 0.07 + streak * 0.05
+      const r = (102 + plank.tone * 40) * shade * groove * redder
+      const g = (64 + plank.tone * 28) * shade * groove
+      const b = (38 + plank.tone * 16) * shade * groove * (2 - redder)
       setPixel(fields, index, r, g, b)
 
-      relief[index] = face * 3 + late * 0.35 - pore * 0.2 + knotCore * 0.5 - scuff * 0.3
-      roughness[index] = 0.44 + plank.sheen * 0.14 + (tone - 0.5) * 0.16 + late * 0.06 + pore * 0.08
-        + (1 - face) * 0.4 + scuff * 0.3 + damp * 0.12
+      relief[index] = face * 1.5 + roll * 0.9 + late * 0.3 - pore * 0.2 + knotCore * 0.5 + fibre * 0.25
+      // Grooves hold dust, so they stay dull: polished bevels sparkle as dashed white hairlines.
+      roughness[index] = 0.45 + plank.sheen * 0.14 + tone * 0.18 + late * 0.06 + pore * 0.08 + (1 - face) * 0.5
     }
   }
 }
@@ -542,10 +576,10 @@ function generateRug(fields: PbrFields) {
 }
 
 export const PBR_RECIPES = {
-  'basement-paneling': { width: 1024, height: 1024, generate: generatePaneling, normalStrength: 0.2 },
-  'basement-floor': { width: 1024, height: 1024, generate: generateConcrete, normalStrength: 0.16 },
+  'basement-paneling': { width: 1024, height: 1024, generate: generatePaneling, normalStrength: 0.2, half: ['roughness'] },
+  'basement-floor': { width: 1024, height: 1024, generate: generateConcrete, normalStrength: 0.16, half: ['albedo', 'normal', 'roughness'] },
   'basement-ceiling': { width: 512, height: 512, generate: generateCeiling, normalStrength: 0.18 },
-  'basement-rug': { width: 1024, height: 1024, generate: generateRug, normalStrength: 0.22, noRoughness: true },
+  'basement-rug': { width: 1024, height: 1024, generate: generateRug, normalStrength: 0.22, noRoughness: true, half: ['normal'] },
 } satisfies Record<string, PbrRecipe>
 
 type PbrKind = keyof typeof PBR_RECIPES
@@ -576,13 +610,15 @@ export function computeNamedPbrPixels(key: string): BakedPbrPixels | null {
 export function namedPbrRecipeSignature(key: string): string | null {
   const recipe = recipeForKey(key)
   if (!recipe) return null
-  return `${recipe.width}x${recipe.height}|${recipe.normalStrength}|${recipe.noRoughness ? 1 : 0}|${recipe.generate.toString()}`
+  return `${recipe.width}x${recipe.height}|${recipe.normalStrength}|${recipe.noRoughness ? 1 : 0}|${recipe.half?.join() ?? ''}|${recipe.generate.toString()}`
 }
 
-/** Pixel count of a named bake (0 for an unknown name). */
+/** Pixel count of a named bake's albedo (0 for an unknown name). */
 export function namedPbrPixelCount(key: string): number {
   const recipe = recipeForKey(key)
-  return recipe ? recipe.width * recipe.height : 0
+  if (!recipe) return 0
+  const [width, height] = recipeMapSize(recipe, 'albedo')
+  return width * height
 }
 
 /**
