@@ -25,6 +25,7 @@ import {
   WINNER_LIFT_SECONDS,
   WINNER_LIFT_STAGGER_SECONDS,
 } from '@/components/three/dealerDeal'
+import { getSplitCut, getSplitPile, SPLIT_CUT_SECONDS, SPLIT_DIVIDE_SECONDS } from '@/components/three/tableWagerLayout'
 
 /** Largest change of `f` between consecutive frames of `seconds` at `fps` (f takes 0..1 progress). */
 function maxStep(f: (u: number) => number, seconds: number, fps: number) {
@@ -263,5 +264,43 @@ describe('winning board cards', () => {
     expect(peak).toBeLessThan(WINNER_LIFT * 1.2)
     // A hair: a few centimetres at table scale, not a jump.
     expect(WINNER_LIFT).toBeLessThan(0.05)
+  })
+})
+
+describe('split pot cut', () => {
+  it('is still at both ends and exact outside the cut', () => {
+    expect(getSplitCut(Number.NEGATIVE_INFINITY)).toBe(0)
+    expect(getSplitCut(0)).toBe(0)
+    expect(getSplitCut(SPLIT_CUT_SECONDS)).toBe(1)
+    expect(getSplitCut(5)).toBe(1)
+    // Nearly no movement in the first and last frames.
+    expect(getSplitCut(1 / 60)).toBeLessThan(0.03)
+    expect(1 - getSplitCut(SPLIT_CUT_SECONDS - 1 / 60)).toBeLessThan(0.01)
+  })
+
+  it('only ever moves forward, quickest early (a shove the felt drags to a stop)', () => {
+    let last = 0
+    let fastestAt = 0
+    let fastest = 0
+    for (let t = 0; t <= SPLIT_CUT_SECONDS + 0.05; t += 1 / 240) {
+      const v = getSplitCut(t)
+      expect(v).toBeGreaterThanOrEqual(last)
+      if (v - last > fastest) { fastest = v - last; fastestAt = t }
+      last = v
+    }
+    expect(fastestAt).toBeLessThan(SPLIT_CUT_SECONDS / 2)
+    expect(maxStep(u => getSplitCut(u * SPLIT_CUT_SECONDS), SPLIT_CUT_SECONDS, 60)).toBeLessThan(0.1)
+    expect(maxStep(u => getSplitCut(u * SPLIT_CUT_SECONDS), SPLIT_CUT_SECONDS, 30)).toBeLessThan(0.2)
+    // The piles sit a beat before they go.
+    expect(SPLIT_DIVIDE_SECONDS - SPLIT_CUT_SECONDS).toBeGreaterThan(0.2)
+  })
+
+  it('deals the chips out to the piles in turn, each pile a compact mound from the bottom', () => {
+    const out = { pile: 0, rank: 0 }
+    const seen = [0, 1, 2, 3, 4, 5, 6].map(index => ({ ...getSplitPile(index, 2, out) }))
+    expect(seen.map(entry => entry.pile)).toEqual([0, 1, 0, 1, 0, 1, 0])
+    expect(seen.map(entry => entry.rank)).toEqual([0, 0, 1, 1, 2, 2, 3])
+    expect(getSplitPile(5, 3, out)).toEqual({ pile: 2, rank: 1 })
+    expect(getSplitPile(3, 0, out)).toEqual({ pile: 0, rank: 3 })
   })
 })

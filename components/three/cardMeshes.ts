@@ -685,6 +685,11 @@ function placeCardShadow(card: CardMesh, elements: ArrayLike<number>) {
   const flat = Math.abs(cardUp.y) / Math.max(1e-6, unitScale)
   // A propped card rests on its stand: full-strength footprint shadow.
   const lift = card.propped ? 0 : cardWorld.y - FELT_TOP_Y
+  // A card parked out of sight under the table (waiting for its deal) casts nothing.
+  if (lift < -0.1) {
+    shadow.visible = false
+    return
+  }
   const liftFade = 1 - THREE.MathUtils.smoothstep(lift, 0.01, 0.26)
   const edgeFade = card.propped ? 1 : THREE.MathUtils.smoothstep(flat, 0.35, 0.85)
   // Follow the fold fade (the card's own materials go transparent as it goes).

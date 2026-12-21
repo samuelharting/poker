@@ -308,6 +308,8 @@ import {
   getFeltHopLift,
   getPotPileLayout,
   getSegmentRectSpan,
+  getSplitCut,
+  getSplitPile,
   getTableWagerAnchor,
   getTableWagerStartPoint,
   getWagerChipCount,
@@ -320,6 +322,8 @@ import {
   sampleChipNudge,
   sampleChipSlump,
   sampleChipToss,
+  SPLIT_DIVIDE_SECONDS,
+  SPLIT_PILE_REACH,
   type ChipPose,
   type FeltRect,
   TABLE_POT_POSITION,
@@ -596,6 +600,10 @@ interface PotRuntime {
   payoutSparked: number
   /** Per payout target: the hero's own hands rake these chips in (they move with the hands, see HERO_RAKE). */
   payoutRaked: boolean[]
+  /** A split pot is cut into one pile per winner first: when the cut started (-inf: not divided). */
+  divideStartedAt: number
+  /** Per payout target: its pile's offset from the mound's middle (pot space x, z). */
+  dividePiles: number[]
 }
 
 interface SceneRuntime {
@@ -3516,6 +3524,8 @@ function createPotRuntime(scene: THREE.Scene): PotRuntime {
     payoutSeed: 0,
     payoutSparked: 0,
     payoutRaked: [],
+    divideStartedAt: Number.NEGATIVE_INFINITY,
+    dividePiles: [],
   }
 }
 
@@ -3579,7 +3589,22 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
       getSegmentRectSpan(pot.group.position.x, pot.group.position.z, target.x, target.z, BOARD_KEEP_OUT, span)
       pot.payoutHops.push(span[0], span[1])
     }
-    emitTableSound('chips_payout', 0, pot.payoutTargets[0]?.x ?? pot.group.position.x, pot.payoutTargets[0]?.z ?? pot.group.position.z, pot.payoutCount, 0, POT_PAYOUT_SECONDS)
+    // A chopped pot is cut into one pile per winner, and the piles sit a beat before
+    // they go (not when the hero's own hands rake theirs in: that gesture keeps its clock).
+    pot.divideStartedAt = Number.NEGATIVE_INFINITY
+    pot.dividePiles = []
+    if (pot.payoutTargets.length > 1 && !runtime.reducedMotion && !pot.payoutRaked.some(Boolean)) {
+      pot.divideStartedAt = now
+      pot.payoutStartedAt = now + SPLIT_DIVIDE_SECONDS
+      pot.group.updateWorldMatrix(true, false)
+      for (const target of pot.payoutTargets) {
+        const local = pot.group.worldToLocal(target.clone())
+        const length = Math.hypot(local.x, local.z) || 1
+        pot.dividePiles.push((local.x / length) * SPLIT_PILE_REACH, (local.z / length) * SPLIT_PILE_REACH)
+      }
+      emitTableSound('chips_sweep', 0, pot.group.position.x, pot.group.position.z, pot.payoutCount, 0.55, SPLIT_DIVIDE_SECONDS * 0.6)
+    }
+    emitTableSound('chips_payout', pot.payoutStartedAt - now, pot.payoutTargets[0]?.x ?? pot.group.position.x, pot.payoutTargets[0]?.z ?? pot.group.position.z, pot.payoutCount, 0, POT_PAYOUT_SECONDS)
   } else if (winners.length === 0) {
     pot.paidKey = ''
     if (!payoutRunning) {
@@ -3624,6 +3649,26 @@ const payoutStart = new THREE.Vector3()
 const payoutEnd = new THREE.Vector3()
 const payoutPoint = new THREE.Vector3()
 const potPose = createChipPose()
+const splitPile = { pile: 0, rank: 0 }
+const splitHome = new THREE.Vector3()
+
+/**
+ * Where chip `index` of a chopped pot sits once the pot is cut (pot space, into `out`):
+ * its place in a mound of its own pile's size, drawn out toward its winner. False when
+ * the pot is not being divided.
+ */
+function getSplitHome(pot: PotRuntime, index: number, out: THREE.Vector3) {
+  const piles = pot.dividePiles.length / 2
+  if (pot.divideStartedAt === Number.NEGATIVE_INFINITY || piles < 2) return false
+  getSplitPile(index, piles, splitPile)
+  const home = pot.chipBasePositions[splitPile.rank] ?? pot.chipBasePositions[index]
+  if (!home) return false
+  out.copy(home)
+  // Each pile is a smaller mound, a little tighter than the whole one was.
+  out.x = out.x * 0.8 + pot.dividePiles[splitPile.pile * 2]!
+  out.z = out.z * 0.8 + pot.dividePiles[splitPile.pile * 2 + 1]!
+  return true
+}
 
 /** Formats a chip amount like the DOM pot label ($1,600 / $12.5K). */
 function formatPotAmount(amount: number) {
@@ -3654,11 +3699,30 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
     const count = pot.payoutCount
     let landed = 0
     pot.group.updateWorldMatrix(true, false)
+    // A chopped pot: the cut (chips slide apart into a pile per winner, then sit a beat).
+    const cut = reducedMotion ? 1 : getSplitCut(time - pot.divideStartedAt)
     pot.chipMeshes.forEach((chip, index) => {
-      const base = pot.chipBasePositions[index]
+      const base0 = pot.chipBasePositions[index]
       const target = pot.payoutTargets[index % pot.payoutTargets.length]
-      if (!base || !target || index >= count) {
+      if (!base0 || !target || index >= count) {
         chip.visible = false
+        return
+      }
+      const divided = getSplitHome(pot, index, splitHome)
+      const base = divided ? splitHome : base0
+      // (A cut chip is laid flat and turned a little as it is slid into its pile, and stays so.)
+      const cutYaw = divided ? (motionUnit((pot.payoutSeed + index * 131) >>> 0, 4) - 0.5) * 0.8 : 0
+      if (divided && elapsed < 0) {
+        // Cutting: from its place in the whole pot to its place in its pile, along the felt
+        // (a chip from high in the mound drops as it goes; every chip lifts a hair as it's slid).
+        chip.visible = true
+        chip.position.lerpVectors(base0, splitHome, cut)
+        chip.position.y += Math.sin(cut * Math.PI) * 0.006
+        chip.rotation.set(
+          Number(chip.userData.restTiltX ?? 0) * (1 - cut),
+          Number(chip.userData.baseYaw ?? 0) + cut * cutYaw,
+          Number(chip.userData.restTiltZ ?? 0) * (1 - cut)
+        )
         return
       }
       // Top of the mound leaves first so the pile visibly shrinks.
@@ -3674,9 +3738,9 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
         return
       }
       chip.visible = true
-      const restRx = Number(chip.userData.restTiltX ?? 0)
-      const restRy = Number(chip.userData.baseYaw ?? 0)
-      const restRz = Number(chip.userData.restTiltZ ?? 0)
+      const restRx = divided ? 0 : Number(chip.userData.restTiltX ?? 0)
+      const restRy = Number(chip.userData.baseYaw ?? 0) + cutYaw
+      const restRz = divided ? 0 : Number(chip.userData.restTiltZ ?? 0)
       if (progress <= 0) {
         chip.position.copy(base)
         chip.rotation.set(restRx, restRy, restRz)
@@ -3726,6 +3790,8 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
       pot.paidKey = pot.payoutKey
       pot.payoutKey = ''
       pot.payoutTargets = []
+      pot.divideStartedAt = Number.NEGATIVE_INFINITY
+      pot.dividePiles = []
       resetChipTransforms(pot.chipMeshes, pot.chipBasePositions)
       pot.chipMeshes.forEach((chip, index) => { chip.visible = index < pot.visibleChipCount })
       pot.group.visible = pot.visibleChipCount > 0
@@ -6925,6 +6991,18 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
           board.burnCount = Math.min(board.burnCount, keep)
           board.clearedAt = Number.NEGATIVE_INFINITY
           syncBoardFromView(runtime, viewRef.current, highlightRef.current)
+        }
+        // Development-only: pay the pot out again (to `ids`, default the current winners; two ids
+        // show a chopped pot being cut) for frame-by-frame review.
+        ;(host as HTMLDivElement & { __replayPayout?: (ids?: string[], chips?: number) => string }).__replayPayout = (ids, chips = 16) => {
+          const view = viewRef.current
+          const winners = ids ?? view.players.filter(player => player.isWinner).map(player => player.id)
+          const pot = runtime.pot
+          pot.payoutKey = ''
+          pot.paidKey = ''
+          pot.visibleChipCount = Math.max(pot.visibleChipCount, Math.min(chips, pot.chipMeshes.length))
+          syncPot(runtime, { ...view, players: view.players.map(player => ({ ...player, isWinner: winners.includes(player.id) })) })
+          return pot.payoutKey
         }
         // Development-only: turn the seats' already revealed hole cards over again (showdown flip review).
         ;(host as HTMLDivElement & { __replayShowdownFlip?: () => number }).__replayShowdownFlip = () => {

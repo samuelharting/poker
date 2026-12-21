@@ -930,3 +930,37 @@ export function getWagerLabelLift(count: number, chipHeight: number, fallback: n
   const levels = Math.min(WAGER_CHIPS_PER_COLUMN, Math.ceil(total / columns))
   return levels * chipHeight + 0.04
 }
+
+// ---------------------------------------------------------------------------
+// A split pot: before it is shipped, the pot is cut into one pile per winner
+// (the dealer's hand parting the chips), the piles sit a beat so everyone can
+// see the chop, then each pile slides to its winner.
+
+/** Seconds from the cut starting to the piles setting off (cut, then a short hold). */
+export const SPLIT_DIVIDE_SECONDS = 0.66
+/** Seconds the chips take to slide apart into their piles. */
+export const SPLIT_CUT_SECONDS = 0.38
+/** How far (table units) each pile is drawn out of the middle toward its winner. */
+export const SPLIT_PILE_REACH = 0.2
+
+/**
+ * How far through the cut the chips are, `since` seconds after it started:
+ * exactly 0 before, exactly 1 from SPLIT_CUT_SECONDS on, a quick shove that the
+ * felt drags to a stop in between (no linear slide).
+ */
+export function getSplitCut(since: number): number {
+  if (!(since > 0)) return 0
+  const u = since / SPLIT_CUT_SECONDS
+  if (u >= 1) return 1
+  // Still at both ends; fastest a third of the way in (the hand's shove), then the felt's drag.
+  const rest = 1 - u
+  return 1 - rest * rest * rest * (1 + 3 * u)
+}
+
+/** Which pile chip `index` of the pot goes to, and its place in that pile (0 = bottom of the mound). */
+export function getSplitPile(index: number, piles: number, out: { pile: number; rank: number }) {
+  const count = Math.max(1, Math.floor(piles))
+  out.pile = ((index % count) + count) % count
+  out.rank = Math.floor(index / count)
+  return out
+}
