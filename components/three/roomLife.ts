@@ -88,6 +88,12 @@ export interface RoomLifeHooks {
   wash: THREE.Light
   /** The vignette pass's strength uniform (null without post effects). */
   vignette: { value: number } | null
+  /**
+   * A tier 2-3 device or the baked room: the room is left exactly as it is
+   * (only the dog hears the table), and the neon letter's split is undone so
+   * each sign mesh is one draw again.
+   */
+  simple: boolean
 }
 
 export class RoomLife {
@@ -118,7 +124,7 @@ export class RoomLife {
    * `bulbRoot`: the theme build holding the bulb prop.
    */
   update(time: number, delta: number, reducedMotion: boolean, basement: boolean, quality: number, view: ThreeTableViewModel, bulbRoot: THREE.Object3D | null) {
-    const full = basement && quality < 2 && !reducedMotion
+    const full = !this.hooks.simple && basement && quality < 2 && !reducedMotion
     // Table moments: the hand's peak pot, an all-in, a winner, a showdown reveal.
     if (view.handNumber !== this.hand) {
       this.hand = view.handNumber
@@ -205,6 +211,7 @@ export class RoomLife {
     let bulb = this.bulb
     if (!bulb || bulb.root !== root) {
       bulb = this.bulb = findBulbLook(root)
+      if (this.hooks.simple) collapseNeonLetter(root)
     }
     if (bulb.glass) bulb.glass.emissiveIntensity = bulb.glassBase * gain
     if (bulb.filament) bulb.filament.color.copy(bulb.filamentBase).multiplyScalar(gain)
@@ -215,6 +222,18 @@ export class RoomLife {
   force(cue: 'allin' | 'bigpot' | 'showdown', time: number, holdSeconds?: number) {
     this.moments.force(cue, time, undefined, holdSeconds)
   }
+}
+
+/** Low tiers: the sign and its glass back to one material (one draw each); the letter's own materials are freed. */
+export function collapseNeonLetter(root: THREE.Object3D) {
+  root.traverse(object => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh || (mesh.name !== 'theme-neon-sign' && mesh.name !== 'theme-neon-glass') || !Array.isArray(mesh.material)) return
+    const [keep, ...rest] = mesh.material
+    if (!keep) return
+    mesh.material = keep
+    rest.forEach(material => material.dispose())
+  })
 }
 
 /** The bulb prop's glowing materials, with their tuned levels. */

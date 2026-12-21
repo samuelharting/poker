@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   ROOM_BIG_POT_BLINDS,
   RoomMoments,
@@ -12,6 +12,7 @@ import {
 import {
   NEON_LETTER_FLOOR,
   RoomLife,
+  collapseNeonLetter,
   VIGNETTE_HUSH,
   WASH_HUSH_DIM,
   bulbShimmer,
@@ -168,11 +169,11 @@ describe('room life', () => {
     return { handNumber: 9, phase: 'in_hand', pot: 100, bigBlind: 10, players: [], allInAnnouncement: null, ...overrides } as unknown as ThreeTableViewModel
   }
 
-  function makeLife() {
+  function makeLife(simple = false) {
     const brain = new DogBrain(4)
     const wash = new THREE.PointLight('#ffffff', 5)
     const vignette = { value: 0.32 }
-    const life = new RoomLife({ dog: { brain } as unknown as RoomDog, wash, vignette })
+    const life = new RoomLife({ dog: { brain } as unknown as RoomDog, wash, vignette, simple })
     return { life, brain, wash, vignette }
   }
 
@@ -195,10 +196,10 @@ describe('room life', () => {
     expect(life.tvGlow).toBe(1)
   })
 
-  it('tiers 2 and 3, reduced motion and the lounge leave the room as it is', () => {
-    const cases: Array<[number, boolean, boolean]> = [[2, false, true], [3, false, true], [0, true, true], [0, false, false]]
-    for (const [quality, reducedMotion, basement] of cases) {
-      const { life, wash, vignette } = makeLife()
+  it('tiers 2 and 3, a low-tier device or the baked room, reduced motion and the lounge leave the room as it is', () => {
+    const cases: Array<[number, boolean, boolean, boolean]> = [[2, false, true, false], [3, false, true, false], [0, false, true, true], [0, true, true, false], [0, false, false, false]]
+    for (const [quality, reducedMotion, basement, simple] of cases) {
+      const { life, wash, vignette } = makeLife(simple)
       const allIn = makeView({ allInAnnouncement: { actionKey: 'k', visualSeat: 2 } as ThreeTableViewModel['allInAnnouncement'] })
       for (let frame = 0; frame <= 3 * FPS; frame += 1) life.update(frame / FPS, 1 / FPS, reducedMotion, basement, quality, allIn, null)
       expect(wash.intensity).toBe(5)
@@ -206,6 +207,28 @@ describe('room life', () => {
       expect(life.lampGain).toBe(1)
       expect(life.tvGlow).toBe(1)
     }
+  })
+
+  it('a low-tier device still wakes the dog, and its neon sign is one draw per mesh', () => {
+    const { life, brain } = makeLife(true)
+    const sign = new THREE.MeshStandardMaterial()
+    const letter = sign.clone()
+    const dispose = vi.spyOn(letter, 'dispose')
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), [sign, letter])
+    mesh.name = 'theme-neon-sign'
+    const root = new THREE.Group()
+    root.add(mesh)
+    const allIn = makeView({ allInAnnouncement: { actionKey: 'k', visualSeat: 2 } as ThreeTableViewModel['allInAnnouncement'] })
+    for (let frame = 0; frame <= 2 * FPS; frame += 1) {
+      life.update(frame / FPS, 1 / FPS, false, true, 0, allIn, root)
+      brain.update(frame / FPS, false, life.dogInput)
+    }
+    expect(mesh.material).toBe(sign)
+    expect(dispose).toHaveBeenCalled()
+    expect(brain.awakeUntil).toBeGreaterThan(2)
+    expect(life.dogInput.hush).toBeGreaterThan(0.9)
+    // Twice is harmless.
+    expect(() => collapseNeonLetter(root)).not.toThrow()
   })
 
   it('a theme change to the wash level becomes the new base', () => {

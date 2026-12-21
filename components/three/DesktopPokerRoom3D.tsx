@@ -5951,7 +5951,7 @@ function createSceneRuntime(
   scene.add(roomDog.group)
   exposeRoomDogDev(roomDog, () => (performance.now() - runtime.startTime) / 1000)
   // Room life (roomLife.ts): the table's big beats reach the dog, the bulb, the neon, the TV and the edges.
-  const roomLife = new RoomLife({ dog: roomDog, wash: lights.wash, vignette: postFx?.vignetteStrength ?? null })
+  const roomLife = new RoomLife({ dog: roomDog, wash: lights.wash, vignette: postFx?.vignetteStrength ?? null, simple: bakedRoomOn || deviceTier >= 2 })
   exposeRoomLifeDev(roomLife, () => (performance.now() - runtime.startTime) / 1000)
   if (SMOKE_ENABLED) runtime.firstPersonSmoke = createFirstPersonSmoke(runtime.smoke, firstPersonHands)
   const funFx = new FunFx({
