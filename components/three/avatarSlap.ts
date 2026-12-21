@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { AvatarAnchors, AvatarPose } from './avatarAnimator'
 import { blendHandShape, copyHandTarget, createHandTarget, type HandTarget } from './avatarHands'
-import { slapSwing, type SlapCue } from './companionSlap'
+import { slapSwing, type SlapCue, type SlapSwing } from './companionSlap'
 
 /**
  * A seated player's arm for the slap (companionSlap.ts): laid over whatever pose the animator made,
@@ -24,7 +24,9 @@ const fingers = new THREE.Vector3()
 const turn = new THREE.Quaternion()
 const across = new THREE.Vector3()
 const upward = new THREE.Vector3()
-const swing = { back: 0, up: 0 }
+const swing: SlapSwing = { back: 0, out: 0, up: 0, turn: 0 }
+const outward = new THREE.Vector3()
+const UP = new THREE.Vector3(0, 1, 0)
 /** Wrist to the middle of the palm, and the palm's thickness (seat units). */
 const PALM_REACH = 0.125
 const PALM_DEPTH = 0.03
@@ -44,6 +46,9 @@ export function applySlapPose(pose: AvatarPose, seat: SlapSeat, cue: SlapCue | n
   fingers.addScaledVector(push, -fingers.dot(push)).normalize()
   slapSwing(cue.since, swing)
   point.addScaledVector(fingers, -PALM_REACH / scale).addScaledVector(push, -(PALM_DEPTH + swing.back) / scale)
+  // Out to his side and round (level, along her back), not straight at her.
+  outward.crossVectors(push, UP).multiplyScalar(side).normalize()
+  point.addScaledVector(outward, (swing.out * 0.62) / scale)
   point.y += swing.up / scale
 
   const hand = side === 1 ? pose.handR : pose.handL
@@ -63,10 +68,10 @@ export function applySlapPose(pose: AvatarPose, seat: SlapSeat, cue: SlapCue | n
   if (frame[0]! < 0.02) for (let index = 1; index < 4; index += 1) frame[index] = wanted[index]!
   for (let index = 0; index < 4; index += 1) frame[index]! += (wanted[index]! - frame[index]!) * weight
 
-  // An open hand, fingers a little apart.
+  // An open hand, fingers together.
   const own = (seat.slapHand ??= createHandTarget())
   copyHandTarget(side === 1 ? pose.handShapeR : pose.handShapeL, own)
-  blendHandShape(own, 'open', weight)
+  blendHandShape(own, 'flat', weight)
   if (side === 1) {
     pose.handShapeR = own
     pose.fingerCurlR *= 1 - weight
@@ -74,9 +79,10 @@ export function applySlapPose(pose: AvatarPose, seat: SlapSeat, cue: SlapCue | n
     pose.handShapeL = own
     pose.fingerCurlL *= 1 - weight
   }
-  // He turns to it: chest a little, head more, and a lean of the shoulders to that side.
-  pose.bones.Chest[1] -= side * 0.24 * weight
-  pose.bones.Torso[1] -= side * 0.12 * weight
+  // His shoulders swing it: wound up, round, and on through; his head is already on her.
+  pose.bones.Chest[1] -= side * (0.2 - 0.26 * swing.turn) * weight
+  pose.bones.Torso[1] -= side * (0.1 - 0.12 * swing.turn) * weight
+  pose.bones.Chest[2] -= side * 0.07 * weight
   pose.bones.Neck[1] -= side * 0.18 * weight
   pose.bones.Head[1] -= side * 0.34 * weight
 }

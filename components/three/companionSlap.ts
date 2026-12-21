@@ -15,10 +15,10 @@ export const SLAP = {
   /** Seconds before contact the hand sets off, and after it that it is back. */
   reach: 0.62,
   home: 0.55,
-  /** The swing in, the contact, and the bounce off her (s). */
-  swing: 0.14,
-  touch: 0.03,
-  bounce: 0.15,
+  /** The swing in, the contact, and the follow-through past her (s). */
+  swing: 0.17,
+  touch: 0.028,
+  through: 0.2,
   /** Seconds a called-off hand takes to go home. */
   withdraw: 0.22,
 } as const
@@ -45,13 +45,14 @@ export interface SlapState {
   /** When it was called off on the way (s into the entrance), or -1. */
   offAt: number
   sounded: boolean
+  rippled: boolean
   cue: SlapCue
   active: boolean
 }
 
 export function createSlapState(): SlapState {
   return {
-    on: null, offAt: -1, sounded: false, active: false,
+    on: null, offAt: -1, sounded: false, rippled: false, active: false,
     cue: { since: 0, weight: 0, point: new THREE.Vector3(), push: new THREE.Vector3(0, 0, 1), side: 1, ownerId: '', hero: false },
   }
 }
@@ -60,6 +61,7 @@ export function resetSlap(slap: SlapState) {
   slap.on = null
   slap.offAt = -1
   slap.sounded = false
+  slap.rippled = false
   slap.active = false
 }
 
@@ -88,7 +90,7 @@ export function stepSlap(slap: SlapState, elapsed: number, free: boolean, possib
   }
   // His turn came, or he picked something up: the hand goes home and she just finishes her spin.
   if (slap.offAt < 0 && since < 0 && !(free && possible)) slap.offAt = elapsed
-  let weight = hold(since, -SLAP.reach, -0.24, 0.16, SLAP.home)
+  let weight = hold(since, -SLAP.reach, -0.26, 0.17, SLAP.home)
   if (slap.offAt >= 0) weight *= 1 - smooth(elapsed, slap.offAt, slap.offAt + SLAP.withdraw)
   slap.cue.since = since
   slap.cue.weight = weight
@@ -96,26 +98,42 @@ export function stepSlap(slap: SlapState, elapsed: number, free: boolean, possib
   return slap.offAt < 0 && since >= 0 ? since : null
 }
 
+export interface SlapSwing {
+  /** Off her, against the way the palm faces. */
+  back: number
+  /** Out to that hand's own side (+), or through past the contact point (-). */
+  out: number
+  up: number
+  /** The body behind it: -1 wound up away from her .. 0 square at contact .. 1 swung through. */
+  turn: number
+}
+
 /**
- * How far the hand is drawn back from the contact point (along the push, world units) and lifted,
- * `since` contact: it waits well off her, one fast swing still speeding up as it lands, about two
- * frames of contact, and it bounces straight off.
+ * The swing, `since` contact (world units off the contact point): loose and from the side, shoulder
+ * and elbow in it. The hand waits well out and off her, comes round in one arc still speeding up as it
+ * lands, touches for about two frames, and goes on through past her, off her at once.
  */
-export function slapSwing(since: number, out: { back: number; up: number }) {
-  const { swing, touch, bounce } = SLAP
+export function slapSwing(since: number, out: SlapSwing): SlapSwing {
+  const { swing, touch, through } = SLAP
   if (since < -swing) {
-    const cock = smooth(since, -SLAP.reach, -swing - 0.04)
-    out.back = 0.24 + 0.12 * cock
-    out.up = 0.11 * cock
+    const cock = smooth(since, -SLAP.reach, -swing - 0.03)
+    out.back = 0.24 + 0.08 * cock
+    out.out = 0.42 + 0.2 * cock
+    out.up = 0.1 * cock
+    out.turn = -cock
   } else if (since < 0) {
     const u = (since + swing) / swing
-    out.back = 0.36 * (1 - u * u * u)
-    out.up = 0.11 * (1 - u * u)
+    out.back = 0.32 * (1 - u * u * u)
+    out.out = 0.62 * (1 - u * u * u)
+    out.up = 0.1 * (1 - u) - 0.09 * Math.sin(Math.PI * u) * (1 - u)
+    out.turn = -1 + u * u
   } else {
-    const u = Math.min(1, Math.max(0, (since - touch) / bounce))
-    const off = 1 - (1 - u) ** 3
-    out.back = 0.3 * off
-    out.up = 0.05 * off
+    const u = Math.min(1, Math.max(0, (since - touch) / through))
+    const gone = 1 - (1 - u) ** 2.4
+    out.back = 0.3 * gone
+    out.out = -0.5 * gone
+    out.up = 0.12 * gone * gone
+    out.turn = Math.min(1, Math.max(0, since / (touch + through)))
   }
   return out
 }

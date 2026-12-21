@@ -1181,10 +1181,15 @@ function angleDelta(a: number, b: number) {
   return delta
 }
 
+/** The slap lands: a small ripple through her seat (it rings out in a third of a second). */
+export function rippleSeat(body: CompanionBody) {
+  body.state.soft[1].velocity.add(softPush.set(0, 0.07, 0.24))
+}
+
 const makeSoftPart = (): SoftPart => ({ last: new THREE.Vector3(), speed: new THREE.Vector3(), offset: new THREE.Vector3(), velocity: new THREE.Vector3() })
 const SOFT_PARTS = [
   { point: new THREE.Vector3(0, 1.22, 0.1), bone: () => BONE.spine[2], stiffness: 260, damping: 15, give: 0.45, most: 0.009 },
-  { point: new THREE.Vector3(0, 0.88, -0.12), bone: () => BONE.pelvis, stiffness: 420, damping: 22, give: 0.32, most: 0.005 },
+  { point: new THREE.Vector3(0, 0.88, -0.12), bone: () => BONE.pelvis, stiffness: 420, damping: 17, give: 0.2, most: 0.009 },
 ] as const
 const softAt = new THREE.Vector3()
 const softSpeed = new THREE.Vector3()

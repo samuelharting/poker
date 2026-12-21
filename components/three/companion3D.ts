@@ -17,6 +17,7 @@ import {
   getCompanionBodyAnchor,
   getCompanionBodyHeadPoint,
   loadCompanionBodyTemplate,
+  rippleSeat,
   setCompanionPresence,
   type CompanionBody,
   type CompanionBodyFrame,
@@ -2351,6 +2352,13 @@ function stepSlapFor(runtime: CompanionRuntime, input: CompanionUpdateInput, pla
   if (slap.on && slap.offAt < 0 && !slap.sounded && elapsed >= SLAP.contact - SLAP_SOUND_LEAD) {
     slap.sounded = true
     emitTableSound('card_board', 0, placement.arrival.position.x, placement.arrival.position.z, 0, 0, SLAP_SOUND_SECONDS)
+    // (A single soft knock under the snap gives the smack some body.)
+    emitTableSound('check_tap', SLAP_SOUND_LEAD, placement.arrival.position.x, placement.arrival.position.z, 1)
+  }
+  const body = liveBody(runtime)
+  if (landed !== null && !slap.rippled && body) {
+    slap.rippled = true
+    rippleSeat(body)
   }
   return landed
 }

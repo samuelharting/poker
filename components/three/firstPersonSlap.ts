@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { HAND_MORPH } from './firstPersonHandMesh'
 import { getHeroHandSite, type FirstPersonHands } from './firstPersonHands'
-import { slapSwing, type SlapCue } from './companionSlap'
+import { slapSwing, type SlapCue, type SlapSwing } from './companionSlap'
 
 /**
  * The hero's own hand for the slap (companionSlap.ts). Call right after updateHeroHands: it moves the
@@ -11,6 +11,7 @@ import { slapSwing, type SlapCue } from './companionSlap'
 const point = new THREE.Vector3()
 const push = new THREE.Vector3()
 const along = new THREE.Vector3()
+const elbow = new THREE.Vector3()
 const backOfHand = new THREE.Vector3()
 const across = new THREE.Vector3()
 const toCamera = new THREE.Quaternion()
@@ -18,7 +19,7 @@ const turned = new THREE.Quaternion()
 const basis = new THREE.Matrix4()
 const palm = new THREE.Vector3()
 const from = new THREE.Vector3()
-const swing = { back: 0, up: 0 }
+const swing: SlapSwing = { back: 0, out: 0, up: 0, turn: 0 }
 
 /** The forearm from the hand down (camera space): steeply from below and that side, so the palm meets her and the whole hand is in view. */
 const ELBOW = { x: 0.2, y: -0.62, z: 0.42 }
@@ -33,13 +34,15 @@ export function applyHeroSlap(hands: FirstPersonHands, cue: SlapCue | null, came
   push.copy(cue.push).applyQuaternion(toCamera).normalize()
   slapSwing(cue.since, swing)
   point.addScaledVector(push, -swing.back * 0.8)
-  point.y += swing.up * 0.4
-  // From outside, not from over her: the hand waits well clear of her, snaps in and is gone.
-  point.x += side * swing.back * 1.7
+  // The elbow leads and moves less than the hand: the forearm whips round it.
+  elbow.copy(point).add(from.set(ELBOW.x * side, ELBOW.y, ELBOW.z))
+  elbow.x += side * swing.out * 0.4
+  point.y += swing.up
+  point.x += side * swing.out
   // On its way out and home it dips under the rail, in front of her: it never crosses her.
   point.y -= weight < 1 ? 1.1 * Math.sin(Math.PI * weight) : 0
   // The forearm comes up from low at his side to the hand; the palm faces the way it swings.
-  along.set(-ELBOW.x * side, -ELBOW.y, -ELBOW.z).normalize()
+  along.subVectors(point, elbow).normalize()
   backOfHand.copy(push).negate().addScaledVector(along, push.dot(along)).normalize()
   across.crossVectors(backOfHand, from.copy(along).negate()).normalize()
   turned.setFromRotationMatrix(basis.makeBasis(across, backOfHand, from))
@@ -47,7 +50,7 @@ export function applyHeroSlap(hands: FirstPersonHands, cue: SlapCue | null, came
   const influences = mesh.morphTargetInfluences
   if (influences) {
     for (let index = 0; index < influences.length; index += 1) {
-      influences[index]! += ((index === HAND_MORPH.open ? 0.55 : 0) - influences[index]!) * weight
+      influences[index]! += ((index === HAND_MORPH.open ? 0.3 : 0) - influences[index]!) * weight
     }
   }
   // Put the palm, not the wrist, on the point.

@@ -233,7 +233,7 @@ def solve_smooth(points, inside, steps):
 
 
 # (The fold underneath stays above the band of her top: same coverage.)
-CHEST = dict(cx=0.069, cy=1.238, inner=0.061, outer=0.074, up=0.116, down=0.064, out=0.081, tilt=0.09)
+CHEST = dict(cx=0.071, cy=1.240, inner=0.065, outer=0.080, up=0.120, down=0.067, out=0.104, tilt=0.09)
 
 
 def chest_height(x, y):

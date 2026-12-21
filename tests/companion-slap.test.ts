@@ -86,19 +86,23 @@ describe('the slap: when it happens', () => {
     expect(slap.active).toBe(false)
   })
 
-  it('swings in fastest at contact, rests there and comes away', () => {
-    const at = (since: number) => slapSwing(since, { back: 0, up: 0 }).back
-    expect(at(0)).toBeCloseTo(0)
-    // Touching her for one to three frames at 60 fps, and only then.
+  it('comes round from the side, touches her for one to three frames, and goes on through', () => {
+    const at = (since: number) => ({ ...slapSwing(since, { back: 0, out: 0, up: 0, turn: 0 }) })
+    const off = (since: number) => { const swing = at(since); return Math.hypot(swing.back, swing.out, swing.up) }
     let touching = 0
-    for (let frame = -40; frame <= 40; frame += 1) if (at(frame / 60) < 0.02) touching += 1
+    for (let frame = -40; frame <= 40; frame += 1) if (off(frame / 60) < 0.02) touching += 1
     expect(touching).toBeGreaterThanOrEqual(1)
     expect(touching).toBeLessThanOrEqual(3)
-    expect(at(-0.2)).toBeGreaterThan(0.3)
-    expect(at(0.12)).toBeGreaterThan(0.18)
-    expect(at(-0.02) - at(-0.001)).toBeGreaterThan(at(-0.13) - at(-0.111))
-    expect(at(0.25)).toBeGreaterThan(0.1)
-    for (let t = -0.62; t < 0.6; t += 1 / 60) expect(Math.abs(at(t + 1 / 60) - at(t))).toBeLessThan(0.14)
+    // Wound up out to his side and off her; past the far side and off her straight after.
+    expect(at(-0.2).out).toBeGreaterThan(0.5)
+    expect(at(-0.2).back).toBeGreaterThan(0.25)
+    expect(at(0.15).out).toBeLessThan(-0.3)
+    expect(at(0.15).back).toBeGreaterThan(0.18)
+    expect(at(-0.2).turn).toBeLessThan(-0.9)
+    expect(at(0.22).turn).toBeGreaterThan(0.9)
+    // Still speeding up as it lands, and no jump anywhere.
+    expect(off(-0.03) - off(-0.0135)).toBeGreaterThan(off(-0.16) - off(-0.1435))
+    for (let t = -0.62; t < 0.6; t += 1 / 60) expect(Math.abs(off(t + 1 / 60) - off(t))).toBeLessThan(0.22)
   })
 })
 
