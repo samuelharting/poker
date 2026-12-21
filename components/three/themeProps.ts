@@ -1710,7 +1710,7 @@ function buildBasement(build: ThemeBuild, neon: NeonSpec | null) {
       sheen: 0.6,
       sheenRoughness: 0.7,
       sheenColor: new THREE.Color('#8a6a50'),
-      envMapIntensity: 0.25,
+      envMapIntensity: 0.45,
     }), build.group, 'theme-rug')
     if (rug) {
       rug.receiveShadow = true
