@@ -127,8 +127,9 @@ describe('hero flip-off', () => {
 })
 
 describe('3D peek styles', () => {
-  it('has three styles with labels, a default, and falls back to the default', () => {
-    expect([...PEEK_STYLES_3D]).toEqual(['lift', 'corner', 'pickup'])
+  it('has five styles with labels, a default, and falls back to the default', () => {
+    // The first three ids are saved picks: they keep their places.
+    expect([...PEEK_STYLES_3D]).toEqual(['lift', 'corner', 'pickup', 'glance', 'cupped'])
     expect(DEFAULT_PEEK_STYLE_3D).toBe('lift')
     expect(normalizePeekStyle3D('nope')).toBe('lift')
     expect(normalizePeekStyle3D('pickup')).toBe('pickup')
