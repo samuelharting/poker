@@ -85,6 +85,14 @@ await page.addInitScript(id => {
     return `${text.match(/#define SHADER_TYPE (\S+)/)?.[1] ?? '?'} ${text.match(/#define SHADER_NAME (\S*)/)?.[1] ?? ''} [${defs}] L${text.match(/NUM_SPOT_LIGHTS (\d+)/)?.[1] ?? ''}/${text.match(/NUM_POINT_LIGHTS (\d+)/)?.[1] ?? ''} #${text.length}`
   }
   window.__describe = describe
+  // What makes this program different from the most similar earlier one: its #define lines.
+  window.__diff = (program, earlier) => {
+    const defs = p => new Set((attached.get(p) ?? []).flatMap(s => (sources.get(s) ?? '').split('\n').filter(l => /^\s*#define /.test(l))))
+    const own = defs(program)
+    let best = null
+    for (const other of earlier) { const theirs = defs(other); const d = [...own].filter(l => !theirs.has(l)).map(l => `+${l}`).concat([...theirs].filter(l => !own.has(l)).map(l => `-${l}`)); if (!best || d.length < best.length) best = d }
+    return best ? (best.length ? best.slice(0, 6).join(' ') : 'same defines as an earlier one') : 'first'
+  }
   const nSource = proto.shaderSource
   proto.shaderSource = function (s, t) { sources.set(s, t); return nSource.call(this, s, t) }
   const nAttach = proto.attachShader
@@ -163,7 +171,7 @@ if (process.env.GAME_ONLY !== 'load') {
   await shot('allin')
 }
 const { profile } = await cdp.send('Profiler.stop')
-const data = await page.evaluate(() => { for (const e of window.__gl) { e.note = e.program ? window.__describe(e.program) : ''; delete e.program } return ({ gaps: window.__gaps, beats: window.__beats, gl: window.__gl, frames: window.__frames, marks: performance.getEntriesByType('mark').filter(m => m.name.startsWith('p3d:')).map(m => `${m.name.slice(4)}@${Math.round(m.startTime)}`), late: performance.getEntriesByType('mark').filter(m => m.name.startsWith('p3d-late:')).map(m => `@${Math.round(m.startTime)} ${m.name.slice(9)}`), tier: document.querySelector('.desktop-3d-stage')?.dataset.qualityStep }) })
+const data = await page.evaluate(() => { const linked = []; for (const e of window.__gl) if (e.name === 'linkProgram') { e.diff = linked.length > 60 ? window.__diff(e.program, linked) : ''; linked.push(e.program) } for (const e of window.__gl) { e.note = e.program ? window.__describe(e.program) : ''; delete e.program } return ({ gaps: window.__gaps, beats: window.__beats, gl: window.__gl, frames: window.__frames, marks: performance.getEntriesByType('mark').filter(m => m.name.startsWith('p3d:')).map(m => `${m.name.slice(4)}@${Math.round(m.startTime)}`), late: performance.getEntriesByType('mark').filter(m => m.name.startsWith('p3d-late:')).map(m => `@${Math.round(m.startTime)} ${m.name.slice(9)}`), tier: document.querySelector('.desktop-3d-stage')?.dataset.qualityStep }) })
 await browser.close()
 
 const byId = new Map(profile.nodes.map(node => [node.id, node]))
@@ -204,7 +212,7 @@ if (process.env.GAME_ONLY !== 'load') {
   report('PLAY', playAt, Infinity)
   console.log(`\n===== drawn late (still linking): ${data.late.join(' ; ')}`)
   console.log('\n===== links during play')
-  for (const link of data.gl.filter(e => e.name === 'linkProgram' && e.at >= playAt)) console.log(`@${Math.round(link.at)} [${data.beats.filter(b => b.at <= link.at).slice(-2).map(b => b.name).join(' > ')}] ${link.note}`)
+  for (const link of data.gl.filter(e => e.name === 'linkProgram' && e.at >= playAt)) console.log(`@${Math.round(link.at)} [${data.beats.filter(b => b.at <= link.at).slice(-2).map(b => b.name).join(' > ')}] ${link.note} ${link.diff}`)
 }
 console.log(`\nSUMMARY first3d=${Math.round(readyAt - enterAt)}ms linksLoad=${linksLoad} tier=${data.tier} marks=${data.marks.join(' ')}`)
 if (errors.length) console.log('errors:', [...new Set(errors)].slice(0, 12))

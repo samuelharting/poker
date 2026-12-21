@@ -248,7 +248,7 @@ import {
   type StageLights,
 } from './sceneLighting'
 import { DeferredPmrem } from './deferredPmrem'
-import { collectTextures, LinkGuard, primeSkinnedBounds, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
+import { collectTextures, CompileQueue, LinkGuard, primeSkinnedBounds, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
 import { setPbrWorkerBaker, setReliefWorker } from './themeTextures'
 import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels, reliefToNormalInWorker } from './themeTextureWorkerClient'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from './texturePaintQueue'
@@ -5590,6 +5590,10 @@ const SCENE_LINK_WAIT_MS = 45_000
 const WARM_UPLOAD_BUDGET_MS = 12
 /** The same while the room is drawing (a new avatar's textures): small, so frames stay smooth. */
 const LIVE_UPLOAD_BUDGET_MS = 3
+/** Longest those uploads wait for a still table. */
+const LIVE_UPLOAD_PATIENCE_MS = 5_000
+/** Shader sources handed to the driver per frame while the first picture is held. */
+const COMPILE_BUDGET_MS = 24
 /** Longest a new avatar (or the hero's own arms) stays on its stand-in while its shaders link. */
 const AVATAR_LINK_WAIT_MS = 20_000
 /** Longest a theme switch holds the last frame while the new look's shaders link. */
@@ -5649,14 +5653,15 @@ function precompileScene(
   scene: THREE.Scene,
   camera: THREE.Camera,
   postFx: PostFx | null = null,
-  wait = true
+  wait = true,
+  queue?: CompileQueue
 ) {
+  if (!wait) {
+    if (postFx) postFx.startCompile(scene, queue)
+    else startCompile(renderer, scene, camera, scene, null, queue)
+    return
+  }
   withEverythingVisible(scene, () => {
-    if (!wait) {
-      if (postFx) postFx.startCompile(scene)
-      else startCompile(renderer, scene, camera, scene, null)
-      return
-    }
     const previousTarget = renderer.getRenderTarget()
     try {
       if (postFx) renderer.setRenderTarget(postFx.composer.readBuffer)
@@ -5904,7 +5909,7 @@ function createSceneRuntime(
   // fading state, so the load-time warm-up links those programs with the rest.
   const fadeWarmCard = createCardMesh(HOLE_CARD_WIDTH)
   fadeWarmCard.group.name = 'shader-warm-fading-card'
-  for (const material of [fadeWarmCard.faceMaterial, fadeWarmCard.backMaterial]) {
+  for (const material of [fadeWarmCard.faceMaterial, fadeWarmCard.backMaterial, fadeWarmCard.edgeMesh.material as THREE.Material]) {
     material.transparent = true
     material.depthWrite = false
   }
@@ -5950,6 +5955,8 @@ function createSceneRuntime(
   // are, and nothing ever blocks the page waiting for the GPU.
   const programGate = new ProgramGate(renderer)
   // Whatever the warm-ups missed waits undrawn for its link instead of freezing the page.
+  /** The room's own compiles, started a few per frame while the first picture is held. */
+  const compileQueue = new CompileQueue()
   const linkGuard = deferLinks ? new LinkGuard(renderer, scene, camera) : null
   /** performance.now() deadline while drawing is held for links; 0 = drawing. */
   let holdLinksUntil = 0
@@ -5964,9 +5971,10 @@ function createSceneRuntime(
    * are in flight, so the reveal does not upload them all in one frame.
    */
   const liveUploads: THREE.Texture[] = []
+  let liveUploadsSince = 0
   /** The load-time warm-up has finished (its last, blocking part ran). */
   let sceneWarm = false
-  const linkWaiters: Array<{ reveal: () => void; deadline: number }> = []
+  const linkWaiters: Array<{ reveal: () => void; deadline: number; through: number }> = []
   const shaders: ShaderLinks = {
     deferred: deferLinks,
     get warm() {
@@ -5980,6 +5988,7 @@ function createSceneRuntime(
         if (sceneWarm) {
           const textures = new Set<THREE.Texture>()
           collectTextures(root, textures)
+          if (liveUploads.length === 0) liveUploadsSince = performance.now()
           liveUploads.push(...textures)
         }
       } catch (error) {
@@ -5995,7 +6004,8 @@ function createSceneRuntime(
         reveal()
         return
       }
-      linkWaiters.push({ reveal, deadline: now + maxWaitMs })
+      // (Only for what is linking now: something big started later does not hold this one up.)
+      linkWaiters.push({ reveal, deadline: now + maxWaitMs, through: programGate.newest() })
     },
     hold(maxWaitMs = THEME_LINK_WAIT_MS) {
       if (!deferLinks) return
@@ -6024,9 +6034,12 @@ function createSceneRuntime(
   let companionPreload = 0
   const preloadCompanionBody = () => {
     if (!companion || companionPreload) return
-    // She only shows up on a 2-hand win streak (lib/poker/ladyLuck.ts), so a room still waiting
-    // for players does not fetch her yet; the animate loop retries once a hand is dealt.
-    if (viewRef.current.phase === 'waiting') return
+    // She only shows up on a 2-hand win streak (lib/poker/ladyLuck.ts), so somebody alone in a room
+    // does not fetch her. With company she loads before the first deal when there is time (her
+    // textures cost the page 50-80 ms each), after the players' own bodies are in.
+    if (viewRef.current.phase === 'waiting' && viewRef.current.players.length < 2) return
+    if (linkWaiters.length > 0) return
+    for (const seat of runtime.seats.values()) if (!seat.isHero && seat.avatarLoadStatus === 'loading') return
     // (About 2.8 MB.) Not on a data saver, a slow link or a low-memory phone: there her first
     // summon fetches it (she waits off screen for it, see BODY_WAIT_SECONDS in companion3D.ts).
     // Potato devices (deviceTier.ts) keep her 2.8 MB body and its upload for her first summon too.
@@ -6354,7 +6367,7 @@ function createSceneRuntime(
       // Three things overlap during a hold: the driver links shaders in the
       // background, the queued texture bakes paint (one per task), and, once
       // they are in, the textures go up to the GPU a few milliseconds a frame.
-      const linking = programGate.poll(now)
+      const linking = compileQueue.length > 0 ? compileQueue.run(COMPILE_BUDGET_MS) || 1 : programGate.poll(now)
       if (pendingTexturePaints() > 0) {
         // Meanwhile the textures that are already painted go up (never a blank canvas).
         if (earlyUploads === null) {
@@ -6405,11 +6418,14 @@ function createSceneRuntime(
     // be on its canvas before the frame that samples it.
     if (pendingTexturePaints() > 0) flushTexturePaints()
     if (linkWaiters.length > 0) {
-      const uploading = liveUploads.length > 0 ? uploadTextures(renderer, liveUploads, LIVE_UPLOAD_BUDGET_MS) : 0
-      const pending = programGate.poll(now) + uploading
+      // A big texture takes 30-80 ms to hand over however small the budget: not while a card or a
+      // chip is moving, unless the wait gets long.
+      const calm = liveUploads.length === 0 || now - liveUploadsSince > LIVE_UPLOAD_PATIENCE_MS || !isTableBusy(runtime, (now - runtime.startTime) / 1000)
+      const uploading = calm ? uploadTextures(renderer, liveUploads, LIVE_UPLOAD_BUDGET_MS) : liveUploads.length
+      programGate.poll(now)
       for (let index = 0; index < linkWaiters.length; index += 1) {
         const waiter = linkWaiters[index]!
-        if (pending > 0 && now < waiter.deadline) continue
+        if ((uploading > 0 || !programGate.readyThrough(waiter.through)) && now < waiter.deadline) continue
         linkWaiters.splice(index, 1)
         try {
           waiter.reveal()
@@ -7050,8 +7066,8 @@ function createSceneRuntime(
   if (deferLinks) {
     // Start every link and hold the first frame until they are done (animate
     // polls the gate): the tab stays responsive while the driver compiles.
-    precompileScene(renderer, scene, camera, postFx, false)
-    linkGuard?.startShadowCompile(scene)
+    precompileScene(renderer, scene, camera, postFx, false, compileQueue)
+    linkGuard?.startShadowCompile(scene, compileQueue)
     holdLinksUntil = performance.now() + SCENE_LINK_WAIT_MS
   } else {
     precompileScene(renderer, scene, camera, postFx)

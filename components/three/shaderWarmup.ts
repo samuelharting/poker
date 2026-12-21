@@ -20,8 +20,54 @@ import { isCanvasUnpainted } from './texturePaintQueue'
  */
 
 interface LinkedProgram {
+  /** three's creation counter. */
+  id?: number
   isReady?: () => boolean
   getUniforms?: () => unknown
+}
+
+/** Programs known to be linked, with their first-use work done (every gate and guard shares what it learns). */
+const finishedPrograms = new WeakSet<object>()
+
+/**
+ * Compiles still to be started. three builds and sends a program's source in
+ * 5-10 ms, and the room has a hundred: started one after the other in a single
+ * task they froze the page for most of a second before the driver even began.
+ */
+export class CompileQueue {
+  private readonly jobs: Array<() => void> = []
+
+  add(job: () => void) {
+    this.jobs.push(job)
+  }
+
+  get length() {
+    return this.jobs.length
+  }
+
+  /** Starts compiles until `budgetMs` is spent. @returns how many are left. */
+  run(budgetMs: number): number {
+    const start = performance.now()
+    while (this.jobs.length > 0) {
+      try {
+        this.jobs.shift()!()
+      } catch (error) {
+        console.warn('Shader warm-up failed; it will compile on first draw.', error)
+      }
+      if (performance.now() - start >= budgetMs) break
+    }
+    return this.jobs.length
+  }
+}
+
+/** Draws per queued compile call (each call also gathers the room's lights once). */
+const COMPILE_SLICE = 3
+
+/** What about a mesh (besides its material) picks its program. */
+function meshKind(object: THREE.Object3D) {
+  const mesh = object as THREE.InstancedMesh & THREE.SkinnedMesh
+  const { attributes, morphAttributes } = mesh.geometry
+  return `${object.type}${mesh.isInstancedMesh ? (mesh.instanceColor ? 'c' : 'i') : ''}${mesh.isSkinnedMesh ? 's' : ''}|${morphAttributes.position?.length ?? 0},${morphAttributes.normal?.length ?? 0},${morphAttributes.color?.length ?? 0}|${attributes.tangent ? 1 : 0}${attributes.normal ? 1 : 0}${attributes.uv ? 1 : 0}${attributes.color?.itemSize ?? 0}`
 }
 
 /**
@@ -34,11 +80,9 @@ function distinctDraws(root: THREE.Object3D, targetScene: THREE.Object3D): THREE
     traverse(visit: (object: THREE.Object3D) => void) {
       const seen = new Map<THREE.Material | THREE.Material[], Set<string>>()
       root.traverse(object => {
-        const mesh = object as THREE.InstancedMesh & THREE.SkinnedMesh
-        const { geometry, material } = mesh
+        const { geometry, material } = object as THREE.Mesh
         if (!material || !geometry) return
-        const { attributes, morphAttributes } = geometry
-        const kind = `${object.type}${mesh.isInstancedMesh ? (mesh.instanceColor ? 'c' : 'i') : ''}${mesh.isSkinnedMesh ? 's' : ''}|${morphAttributes.position?.length ?? 0},${morphAttributes.normal?.length ?? 0},${morphAttributes.color?.length ?? 0}|${attributes.tangent ? 1 : 0}${attributes.normal ? 1 : 0}${attributes.uv ? 1 : 0}${attributes.color?.itemSize ?? 0}`
+        const kind = meshKind(object)
         let kinds = seen.get(material)
         if (!kinds) seen.set(material, kinds = new Set())
         if (kinds.has(kind)) return
@@ -53,20 +97,37 @@ function distinctDraws(root: THREE.Object3D, targetScene: THREE.Object3D): THREE
   } as unknown as THREE.Object3D
 }
 
-/** Creates the programs `object` needs for `target` and starts their links. Never waits for them. */
+/** Creates the programs `object` needs for `target` and starts their links (spread over `queue` when given). Never waits for them. */
 export function startCompile(
   renderer: THREE.WebGLRenderer,
   object: THREE.Object3D,
   camera: THREE.Camera,
   scene: THREE.Scene,
-  target: THREE.WebGLRenderTarget | null
+  target: THREE.WebGLRenderTarget | null,
+  queue?: CompileQueue
 ) {
-  const previous = renderer.getRenderTarget()
-  try {
-    renderer.setRenderTarget(target)
-    renderer.compile(distinctDraws(object, scene), camera, scene)
-  } finally {
-    renderer.setRenderTarget(previous)
+  const compile = (root: THREE.Object3D) => {
+    const previous = renderer.getRenderTarget()
+    try {
+      renderer.setRenderTarget(target)
+      renderer.compile(root, camera, scene)
+    } finally {
+      renderer.setRenderTarget(previous)
+    }
+  }
+  const draws = distinctDraws(object, scene)
+  if (!queue) {
+    compile(draws)
+    return
+  }
+  const objects: THREE.Object3D[] = []
+  draws.traverse(draw => { objects.push(draw) })
+  for (let from = 0; from < objects.length; from += COMPILE_SLICE) {
+    const slice = objects.slice(from, from + COMPILE_SLICE)
+    queue.add(() => compile({
+      traverse: (visit: (object: THREE.Object3D) => void) => slice.forEach(visit),
+      traverseVisible: () => {},
+    } as unknown as THREE.Object3D))
   }
 }
 
@@ -83,8 +144,29 @@ export function startOverrideCompile(
   scene: THREE.Scene,
   target: THREE.WebGLRenderTarget | null,
   override: THREE.Material,
-  skip: (object: THREE.Object3D) => boolean
+  skip: (object: THREE.Object3D) => boolean,
+  queue?: CompileQueue
 ) {
+  if (queue) {
+    // Later, a few at a time: each compile lends the override to its own meshes.
+    const kinds = new Map<string, THREE.Mesh>()
+    root.traverse(object => {
+      const mesh = object as THREE.Mesh
+      if (mesh.isMesh && mesh.geometry && !skip(object)) kinds.set(meshKind(object), mesh)
+    })
+    for (const mesh of kinds.values()) {
+      queue.add(() => {
+        const own = mesh.material
+        mesh.material = override
+        try {
+          startCompile(renderer, mesh, camera, scene, target)
+        } finally {
+          mesh.material = own
+        }
+      })
+    }
+    return
+  }
   const lent: Array<{ mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }> = []
   root.traverse(object => {
     const mesh = object as THREE.Mesh
@@ -147,7 +229,7 @@ export function gpuCaughtUp(renderer: THREE.WebGLRenderer): boolean {
  * anyway).
  */
 export class ProgramGate {
-  private readonly finished = new WeakSet<object>()
+  private readonly finished = finishedPrograms
   private lastStatusAt = Number.NEGATIVE_INFINITY
 
   constructor(
@@ -155,6 +237,21 @@ export class ProgramGate {
     /** How often link status is asked of the GPU process. */
     private readonly statusIntervalMs = 120
   ) {}
+
+  /** The newest program there is: what something just compiled has to wait for (see `readyThrough`). */
+  newest(): number {
+    let newest = -1
+    for (const program of (this.renderer.info.programs ?? []) as unknown as LinkedProgram[]) newest = Math.max(newest, program.id ?? 0)
+    return newest
+  }
+
+  /** Is every program up to `newest` ready? (Whatever started linking since does not hold it up.) */
+  readyThrough(newest: number): boolean {
+    for (const program of (this.renderer.info.programs ?? []) as unknown as LinkedProgram[]) {
+      if ((program.id ?? 0) <= newest && !this.finished.has(program)) return false
+    }
+    return true
+  }
 
   /**
    * @returns how many programs are not ready to draw with yet (0 = go).
@@ -320,8 +417,7 @@ export class LinkGuard {
     return true
   }
 
-  /** Programs already linked and used once. */
-  private readonly finished = new WeakSet<object>()
+  private readonly finished = finishedPrograms
 
   private settle(pair: GuardedPair, now: number): boolean {
     const program = pair.waiting!
@@ -391,7 +487,7 @@ export class LinkGuard {
    * compile() never visits its depth materials, so they used to link on the
    * first frame each kind of caster was drawn.
    */
-  startShadowCompile(root: THREE.Object3D) {
+  startShadowCompile(root: THREE.Object3D, queue?: CompileQueue) {
     if (!this.renderer.shadowMap.enabled) return
     const jobs: Array<{ mesh: THREE.Mesh; material: THREE.Material }> = []
     root.traverse(object => {
@@ -401,22 +497,26 @@ export class LinkGuard {
         jobs.push({ mesh, material: mesh.customDepthMaterial ?? this.depthMaterialFor(material) })
       }
     })
-    if (jobs.length === 0) return
-    // (Into a buffer, as the shadow map is: the canvas would pick another variant.)
-    const previous = this.renderer.getRenderTarget()
-    this.renderer.setRenderTarget(this.bufferTarget)
-    this.compile(visit => {
-      for (const { mesh, material } of jobs) {
+    // One caster per kind of program (three keeps a depth program per kind of mesh, not per caster).
+    const kinds = new Map<string, { mesh: THREE.Mesh; material: THREE.Material }>()
+    for (const job of jobs) kinds.set(`${job.material.uuid}|${meshKind(job.mesh)}`, job)
+    for (const { mesh, material } of kinds.values()) {
+      const compile = () => {
+        // (Into a buffer, as the shadow map is: the canvas would pick another variant.)
+        const previous = this.renderer.getRenderTarget()
         const own = mesh.material
+        this.renderer.setRenderTarget(this.bufferTarget)
         mesh.material = material
         try {
-          visit(mesh)
+          this.compile(visit => visit(mesh), true)
         } finally {
           mesh.material = own
+          this.renderer.setRenderTarget(previous)
         }
       }
-    }, true)
-    this.renderer.setRenderTarget(previous)
+      if (queue) queue.add(compile)
+      else compile()
+    }
   }
 
   /** A depth material with the program three's shadow pass will pick for `material` (kept, so the program stays alive). */

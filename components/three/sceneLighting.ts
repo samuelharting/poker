@@ -9,7 +9,7 @@ import { FXAAShader } from 'three/addons/shaders/FXAAShader.js'
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
 import { DeferredPmrem } from './deferredPmrem'
-import { startCompile, startOverrideCompile } from './shaderWarmup'
+import { startCompile, startOverrideCompile, type CompileQueue } from './shaderWarmup'
 
 // ---------------------------------------------------------------------------
 // Environment (image-based lighting)
@@ -1192,7 +1192,7 @@ export interface PostFx {
    * chain: its materials' composer-target variants and the AO pass's normal
    * programs. Pair with ProgramGate (shaderWarmup.ts) to know when they are done.
    */
-  startCompile: (root: THREE.Object3D) => void
+  startCompile: (root: THREE.Object3D, queue?: CompileQueue) => void
   /** Retunes the display grade (see GradeSettings); omitted fields keep their value. */
   setGrade: (grade: Partial<GradeSettings>) => void
   /** Live grade uniforms, for tests and debugging. */
@@ -1400,10 +1400,10 @@ export function createPostFx(
       ambientOcclusion.enabled = enabled
       if (!enabled) ambientOcclusion.releaseTargets()
     },
-    startCompile(root) {
-      startCompile(renderer, root, camera, scene, composer.readBuffer)
+    startCompile(root, queue) {
+      startCompile(renderer, root, camera, scene, composer.readBuffer, queue)
       if (ambientOcclusion) {
-        startOverrideCompile(renderer, root, camera, scene, composer.readBuffer, ambientOcclusion.normalMaterial, skipsAmbientOcclusion)
+        startOverrideCompile(renderer, root, camera, scene, composer.readBuffer, ambientOcclusion.normalMaterial, skipsAmbientOcclusion, queue)
       }
       if (root !== scene) return
       // The passes' own full-screen programs, in every form a quality tier
@@ -1453,9 +1453,12 @@ export function createPostFx(
           ambientOcclusion.blendMaterial
         )
       }
-      for (const material of toBuffer) link(material, composer.readBuffer)
-      link(outputPass.material, null)
-      link(fxaa.material, null)
+      const links: Array<() => void> = toBuffer.map(material => () => link(material, composer.readBuffer))
+      links.push(() => link(outputPass.material, null), () => link(fxaa.material, null))
+      for (const start of links) {
+        if (queue) queue.add(start)
+        else start()
+      }
     },
     precompile(drawAmbientOcclusion = true) {
       const previous = renderer.getRenderTarget()
