@@ -3656,7 +3656,8 @@ export function computeAvatarTargetPose(
     const elapsed = time - state.loserSince - seed * 0.7
     const shake = envelope(elapsed, 1.3, 0.1, 0.5) * Math.sin(elapsed * 16) * motion
     const settle = smoothStep((elapsed - 0.5) / 0.7)
-    const style = state.loserStyle
+    // (The realistic-only big losses map onto the cartoon ones: head in hands, and the slump.)
+    const style = state.loserStyle === 5 ? 3 : state.loserStyle === 6 ? 1 : state.loserStyle
     if (style === 3) {
       // A bad beat: head sinks into both hands, elbows on the rail, a slow
       // disbelieving shake inside them.
