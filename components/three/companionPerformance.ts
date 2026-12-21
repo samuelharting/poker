@@ -460,6 +460,9 @@ export function updateCompanionMotion(motion: CompanionMotion, input: CompanionM
   lookAround(motion, input, c, headLead, walk)
   if (input.gesture) applyGesture(motion, input, c)
 
+  // Up on the balls of both feet (round the end of her turn) her hips go up with her heels: no crouch.
+  const tiptoe = THREE.MathUtils.clamp(Math.min(s.feet[0].pitch, s.feet[1].pitch), 0, 0.26)
+  c.py += 0.12 * Math.sin(tiptoe) * (1 - walk) * (1 - spin)
   pose.pelvisOffset.set(c.px, c.py, c.pz)
   pose.pelvis.setFromEuler(euler.set(c.hx, c.hy, c.hz, 'YXZ'))
   pose.chest.setFromEuler(euler.set(c.cx, c.cy, c.cz, 'YXZ'))

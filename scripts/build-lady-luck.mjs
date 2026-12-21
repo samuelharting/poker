@@ -3,8 +3,8 @@
 //
 // usage: node scripts/build-lady-luck.mjs [--src assets-src/avatars/rocketbox/female-party-01.glb]
 //                                         [--out assets-src/avatars/rocketbox/lady-luck.glb]
-// Then run scripts/lady-luck-body-shape.mjs (body shape, even skin, last face pass, the bills at her hip), and after
-// it `npm run assets:models` for the copies the app serves (scripts/optimize-models.mjs).
+// Then run scripts/lady-luck-body-shape.mjs (body shape, even skin, last face pass, the bills at her hip) and
+// scripts/lady-luck-hair.mjs (her hair), and after them `npm run assets:models` for the copies the app serves (scripts/optimize-models.mjs).
 //                                         [--no-head] [--no-tattoo]
 //
 // Evelyn (the character's name since 2026-12-15) also gets, by default:

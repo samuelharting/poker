@@ -133,6 +133,20 @@ describe('Lady Luck realistic body (lady-luck.glb)', () => {
     expect(template.sourceHeight).toBeCloseTo(1.7531, 3)
   })
 
+  it('hangs her loose hair on the bone that swings it, the crown on her head alone', () => {
+    const hair = template.scene.getObjectByName('Hair') as THREE.SkinnedMesh
+    const { position, skinIndex, skinWeight } = hair.geometry.attributes as Record<string, THREE.BufferAttribute>
+    const swing = hair.skeleton.bones.findIndex(entry => entry.name === 'Bip01_MTongue')
+    let loose = 0
+    for (let at = 0; at < position!.count; at += 1) {
+      let share = 0
+      for (let k = 0; k < 4; k += 1) if (skinIndex!.getComponent(at, k) === swing) share += skinWeight!.getComponent(at, k)
+      if (position!.getY(at) > 1.66) expect(share).toBeLessThan(0.01)
+      loose = Math.max(loose, share)
+    }
+    expect(loose).toBeGreaterThan(0.8)
+  })
+
   it('keeps only the face morphs it drives on the stock model (the spare look)', () => {
     const head = stockTemplate.scene.getObjectByName('Head') as THREE.SkinnedMesh
     const hair = stockTemplate.scene.getObjectByName('Hair') as THREE.SkinnedMesh
