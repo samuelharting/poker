@@ -188,8 +188,8 @@ export const REST_YAW_LEFT = 0.78
  * further out and nearer the player, the forearm lying more across the rail,
  * the hand rolled onto its outer edge with the fingers loosely curled.
  */
-export const REST_LEFT_OUT = 0.03
-export const REST_LEFT_DROP = 0.006
+export const REST_LEFT_OUT = 0.045
+export const REST_LEFT_DROP = 0.022
 export const REST_PITCH_LEFT = 0.5
 export const REST_ROLL_RIGHT = 0.34
 export const REST_ROLL_LEFT = 0.66
