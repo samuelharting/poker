@@ -68,6 +68,7 @@ export function landingFirstScript(statusUrl: string) {
     `var p=(${placeStill.toString()})(innerWidth,innerHeight,${JSON.stringify(STILL_FRAME)},${JSON.stringify(STILL_WINDOW)}),s=document.documentElement.style`,
     `s.setProperty('--ld-still-w',p.width+'px');s.setProperty('--ld-still-x',p.left+'px');s.setProperty('--ld-still-y',p.top+'px')`,
     `window.__ldStatus=fetch(${JSON.stringify(statusUrl)},{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})`,
-    `document.addEventListener('click',function(e){var t=e.target.closest&&e.target.closest('[data-seat-spot]');if(t&&window.__ldSeat!==null)window.__ldSeat=t.getAttribute('data-seat-spot')})`,
+    // On the window, on the way down: React swallows clicks on a page it has not finished starting.
+    `addEventListener('click',function(e){var t=e.target.closest&&e.target.closest('[data-seat-spot]');if(t&&window.__ldSeat!==null)window.__ldSeat=t.getAttribute('data-seat-spot')},true)`,
   ].map(line => `${line};`).join('').replace(/^/, '(function(){').concat('})()').replace(/</g, '\\u003c')
 }
