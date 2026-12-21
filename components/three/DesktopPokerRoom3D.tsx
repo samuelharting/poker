@@ -7093,6 +7093,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       if (process.env.NODE_ENV !== 'production') {
         // Development-only handle for inspecting the live scene from devtools.
         ;(host as HTMLDivElement & { __pokerRuntime?: SceneRuntime }).__pokerRuntime = runtime
+        ;(window as unknown as { __THREE_NS?: typeof THREE }).__THREE_NS = THREE
         // Development-only: force a seat's avatar profile (model/hat/glasses/jacket/colours) and resync.
         ;(host as HTMLDivElement & { __setAvatarProfile?: (playerId: string, patch: Partial<ThreePlayerView['avatarProfile']> | null) => void }).__setAvatarProfile = (playerId, patch) => {
           runtime.avatarOverrides ??= new Map()
