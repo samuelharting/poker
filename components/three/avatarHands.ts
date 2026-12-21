@@ -80,7 +80,10 @@ const SHAPE_TABLE: Record<HandShapeId, Float32Array> = {
   // A resting hand: gently curled, curl growing from index to pinky, thumb alongside.
   // (Round 11b: deeper middle-joint bends, a real cascade to the pinky and the thumb turned in
   // toward the index; the old set read as straight, stiff fingers at table distance.)
-  relaxed: shape(F(26, 14, -18, 20, 22), F(0, 24, 38, 18, 4), F(0, 30, 46, 22, 1), F(2, 36, 52, 25, 3), F(4, 42, 56, 28, 7)),
+  // (Hands round, close crops at the rail: 24 to 42 degrees at the knuckles stood the fingers straight
+  // down off the crown of the rail like a claw. Less at the knuckle, the same soft bend further out:
+  // the hand drapes over the padding.)
+  relaxed: shape(F(24, 12, -18, 18, 20), F(0, 13, 36, 18, 4), F(0, 17, 43, 22, 1), F(1, 22, 48, 25, 3), F(2, 28, 52, 28, 6)),
   // (Round 11: a hand flat on the felt is never dead straight: a few degrees at each finger
   // joint, a little more toward the pinky, so it lies like a hand and not a board.)
   flat: shape(F(6, 0, -18, 4, 4), F(0, -3, 6, 3, 0), F(0, -3, 7, 3, 0), F(0, -2, 8, 4, 0), F(0, -1, 9, 5, 1)),

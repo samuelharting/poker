@@ -124,58 +124,30 @@ export function rocketboxPersonForSeat(seatIndex: number): RocketboxAvatarModelI
   return ROCKETBOX_PERSON_BY_SEAT[index]!
 }
 
-/** Portrait thumbnail (head and shoulders, seated in the basement light) for the person picker. */
-export function rocketboxPortraitPath(id: RocketboxAvatarModelId) {
-  return `/models/avatars/rocketbox/portraits/${id}.webp`
-}
-
 export interface RealisticSeatClaim {
   id: string
   seatIndex: number
-  /** Server time the player sat down (absent on older servers: seat order decides). */
-  seatedAt?: number
-  /** Their pick, if any. */
+  /** The person the server drew for them (absent on a server from before that). */
   person?: RocketboxAvatarModelId
 }
 
 /**
- * Who sits as whom, the same on every client (pure function of the seated players):
- *  - players who picked a person get them, the earliest seated first; a later player who
- *    picked someone already taken gets the closest free alternative (same gender first);
- *  - everyone else (no pick, bots) gets the remaining people by seat index, each starting
- *    from their seat's own person (ROCKETBOX_PERSON_BY_SEAT) and moving round the list.
- * Earlier pickers are never moved by later arrivals; a player without a pick can be moved
- * when someone picks their person.
+ * Who sits as whom, the same on every client. The server draws a person per
+ * player (lib/tableLook) and that stands. Without one, players take the
+ * remaining people by seat (ROCKETBOX_PERSON_BY_SEAT) and move round the list.
  */
 export function assignRealisticPeople(players: readonly RealisticSeatClaim[]): Map<string, RocketboxAvatarModelId> {
   const result = new Map<string, RocketboxAvatarModelId>()
-  const taken = new Set<RocketboxAvatarModelId>()
+  for (const player of players) {
+    if (player.person && player.person in ROCKETBOX_AVATAR_MODELS) result.set(player.id, player.person)
+  }
+  const taken = new Set(result.values())
   const all = ROCKETBOX_PERSON_BY_SEAT
-  const byArrival = (a: RealisticSeatClaim, b: RealisticSeatClaim) =>
-    (a.seatedAt ?? Number.POSITIVE_INFINITY) - (b.seatedAt ?? Number.POSITIVE_INFINITY) || a.seatIndex - b.seatIndex || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-  const free = (start: number, gender?: 'male' | 'female') => {
-    for (let step = 0; step < all.length; step += 1) {
-      const candidate = all[(start + step) % all.length]!
-      if (taken.has(candidate)) continue
-      if (gender && ROCKETBOX_AVATAR_MODELS[candidate].gender !== gender) continue
-      return candidate
-    }
-    return null
-  }
-  const seatStart = (seatIndex: number) => all.indexOf(rocketboxPersonForSeat(seatIndex))
-  const pickers = players.filter(player => player.person && player.person in ROCKETBOX_AVATAR_MODELS).sort(byArrival)
-  for (const player of pickers) {
-    const pick = player.person!
-    const person = !taken.has(pick)
-      ? pick
-      : free(all.indexOf(pick), ROCKETBOX_AVATAR_MODELS[pick].gender) ?? free(all.indexOf(pick)) ?? pick
-    taken.add(person)
-    result.set(player.id, person)
-  }
-  const rest = players.filter(player => !result.has(player.id)).sort((a, b) => a.seatIndex - b.seatIndex || byArrival(a, b))
-  for (const player of rest) {
-    // More than eight seated: people repeat (only then).
-    const person = free(seatStart(player.seatIndex)) ?? rocketboxPersonForSeat(player.seatIndex)
+  for (const player of [...players].sort((a, b) => a.seatIndex - b.seatIndex)) {
+    if (result.has(player.id)) continue
+    const own = rocketboxPersonForSeat(player.seatIndex)
+    const start = all.indexOf(own)
+    const person = all.map((_, step) => all[(start + step) % all.length]!).find(candidate => !taken.has(candidate)) ?? own
     taken.add(person)
     result.set(player.id, person)
   }

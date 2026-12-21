@@ -36,6 +36,12 @@ import {
 const PEOPLE: readonly BlingPersonId[] = ['male-adult-04', 'male-adult-12', 'male-adult-18', 'business-male-05']
 const SEEDS = ['bot-1', 'bot-2', 'bot-3', 'bot-4', 'bot-5', 'bot-6', 'bot-7', 'p_8f3a', 'sam', 'nicholas']
 
+/** A seed whose player wears every kind of piece (most wear only some). */
+const DRESSED = Array.from({ length: 400 }, (_, i) => `full-${i}`).find(seed => {
+  const look = getBlingLook('male-adult-12', seed)
+  return look.grill && look.shades && look.rings === 2 && look.chains === 'cubanTennis'
+})!
+
 const rigs = new Map<string, { root: THREE.Group; bones: ReadonlyMap<string, THREE.Bone> }>()
 
 async function loadGlb(file: string) {
@@ -110,6 +116,13 @@ describe('avatar bling', { timeout: 30_000 }, () => {
     const gold = many.filter(look => look.tone === 'gold').length
     expect(gold).toBeGreaterThan(30)
     expect(gold).toBeLessThan(66)
+    // Shades and grills are for some players, not a uniform: most faces show their eyes.
+    const share = (test: (look: (typeof many)[number]) => boolean) => many.filter(test).length / many.length
+    expect(share(look => look.shades)).toBeGreaterThan(0.2)
+    expect(share(look => look.shades)).toBeLessThan(0.6)
+    expect(share(look => look.grill)).toBeGreaterThan(0.08)
+    expect(share(look => look.grill)).toBeLessThan(0.45)
+    expect(new Set(many.map(look => look.rings))).toEqual(new Set([0, 1, 2]))
     // No seed: each body keeps one fixed look.
     expect(getBlingLook('male-adult-12')).toEqual(getBlingLook('male-adult-12', null))
     expect(getBlingLook('male-adult-12').tone).toBe('gold')
@@ -243,19 +256,19 @@ describe('avatar bling', { timeout: 30_000 }, () => {
   })
 
   it('puts glints on every piece and runs their clock from one uniform', () => {
-    const bling = build('male-adult-12', 'bot-1')
+    const bling = build('male-adult-12', DRESSED)
     const names = bling.parts.filter(part => part.kind === 'glints').map(part => part.name)
     for (const piece of ['chains', 'pendant', 'head', 'watch', 'bracelet']) {
       expect(names.some(name => name.includes(piece))).toBe(true)
     }
-    expect(names.filter(name => name.includes('ring')).length).toBe(4)
+    expect(names.filter(name => name.includes('ring')).length).toBe(2)
     // One Points object draws them all, each star riding its own piece's mount.
     expect(bling.glints.length).toBe(1)
     let count = 0
     for (const points of bling.glints) {
       expect(points.material).toBe(bling.glintMaterial)
       count += points.geometry.getAttribute('position').count
-      expect(new Set(points.geometry.getAttribute('aJoint').array as Float32Array).size).toBeGreaterThanOrEqual(8)
+      expect(new Set(points.geometry.getAttribute('aJoint').array as Float32Array).size).toBeGreaterThanOrEqual(7)
       expect(bling.glintMaterial.uniforms.boneTexture!.value).toBe(bling.skeleton!.boneTexture)
     }
     expect(count).toBeGreaterThan(30)
@@ -294,7 +307,7 @@ describe('avatar bling', { timeout: 30_000 }, () => {
   })
 
   it('the lower grill follows the jaw', () => {
-    const bling = build('male-adult-12', 'bot-1')
+    const bling = build('male-adult-12', DRESSED)
     expect(bling.lowerGrill).not.toBeNull()
     updateAvatarBling(bling, 0, 0, true)
     const shut = bling.lowerGrill!.position.y
@@ -329,8 +342,8 @@ describe('avatar bling', { timeout: 30_000 }, () => {
       for (const seed of SEEDS) {
         const bling = build(person, seed)
         const count = triangles(bling)
-        expect(count).toBeGreaterThan(15_000)
-        expect(count).toBeLessThan(50_000)
+        expect(count).toBeGreaterThan(4_000)
+        expect(count).toBeLessThan(30_000)
         disposeAvatarBling(bling)
       }
     }
@@ -357,9 +370,9 @@ describe('avatar bling', { timeout: 30_000 }, () => {
   it('draws a whole set in a handful of calls', () => {
     for (const person of PEOPLE) {
       const bling = build(person, 'bot-3')
-      // Metal, stones, temple arms, glass and the glints (the modelled pieces number about 35).
+      // Metal, stones, temple arms, glass and the glints (the modelled pieces number 10 to 35).
       expect(bling.meshes.length + bling.glints.length).toBeLessThanOrEqual(5)
-      expect(bling.parts.length).toBeGreaterThan(20)
+      expect(bling.parts.length).toBeGreaterThan(10)
       const drawn = new Set<THREE.Object3D>([...bling.meshes, ...bling.glints])
       let objects = 0
       for (const group of bling.groups) {
@@ -393,7 +406,7 @@ describe('avatar bling', { timeout: 30_000 }, () => {
 
   it('keeps every piece where it was modelled, and the moving ones moving', () => {
     const rig = rigs.get('male-adult-12')!
-    const bling = build('male-adult-12', 'bot-1')
+    const bling = build('male-adult-12', DRESSED)
     rig.root.updateMatrixWorld(true)
     bling.skeleton!.update()
     const metal = bling.meshes.find(mesh => mesh.name === 'avatar-bling-metal')!
@@ -428,7 +441,7 @@ describe('avatar bling', { timeout: 30_000 }, () => {
 
   it('hangs each chain from its own hinge: the chains lag the chest, the pendant rides the longest', () => {
     const rig = rigs.get('male-adult-12')!
-    const bling = build('male-adult-12', 'bot-1')
+    const bling = build('male-adult-12', DRESSED)
     expect(bling.chains.length).toBeGreaterThanOrEqual(2)
     const joints = bling.skeleton!.bones as THREE.Object3D[]
     // Every chain is a mount of the merged set (no extra draws), and the pendant hangs from the last.
@@ -461,6 +474,19 @@ describe('avatar bling', { timeout: 30_000 }, () => {
       rig.root.updateMatrixWorld(true)
       disposeAvatarBling(bling)
     }
+  })
+
+  it('a player without shades, grill or rings gets none of their pieces', () => {
+    const bare = Array.from({ length: 400 }, (_, i) => `bare-${i}`).find(seed => {
+      const look = getBlingLook('male-adult-12', seed)
+      return !look.grill && !look.shades && look.rings === 0
+    })!
+    const bling = build('male-adult-12', bare)
+    expect(bling.lowerGrill).toBeNull()
+    expect(bling.parts.some(part => /glasses|grill|ring/.test(part.name))).toBe(false)
+    // The jaw still opens without a grill to carry.
+    expect(() => updateAvatarBling(bling, 1, 1, false)).not.toThrow()
+    disposeAvatarBling(bling)
   })
 
   it('leaves nothing behind when disposed', () => {

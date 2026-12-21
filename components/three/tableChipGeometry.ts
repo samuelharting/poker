@@ -429,8 +429,8 @@ export function getChipEdgeNormalTexture() {
 }
 
 /** Printed values, low to high (red, blue, green, black, purple). Decorative: chip counts show bet size, not exact change. */
-/** Every chip on the table is worth the same (the size of a pile is the money), so they all read 20. */
-const CHIP_DENOMINATION_LABELS = ['20', '20', '20', '20', '20'] as const
+/** Every chip on the table is worth the same (the size of a pile is the money), so they all read 25. */
+const CHIP_DENOMINATION_LABELS = ['25', '25', '25', '25', '25'] as const
 
 /** Chip side band: clay body with six flush inserts running rim to rim. */
 export function getChipEdgeTexture(index: number) {

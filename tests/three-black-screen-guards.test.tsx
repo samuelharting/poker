@@ -14,7 +14,6 @@ import {
 import { ThreeErrorBoundary } from '@/components/three/ThreeErrorBoundary'
 import {
   ensureSafeCamera,
-  getSafePixelRatio,
   getSafeViewportSize,
   isCameraUsable,
 } from '@/components/three/cameraSafety'
@@ -155,14 +154,10 @@ describe('camera safety', () => {
     expect(camera.position.x).toBe(0)
   })
 
-  it('never sizes the canvas to 0 and caps the pixel ratio', () => {
+  it('never sizes the canvas to 0', () => {
     expect(getSafeViewportSize(0, 0, { width: 1440, height: 900 })).toEqual({ width: 1440, height: 900 })
     expect(getSafeViewportSize(Number.NaN, 800, null)).toBeNull()
     expect(getSafeViewportSize(1280, 720, null)).toEqual({ width: 1280, height: 720 })
-    expect(getSafePixelRatio(3, 1280 * 720, false)).toBe(1.5)
-    expect(getSafePixelRatio(2, 2560 * 1440, false)).toBe(1.15)
-    expect(getSafePixelRatio(Number.NaN, 1280 * 720, false)).toBe(1)
-    expect(getSafePixelRatio(0.5, 1280 * 720, true)).toBe(0.75)
   })
 })
 

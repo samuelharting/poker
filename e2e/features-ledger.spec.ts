@@ -5,7 +5,8 @@ import {
   closeAll,
   closeSettings,
   openSettings,
-  openSettingsTab,
+  openMore,
+  changeChips,
   snap,
   startTable,
   visible,
@@ -28,18 +29,13 @@ test('a player rebuys themselves and everyone gets the settle-up at the end of t
   const [host, guest] = players as [Player, Player]
   try {
     // Only the host moves arbitrary chips: take 600 off the guest.
-    const players_ = await openSettingsTab(host.page, 'Players')
-    const guestRow = players_.locator('.settings-player-row').filter({ hasText: guest.name })
-    await guestRow.getByLabel('Chip amount').fill('600')
-    await guestRow.getByRole('button', { name: `Remove $600 chips from ${guest.name}` }).click()
+    await changeChips(host, guest.name, -600)
     await waitForSnapshot(guest, state => state.players.find((p: any) => p.nickname === guest.name)?.stack === 400, 'host removed chips')
     await closeSettings(host.page)
 
-    // The guest is below the buy-in, so they can rebuy themselves from Settings > Ledger.
+    // The guest is below the buy-in, so they can rebuy themselves from the menu.
     const dialog = await openSettings(guest.page)
-    await dialog.getByRole('button', { name: 'Leaderboard', exact: true }).click()
-    await expect(dialog.getByText('Your night')).toBeVisible()
-    await dialog.getByRole('button', { name: 'Rebuy 1,000 chips' }).click()
+    await dialog.getByRole('button', { name: 'Rebuy', exact: true }).click()
     const confirm = guest.page.getByRole('alertdialog', { name: 'Rebuy 1,000 chips?' })
     await expect(confirm).toBeVisible()
     await snap(guest.page, 'ledger-rebuy-confirm-mobile')
@@ -49,13 +45,8 @@ test('a player rebuys themselves and everyone gets the settle-up at the end of t
     await expect(host.page.getByRole('status').filter({ hasText: `${guest.name} rebought $1,000` })).toBeVisible()
     expect(ledgerRow(guest, guest.name)).toMatchObject({ boughtIn: 1400, chips: 1400, net: 0, rebuys: 1 })
 
-    // At the full stack another rebuy is refused, with the reason on screen.
-    await expect(dialog.getByRole('button', { name: 'Rebuy 1,000 chips' })).toBeDisabled()
-
-    // Winners get a Venmo pay link.
-    await dialog.getByLabel('Venmo username').fill('ldg-guest')
-    await dialog.getByRole('button', { name: 'Save Venmo' }).click()
-    await waitForSnapshot(guest, () => ledgerRow(guest, guest.name)?.venmoUsername === '@ldg-guest', 'venmo saved')
+    // At the full stack there is nothing to top up: the row is gone.
+    await expect(dialog.getByRole('button', { name: 'Rebuy', exact: true })).toHaveCount(0)
     await closeSettings(guest.page)
 
     // Play one hand so somebody is up and somebody is down.
@@ -66,10 +57,14 @@ test('a player rebuys themselves and everyone gets the settle-up at the end of t
 
     // The host ends the night: everyone sees the settle-up card.
     const hostDialog = await openSettings(host.page)
-    await hostDialog.getByRole('button', { name: 'Leaderboard', exact: true }).click()
-    await hostDialog.getByRole('button', { name: 'End night: show everyone' }).click()
+    await openMore(hostDialog)
+    await hostDialog.getByRole('button', { name: 'Settle up' }).click()
     const card = guest.page.getByRole('dialog', { name: 'Settle up' })
     await expect(card).toBeVisible()
+    // Winners get a Venmo pay link once they give their name here.
+    await card.getByLabel('Venmo username').fill('ldg-guest')
+    await card.getByRole('button', { name: 'Save', exact: true }).click()
+    await waitForSnapshot(guest, () => ledgerRow(guest, guest.name)?.venmoUsername === '@ldg-guest', 'venmo saved')
     await expect(card.locator('.ledger-payment')).toHaveCount(1)
     await expect(card.locator('.ledger-payment')).toContainText(/pays?/)
     const ledger = guest.tap.snapshot.ledger
@@ -79,7 +74,7 @@ test('a player rebuys themselves and everyone gets the settle-up at the end of t
       await expect(card.getByRole('link', { name: /on Venmo/ })).toHaveAttribute('href', /venmo\.com\/u\/ldg-guest\?txn=pay&amount=\d+&note=Poker/)
     }
     await snap(guest.page, 'ledger-settle-card-mobile')
-    await snap(host.page, 'ledger-settle-tab-desktop')
+    await snap(host.page, 'ledger-settle-card-desktop')
     await card.getByRole('button', { name: 'Close' }).click()
     await expect(card).toHaveCount(0)
   } catch (error) {

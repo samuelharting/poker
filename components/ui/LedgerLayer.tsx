@@ -6,6 +6,7 @@ import { emitTableSound } from '@/lib/audio/tableSoundBus'
 import {
   REBUY_REQUEST_EVENT,
   SettleUpSummary,
+  VenmoField,
   formatRebuyCash,
   formatStackChips,
   getRebuyStatus,
@@ -322,6 +323,13 @@ export function LedgerLayer({
             </div>
             <div className="ledger-settle-body">
               <SettleUpSummary ledger={ledger} yourId={yourId} inHand={tableState.phase === 'in_hand'} />
+              {rebuy.row && (
+                <VenmoField
+                  saved={rebuy.row.venmoUsername ?? ''}
+                  isConnected={isConnected}
+                  onSave={venmoUsername => onSendLedgerMessage({ type: 'set_venmo', venmoUsername })}
+                />
+              )}
             </div>
           </div>
         </div>

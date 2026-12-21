@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { sparkleTextureData } from './companion3D'
 
 /**
- * The player's own chips on the felt. Every chip is worth the same and a buy-in is 50 of them ($20 chips), so
+ * The player's own chips on the felt. Every chip is worth the same and a buy-in is 40 of them ($25 chips), so
  * the size of the pile is the money: a short stack is a chip or two, five buy-ins is five times
  * the chips, standing in six towers. All one colour, except a few black chips on top of a big stack.
  *
@@ -17,7 +17,7 @@ import { sparkleTextureData } from './companion3D'
  */
 
 /** Hard cap on visible chips per seat. */
-export const PERSONAL_STACK_MAX_CHIPS = 168
+export const PERSONAL_STACK_MAX_CHIPS = 132
 
 /** Everybody's chips are red; a big stack wears a few black ones on top (indices into CHIP_DENOMINATIONS). */
 const RED = 0
@@ -99,7 +99,7 @@ function column(
 const crowned = (black: number) => (level: number, levels: number) => (levels - level <= black ? BLACK : RED)
 
 /** Chips on the felt for one starting stack. Every chip is worth the same: twice the money is twice the chips. */
-export const CHIPS_PER_BUY_IN = 50
+export const CHIPS_PER_BUY_IN = 40
 
 /** Where the piles go, in the order they are started, and each one's share of the chips once all six stand. */
 const SPOTS = [
@@ -113,7 +113,7 @@ const SPOTS = [
 
 /** Piles for this many chips: one short pile, then pairs, then rows of towers. */
 function pileCount(chips: number) {
-  return chips <= 8 ? 1 : chips <= 24 ? 2 : chips <= 40 ? 3 : chips <= 75 ? 4 : chips <= 95 ? 5 : 6
+  return chips <= 8 ? 1 : chips <= 20 ? 2 : chips <= 45 ? 3 : chips <= 68 ? 4 : chips <= 85 ? 5 : 6
 }
 
 function tierOf(ratio: number): PersonalStackTier {
@@ -121,7 +121,7 @@ function tierOf(ratio: number): PersonalStackTier {
 }
 
 /**
- * The stack as chips. The size of the pile IS the money: 50 chips a buy-in, all worth the same,
+ * The stack as chips. The size of the pile IS the money: 40 chips a buy-in, all worth the same,
  * so five buy-ins stand five times as big as one and a short stack is a chip or two. Only the
  * height cap (and PERSONAL_STACK_MAX_CHIPS) stops a monster stack from growing further.
  */

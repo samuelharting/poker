@@ -264,14 +264,27 @@ export async function closeSettings(page: Page) {
   await expect(dialog).toBeHidden()
 }
 
-/** Table menu sections (the rail on the left; a strip on phones). */
-export type SettingsTab = 'My view' | 'Sound' | 'My avatar' | 'Game rules' | 'Table rules' | 'Players' | 'Table tools' | 'Leaderboard'
+/** The table menu is one page; the rare host rules sit under "More". */
+export async function openMore(dialog: Locator) {
+  const more = dialog.getByRole('button', { name: 'More', exact: true })
+  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click()
+}
 
-export async function openSettingsTab(page: Page, tab: SettingsTab): Promise<Locator> {
-  const dialog = await openSettings(page)
-  // Prefix match: host-only tabs also carry a "Host" badge.
-  await dialog.getByRole('tab', { name: tab === 'Players' ? /^Players \(\d+\)/ : new RegExp(`^${tab}`) }).click()
-  return dialog
+/** Host: remove someone (the menu asks once more first). */
+export async function removePlayer(host: Player, name: string) {
+  const dialog = await openSettings(host.page)
+  await dialog.getByRole('button', { name: `Remove ${name}`, exact: true }).click()
+  await dialog.getByRole('button', { name: 'Yes, remove' }).click()
+  await closeSettings(host.page)
+}
+
+/** Host: add (or with a minus, take) chips. */
+export async function changeChips(host: Player, name: string, amount: number) {
+  const dialog = await openSettings(host.page)
+  const open = dialog.getByRole('button', { name: `Change ${name}'s chips`, exact: true })
+  if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click()
+  await dialog.getByLabel('Chip amount').fill(String(Math.abs(amount)))
+  await dialog.getByRole('button', { name: amount > 0 ? 'Add' : 'Take', exact: true }).click()
 }
 
 export interface TableSettingsInput {
@@ -285,35 +298,29 @@ export interface TableSettingsInput {
   sevenTwo?: boolean
 }
 
+/** Numbers save when you leave the box, the rest at once. */
 export async function saveTableSettings(page: Page, input: TableSettingsInput) {
-  const dialog = await openSettingsTab(page, 'Game rules')
-  if (input.smallBlind !== undefined) await dialog.getByLabel('Small blind').fill(String(input.smallBlind))
-  if (input.bigBlind !== undefined) await dialog.getByLabel('Big blind').fill(String(input.bigBlind))
-  if (input.startingStack !== undefined) await dialog.getByLabel('Starting stack').fill(String(input.startingStack))
-  if (input.actionTimerSeconds !== undefined) {
-    await dialog.getByLabel('Turn timer (seconds)').fill(String(input.actionTimerSeconds))
+  const dialog = await openSettings(page)
+  await openMore(dialog)
+  const number = async (label: string, value: number | undefined) => {
+    if (value === undefined) return
+    await dialog.getByLabel(label, { exact: true }).fill(String(value))
+    await dialog.getByLabel(label, { exact: true }).press('Enter')
+    await expect(dialog.getByLabel(label, { exact: true })).toHaveValue(String(value))
   }
-  if (input.nextHandDelaySeconds !== undefined) {
-    await dialog.getByLabel('Pause between hands (seconds)').fill(String(input.nextHandDelaySeconds))
-  }
-  if (input.rabbitHunting !== undefined) {
-    await setSwitch(dialog, 'Rabbit hunting', input.rabbitHunting)
-  }
+  await number('Small blind', input.smallBlind)
+  await number('Big blind', input.bigBlind)
+  await number('Starting stack', input.startingStack)
+  await number('Turn time', input.actionTimerSeconds)
+  await number('Pause between hands', input.nextHandDelaySeconds)
+  if (input.rabbitHunting !== undefined) await setSwitch(dialog, 'Rabbit hunting', input.rabbitHunting)
   if (input.sevenTwo !== undefined) {
-    await setSwitch(dialog, '7-2 bounty', input.sevenTwo)
+    await dialog.getByLabel('7-2 bounty').selectOption(input.sevenTwo ? 'small_blind' : 'off')
   }
   if (input.bountyPercent !== undefined) {
-    await dialog.getByRole('button', { name: '% of the buy-in' }).click()
-    await dialog.getByLabel('Bounty % of buy-in').fill(String(input.bountyPercent))
+    await dialog.getByLabel('7-2 bounty').selectOption('percent')
+    await number('Bounty percent', input.bountyPercent)
   }
-  const save = dialog.getByRole('button', { name: /Save table settings|Save for next hand/ })
-  await expect(save).toBeEnabled()
-  await save.click()
-  await expect(dialog.getByRole('button', { name: /Save table settings|Save for next hand/ })).toBeDisabled({ timeout: 15_000 })
-}
-
-export function ruleRow(dialog: Locator, name: string): Locator {
-  return dialog.locator('.sm-row').filter({ hasText: name })
 }
 
 /** On/off settings are switches (role=switch, named by their label). */

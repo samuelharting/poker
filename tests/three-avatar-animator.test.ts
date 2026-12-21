@@ -335,12 +335,15 @@ describe('flick-off, pass-out and reactions', () => {
 
   it('sways more the drunker they are', () => {
     const swayAt = (drunkLevel: number) => {
-      let max = 0
+      // The swing, side to side: how each player habitually slouches is not sway.
+      let max = Number.NEGATIVE_INFINITY
+      let min = Number.POSITIVE_INFINITY
       for (let step = 0; step < 120; step += 1) {
         const pose = computeAvatarTargetPose(createAvatarAnimatorState('p1'), input({ reducedMotion: false, drunkLevel, time: step * 0.1 }))
-        max = Math.max(max, Math.abs(pose.bones.Torso[2]))
+        max = Math.max(max, pose.bones.Torso[2])
+        min = Math.min(min, pose.bones.Torso[2])
       }
-      return max
+      return max - min
     }
     expect(swayAt(8)).toBeGreaterThan(swayAt(2) * 2)
   })

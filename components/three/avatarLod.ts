@@ -1,3 +1,4 @@
+import { rememberedLevel } from './adaptiveFrameBudget'
 import { getDeviceTier, type DeviceTier } from './deviceTier'
 
 /**
@@ -9,8 +10,9 @@ import { getDeviceTier, type DeviceTier } from './deviceTier'
  * its face shapes and the Hair cards untouched, the SAME skeleton, mesh and
  * material names, and every texture at half the full player's size.
  *
- * The choice is made once, when a seat's avatar loads, from the device's START
- * tier (deviceTier.ts): tiers 2 and 3 get the LOD, tiers 0 and 1 the full body.
+ * The choice is made once per page, from the device's START tier (deviceTier.ts)
+ * or the tier the frame budget ended on last visit, whichever is lower: tiers 2
+ * and 3 get the LOD, tiers 0 and 1 the full body.
  * It is not swapped live when the frame budget moves later: a swap would rebuild
  * the seat (rig fit, style, bling, face) mid-hand.
  *
@@ -24,10 +26,17 @@ export function avatarLodPath(path: string): string {
   return path.replace(/\.glb$/i, '-lod1.glb')
 }
 
+/** Whether a loaded model file is this person, in either detail. */
+export function isAvatarFileOf(loadedPath: string, path: string): boolean {
+  return loadedPath === path || loadedPath === avatarLodPath(path)
+}
+
 /** Whether a device starting on `tier` loads the low-poly players. */
 export function avatarLodForTier(tier: DeviceTier): boolean {
   return tier >= AVATAR_LOD_MIN_TIER
 }
+
+let chosen: boolean | null = null
 
 /**
  * The LOD choice for this page. Dev A/B: window.__pokerAvatarLod = true / false
@@ -38,5 +47,7 @@ export function avatarLodWanted(): boolean {
     const forced = (globalThis as { __pokerAvatarLod?: boolean }).__pokerAvatarLod
     if (typeof forced === 'boolean') return forced
   }
-  return avatarLodForTier(getDeviceTier())
+  // Fixed on first ask: the budget may store another tier while people are still sitting down.
+  chosen ??= avatarLodForTier(getDeviceTier()) || (rememberedLevel() ?? 0) >= AVATAR_LOD_MIN_TIER
+  return chosen
 }

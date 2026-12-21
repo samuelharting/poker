@@ -2,10 +2,8 @@ import type { TableState } from '../lib/poker/types'
 import type { ShowCardsMode } from '../lib/poker/types'
 import {
   normalizeEmail,
-  normalizePlayerAvatarCustomization,
   normalizeVenmoUsername,
   validatePlayerProfile,
-  type PlayerAvatarCustomization,
 } from '../lib/profile'
 import { isBlindScheduleId, type BlindScheduleId } from '../lib/poker/blindSchedule'
 import { DRINK_EVENT_KINDS, EMPTY_DRINK_STATE, type DrinkEvent, type DrinkKind, type PlayerDrinkState } from '../lib/drinks'
@@ -64,12 +62,12 @@ export type C2SMessage =
     /** Legacy profile fields accepted for older clients, but no longer collected. */
     email?: string
     venmoUsername?: string
-    avatar?: PlayerAvatarCustomization
     reconnectToken?: string
     /** What this client understands (see SNAPSHOT_KEPT_CAPABILITY). Older clients send none. */
     caps?: string[]
   }
-  | { type: 'update_avatar'; avatar: PlayerAvatarCustomization }
+  /** Older clients only: looks are drawn by the table (lib/tableLook), so it changes nothing. */
+  | { type: 'update_avatar' }
   | { type: 'seat_me'; seatIndex?: number }
   | { type: 'start_game' }
   | { type: 'add_bots'; count: number }
@@ -329,20 +327,16 @@ export function parseC2S(raw: string): C2SMessage | null {
           parsed.reconnectToken === undefined || typeof parsed.reconnectToken === 'string'
             ? parsed.reconnectToken
             : undefined
-        const avatar = parsed.avatar === undefined
-          ? undefined
-          : normalizePlayerAvatarCustomization(parsed.avatar)
         const caps = Array.isArray(parsed.caps)
           ? parsed.caps.filter((cap): cap is string => KNOWN_CLIENT_CAPS.has(cap as string))
           : []
-        const profile = validatePlayerProfile({ nickname, email, venmoUsername, avatar })
+        const profile = validatePlayerProfile({ nickname, email, venmoUsername })
         return profile.ok
           ? {
             type,
             nickname,
             email: profile.profile.email,
             venmoUsername: profile.profile.venmoUsername,
-            ...(profile.profile.avatar ? { avatar: profile.profile.avatar } : {}),
             reconnectToken,
             ...(caps.length ? { caps } : {}),
           }
@@ -350,9 +344,7 @@ export function parseC2S(raw: string): C2SMessage | null {
       }
 
       case 'update_avatar':
-        return isObject(parsed.avatar)
-          ? { type, avatar: normalizePlayerAvatarCustomization(parsed.avatar) }
-          : null
+        return { type }
 
       case 'seat_me': {
         if (parsed.seatIndex === undefined) {

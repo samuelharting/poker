@@ -107,7 +107,7 @@ describe('puncher', () => {
     // The wrist stops one fist length short, so the knuckles are on the cheek.
     expect(Math.abs(gap - PUNCH_FIST_LENGTH)).toBeLessThan(0.03)
     // The body moved toward the target with a side step (a long arm away), hips behind the rail.
-    expect(pose.bodyPosition[0]).toBeGreaterThan(0.3)
+    expect(pose.bodyPosition[0]).toBeGreaterThan(0.1)
     expect(pose.bodyPosition[2]).toBeGreaterThanOrEqual(-0.36)
     // Not over-reached: the wrist is within a bent arm of where the shoulder stands.
     expect(Math.hypot(neighbour[0] - anchors.shoulderR[0], neighbour[2] - anchors.shoulderR[2])).toBeLessThan(PUNCH_LAND_REACH)

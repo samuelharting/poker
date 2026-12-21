@@ -139,156 +139,10 @@
    square-ish corners, plain UI type, gold only for the choice made
    ============================================================ */
 
-.room-shell[data-skin='pn'] .settings-modal.sm-dialog {
-  border-color: #383c41;
-  border-radius: 12px;
-  background: #1f2124;
-}
-
-.room-shell[data-skin='pn'] .sm-header {
-  padding: 14px 18px;
-}
-
-.room-shell[data-skin='pn'] .sm-title {
-  font: 800 18px / 1.15 var(--font-ui);
-  letter-spacing: 0;
-}
-
-.room-shell[data-skin='pn'] .sm-subtitle {
-  font-size: 13px;
-}
-
-.room-shell[data-skin='pn'] .sm-dialog .sm-header-actions .btn-subtle {
-  min-height: 36px;
-  padding-inline: 14px;
-  border-radius: 8px;
-  font: 700 13px / 1 var(--font-ui);
-}
-
-.room-shell[data-skin='pn'] .sm-rail {
-  background: #1a1c1f;
-}
-
-.room-shell[data-skin='pn'] .sm-tab {
-  min-height: 40px;
-  border-radius: 8px;
-  font: 600 14px / 1.2 var(--font-ui);
-}
-
-.room-shell[data-skin='pn'] .sm-tab.is-active {
-  background: #2c2f33;
-  box-shadow: inset 3px 0 0 #f2c94c;
-  color: #fff;
-}
-
-.room-shell[data-skin='pn'] .sm-panel-title {
-  font: 800 20px / 1.2 var(--font-ui);
-  letter-spacing: 0;
-}
-
-.room-shell[data-skin='pn'] .sm-panel-intro {
-  font-size: 13.5px;
-}
-
-.room-shell[data-skin='pn'] .sm-group-title {
-  color: #8a9097;
-  font: 700 11px / 1 var(--font-ui);
-  letter-spacing: 0.1em;
-}
-
-.room-shell[data-skin='pn'] .sm-card {
-  border-color: #33373c;
-  border-radius: 10px;
-  background: #25282b;
-}
-
-.room-shell[data-skin='pn'] .sm-row-label {
-  font: 700 14.5px / 1.25 var(--font-ui);
-}
-
-.room-shell[data-skin='pn'] .sm-row-help {
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.room-shell[data-skin='pn'] .sm-seg {
-  border-color: #3a3e43;
-  border-radius: 8px;
-  background: #1a1c1f;
-}
-
-.room-shell[data-skin='pn'] .sm-seg-option {
-  border-radius: 6px;
-  font: 600 13.5px / 1.2 var(--font-ui);
-}
-
-.room-shell[data-skin='pn'] .sm-seg-option.is-active {
-  background: linear-gradient(180deg, #ffe27a 0%, #f2c43c 100%);
-  box-shadow: inset 0 -2px 0 rgba(150, 105, 10, 0.3);
-  color: #231b05;
-}
-
-.room-shell[data-skin='pn'] .sm-view-option {
-  border-radius: 10px;
-}
-
-.room-shell[data-skin='pn'] .sm-view-title {
-  font: 800 22px / 1 var(--font-ui);
-}
-
-.room-shell[data-skin='pn'] .sm-field input {
-  border-color: #4a4e53;
-  border-radius: 8px;
-  background: #16181a;
-}
-
-.room-shell[data-skin='pn'] .sm-field input:focus {
-  border-color: #f2c94c;
-  box-shadow: 0 0 0 3px rgba(242, 201, 76, 0.2);
-}
-
-.room-shell[data-skin='pn'] .sm-dialog :is(.sm-tab, .sm-seg-option, .sm-switch, .sm-view-option, .btn-subtle, input):focus-visible {
-  outline: 2px solid #f2c94c;
-  outline-offset: 2px;
-}
-
 /* Phones: the section strip reads as tabs, not big pills */
-@media (max-width: 760px) {
-  .room-shell[data-skin='pn'] .sm-tab {
-    min-height: 36px;
-    padding: 0 12px;
-    border: 1px solid #383c41;
-    border-radius: 8px;
-    font-size: 13.5px;
-  }
-
-  .room-shell[data-skin='pn'] .sm-tab.is-active {
-    border-color: #f2c94c;
-    box-shadow: none;
-  }
-
-  .room-shell[data-skin='pn'] .sm-title {
-    font-size: 17px;
-  }
-
-  .room-shell[data-skin='pn'] .sm-dialog .sm-header-actions .btn-subtle {
-    min-height: 34px;
-    padding-inline: 12px;
-  }
-}
 
 /* Two-choice segments (bounty size, card colours) split the width evenly
    instead of wrapping one long label under the other */
-.room-shell[data-skin='pn'] .sm-subrow .sm-seg {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-}
-
-.room-shell[data-skin='pn'] .sm-subrow .sm-seg-option {
-  min-height: 40px;
-  white-space: normal;
-  text-align: center;
-}
 
 /* ============================================================
    LOG and CHAT: one panel style, one header style
@@ -831,16 +685,6 @@
 
 /* ---- Acting seat: a soft gold glow that breathes (no movement) ---- */
 
-@keyframes pnR3ActGlow {
-  from { box-shadow: 0 0 0 2px var(--pn-acting, var(--pn-gold)), 0 0 10px rgba(242, 201, 76, 0.25); }
-  to { box-shadow: 0 0 0 2px var(--pn-acting, var(--pn-gold)), 0 0 22px rgba(242, 201, 76, 0.55); }
-}
-
-@keyframes pnR3ActGlowLow {
-  from { box-shadow: 0 0 0 2px #ff6b61, 0 0 10px rgba(255, 107, 97, 0.3); }
-  to { box-shadow: 0 0 0 2px #ff6b61, 0 0 22px rgba(255, 107, 97, 0.6); }
-}
-
 .room-shell[data-skin='pn'] .mobile-edge-seat.is-acting .mobile-edge-seat-timer {
   font-size: 12px;
 }
@@ -853,11 +697,6 @@
 }
 
 /* Until your first look: the backs give a slow gold glow, inviting a tap */
-
-@keyframes pnR3PeekInvite {
-  from { box-shadow: 0 6px 12px rgba(0, 0, 0, 0.35), 0 0 0 0 rgba(242, 201, 76, 0); }
-  to { box-shadow: 0 6px 12px rgba(0, 0, 0, 0.35), 0 0 0 2px rgba(242, 201, 76, 0.75), 0 0 14px rgba(242, 201, 76, 0.4); }
-}
 
 /* The hint: a small pill on the lower part of the cards, with an eye glyph */
 .room-shell[data-skin='pn'] [data-layout='2d'] .mobile-hero-lane .own-hand-peek-hint {
@@ -1372,21 +1211,6 @@
 /* Big pot or all-in showdown: gold glow on the result and the winner,
    held a little longer before it fades */
 
-@keyframes pnR4BigIn {
-  from { opacity: 0; scale: 0.92; }
-  to { opacity: 1; scale: 1; }
-}
-
-@keyframes pnR4BigGlow {
-  from { box-shadow: 0 0 0 1px rgba(242, 201, 76, 0.4), 0 0 18px rgba(242, 201, 76, 0.3), 0 8px 22px rgba(0, 0, 0, 0.45); }
-  to { box-shadow: 0 0 0 1px rgba(242, 201, 76, 0.6), 0 0 38px rgba(242, 201, 76, 0.6), 0 8px 22px rgba(0, 0, 0, 0.45); }
-}
-
-@keyframes pnR4BigGlowSeat {
-  from { box-shadow: 0 0 0 2px #f2c94c, 0 0 14px rgba(242, 201, 76, 0.35); }
-  to { box-shadow: 0 0 0 2px #f2c94c, 0 0 32px rgba(242, 201, 76, 0.7); }
-}
-
 /* Pot-to-winner chips: gold ones, a touch bigger */
 .pn-flight-chip.is-win {
   width: 20px;
@@ -1865,21 +1689,6 @@
 
 /* ---- Table menu on phones: every section tab stays on screen (they wrap
    into rows) instead of hiding off the right edge of a scroll strip ---- */
-@media (max-width: 560px) {
-  .sm-rail {
-    overflow-x: visible;
-  }
-
-  .sm-tablist {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .sm-tab {
-    min-height: 36px;
-    padding: 0 12px;
-  }
-}
 
 /* The one-time "Hold Space or click to look" hint: big enough to read. */
 .table-scene[data-desktop-three='true'] .own-hand-peek-hint {

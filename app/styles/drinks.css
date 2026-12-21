@@ -490,14 +490,6 @@
 
 /* Everything you read or decide with stays sharp: the action tray, menus,
    dialogs, chat, the player popup, the cashier and your own plate. */
-:root[data-drunk-tier] :is(
-  .betting-tray, .mobile-betting-panel, .settings-modal, .targeted-emote-panel,
-  .social-dock, [role='dialog'], [role='alertdialog'], .ledger-busted-card,
-  .hero-bottom-summary, .cinematic-seat.is-local-player, .table-side-panels,
-  .hero-inline-status, .pre-action-dock
-) {
-  text-shadow: none;
-}
 
 /* Card faces never get a ghosted second rank/suit: a doubled "J" reads as
    an extra jack. Blur and sway are fine; a copied face is not. */
@@ -647,60 +639,16 @@
   100% { translate: 0 0; scale: 1; }
 }
 
-@keyframes drunk-hic-pop {
-  0% { opacity: 0; scale: 0.5; translate: -50% 12px; rotate: -10deg; }
-  12% { opacity: 1; scale: 1.2; translate: -50% -6px; rotate: 5deg; }
-  26% { scale: 0.95; rotate: -3deg; }
-  70% { opacity: 1; scale: 1; translate: -50% -16px; rotate: -1deg; }
-  100% { opacity: 0; scale: 0.96; translate: -50% -34px; rotate: 0deg; }
-}
-
 @keyframes drunk-button-wobble {
   0%, 100% { rotate: 0deg; translate: 0 0; }
   30% { rotate: -1.6deg; translate: -2px 1px; }
   62% { rotate: 1.3deg; translate: 2px -1px; }
 }
 
-@keyframes drunk-sip-glass {
-  0% { opacity: 0; translate: 0 70px; rotate: 8deg; }
-  16% { opacity: 1; translate: 0 0; rotate: 0deg; }
-  40% { rotate: -42deg; translate: -8px -26px; }
-  58% { rotate: -52deg; translate: -10px -30px; }
-  78% { rotate: -8deg; translate: 0 -6px; opacity: 1; }
-  100% { rotate: 0deg; translate: 0 50px; opacity: 0; }
-}
-
 @keyframes drunk-wash {
   0% { opacity: 0; }
   20% { opacity: 1; }
   100% { opacity: 0; }
-}
-
-@keyframes drunk-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes drunk-eyelid-close {
-  0% { scale: 1 0; }
-  30% { scale: 1 0.55; }
-  42% { scale: 1 0.2; }
-  70% { scale: 1 0.78; }
-  80% { scale: 1 0.6; }
-  100% { scale: 1 0.86; }
-}
-
-@keyframes drunk-eyelid-open {
-  0% { scale: 1 0.9; }
-  30% { scale: 1 0.35; }
-  42% { scale: 1 0.75; }
-  70% { scale: 1 0.1; }
-  100% { scale: 1 0; }
-}
-
-@keyframes drunk-z-float {
-  0%, 100% { translate: 0 0; opacity: 0.55; }
-  50% { translate: 3px -8px; opacity: 1; }
 }
 
 @keyframes drink-count-pop {
@@ -777,17 +725,6 @@
   .drink-button-glyph {
     transition: none;
   }
-}
-
-@keyframes drink-toast-fade {
-  0% { opacity: 0; }
-  8%, 90% { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-@keyframes drunk-fade-out {
-  from { opacity: 1; }
-  to { opacity: 0; }
 }
 
 /* Classic dot meter: half pips */

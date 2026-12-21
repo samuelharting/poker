@@ -16,12 +16,9 @@ import { useIsTwoDLayout } from '@/lib/layoutMode'
 import { preloadDesktopRoom3D } from '@/lib/preloadRoom3D'
 import { isAllowedEmote, sanitizeText } from '@/shared/protocol'
 import {
-  DEFAULT_PLAYER_AVATAR_CUSTOMIZATION,
   applyTabNickname,
   loadStoredPlayerProfile,
-  normalizePlayerAvatarCustomization,
   saveStoredPlayerProfile,
-  type PlayerAvatarCustomization,
   type PlayerProfile,
 } from '@/lib/profile'
 import { TABLE_ROOM_CODE } from '@/lib/roomCode'
@@ -38,6 +35,7 @@ import { DrinkProvider } from '@/components/table/DrinkContext'
 import { MembershipLayer } from '@/components/ui/MembershipLayer'
 import { LedgerLayer } from '@/components/ui/LedgerLayer'
 import { LeaderboardLayer } from '@/components/ui/LeaderboardLayer'
+import type { TableSettingsUpdate } from '@/components/table/SettingsModal'
 import type { LedgerC2SMessage } from '@/components/table/LedgerPanel'
 import { LeaveGameDialog } from '@/components/table/LeaveGameDialog'
 import { takeStartNewGameRequest } from '@/lib/tableStatus'
@@ -104,11 +102,7 @@ export default function RoomPage() {
 }
 
 function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProfile }) {
-  const [currentProfile, setCurrentProfile] = useState<PlayerProfile>(() => ({
-    ...profile,
-    avatar: normalizePlayerAvatarCustomization(profile.avatar),
-  }))
-  const [startingStackSetting, setStartingStackSetting] = useState(1000)
+  const [currentProfile, setCurrentProfile] = useState(profile)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [suitColorMode, setSuitColorMode] = useState<'two' | 'four'>('two')
   const [sceneMode, setSceneMode] = useState<SceneMode>('classic')
@@ -185,6 +179,10 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
 
   const seatedMe = tableState?.players.find(player => player.id === yourId)
   const lobbyMe = tableState?.lobbyPlayers.find(player => player.id === yourId)
+  const standUp = useCallback(() => {
+    setLeaveDialogOpen(false)
+    if (yourId) sendMessage({ type: 'set_player_spectator', targetId: yourId, spectator: true })
+  }, [sendMessage, yourId])
   // Leave seat (2D top bar): stand up to the rail, keeping your chips.
   const handleLeaveSeat = useCallback(() => {
     if (!yourId) return
@@ -197,16 +195,6 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
   const handleResetTable = useCallback((options?: { confirmMidHand?: boolean }) => {
     sendMessage(options?.confirmMidHand ? { type: 'reset_table', confirmMidHand: true } : { type: 'reset_table' })
   }, [sendMessage])
-
-  useEffect(() => {
-    const storedStack = sessionStorage.getItem(`poker_starting_stack_${roomCode}`)
-    const parsed = storedStack ? Number(storedStack) : NaN
-    if (Number.isFinite(parsed) && parsed > 0) {
-      setStartingStackSetting(parsed)
-    } else {
-      setStartingStackSetting(1000)
-    }
-  }, [roomCode])
 
   useEffect(() => {
     const storedSuitMode = sessionStorage.getItem('poker_suit_color_mode')
@@ -229,11 +217,6 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
     setSoundPreferences(loadPokerSoundPreferences())
     setSoundPreferencesReady(true)
   }, [])
-
-  const rememberStartingStack = useCallback((value: number) => {
-    setStartingStackSetting(value)
-    sessionStorage.setItem(`poker_starting_stack_${roomCode}`, String(value))
-  }, [roomCode])
 
   // Mirror the setting on <html> too, so cards rendered outside the table scene
   // (portals, modals, toasts) get the same four-color suits.
@@ -260,39 +243,9 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
     })
   }, [])
 
-  const handleUpdateSettings = useCallback((settings: {
-    smallBlind?: number
-    bigBlind?: number
-    startingStack?: number
-    actionTimerDuration?: number
-    autoStartDelay?: number
-    rabbitHuntingEnabled?: boolean
-    sevenTwoRuleEnabled?: boolean
-    sevenTwoBountyPercent?: number
-    sevenTwoBountyMode?: 'small_blind' | 'percent'
-    funModeEnabled?: boolean
-    blindSchedule?: import('@/lib/poker/blindSchedule').BlindScheduleId
-  }) => {
-    if (typeof settings.startingStack === 'number' && Number.isFinite(settings.startingStack)) {
-      rememberStartingStack(settings.startingStack)
-    }
+  const handleUpdateSettings = useCallback((settings: TableSettingsUpdate) => {
     sendMessage({ type: 'update_table_settings', ...settings })
-  }, [rememberStartingStack, sendMessage])
-
-  const handleUpdateAvatar = useCallback((avatar: PlayerAvatarCustomization) => {
-    const normalizedAvatar = normalizePlayerAvatarCustomization(avatar)
-    const savedProfile = saveStoredPlayerProfile({
-      ...currentProfile,
-      avatar: normalizedAvatar,
-    })
-
-    if (!savedProfile) {
-      return
-    }
-
-    setCurrentProfile(savedProfile)
-    sendMessage({ type: 'update_avatar', avatar: normalizedAvatar })
-  }, [currentProfile, sendMessage])
+  }, [sendMessage])
 
   const handleLedgerMessage = useCallback((message: LedgerC2SMessage) => {
     if (message.type === 'set_venmo') {
@@ -329,9 +282,6 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
   const handleRemovePlayer = useCallback((targetId: string) => sendMessage({ type: 'remove_player', targetId }), [sendMessage])
   const handleAdjustPlayerStack = useCallback((targetId: string, amount: number) => {
     sendMessage({ type: 'adjust_player_stack', targetId, amount })
-  }, [sendMessage])
-  const handleSetPlayerSpectator = useCallback((targetId: string, spectator: boolean) => {
-    sendMessage({ type: 'set_player_spectator', targetId, spectator })
   }, [sendMessage])
   const handleSetShowCards = useCallback((mode: ShowCardsMode) => sendMessage({ type: 'set_show_cards', mode }), [sendMessage])
   const handlePeekCards = useCallback((peeking: boolean) => sendMessage({ type: 'peek_cards', peeking }), [sendMessage])
@@ -413,13 +363,11 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
           yourId={yourId}
           isHost={isHost}
           isConnected={isConnected}
-          startingStackSetting={startingStackSetting}
           settingsOpen={settingsOpen}
           suitColorMode={suitColorMode}
           sceneMode={sceneMode}
           soundMuted={soundPreferences.muted}
           soundVolume={soundPreferences.volume}
-          avatarCustomization={currentProfile.avatar ?? DEFAULT_PLAYER_AVATAR_CUSTOMIZATION}
           onAction={sendAction}
           onStartGame={handleStartGame}
           onAddBots={handleAddBots}
@@ -430,7 +378,6 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
           onUpdateSettings={handleUpdateSettings}
           onRemovePlayer={handleRemovePlayer}
           onAdjustPlayerStack={handleAdjustPlayerStack}
-          onSetPlayerSpectator={handleSetPlayerSpectator}
           onSeatMe={seatMe}
           onSetShowCards={handleSetShowCards}
           onRequestCardReveal={handleRequestCardReveal}
@@ -439,7 +386,6 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
           onSetSceneMode={handleSceneMode}
           onSetSoundMuted={handleSetSoundMuted}
           onSetSoundVolume={handleSetSoundVolume}
-          onUpdateAvatar={handleUpdateAvatar}
           onSoundCue={playSoundCue}
           onPeekCards={handlePeekCards}
           onCloseSettings={handleCloseSettings}
@@ -521,6 +467,8 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
         lastPerson={lastPersonHere}
         onLeave={() => leaveNow(false)}
         onLeaveAndReset={() => leaveNow(true)}
+        // The 2D toolbar has its own Leave seat.
+        onWatch={!isTwoDLayout && seatedMe && !lobbyMe?.isSpectator ? standUp : undefined}
         onCancel={closeLeaveDialog}
       />
 

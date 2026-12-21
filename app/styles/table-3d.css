@@ -780,6 +780,34 @@
   color: var(--c-text-on-brass, #1a1206);
 }
 
+/* A canvas that lost its GPU is painted white by the browser: show the dark room colour instead. */
+.desktop-3d-stage[data-webgl-status='error'] {
+  background: radial-gradient(ellipse at 50% 55%, #1d2a22 0%, #100d0a 70%);
+}
+.desktop-3d-stage[data-webgl-status='error'] .desktop-3d-canvas {
+  visibility: hidden;
+}
+
+/* The way out while a lost 3D table comes back (inside the status card in the middle of the stage). */
+.three-webgl-status .three-status-flat {
+  display: block;
+  margin: 10px auto 0;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--c-brass-400, #f2c766);
+  color: var(--c-text-on-brass, #1a1206);
+  cursor: pointer;
+  font: inherit;
+  pointer-events: auto;
+}
+
+.three-fallback-keep {
+  padding: 4px 10px;
+  background: transparent;
+  color: var(--c-text-2, #cfc6b4);
+}
+
 .three-fallback-dismiss {
   width: 24px;
   height: 24px;
@@ -886,22 +914,6 @@
 }
 
 /* A bet or raise lands: the label pops and flashes once (about 0.8 s). */
-@keyframes r10-bet-land {
-  0% {
-    opacity: 0;
-    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% + 4px)) scale(0.7);
-    box-shadow: 0 0 0 0 var(--bet-glow);
-  }
-  30% {
-    opacity: 1;
-    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 6px)) scale(1.2);
-    box-shadow: 0 0 0 5px var(--bet-glow), 0 0 28px 10px var(--bet-glow);
-  }
-  100% {
-    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 6px)) scale(1);
-    box-shadow: 0 0.22em 0.7em rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(0, 0, 0, 0.55);
-  }
-}
 
 /* A folded player's chips stay out this street: keep their label legible. */
 .table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat.is-folded .cinematic-seat-bet {
