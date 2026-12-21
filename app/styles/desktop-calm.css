@@ -168,4 +168,23 @@
   .room-shell .table-scene[data-desktop-three='true'] .status-panel .status-panel-pips i.is-filled {
     box-shadow: none;
   }
+
+  /* ---- Run it twice? ---- */
+
+  /* In the action area's place (it has nothing to do while you vote), not over the other player. */
+  .room-shell .table-scene[data-desktop-three='true'] > .run-it-twice-prompt.rit-offer {
+    inset: auto var(--hud-tray-right, 20px) var(--hud-tray-bottom, 20px) auto;
+    width: 360px;
+    transform: none;
+    animation-name: action-area-fade-in;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true']:has(> .run-it-twice-prompt) > .betting-tray {
+    visibility: hidden;
+  }
+
+  .room-shell .table-scene[data-desktop-three='true'] .rit-offer-twice {
+    background: #d3a94f;
+    box-shadow: none;
+  }
 }

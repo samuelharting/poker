@@ -588,14 +588,6 @@
 }
 
 /* Danger zone -------------------------------------------------------------- */
-.sm-danger .sm-group-title {
-  color: var(--c-ember-300);
-}
-
-.sm-danger .sm-card {
-  border-color: color-mix(in srgb, var(--c-ruby-500) 45%, transparent);
-  background: color-mix(in srgb, var(--c-ruby-600) 8%, transparent);
-}
 
 /* Save bar: under the panel, never scrolls away --------------------------- */
 .sm-main > .settings-footer.sm-savebar {

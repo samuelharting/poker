@@ -4441,7 +4441,7 @@ function WaitingPanel({
             <i key={index} className={index < seatedCount ? 'is-filled' : ''} />
           ))}
         </div>
-        <span>{seatedCount} of 8 · blinds {formatAmount(state.smallBlind)}/{formatAmount(state.bigBlind)}</span>
+        <span>{seatedCount} of 8 · {formatAmount(state.smallBlind)}/{formatAmount(state.bigBlind)}</span>
       </div>
       {(isBusted || spectatorRail) && (
         <div className="table-panel-note">

@@ -262,10 +262,6 @@
   100% { opacity: 0.65; }
 }
 
-.room-shell[data-skin='pn'] .table-scene[data-allin-runout='true'] .mobile-board-zone .pot-display {
-  box-shadow: 0 0 0 2px rgba(255, 107, 74, 0.75), 0 0 18px rgba(255, 90, 60, 0.4);
-}
-
 .room-shell[data-skin='pn'] .table-scene[data-allin-runout='true'] :is(.mobile-edge-seat, .mobile-hero-seat):is(.is-all-in, :has(.is-all-in)) {
   border-color: #ff6b4a;
   box-shadow: 0 0 0 1px rgba(255, 107, 74, 0.35), 0 0 14px rgba(255, 80, 50, 0.4), 0 2px 6px rgba(0, 0, 0, 0.35);
@@ -309,33 +305,6 @@
    4. Join screen, tap targets
    ========================================================================== */
 
-.landing-gate {
-  background:
-    radial-gradient(70% 45% at 50% 30%, rgba(27, 110, 70, 0.28), transparent 70%),
-    radial-gradient(90% 60% at 50% 40%, #2c2f33 0%, #212326 55%, #17181a 100%);
-}
-
-.landing-gate .gate-panel {
-  border-color: rgba(242, 201, 76, 0.28);
-}
-
-.landing-gate .gate-panel .landing-kicker {
-  color: #e3bb4d;
-}
-
-.landing-gate .gate-title {
-  background: linear-gradient(180deg, #fff3c4 0%, #f2c94c 60%, #d9a32a 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  font-size: 30px;
-}
-
-.landing-gate .entry-hint {
-  color: #b3b8be;
-}
-
 /* Phones: the top bar's CHAT, LOG and sound buttons are 44px tall. */
 @media (max-width: 600px) {
   .room-shell[data-skin='pn'] :is(.pn-sound, .pn-log-toggle, .social-dock-toggle) {
@@ -366,7 +335,6 @@
   gap: 9px;
   max-width: min(100%, 300px);
   min-height: 38px;
-  padding: 4px 14px;
 }
 
 /* Sit a little lower on phones so the plate clears the upper side stacks. */

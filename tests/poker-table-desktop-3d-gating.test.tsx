@@ -1572,7 +1572,7 @@ describe('PokerTable table-management controls', () => {
   })
 
   it('uses explicit, mobile-safe labels for player management controls', () => {
-    const tableSource = readFileSync(join(process.cwd(), 'components', 'table', 'PokerTable.tsx'), 'utf8')
+    const tableSource = readFileSync(join(process.cwd(), 'components', 'table', 'SettingsModal.tsx'), 'utf8')
 
     expect(tableSource).toContain('Add chips')
     expect(tableSource).toContain('Remove chips')

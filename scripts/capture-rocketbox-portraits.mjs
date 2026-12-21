@@ -30,7 +30,7 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.setDefaultTimeout(60000)
 await page.goto(url, { waitUntil: 'domcontentloaded' })
 await page.getByPlaceholder('e.g. PhilIvey').fill('Portrait' + Math.floor(Math.random() * 900 + 100))
-await page.getByRole('button', { name: 'Enter Room' }).click()
+await page.getByRole('button', { name: /Enter room/i }).click()
 await page.waitForSelector('.desktop-3d-stage', { timeout: 90000 })
 await page.waitForTimeout(6000)
 for (const name of ['Fill seats', 'Start game']) {

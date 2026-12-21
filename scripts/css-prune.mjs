@@ -48,6 +48,10 @@ function isSelectorLive(selector) {
   let live = true
   selectorParser(root => {
     root.walkClasses(node => {
+      // `:not(.gone)` still matches, and one gone name in an `:is(...)` list proves nothing.
+      for (let parent = node.parent; parent; parent = parent.parent) {
+        if (parent.type === 'pseudo' && /^:(not|is|where)$/.test(parent.value)) return
+      }
       if (!isClassUsed(node.value)) live = false
     })
   }).processSync(selector)

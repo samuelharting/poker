@@ -126,9 +126,6 @@
 
 /* Idle tease: the near edge lifts a hair under the cursor. */
 @media (hover: hover) {
-  .own-card-row.is-concealed:not(.is-peeking):hover .own-card-cover-curl {
-    transform: rotateX(9deg);
-  }
 
   .own-card-row.is-concealed:not(.is-peeking):hover .own-card-cover-sheen {
     opacity: 0.35;
@@ -212,11 +209,6 @@
   .own-hand-peek-hint-mouse {
     display: none;
   }
-}
-
-@keyframes peekHintBob {
-  0%, 100% { transform: translate(-50%, 0); }
-  50% { transform: translate(-50%, -3px); }
 }
 
 /* The strength readout only exists while you're looking; ease it in. */
