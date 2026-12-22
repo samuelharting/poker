@@ -78,10 +78,10 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
 
         if (choice === 'twice') {
           const firstPrompt = shover.page.getByRole('dialog', { name: 'Run it twice?' })
-          await firstPrompt.getByRole('button', { name: 'Yes, twice' }).click()
+          await firstPrompt.getByRole('button', { name: 'Twice', exact: true }).click()
           await expect(firstPrompt).toContainText('Yes locked in')
-          await expect(caller.page.getByRole('dialog', { name: 'Run it twice?' }).locator('.run-it-twice-voter.is-yes')).toHaveCount(1)
-          await caller.page.getByRole('dialog', { name: 'Run it twice?' }).getByRole('button', { name: 'Yes, twice' }).click()
+          await expect(caller.page.getByRole('dialog', { name: 'Run it twice?' }).locator('.rit-offer-vote[data-vote="yes"]')).toHaveCount(1)
+          await caller.page.getByRole('dialog', { name: 'Run it twice?' }).getByRole('button', { name: 'Twice', exact: true }).click()
           for (const player of players) {
             await expect(tableScene(player.page)).toHaveAttribute('data-run-it-twice', 'accepted')
             await expect(visible(player.page.getByRole('region', { name: 'Run it twice boards' })).first()).toBeVisible()
