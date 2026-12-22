@@ -234,6 +234,8 @@ import {
   createBoardRuntime,
   isBoardMoving,
   createCardMesh,
+  getTurnedCardLift,
+  setCardBend,
   cullHiddenCardSide,
   createCardBatch,
   updateCardBatch,
@@ -5166,7 +5168,12 @@ function animateSeat(
       // (Until its own beat the second card lies as it was: face down.)
       const flip = anim.from + (anim.to - anim.from) * showdownFlipSample.turn
       card.userData.flip = flip
-      const flipArc = anim.from === anim.to ? 0 : showdownFlipSample.lift
+      const turning = anim.from !== anim.to
+      const flipArc = turning ? showdownFlipSample.lift : 0
+      // Turned over, the stock bows after the edge it is lifted by and never cuts the felt.
+      const bend = turning && showdownFlip ? showdownFlipSample.bend : 0
+      const bendLift = turning ? getTurnedCardLift(flip, bend) : 0
+      const holeCard = seat.holeCards[index]
       const travel = 1 - cardEase
       // Launch: a quick grow out of the deck so nothing pops into being.
       const launch = reducedMotion ? 1 : THREE.MathUtils.clamp((time - seat.dealStartedAt - dealDelay) / DEAL_LAUNCH_SECONDS, 0, 1)
@@ -5197,11 +5204,12 @@ function animateSeat(
       const side = index === 0 ? -1 : 1
       card.position.set(
         baseX * cardEase + fromX * travel + side * foldSpread * FOLD_CARD_DRIFT,
-        index * HOLE_CARD_STACK_GAP + flipArc + fromY * dealt.height + dealt.lift,
+        index * HOLE_CARD_STACK_GAP + flipArc + fromY * dealt.height + dealt.lift + HOLE_CARD_WIDTH * bendLift,
         fromZ * travel + Number(card.userData.baseZ ?? 0) * (1 - square) * cardEase
       )
       // Spinning in flight, unwinding through the slide, flat and square at rest.
-      card.rotation.set(0, baseYaw + dealt.spin + side * foldSpread * FOLD_CARD_TWIST, flip)
+      card.rotation.set(dealt.tiltX, baseYaw + dealt.spin + side * foldSpread * FOLD_CARD_TWIST, flip + dealt.tiltZ)
+      if (holeCard) setCardBend(holeCard, bend, dealt.flex)
     })
     // Mucked cards come to rest on the felt, never through it (a tilted card's low corner
     // could dip under it as it lands and skids).

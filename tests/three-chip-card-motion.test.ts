@@ -323,7 +323,7 @@ describe('dealt card motion', () => {
     expect(sample.travel).toBeGreaterThan(0.6)
     expect(sample.travel).toBeLessThan(0.95)
     sampleDealtCard(1, 0.3, 1, sample)
-    expect(sample).toEqual({ travel: 1, height: 0, lift: 0, spin: 0 })
+    expect(sample).toMatchObject({ travel: 1, height: 0, lift: 0, spin: 0 })
   })
 
   it('only ever moves forward, low over the felt, slowing through the slide', () => {
@@ -373,7 +373,7 @@ describe('board card turn', () => {
     expect(sample.turn).toBe(1)
     expect(sample.rock).toBeGreaterThan(0.01)
     sampleBoardCardTurn(1, 0.4, sample)
-    expect(sample).toEqual({ travel: 1, height: 0, lift: 0, spin: 0, turn: 1, rock: 0 })
+    expect(sample).toMatchObject({ travel: 1, height: 0, lift: 0, spin: 0, turn: 1, rock: 0 })
   })
 
   it('turns monotonically and is still moving as it lands on its prop (the slap)', () => {

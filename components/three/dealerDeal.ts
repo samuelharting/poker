@@ -131,11 +131,22 @@ export interface DealtCardSample {
   lift: number
   /** In-plane yaw still to unwind (radians); exactly 0 at rest. */
   spin: number
+  /** Paper bend across the card's width (sagitta in card widths, + = edges toward the printed face); 0 at rest. */
+  bend: number
+  /** Paper bend along its length, the same way; 0 at rest. */
+  flex: number
+  /** The spinning card's wobble out of its own plane (radians, about the two level axes); 0 once it is down. */
+  tiltX: number
+  tiltZ: number
 }
 
 export function createDealtCardSample(): DealtCardSample {
-  return { travel: 0, height: 1, lift: 0, spin: 0 }
+  return { travel: 0, height: 1, lift: 0, spin: 0, bend: 0, flex: 0, tiltX: 0, tiltZ: 0 }
 }
+
+/** How far the stock whips along its length as it leaves the fingers, and how far it wobbles as it spins. */
+export const DEAL_FLEX = 0.085
+export const DEAL_WOBBLE = 0.13
 
 /**
  * A pitched card at `progress` (0 = leaving the hand, 1 = at rest): it flies
@@ -148,6 +159,10 @@ export function sampleDealtCard(progress: number, seed: number, spinScale: numbe
   const p = clamp01(progress)
   const direction = seed < 0.5 ? -1 : 1
   const turns = (DEAL_SPIN_TURNS_MIN + DEAL_SPIN_TURNS_EXTRA * ((seed * 7.31) % 1)) * Math.PI * spinScale
+  out.bend = 0
+  out.flex = 0
+  out.tiltX = 0
+  out.tiltZ = 0
   if (p >= 1) {
     out.travel = 1
     out.height = 0
@@ -163,6 +178,14 @@ export function sampleDealtCard(progress: number, seed: number, spinScale: numbe
     out.height = 1 - a * a
     out.lift = DEAL_LOFT * Math.sin(a * Math.PI)
     out.spin = direction * turns * unwound
+    // Thin stock: snapped off the thumb it whips once along its length, then flutters less and
+    // less; and like any spun disc it does not fly quite level. (Always clear of the felt: both
+    // die out with its height.)
+    const air = Math.sin(a * Math.PI)
+    out.flex = DEAL_FLEX * Math.cos(a * Math.PI * 2.6 + seed * 1.4) * (1 - a) * (0.35 + 0.65 * smooth(a / 0.12))
+    const phase = seed * 6.283 + a * Math.PI * 3 * direction
+    out.tiltX = DEAL_WOBBLE * air * Math.cos(phase)
+    out.tiltZ = DEAL_WOBBLE * air * Math.sin(phase)
     return out
   }
   const s = (p - DEAL_TOUCHDOWN) / (1 - DEAL_TOUCHDOWN)
@@ -170,6 +193,8 @@ export function sampleDealtCard(progress: number, seed: number, spinScale: numbe
   out.height = 0
   // One low skip off the felt as the leading edge bites.
   out.lift = s < 0.3 ? 0.012 * Math.sin((s / 0.3) * Math.PI) : 0
+  // The nose digs into the cloth and the card bows for a blink, then the slide flattens it.
+  out.flex = s < 0.55 ? 0.045 * Math.sin((s / 0.55) * Math.PI) * (1 - s) : 0
   out.spin = direction * (turns * unwound - 0.07 * Math.sin(s * Math.PI) * (1 - s))
   return out
 }
@@ -179,6 +204,27 @@ export function sampleDealtCard(progress: number, seed: number, spinScale: numbe
  * rock: see sampleBoardCardTurn). cardMeshes re-exports it as BOARD_DEAL_SECONDS.
  */
 export const BOARD_CARD_DEAL_SECONDS = 0.62
+
+/** The deepest bow (sagitta in card widths) of a card peeled off the felt and turned over by one edge. */
+export const TURN_BEND = 0.17
+
+/**
+ * The paper's bend while a card is turned over sideways, `f` 0..1 of the turn. The lifted edge
+ * leads and the middle trails after it, so the stock is bowed the same way round the whole turn:
+ * most of all just after it is peeled off the felt, easing as it comes over. Returned as the
+ * sagitta across the card (negative: the printed face bulges out).
+ */
+export function getTurnBend(f: number): number {
+  const u = clamp01(f)
+  if (u <= 0 || u >= 1) return 0
+  return -TURN_BEND * Math.sin(Math.PI * Math.pow(u, 0.62))
+}
+
+/** After it slaps down the stock springs once the other way and lies flat: `u` 0..1 of that time. */
+export function getSlapBend(u: number): number {
+  if (!(u > 0) || u >= 1) return 0
+  return 0.05 * Math.sin(u * Math.PI * 2) * (1 - u) * (1 - u)
+}
 
 /** A board card's time: slid out face down, turned up on its far edge, then rocking onto its prop. */
 export const BOARD_TURN_SLIDE_END = 0.42
@@ -194,7 +240,19 @@ export interface BoardTurnSample extends DealtCardSample {
 }
 
 export function createBoardTurnSample(): BoardTurnSample {
-  return { travel: 0, height: 1, lift: 0, spin: 0, turn: 0, rock: 0 }
+  return { ...createDealtCardSample(), turn: 0, rock: 0 }
+}
+
+/** On the felt at its spot: every flight field at rest. */
+function setDown(out: DealtCardSample) {
+  out.travel = 1
+  out.height = 0
+  out.lift = 0
+  out.spin = 0
+  out.bend = 0
+  out.flex = 0
+  out.tiltX = 0
+  out.tiltZ = 0
 }
 
 /**
@@ -211,12 +269,10 @@ export function sampleBoardCardTurn(progress: number, seed: number, out: BoardTu
     out.rock = 0
     return out
   }
-  out.travel = 1
-  out.height = 0
-  out.lift = 0
-  out.spin = 0
+  setDown(out)
   if (p < BOARD_TURN_FLIP_END) {
     const f = (p - BOARD_TURN_SLIDE_END) / (BOARD_TURN_FLIP_END - BOARD_TURN_SLIDE_END)
+    out.bend = getTurnBend(f)
     // Picked up gently, then it falls onto its prop: it arrives still moving.
     out.turn = 0.45 * smooth(f) + 0.55 * Math.pow(f, 2.4)
     out.rock = 0
@@ -224,6 +280,7 @@ export function sampleBoardCardTurn(progress: number, seed: number, out: BoardTu
   }
   const u = (p - BOARD_TURN_FLIP_END) / (1 - BOARD_TURN_FLIP_END)
   out.turn = 1
+  out.bend = getSlapBend(u)
   out.rock = p >= 1 ? 0 : BOARD_TURN_ROCK * Math.sin(u * Math.PI) * (1 - u)
   return out
 }
@@ -286,7 +343,7 @@ export interface FlopSpreadSample extends BoardTurnSample {
 }
 
 export function createFlopSpreadSample(): FlopSpreadSample {
-  return { travel: 0, height: 1, lift: 0, spin: 0, turn: 0, rock: 0, spread: 0, lean: 0, stacked: 1 }
+  return { ...createDealtCardSample(), turn: 0, rock: 0, spread: 0, lean: 0, stacked: 1 }
 }
 
 /** How far a flop card has been run out (0..1), as a felt-braked slide. */
@@ -308,10 +365,7 @@ export function sampleFlopSpread(progress: number, index: number, seed: number, 
   const p = clamp01(progress)
   out.rock = 0
   if (p >= 1) {
-    out.travel = 1
-    out.height = 0
-    out.lift = 0
-    out.spin = 0
+    setDown(out)
     out.turn = 1
     out.spread = 1
     out.lean = 1
@@ -327,14 +381,13 @@ export function sampleFlopSpread(progress: number, index: number, seed: number, 
     out.stacked = 1
     return out
   }
-  out.travel = 1
-  out.height = 0
-  out.spin = 0
+  setDown(out)
   if (p < FLOP_FLIP_END) {
     // Turned over as one: picked up gently by the near edge, it falls face up still moving.
     const f = (p - FLOP_PILE_LAND) / (FLOP_FLIP_END - FLOP_PILE_LAND)
     out.turn = 0.45 * smooth(f) + 0.55 * Math.pow(f, 2.4)
-    out.lift = 0
+    // (Three cards together are stiffer than one.)
+    out.bend = getTurnBend(f) * 0.8
     out.spread = 0
     out.lean = 0
     out.stacked = 1
@@ -344,6 +397,7 @@ export function sampleFlopSpread(progress: number, index: number, seed: number, 
   // The face-up pile slaps down: one small hop that dies before the spread.
   const h = clamp01((p - FLOP_FLIP_END) / (FLOP_SPREAD_START - FLOP_FLIP_END))
   out.lift = h < 1 ? 0.012 * Math.sin(h * Math.PI) * (1 - h) : 0
+  out.bend = getSlapBend(h)
   const s = clamp01((p - FLOP_SPREAD_START) / (FLOP_SPREAD_END - FLOP_SPREAD_START))
   out.spread = flopSpreadTravel(s, index)
   // It drops off the card under it as it clears it.
@@ -381,7 +435,7 @@ export const SHOWDOWN_FLIP_SECONDS = 0.52
 export const SHOWDOWN_FLIP_SLAP_AT = 0.82
 export const SHOWDOWN_FLIP_STAGGER_SECONDS = 0.09
 /** Peak height (table units) the card is lifted to while it turns, and its landing bounce. */
-export const SHOWDOWN_FLIP_LIFT = 0.075
+export const SHOWDOWN_FLIP_LIFT = 0.03
 const SHOWDOWN_FLIP_BOUNCE = 0.012
 
 export interface ShowdownFlipSample {
@@ -389,23 +443,28 @@ export interface ShowdownFlipSample {
   turn: number
   /** Height above its resting spot (table units). Never below 0. */
   lift: number
+  /** Paper bend across the card (see getTurnBend); 0 at rest. */
+  bend: number
 }
 
 export function createShowdownFlipSample(): ShowdownFlipSample {
-  return { turn: 0, lift: 0 }
+  return { turn: 0, lift: 0, bend: 0 }
 }
 
 /** The flip at `t` 0..1 of SHOWDOWN_FLIP_SECONDS. Exactly turned over and at rest from t = 1. */
 export function sampleShowdownFlip(t: number, out: ShowdownFlipSample): ShowdownFlipSample {
   const p = clamp01(t)
+  out.bend = 0
   if (p >= 1) {
     out.turn = 1
     out.lift = 0
     return out
   }
-  // Turned between 0.12 and 0.78: slow off the felt, quick over the top, eased onto its face.
-  const r = clamp01((p - 0.12) / 0.66)
-  out.turn = r < 0.5 ? 4 * r * r * r : 1 - Math.pow(-2 * r + 2, 3) / 2
+  // Peeled slowly off the felt, then snapped over: still speeding up as it hits its face.
+  const r = clamp01((p - 0.04) / (SHOWDOWN_FLIP_SLAP_AT - 0.04))
+  out.turn = 0.35 * smooth(r) + 0.65 * Math.pow(r, 2.8)
+  // Peeled up by one edge from the first moment, bowed through the turn, sprung flat by the slap.
+  out.bend = p < SHOWDOWN_FLIP_SLAP_AT ? getTurnBend(p / SHOWDOWN_FLIP_SLAP_AT) : getSlapBend((p - SHOWDOWN_FLIP_SLAP_AT) / (1 - SHOWDOWN_FLIP_SLAP_AT))
   if (p < 0.3) {
     // Picked up: the near edge rises first.
     out.lift = SHOWDOWN_FLIP_LIFT * smooth(p / 0.3)

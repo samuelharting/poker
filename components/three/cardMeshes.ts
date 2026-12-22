@@ -216,6 +216,9 @@ export interface CardGeometryOptions {
   interiorRows?: number
   /** 0 = dead flat, 1 = the slight natural bow of a card lying on the felt. */
   bow?: number
+  /** Extra bend (sagitta, card widths): edges raised toward the printed face across the width / along the length. */
+  across?: number
+  along?: number
 }
 
 /**
@@ -246,6 +249,52 @@ function getCardGeometry() {
   return sharedGeometry
 }
 
+/** Paper in motion: the bends a card can hold, in steps fine enough never to be seen stepping. */
+export const CARD_CURL_STEP = 0.011
+const CARD_CURL_LEVELS = 18
+const curledGeometry = new Map<number, CardGeometry>()
+
+function getCurledGeometry(across: number, along: number): CardGeometry {
+  // One way at a time: the stiffer bend wins (paper that is bowed one way will not bow the other).
+  const crosswise = Math.abs(across) >= Math.abs(along)
+  const level = Math.max(-CARD_CURL_LEVELS, Math.min(CARD_CURL_LEVELS, Math.round((crosswise ? across : along) / CARD_CURL_STEP)))
+  if (level === 0) return getCardGeometry()
+  const key = level + (crosswise ? 100 : 200)
+  let geometry = curledGeometry.get(key)
+  if (!geometry) {
+    const curl = level * CARD_CURL_STEP
+    geometry = buildCardGeometry(crosswise ? { across: curl } : { along: curl })
+    for (const part of [geometry.face, geometry.back, geometry.edge]) {
+      part.userData.shared = true
+      part.userData.curled = true
+    }
+    curledGeometry.set(key, geometry)
+  }
+  return geometry
+}
+
+/**
+ * Bends a card's stock for this frame (0, 0 = lying as ever). The mesh swaps between a handful of
+ * shared, ready-bent sheets: no shader, no upload while it moves. A card with its own geometry
+ * (the hero's, bent by his fingers) is left alone.
+ */
+export function setCardBend(card: CardMesh, across: number, along = 0) {
+  if (card.edgeMesh.geometry.userData.shared !== true) return
+  const geometry = getCurledGeometry(across, along)
+  if (card.edgeMesh.geometry === geometry.edge) return
+  card.faceMesh.geometry = geometry.face
+  card.backMesh.geometry = geometry.back
+  card.edgeMesh.geometry = geometry.edge
+}
+
+/** Height of a card's middle (card widths) so its lowest point just rests: turned `flip` about its long axis, bowed by `across`. */
+export function getTurnedCardLift(flip: number, across: number) {
+  // Its cross-section is half * u + bow * u * u for u in -1..1: the lowest point is an edge, or inside the bow.
+  const half = 0.5 * Math.abs(Math.sin(flip))
+  const bow = across * Math.cos(flip)
+  return bow > 0 && half < 2 * bow ? (half * half) / (4 * bow) : Math.max(0, half - bow)
+}
+
 /**
  * A card geometry of its own (not the table's shared one): the hero's hole cards are seen from a
  * forearm's length, bent in the hand, so they get rounder corners, a stock thick enough to show
@@ -259,7 +308,12 @@ export function buildCardGeometry(options: CardGeometryOptions = {}): CardGeomet
   const columns = 10
   const interiorRows = options.interiorRows ?? 14
   const bow = options.bow ?? 1
+  const across = options.across ?? 0
+  const along = options.along ?? 0
   const half = { x: 0.5, y: depth / 2 }
+  // (The sheet does not stretch: its edges come in as it bows, 8/3 of the sagitta squared over its length.)
+  const drawInX = 1 - (8 / 3) * across * across
+  const drawInZ = 1 - (8 / 3) * (along / depth) * (along / depth)
   const faceY = (options.thickness ?? CARD_THICKNESS) / 2 + 0.0005
 
   // Row list (shape-space y, half-extent in x): a quarter-circle run at each
@@ -290,7 +344,8 @@ export function buildCardGeometry(options: CardGeometryOptions = {}): CardGeomet
         const z = -row.y
         // The back is the front turned over (rotateZ(PI)): mirrored in x, same UVs.
         const worldX = sign > 0 ? shapeX : -shapeX
-        positions.push(worldX, sign * faceY + bow * cardBend(worldX, z, depth), z)
+        const curl = across * 4 * worldX * worldX + along * ((z * 2) / depth) ** 2
+        positions.push(worldX * drawInX, sign * faceY + bow * cardBend(worldX, z, depth) + curl, z * drawInZ)
         uvs.push(shapeX + 0.5, row.y / depth + 0.5)
       }
     }
@@ -666,8 +721,10 @@ export function cullHiddenCardSide(card: CardMesh, cameraPosition: THREE.Vector3
   cardUp.set(elements[4]!, elements[5]!, elements[6]!)
   cardWorld.setFromMatrixPosition(group.matrixWorld)
   const facing = cardUp.dot(cardToCamera.subVectors(cameraPosition, cardWorld))
-  card.faceMesh.visible = facing > -1e-4
-  card.backMesh.visible = facing < 1e-4
+  // (A bowed card can show a bit of both.)
+  const bowed = card.edgeMesh.geometry.userData.curled === true
+  card.faceMesh.visible = bowed || facing > -1e-4
+  card.backMesh.visible = bowed || facing < 1e-4
   placeCardShadow(card, elements)
 }
 
@@ -1125,6 +1182,8 @@ const burnSample = createDealtCardSample()
 export const BOARD_DEAL_SECONDS = BOARD_CARD_DEAL_SECONDS
 /** How far toward the seated player (of its resting spot) a board card lies face down before it is turned. */
 const BOARD_FACE_DOWN_FORWARD = 0.16
+/** A single board card swings in through this line, clear of the far edges of the cards on the felt. */
+const BOARD_APPROACH_Z = -1.25
 /** Share of the turn's rock (BOARD_TURN_ROCK, sized for the old upright board) the low-lying card dips by. */
 const BOARD_ROCK_SHARE = 0.6
 
@@ -1272,13 +1331,14 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
       // Face down that order is upside down, so the whole pile rides up by its height.
       cardEuler.set(lean, yaw, flip * slot.flipSide)
       cardNormal.set(0, 1, 0).applyEuler(cardEuler)
+      setCardBend(slot.card, sample.bend, sample.flex)
       const stack = slot.spreadIndex * FLOP_PILE_GAP * sample.stacked
       const pileRaise = 2 * FLOP_PILE_GAP * Math.max(0, -cardNormal.y)
       group.position.set(
         origin.x + (spotX - origin.x) * sample.travel + cardNormal.x * stack,
         spotY + (origin.y - spotY) * sample.height + sample.lift
           + (BOARD_CARD_DEPTH / 2) * Math.sin(lean)
-          + (BOARD_CARD_WIDTH / 2) * Math.abs(Math.sin(flip))
+          + BOARD_CARD_WIDTH * getTurnedCardLift(flip, sample.bend)
           + cardNormal.y * stack + pileRaise,
         origin.z + (spotZ - origin.z) * sample.travel + cardNormal.z * stack
       )
@@ -1296,15 +1356,18 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
       // The lean comes in over the second half of the turn; the rock is a small dip of the raised edge.
       const lean = Math.max(0, BOARD_TILT * THREE.MathUtils.smoothstep(turn.turn, 0.45, 1) - turn.rock * BOARD_ROCK_SHARE)
       const restZ = slotTarget.z + BOARD_FACE_DOWN_FORWARD * (1 - THREE.MathUtils.smoothstep(turn.turn, 0.1, 0.9))
+      // The turn and river come round behind the cards already lying there, never through them.
+      const swing = index >= 3 && origin.z < 0.5 ? 2 * turn.travel * (1 - turn.travel) : 0
       group.position.set(
-        origin.x + (slotTarget.x - origin.x) * turn.travel,
+        origin.x + (slotTarget.x - origin.x) * turn.travel + swing * (slotTarget.x - (origin.x + slotTarget.x) / 2),
         slotTarget.y + (origin.y - slotTarget.y) * turn.height + turn.lift
           + (BOARD_CARD_DEPTH / 2) * Math.sin(lean)
-          + (BOARD_CARD_WIDTH / 2) * Math.abs(Math.sin(flip)),
-        origin.z + (restZ - origin.z) * turn.travel
+          + BOARD_CARD_WIDTH * getTurnedCardLift(flip, turn.bend),
+        origin.z + (restZ - origin.z) * turn.travel + swing * (BOARD_APPROACH_Z - (origin.z + restZ) / 2)
       )
       // (Euler XYZ: the turn about the card's long axis first, then its yaw, then the lean.)
-      group.rotation.set(lean, slop.yaw + turn.spin, flip * slot.flipSide)
+      group.rotation.set(lean + turn.tiltX * 0.6, slop.yaw + turn.spin, flip * slot.flipSide + turn.tiltZ * 0.6)
+      setCardBend(slot.card, turn.bend, turn.flex)
     }
     // The dark stands were removed: the card rests directly on the felt.
     slot.stand.visible = false
@@ -1410,7 +1473,8 @@ function animateBurnCards(board: BoardRuntime, time: number, reducedMotion: bool
       origin.z + (pileTarget.z - origin.z) * dealt.travel
     )
     // Face down all the way: the burn is never seen.
-    group.rotation.set(0, restYaw + dealt.spin, Math.PI)
+    group.rotation.set(dealt.tiltX * 0.6, restYaw + dealt.spin, Math.PI + dealt.tiltZ * 0.6)
+    setCardBend(burn.card, 0, dealt.flex)
   })
 }
 
