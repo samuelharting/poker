@@ -512,6 +512,8 @@ interface SeatRuntime {
   actionCue: ThreeActionCue
   actionKey: string
   playback: ThreeActionPlaybackState
+  /** An opponent putting a blind in: when the hand sets off for the chips (scene s). It is a small call to the animator. */
+  blind: { at: number; key: string } | null
   /** Walking in and sitting down, or getting up and leaving (seatArrival.ts). */
   move?: SeatMove
   /** On the way round to another place at the table. */
@@ -1575,6 +1577,7 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
     actionCue: player.actionCue,
     actionKey: player.actionKey,
     playback: createActionPlaybackState(player.actionKey, player.actionCue),
+    blind: null,
     hadCards: player.hasCards,
     dealStartedAt: now,
     avatarGeneration: 0,
@@ -2318,7 +2321,7 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     // A bet's chips stay on the stack until the hand has hold of them.
     const leaveDelay = grew || runtime.reducedMotion ? 0
       : isWagerAction(player.actionCue) && runtime.wagers.get(player.id)?.actionKey !== player.actionKey ? getWagerDepartSeconds(player) + (player.isHero ? getHeroReachDelay(runtime.firstPersonHands) : 0)
-        : 0
+        : getBlindWait(runtime, view, player) ?? 0
     const delay = !grew ? leaveDelay : paying
       ? Math.max(0, runtime.pot.payoutStartedAt + (raked ? HERO_RAKE.pullFrom + HERO_RAKE.pullSeconds : landing) - now)
       : player.isWinner ? landing + (foldWin ? FOLD_WIN_LEAD_SECONDS : 0) : 0
@@ -3539,7 +3542,9 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       blindPost = !isWagerAction(player.actionCue)
       wager.handPushed = !blindPost && Boolean(ownerSeat?.isHero) && runtime.firstPersonHands.root.visible && !runtime.reducedMotion
       wager.pace = wager.handPushed ? getHeroActionStyle(runtime.firstPersonHands, player.actionCue)?.pace ?? 1 : 1
-      wager.startedAt = now + (blindPost ? 0.05 : getWagerDepartSeconds(player) + (wager.handPushed ? getHeroReachDelay(runtime.firstPersonHands) : 0))
+      const blindWait = blindPost ? getBlindWait(runtime, view, player) : null
+      if (blindWait !== null && ownerSeat) ownerSeat.blind = { at: now + blindWait - getBetTempo(player.id).depart, key: `blind:${view.handNumber ?? 0}:${player.id}` }
+      wager.startedAt = now + (blindPost ? blindWait ?? 0.05 : getWagerDepartSeconds(player) + (wager.handPushed ? getHeroReachDelay(runtime.firstPersonHands) : 0))
       wager.carry = null
       wager.animating = true
       launch = true
@@ -3625,7 +3630,7 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
         wager.start.z = wager.take.z
       }
       planWagerMotion(wager, resting, chipCount)
-      if (!blindPost && !wager.handPushed && ownerSeat && !ownerSeat.isHero && !runtime.reducedMotion) planBetCarry(wager, ownerSeat, player, chipCount)
+      if ((!blindPost || ownerSeat?.blind) && !wager.handPushed && ownerSeat && !ownerSeat.isHero && !runtime.reducedMotion) planBetCarry(wager, ownerSeat, player, chipCount)
       emitWagerSound(getWagerStyle(wager), wager.startedAt - now, wager.target.x, wager.target.z, chipCount - resting, wager.motionProfile.wagerIntensity, getWagerTravelSeconds(wager), slump, runtime.reducedMotion)
     }
     wager.shownCount = collecting && now >= wager.collectStartedAt ? 0 : chipCount
@@ -3661,6 +3666,7 @@ function settleFirstView(runtime: SceneRuntime, view: ThreeTableViewModel) {
     seat.dealStartedAt = past
     seat.stackFx.settle()
   }
+  for (const seat of runtime.seats.values()) seat.blind = null
   for (const wager of runtime.wagers.values()) settleWager(wager)
   for (const slot of runtime.board.slots) if (slot.key) slot.dealtAt = past
   runtime.pot.jostledAt = Number.POSITIVE_INFINITY
@@ -3767,6 +3773,23 @@ function getWagerDepartSeconds(player: ThreePlayerView) {
   return player.isHero ? WAGER_DEPART_SECONDS : player.actionCue === 'all_in' ? SHOVE_DEPART_SECONDS : getBetTempo(player.id).depart
 }
 
+/** A dealer who also has the small blind (heads-up) deals first. */
+const BLIND_AFTER_DEAL_SECONDS = 1.7
+/** The two blinds go in one after the other, not as one machine. */
+const BLIND_START_SECONDS = 0.12
+const BIG_BLIND_LATER_SECONDS = 0.22
+/** Longest a blind keeps the hand: the reach, the carry and the way home. */
+const BLIND_SECONDS = 1.9
+
+/** Seconds until an opponent's blind leaves their stack in their hand, or null when this sync posts none (or nobody is there to do it). */
+function getBlindWait(runtime: SceneRuntime, view: ThreeTableViewModel, player: ThreePlayerView): number | null {
+  if (runtime.reducedMotion || player.isHero || view.phase !== 'in_hand' || player.bet <= 0 || isWagerAction(player.actionCue)) return null
+  if ((runtime.wagers.get(player.id)?.amount ?? 0) > 0) return null
+  const seat = runtime.seats.get(player.id)
+  if (!seat?.avatar || seat.passedOut || seat.move) return null
+  return (player.isDealer ? BLIND_AFTER_DEAL_SECONDS : BLIND_START_SECONDS) + (player.blindRole === 'big' ? BIG_BLIND_LATER_SECONDS : 0) + getBetTempo(player.id).depart
+}
+
 /** The chips standing in the stack an opponent is about to shove, lowest first (none: not a shove). */
 const shoved: THREE.Mesh[] = []
 function readShovedStack(seat: SeatRuntime | undefined) {
@@ -3859,7 +3882,7 @@ function planBetCarry(wager: WagerRuntime, seat: SeatRuntime, player: ThreePlaye
   }
   wager.carry = plan
   seat.animator.betCarry = plan
-  seat.animator.betCarryKey = player.actionKey
+  seat.animator.betCarryKey = isWagerAction(player.actionCue) ? player.actionKey : seat.blind?.key ?? player.actionKey
 }
 
 /** Share of the sweep over which the chips set off one after another (the rest is each chip's own slide). */
@@ -5020,7 +5043,7 @@ function stepSeatSmokeBreak(
  * prank, a peek, a win or loss, the hero) keeps the full rate.
  */
 function isSeatIdle(seat: SeatRuntime, prank: SeatPrankInput | null, dealer: DealerRuntime | null, time: number) {
-  if (seat.move || seat.shift || seat.isHero || seat.acting || seat.winner || seat.loser || seat.peeking || prank || seatHasDevReaction(seat.visualSeat)) return false
+  if (seat.blind || seat.move || seat.shift || seat.isHero || seat.acting || seat.winner || seat.loser || seat.peeking || prank || seatHasDevReaction(seat.visualSeat)) return false
   if (dealer && dealer.seatId === seat.playerId) return false
   if (time - seat.drinkStartedAt < DRINK_DURATION + 0.3) return false
   return !getSeatPlayback(seat, time * 1000).isActive
@@ -5107,6 +5130,16 @@ function animateSeat(
       playback = { cue: forced.cue, elapsedMs, isActive: elapsedMs < ACTION_ANIMATION_DURATION_MS }
     }
   }
+  // A blind going in is a small call, unless they are already doing something that counts.
+  let actionKey = seat.actionKey
+  if (seat.blind) {
+    const elapsed = time - seat.blind.at
+    if (playback.isActive || seat.folded || reducedMotion || elapsed > BLIND_SECONDS) seat.blind = null
+    else if (elapsed >= 0) {
+      playback = { cue: 'call', elapsedMs: elapsed * 1000, isActive: elapsed * 1000 < ACTION_ANIMATION_DURATION_MS }
+      actionKey = seat.blind.key
+    }
+  }
   const forcedWinner = forced?.winner ?? seat.winner
   const forcedLoser = forced?.loser ?? seat.loser
   const actionPoseOptions = {
@@ -5155,9 +5188,9 @@ function animateSeat(
     cue: playback.cue,
     cueElapsedMs: playback.elapsedMs,
     cueActive: playback.isActive,
-    actionKey: seat.actionKey,
+    actionKey,
     playerId: seat.playerId,
-    wagerIntensity: forced?.wager ?? seat.wagerIntensity,
+    wagerIntensity: seat.blind ? 0 : forced?.wager ?? seat.wagerIntensity,
     lookYaw: headTurn.yaw,
     lookPitch: headTurn.pitch,
     tableHeat,
