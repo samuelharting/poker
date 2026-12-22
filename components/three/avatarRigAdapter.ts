@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
+import { ForearmSkeleton, spreadForearm } from './forearmSkeleton'
 
 /**
  * Drops a Microsoft Rocketbox avatar (3ds Max Biped skeleton, "Bip01 ..." bones,
@@ -376,12 +377,23 @@ export function adaptRocketboxRig(
     parent.add(bone)
   }
   for (const bone of createdParent.keys()) setLocal(bone)
+  // Two helpers on each elbow, so the sleeve turns over along the forearm and not all at its start.
+  for (const side of ['R', 'L'] as const) for (const name of [`Elbow${side}`, `Fore${side}`]) {
+    const lower = tBones.get(`LowerArm${side}`)!
+    const helper = new THREE.Bone()
+    helper.name = name
+    helper.position.copy(lower.position)
+    helper.quaternion.copy(lower.quaternion)
+    helper.scale.copy(lower.scale)
+    lower.parent!.add(helper)
+    newBones.push(helper)
+  }
   scene.updateMatrixWorld(true)
 
   // ---- re-posed geometry, skinned to the new skeleton ----
   const toRest = rest.map(m => m.clone().invert())
   const skinMatrices = posed.map((m, index) => m.clone().multiply(toRest[index]!))
-  const skeleton = new THREE.Skeleton(newBones)
+  const skeleton = new ForearmSkeleton(newBones)
   for (const [bone, rotation] of restRotation) bone.quaternion.copy(rotation)
   scene.updateMatrixWorld(true)
   const removed: THREE.Object3D[] = []
@@ -451,6 +463,10 @@ export function adaptRocketboxRig(
     if (keptPos.length) geometry.morphAttributes.position = keptPos
     if (keptNormal.length) geometry.morphAttributes.normal = keptNormal
     geometry.morphTargetsRelative = true
+    for (const [side, first] of [['R', 0], ['L', 2]] as const) {
+      const lower = rbIndex.get(ROCKETBOX_BONE_MAP[`LowerArm${side}`]!)!
+      spreadForearm(geometry, pos(posed[lower]!), pos(posed[rbIndex.get(ROCKETBOX_BONE_MAP[`Wrist${side}`]!)!]!), { lower, elbow: rbBones.length + first, fore: rbBones.length + first + 1 })
+    }
     if (isHairCards(source)) combHairNormals(geometry, headCentre)
     geometry.computeBoundingBox()
     geometry.computeBoundingSphere()

@@ -5,7 +5,7 @@ import { parseGltf } from '@/components/three/gltfLoader'
 import { createAvatarAssetInstanceFromTemplate, getAvatarClipSet, type AvatarAssetInstance } from '@/components/three/avatarAssetLoader'
 import { getAvatarModelConfig, type RocketboxAvatarModelId } from '@/components/three/avatarModelCatalog'
 import { ANIMATED_BONES, createAvatarAnimatorState, updateAvatarAnimator, type AvatarAnchors, type AvatarAnimatorInput, type AvatarPose } from '@/components/three/avatarAnimator'
-import { solveAvatarArms, type ArmSolveContext } from '@/components/three/avatarBodyArms'
+import { keepFingersOut, solveAvatarArms, type ArmSolveContext } from '@/components/three/avatarBodyArms'
 import { updateAvatarHands } from '@/components/three/avatarHands'
 import { adaptRocketboxRig } from '@/components/three/avatarRigAdapter'
 import seats from './armSeats.json'
@@ -230,6 +230,7 @@ export class ArmSeat {
     solveAvatarArms(this.context, pose, { flipTarget, delta: dt })
     updateAvatarHands(this.state.hands, this.asset.bones, pose.handShapeR, pose.handShapeL, { time: this.time, delta: dt, reducedMotion: false, seed: this.state.seed })
     this.root.updateMatrixWorld(true)
+    keepFingersOut(this.context, pose, dt)
     return pose
   }
 

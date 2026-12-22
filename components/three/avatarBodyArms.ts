@@ -52,6 +52,8 @@ interface SideRig {
   localIndex: THREE.Vector3
   localPinky: THREE.Vector3
   measured: boolean
+  /** Every finger's joints, from the hand out. */
+  fingers: THREE.Bone[][]
 }
 
 interface ArmRig {
@@ -86,6 +88,8 @@ interface SideState {
   /** The raised-arm hand frame's weight, eased (it follows the hand height, which can cross its band quickly). */
   raiseW: number
   raiseV: number
+  /** How far the hand is held up so that no finger goes through the table (seat units). */
+  clear: number
 }
 
 interface ArmState {
@@ -97,7 +101,7 @@ interface ArmState {
 const armStates = new WeakMap<object, ArmState>()
 
 function createSideState(): SideState {
-  return { push: new THREE.Vector3(), lift: 0, liftVel: 0, reach: 0, reachVel: 0, length: 0, lengthScale: 0, twistRaw: 0, twist: 0, twistVel: 0, blendQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], blendValid: [false, false, false, false], limitQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], limitRate: [0, 0, 0], limitValid: false, raiseW: 0, raiseV: 0 }
+  return { push: new THREE.Vector3(), lift: 0, liftVel: 0, reach: 0, reachVel: 0, length: 0, lengthScale: 0, twistRaw: 0, twist: 0, twistVel: 0, blendQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], blendValid: [false, false, false, false], limitQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], limitRate: [0, 0, 0], limitValid: false, raiseW: 0, raiseV: 0, clear: 0 }
 }
 
 function buildSideRig(bones: ReadonlyMap<string, THREE.Bone>, side: 'R' | 'L'): SideRig | null {
@@ -108,7 +112,7 @@ function buildSideRig(bones: ReadonlyMap<string, THREE.Bone>, side: 'R' | 'L'): 
   const index = bones.get(`Index2${side}`)
   const pinky = bones.get(`Pinky2${side}`)
   if (!upper || !lower || !hand || !middle || !index || !pinky) return null
-  return { chain: { upper, lower, hand }, clavicle: bones.get(`Shoulder${side}`), middle, index, pinky, localMiddle: new THREE.Vector3(), localIndex: new THREE.Vector3(), localPinky: new THREE.Vector3(), measured: false }
+  return { chain: { upper, lower, hand }, clavicle: bones.get(`Shoulder${side}`), middle, index, pinky, localMiddle: new THREE.Vector3(), localIndex: new THREE.Vector3(), localPinky: new THREE.Vector3(), measured: false, fingers: ['Index', 'Middle', 'Ring', 'Pinky', 'Thumb'].map(name => ['1', '2', '3', '4'].map(joint => bones.get(`${name}${joint}${side}`)).filter((bone): bone is THREE.Bone => bone !== undefined)).filter(chain => chain.length > 0 && chain[0]!.parent === hand) }
 }
 
 function getArmState(bones: ReadonlyMap<string, THREE.Bone>): ArmState {
@@ -448,7 +452,7 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     const out = i === 0 ? 1 : -1
     if (!sideRig) continue
     const { chain } = sideRig
-    ikTarget.set(hand[0], hand[1], hand[2])
+    ikTarget.set(hand[0], hand[1] + st.clear, hand[2])
     const raise = raiseAll * smoothstep(shoulder[1] - 0.05, shoulder[1] + 0.2, hand[1])
     // Hands at the head (laced behind it, rubbing it, head in hands, fixing a
     // hat) go where the head is now: the targets are laid out against the
@@ -512,7 +516,9 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
       const across = guardRadius * guardRadius - faceGuardOffset.y * faceGuardOffset.y - faceGuardOffset.z * faceGuardOffset.z
       if (across > 0) {
         const clearX = Math.sqrt(across)
-        if (faceGuardOffset.x * out < clearX) ikTarget.x = faceGuardCenter.x + out * clearX
+        // (Faded in over the sphere's edge. A hand at the lips with its target past the middle of the face
+        // was thrown to the other side of the mouth, elbow and all, the moment a lean carried it out of the guard.)
+        if (faceGuardOffset.x * out < clearX) ikTarget.x += (faceGuardCenter.x + out * clearX - ikTarget.x) * smoothstep(0, 0.4 * guardRadius * guardRadius, across)
       }
     }
     ikTarget.applyMatrix4(root.matrixWorld)
@@ -585,6 +591,50 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
   }
 }
 
+/** The felt lies this far under the card backs, the finger pads this far under the last joint, and the table's cloth starts this far in from the rail's crown line. */
+const FELT_UNDER_CARDS = 0.02
+const FINGER_PAD = 0.012
+const FELT_IN_FROM_RAIL = 0.36
+const FINGERS_LIFT_MAX = 0.12
+const fingerTip = new THREE.Vector3()
+
+/**
+ * However a hand is held, its fingers stay on top of the table: where last frame's went into the felt the
+ * wrist comes up by that much, and goes back down once there is room under them. (A curled hand over the
+ * felt used to stand with its fingers right through it, which left a stump.) Call it once the fingers are posed.
+ */
+export function keepFingersOut(ctx: Pick<ArmSolveContext, 'root' | 'bones' | 'anchors'>, pose: AvatarPose, delta: number) {
+  const state = getArmState(ctx.bones)
+  const dt = Math.min(0.05, Math.max(0.001, delta))
+  const felt = ctx.anchors.cards[1] - FELT_UNDER_CARDS + FINGER_PAD
+  rootInverse.copy(ctx.root.matrixWorld).invert()
+  for (const side of ['R', 'L'] as const) {
+    const sideRig = state.rig[side]
+    const st = state[side]
+    if (!sideRig) continue
+    if (pose.stand > 0.05 || pose.instant) {
+      st.clear = 0
+      continue
+    }
+    // (A hand well above the table, or back on the rail, needs no looking at.)
+    fingerTip.setFromMatrixPosition(sideRig.chain.hand.matrixWorld).applyMatrix4(rootInverse)
+    let deep = -1
+    if (fingerTip.y < felt + 0.4 && fingerTip.z < ctx.anchors.railR[2]) {
+      for (const chain of sideRig.fingers) {
+        let parent: THREE.Object3D = sideRig.chain.hand
+        for (const joint of chain) {
+          updateWorldOf(joint, parent)
+          parent = joint
+        }
+        fingerTip.setFromMatrixPosition(parent.matrixWorld).applyMatrix4(rootInverse)
+        if (fingerTip.z < ctx.anchors.railR[2] - FELT_IN_FROM_RAIL) deep = Math.max(deep, felt - fingerTip.y)
+      }
+    }
+    if (deep > 0) st.clear = Math.min(FINGERS_LIFT_MAX, st.clear + deep * (1 - Math.exp(-dt * 30)))
+    else if (deep < -0.012) st.clear *= Math.exp(-dt * 5)
+  }
+}
+
 /** Limits on how fast (rad/s) and how sharply (rad/s^2) an arm bone may start turning, per bone. */
 const LIMIT_RATE = [12, 15, 15] as const
 const LIMIT_ACCEL = [380, 480, 480] as const
@@ -652,6 +702,9 @@ function getCardOverlap(anchors: AvatarAnchors, wrist: THREE.Vector3, lift: numb
 }
 
 const tipLocal = new THREE.Vector3()
+/** Wrist to fingertips of an easy hand (seat units), and a hand frame with that much more pitch. */
+const HAND_LENGTH = 0.33
+const tippedFrame = [1, 0, 0, 0]
 const dirLocal = new THREE.Vector3()
 
 /**
@@ -857,7 +910,17 @@ function orientHand(
   // Gesture frame from the animator (weight, yaw, pitch, roll).
   const g = clamp(frame[0]!, 0, 1)
   if (g > 0.001) {
-    gestureFrame(frame, out, root, gestureF, gestureS)
+    // A hand laid on the cards that the arm cannot quite take all the way (sat back in the chair) tips
+    // its fingers down by as much, so they still lie on them.
+    let tip = 0
+    if (pose.cardTouch > 0.01 && Math.hypot(hand[0] - anchors.cards[0], hand[2] - anchors.cards[2]) < 0.45) {
+      tipLocal.copy(wristWorld).applyMatrix4(rootInverse)
+      tip = clamp((tipLocal.y - hand[1] - st.clear) / HAND_LENGTH, 0, 0.45) * clamp(pose.cardTouch, 0, 1)
+    }
+    tippedFrame[1] = frame[1]!
+    tippedFrame[2] = frame[2]! - tip
+    tippedFrame[3] = frame[3]!
+    gestureFrame(tippedFrame, out, root, gestureF, gestureS)
     blendFrames(frameF, frameS, gestureF, gestureS, g, st, 1)
   }
 

@@ -40,7 +40,6 @@ import {
   CHIP_TRICK_LIFT,
   CHIP_TRICK_SECONDS,
   getChipTrickCarry,
-  getChipTrickLift,
   getFlipOffHand,
   setAvatarCalmMode,
   updateAvatarAnimator,
@@ -50,7 +49,7 @@ import {
 } from './avatarAnimator'
 import { getArmChain, solveArmIK } from './avatarIK'
 import { updateAvatarHands } from './avatarHands'
-import { solveAvatarArms, type ArmSolveContext } from './avatarBodyArms'
+import { keepFingersOut, solveAvatarArms, type ArmSolveContext } from './avatarBodyArms'
 import { blendHeldPose, followFingers, followHoldFingers, getHeldCentre, getHoleCardsPose, HOLD_FAN, HOLE_CARD_LENGTH, HOLE_CARD_NEAR_EDGE_INSET, HOLE_CARD_SPREAD, HOLE_CARD_STACK_GAP, HOLE_CARD_WIDTH, type CardHoldRequest, type HoleCardsLift, type HoleCardsPose } from './avatarCardHold'
 import { measureCardFingers } from './avatarCardFingers'
 import { updateHatSecondary } from './avatarBodySecondary'
@@ -233,6 +232,7 @@ import { applySlapPose } from './avatarSlap'
 import { readLadyLuckLook, setLadyLuckLook, subscribeLadyLuckLook } from '@/lib/ladyLuckLook'
 import { applyHeroSlap } from './firstPersonSlap'
 import { isSlapFree, type SlapCue } from './companionSlap'
+import { StackChipTrick } from './chipTrickStack'
 import { applySeatMove, createSeatMoveFrame, getSeatMoveSeconds, sampleSeatMove, type SeatMove } from './seatArrival'
 import {
   createTableDeck,
@@ -2600,31 +2600,20 @@ function updateCardProtector(seat: SeatRuntime, guard: number, foldT: number | n
  * (Hands round 3) Idle chip tricks (avatarAnimator.ts 4d): the stack hand takes the top few chips
  * of the column nearest it, lifts them and lets them drop back, bottom chip first (a quick
  * cascade or slow clicks). The chips never leave their column, so they cannot cut through the
- * stack, the cards or the fingers. The trick chips are proxies like the stack's (the chip
- * instancer draws them, no draws of their own), laid exactly over the real top chips, which hide
- * while they are held. The room tells the animator where that column's top chip is
- * (state.chipTrickGrip), so the finger pads land on it.
+ * stack, the cards or the fingers. They are the stack's own chips (chipTrickStack.ts). The room tells
+ * the animator where that column's top chip is (state.chipTrickGrip), so the finger pads land on it.
  */
 const CHIP_TRICK_CHIPS = 6
 /** Chip tricks are skipped on the lowest render tier (set by the room's quality steps). */
 let chipTricksEnabled = true
 interface ChipTrickRig {
-  chips: THREE.Mesh[]
-  /** The stack chips the trick took (hidden while held), and where they were (stack-group space). */
-  sources: THREE.Mesh[]
-  from: THREE.Vector3[]
-  fromQ: THREE.Quaternion[]
+  trick: StackChipTrick
   startedAt: number
   kind: number
   carry: number
-  count: number
-  /** Dev: why the last trick was dropped. */
-  abort?: string
 }
 const chipTrickRigs = new WeakMap<SeatRuntime, ChipTrickRig>()
 const trickA = new THREE.Vector3()
-const trickAxis = new THREE.Vector3()
-const trickQ = new THREE.Quaternion()
 /** Dev review: window.__chipTrick(visualSeat, kind?) plays a chip trick at that seat now (0 cascade, 1 clicks). */
 const pendingChipTricks = new Map<number, number>()
 if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
@@ -2656,65 +2645,6 @@ if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
   }
 }
 
-function createChipTrickRig(seat: SeatRuntime): ChipTrickRig {
-  const materials = getSharedChipMaterials()
-  const chips: THREE.Mesh[] = []
-  for (let index = 0; index < CHIP_TRICK_CHIPS; index += 1) {
-    const chip = new THREE.Mesh(getChipGeometry(), [materials[0]!, materials[1]!, materials[1]!])
-    chip.name = 'chip-trick'
-    chip.userData.denomination = 0
-    // Never a column's bottom chip on the felt: no contact blob.
-    chip.userData.level = 1
-    chip.layers.set(CHIP_PROXY_LAYER)
-    chip.castShadow = false
-    chip.visible = false
-    chip.matrixAutoUpdate = true
-    seat.stack.group.add(chip)
-    chipProxies.add(chip)
-    chips.push(chip)
-  }
-  return { chips, sources: [], from: [], fromQ: [], startedAt: Number.NEGATIVE_INFINITY, kind: 0, carry: 0, count: 0 }
-}
-
-function releaseChipTrickSources(rig: ChipTrickRig, show: boolean) {
-  if (show) for (const source of rig.sources) source.visible = true
-  rig.sources.length = 0
-}
-
-/** The column (of at least two chips) nearest `near` (stack-group space): up to `want` of its top chips, top first, never its bottom one. */
-function takeChipTrickSources(seat: SeatRuntime, rig: ChipTrickRig, near: THREE.Vector3, want: number) {
-  rig.sources.length = 0
-  rig.from.length = 0
-  rig.fromQ.length = 0
-  // Columns: chips standing over the same spot (a stack leans a little, so a loose match).
-  const columns: THREE.Mesh[][] = []
-  for (const chip of seat.stack.chipMeshes) {
-    if (!chip.visible) continue
-    const column = columns.find(entry => Math.hypot(entry[0]!.position.x - chip.position.x, entry[0]!.position.z - chip.position.z) < CHIP_RADIUS * 0.8)
-    if (column) column.push(chip)
-    else columns.push([chip])
-  }
-  let best: THREE.Mesh[] | null = null
-  let bestDistance = Infinity
-  for (const column of columns) {
-    if (column.length < 2) continue
-    const distance = Math.hypot(column[0]!.position.x - near.x, column[0]!.position.z - near.z)
-    if (distance < bestDistance) {
-      bestDistance = distance
-      best = column
-    }
-  }
-  if (!best) return
-  best.sort((x, y) => y.position.y - x.position.y)
-  const take = Math.min(want, best.length - 1)
-  for (let index = 0; index < take; index += 1) {
-    const chip = best[index]!
-    rig.sources.push(chip)
-    rig.from.push(chip.position.clone())
-    rig.fromQ.push(chip.quaternion.clone())
-  }
-}
-
 function boneLocal(seat: SeatRuntime, name: string, out: THREE.Vector3) {
   const bone = seat.avatar?.bones.get(name)
   if (!bone) return null
@@ -2728,90 +2658,43 @@ function animateChipTricks(runtime: SceneRuntime, time: number, delta: number) {
     const trickAt = state.chipTrickAt
     const active = Number.isFinite(trickAt) && seat.root.visible && !seat.isHero && Boolean(seat.avatar)
     let rig = chipTrickRigs.get(seat)
-    if (!active && (!rig || rig.carry <= 0.001)) continue
-    if (!rig) {
-      rig = createChipTrickRig(seat)
-      chipTrickRigs.set(seat, rig)
-    }
-    // (An interrupted trick has chipTrickAt at -inf while its chips settle: time it from the rig's own start.)
-    const elapsed = time - (active ? trickAt : rig.startedAt)
+    if (!active && (!rig || rig.trick.chips.length === 0)) continue
+    if (!rig) chipTrickRigs.set(seat, (rig = { trick: new StackChipTrick(seat.stackFx, seat.stack.chipMeshes), startedAt: Number.NEGATIVE_INFINITY, kind: 0, carry: 0 }))
+    const { trick } = rig
     if (active && rig.startedAt !== trickAt) {
       // A new trick: the column nearest the hand.
-      releaseChipTrickSources(rig, true)
       rig.startedAt = trickAt
       rig.kind = state.chipTrickKind
-      rig.count = seat.stackFx.count
-      rig.abort = undefined
+      rig.carry = 0
       const side = seat.anchors.stack[0] < seat.anchors.cards[0] ? 'L' : 'R'
       const hand = boneLocal(seat, `Wrist${side}`, trickA) ?? trickA.set(0, 0, 0)
-      takeChipTrickSources(seat, rig, hand, CHIP_TRICK_CHIPS)
-      rig.chips.forEach((chip, index) => {
-        const source = rig!.sources[index]
-        chip.userData.denomination = source ? Number(source.userData.denomination ?? 0) : 0
-      })
-      if (rig.sources.length > 0) {
+      if (trick.take(hand, CHIP_TRICK_CHIPS, CHIP_RADIUS, time)) {
         // The animator puts the finger pads on the column's top chip (seat space).
-        trickA.copy(rig.from[0]!)
+        trickA.copy(trick.top!)
         trickA.y += CHIP_HEIGHT / 2
         seat.stack.group.localToWorld(trickA)
         seat.root.worldToLocal(trickA)
         state.chipTrickGrip = [trickA.x, trickA.y, trickA.z]
-        state.chipTrickCount = rig.sources.length
+        state.chipTrickCount = trick.chips.length
       }
     }
-    // The stack changed under the trick (chips won or bet): the stack owns its chips again at once.
-    if (seat.stackFx.count !== rig.count || rig.sources.length === 0) {
-      if (active) rig.abort = `count ${seat.stackFx.count}/${rig.count} sources ${rig.sources.length}`
-      releaseChipTrickSources(rig, false)
+    // Nothing to take, or chips won or bet meanwhile: the stack has its chips again at once.
+    if (trick.chips.length === 0 || trick.overtaken) {
+      trick.release()
       rig.carry = 0
-      for (const chip of rig.chips) chip.visible = false
       if (active) {
-        // (No column to take from, or the stack moved: not again for a while, not every frame.)
+        // (Not again for a while, not every frame.)
         state.chipTrickAt = Number.NEGATIVE_INFINITY
         state.nextChipTrickAt = time + 20
       }
       continue
     }
-    const duration = CHIP_TRICK_SECONDS[rig.kind] ?? 6
-    const target = active ? getChipTrickCarry(elapsed, duration) : 0
-    // Eased toward the timeline; an interrupted trick sets its chips down in a few tenths.
+    // Eased toward the timeline; an interrupted trick (chipTrickAt is -inf by then) sets its chips down in a few tenths.
+    const elapsed = time - rig.startedAt
+    const target = active ? getChipTrickCarry(elapsed, CHIP_TRICK_SECONDS[rig.kind] ?? 6) : 0
     rig.carry += (target - rig.carry) * (1 - Math.exp(-delta * 16))
-    if (!active && rig.carry < 0.004) rig.carry = 0
-    const carry = rig.carry
-    // The proxies lie exactly over the real chips until they lift: the swap shows nothing.
-    const held = carry > 0.01
-    for (const source of rig.sources) source.visible = !held
-    if (!held) {
-      for (const chip of rig.chips) chip.visible = false
-      // (Not while the trick runs: its first second, the reach, has the chips still on the stack.)
-      if (!active && carry <= 0) releaseChipTrickSources(rig, true)
-      continue
-    }
-    const count = rig.sources.length
-    const height = (CHIP_TRICK_LIFT[rig.kind] ?? 0.07) * carry
-    const t = elapsed - CHIP_TRICK_HOLD_AT
-    rig.chips.forEach((chip, index) => {
-      const source = rig!.sources[index]
-      if (!source) {
-        chip.visible = false
-        return
-      }
-      const up = getChipTrickLift(rig!.kind, t, index, count)
-      chip.position.copy(rig!.from[index]!)
-      chip.position.y += height * up
-      chip.quaternion.copy(rig!.fromQ[index]!)
-      // A chip falling loose sits a hair off the column and tips a little; it lands square.
-      // (The top one stays square under the fingers.)
-      const loose = index === 0 ? 0 : up * carry
-      if (loose > 0.001) {
-        const angle = index * 2.4 + rig!.startedAt
-        chip.position.x += 0.006 * Math.cos(angle) * loose
-        chip.position.z += 0.006 * Math.sin(angle) * loose
-        trickAxis.set(Math.cos(angle + 1.3), 0, Math.sin(angle + 1.3))
-        chip.quaternion.premultiply(trickQ.setFromAxisAngle(trickAxis, 0.06 * loose))
-      }
-      chip.visible = true
-    })
+    if (!active && rig.carry < 0.004) trick.release()
+    else trick.pose(rig.kind, elapsed - CHIP_TRICK_HOLD_AT, CHIP_TRICK_LIFT[rig.kind] ?? 0.07, rig.carry, rig.startedAt)
   }
 }
 
@@ -5386,6 +5269,7 @@ function animateSeat(
       reducedMotion,
       seed: seat.animator.seed,
     })
+    keepFingersOut({ root: seat.root, bones, anchors: seat.anchors }, pose, delta)
     // After the fingers are posed: the cigarette sits on the live finger bones, the filter on the lips.
     if (smoking && smokeTable && seat.smokeRig) {
       updateSeatSmoke(seat.smoke, seat.smokeRig, smokeTable, {
