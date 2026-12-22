@@ -336,17 +336,27 @@ const tmpV3 = new THREE.Vector3()
 const axisWorld = new THREE.Vector3()
 const toLocal = new THREE.Matrix4()
 
+/** The bone turned last, its subtree's world matrices not yet brought up to date (see settle). */
+let turned: THREE.Bone | null = null
+
 /** Rotates `bone` about a model-space axis through its own joint (after its parents' pose). */
 function turn(model: RoomDogModel, bone: THREE.Bone, axis: THREE.Vector3, angle: number) {
   if (angle === 0) return
+  // (Turns of one bone in a row walk its subtree once, when the next bone is turned: a turn only reads its parent.)
+  if (turned !== bone) settle()
   axisWorld.copy(axis).applyQuaternion(rootQ)
-  // (Every turn leaves the world matrices current: no need to walk the parents again.)
   bone.parent!.matrixWorld.decompose(unusedPosition, parentQ, unusedScale)
   // local delta = parent^-1 * world rotation * parent
   tmpQ.setFromAxisAngle(axisWorld, angle)
   tmpQ2.copy(parentQ).invert().multiply(tmpQ).multiply(parentQ)
   bone.quaternion.premultiply(tmpQ2)
-  bone.updateMatrixWorld(true)
+  turned = bone
+}
+
+/** Brings the last turned bone and everything on it up to date. */
+function settle() {
+  turned?.updateMatrixWorld(true)
+  turned = null
 }
 
 /** Turns `bone` so its length (its +y axis, as in every bone of this rig) points at `target` (world). */
@@ -519,25 +529,21 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
   // (The tongue and lower lip draw in as it shuts: closed by the angle alone they come out through the muzzle.)
   bone('Neck3002').scale.setScalar(1 - 0.6 * (1 - pant))
   turn(model, bone('Neck3001'), X, -0.16 * (1 - pant) - (reducedMotion ? 0 : 0.05 * pant * (1 + Math.sin(time * 19))))
-  // The neck rides the breath a little.
+  // Sitting up, the head stays level while the back tips. The neck rides the breath, and nods with the steps.
+  const level = Math.max(0, -pitch) * pose.head
   turn(model, bone('Torso3'), X, 0.86 * asleep + neckDown * 0.5 - breath * 0.012 * lying + 0.2 * sniff)
   turn(model, bone('Torso3'), Y, bend * 0.1 + gaze * 0.12)
-  turn(model, bone('Neck1'), X, 1.12 * asleep + neckDown * 0.6 - 0.3 * bow + 0.38 * sniff)
+  turn(model, bone('Neck1'), X, 1.12 * asleep + neckDown * 0.6 - 0.3 * bow + 0.38 * sniff + level * 0.45 + Math.sin(pose.phase * 2 + 0.6) * 0.035 * pose.gait)
   turn(model, bone('Neck1'), Y, bend * 0.16 + gaze * 0.2)
   turn(model, bone('Neck2'), X, neckDown * 0.1 + 0.1 * lying + 0.12 * sniff)
-  // Sitting up, the head stays level while the back tips.
-  turn(model, bone('Neck1'), X, Math.max(0, -pitch) * 0.45 * pose.head)
-  turn(model, bone('Neck3'), X, Math.max(0, -pitch) * 0.35 * pose.head)
   turn(model, bone('Neck2'), Y, bend * 0.14 + gaze * 0.26)
   // The last neck joint carries skull, jaw and ears together: every turn of the head is made here (turning
   // the skull bone alone would pull it off its jaw and ears). Asleep it brings the head back level, so the
   // chin lies along the forepaws.
-  turn(model, bone('Neck3'), X, -2.05 * asleep + 0.06 * look - 0.18 * bow)
+  turn(model, bone('Neck3'), X, -2.05 * asleep + 0.06 * look - 0.18 * bow + level * 0.35)
   turn(model, bone('Neck3'), Y, -0.22 * asleep + gaze * 0.42 + bend * 0.1)
   // The head cocks a touch into a turn, and a little when something has its attention.
   turn(model, bone('Neck3'), Z, -0.06 * asleep - gaze * 0.07 + 0.07 * alert)
-  // Walking: the head nods with the steps.
-  turn(model, bone('Neck1'), X, Math.sin(pose.phase * 2 + 0.6) * 0.035 * pose.gait)
 
   // Eyes: shut asleep, open as the head starts to lift; blinks and heavy lids come from the brain.
   const lids = model.mesh.morphTargetInfluences
@@ -557,6 +563,7 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
 
   // Legs: paws first (free bones on the rig root), then the legs reach them.
   const paddle = reducedMotion ? 0 : (pose.paddle ?? 0) * lieFront
+  settle()
   let dip = 0
   for (let legIndex = 0; legIndex < 4; legIndex += 1) {
     const leg = legIndex === 0 ? legs.frontL : legIndex === 1 ? legs.frontR : legIndex === 2 ? legs.backL : legs.backR
@@ -590,6 +597,7 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
     }
     if (legIndex === 1 && dip > 0) turn(model, bone('Back'), X, Math.asin(Math.min(0.3, dip / LIE.hipToShoulder)))
   }
+  settle()
   for (let legIndex = 0; legIndex < 4; legIndex += 1) {
     const leg = legIndex === 0 ? legs.frontL : legIndex === 1 ? legs.frontR : legIndex === 2 ? legs.backL : legs.backR
     const fold = smooth(leg.front ? lieFront : lieRear)
@@ -639,4 +647,5 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
     turn(model, tail, X, lying * TAIL_LIE[index]! + bow * (index === 0 ? 0.3 : 0.05) - standing * (1 - bow) * (index === 0 ? 0.22 : 0.04))
     turn(model, tail, Y, lying * (0.22 + share * 0.16) - bend * 0.08 + wag * (0.5 + share * 0.5) * (index < 3 ? 1 : 0.6))
   }
+  settle()
 }
