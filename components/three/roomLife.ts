@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { neonBuzz } from './roomLifeMotion'
 import { NEON_LETTER_SLEEVES } from './themeProps'
 import { RoomMoments, momentHash, type RoomMomentsInput } from './roomMoments'
+import { TABLE_SEAT_POSITIONS } from './tableWagerLayout'
 import type { DogRoomInput, RoomDog } from './roomDog'
 import type { ThreeTableViewModel } from './tableViewModel'
 
@@ -99,7 +100,7 @@ export interface RoomLifeHooks {
 export class RoomLife {
   readonly moments = new RoomMoments()
   /** What the dog hears every frame. */
-  readonly dogInput: DogRoomInput = { hush: 0 }
+  readonly dogInput: DogRoomInput = { hush: 0, actor: null, actorX: 0, actorZ: 0 }
   /** Haze swell (0..1): a winner, eased (it used to step), or the big-pot swell. */
   airBoost = 0
   /** TV wall glow level (1 = as tuned). */
@@ -156,6 +157,14 @@ export class RoomLife {
     const hush = full ? moments.hush : 0
     const swell = full ? moments.swell : 0
     this.dogInput.hush = moments.hush
+    // Whose turn it is: awake, the dog looks over at them (a little late).
+    const acting = view.phase === 'in_hand' ? view.actingVisualSeat ?? null : null
+    const seat = acting === null ? undefined : TABLE_SEAT_POSITIONS[acting as keyof typeof TABLE_SEAT_POSITIONS]
+    this.dogInput.actor = seat ? acting : null
+    if (seat) {
+      this.dogInput.actorX = seat[0]
+      this.dogInput.actorZ = seat[2]
+    }
     // Haze: eased toward the winner swell instead of stepping.
     const boostTarget = Math.max(winner ? 1 : 0, swell)
     this.airBoost += (boostTarget - this.airBoost) * (1 - Math.exp(-Math.max(0, delta) * 2.5))
