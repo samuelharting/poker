@@ -220,6 +220,8 @@ export interface ThreeTableViewModel {
   bigBlind: number
   /** Table buy-in; personal chip stacks are sized against it. */
   startingStack: number
+  /** The pause between two hands (ms): the 3D table takes the cards in and shuffles just before it is up. */
+  autoStartDelay?: number
   actionCue: ThreeActionCue
   actionKey: string
   lastAction: string
@@ -496,6 +498,7 @@ export function createThreeTableViewModel(state: TableState, yourId: string): Th
     smallBlind: state.smallBlind,
     bigBlind: state.bigBlind,
     startingStack: state.startingStack,
+    autoStartDelay: state.autoStartDelay,
     actionCue,
     actionKey,
     lastAction,

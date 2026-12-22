@@ -45,6 +45,13 @@ export interface DealerSchedule {
   cards: DealerCard[]
   /** Seconds until the hands are back on the rail. */
   duration: number
+  /** Not a deal: both hands take the cards in and riffle the deck (seconds after the start). */
+  shuffle?: { from: number; seconds: number }
+}
+
+/** The next dealer's hands while the last hand's cards come in: reaching for them, then the riffle, then holding the deck. */
+export function buildShuffleSchedule(startedAt: number, gatherSeconds: number, shuffleSeconds: number, holdSeconds: number): DealerSchedule {
+  return { startedAt, cards: [], duration: gatherSeconds + shuffleSeconds + holdSeconds, shuffle: { from: gatherSeconds, seconds: shuffleSeconds } }
 }
 
 /** Today's stagger when nobody physically deals (seconds between hole cards). */
@@ -867,6 +874,7 @@ export function getDealerPose(
   out.weight = 0
   out.released = 0
   out.index = 0
+  if (schedule?.shuffle) return getShufflePose(elapsed, schedule, anchors, out)
   if (!schedule || schedule.cards.length === 0 || !Number.isFinite(elapsed) || elapsed < 0 || elapsed > schedule.duration) return out
   const cards = schedule.cards
   const count = cards.length
@@ -962,5 +970,43 @@ export function getDealerPose(
   const dip = done ? 0 : Math.sin(clamp01((u - 0.1) / 0.45) * Math.PI) * 0.07
   out.headYaw = lerp(yawPrev, yawNext, swing)
   out.headPitch = lerp(pitchPrev, pitchNext, swing) + dip
+  return out
+}
+
+/** Both hands round the deck on the felt: they draw the cards in, cut, riffle with the thumbs, push together and tap square. */
+function getShufflePose(elapsed: number, schedule: DealerSchedule, anchors: DealerAnchors, out: DealerPose): DealerPose {
+  if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > schedule.duration) return out
+  const { from, seconds } = schedule.shuffle!
+  getDealerDeckSpot(anchors, deck)
+  // Reach out over the felt and pull the cards in, twice.
+  const reaching = elapsed < from ? Math.sin(clamp01(elapsed / (from * 0.9)) * Math.PI) ** 2 : 0
+  const u = clamp01((elapsed - from) / seconds)
+  const cut = smooth(u / 0.2) * (1 - smooth((u - 0.68) / 0.18))
+  // The thumbs let the cards go in a quick patter.
+  const patter = u > 0.24 && u < 0.66 ? Math.sin(elapsed * 55) * 0.006 : 0
+  const tap = u > 0.86 && u < 1 ? Math.abs(Math.sin(((u - 0.86) / 0.14) * Math.PI * 2)) * 0.02 : 0
+  const half = 0.15 + 0.1 * cut - tap
+  const y = deck[1] - 0.02 + 0.03 * cut + patter
+  out.handR[0] = deck[0] + half
+  out.handR[1] = y + 0.03 * reaching
+  out.handR[2] = deck[2] + 0.07 - 0.34 * reaching
+  out.handL[0] = deck[0] - half
+  out.handL[1] = y + 0.03 * reaching
+  out.handL[2] = deck[2] + 0.07 - 0.22 * reaching
+  out.weight = smooth(elapsed / 0.3) * (1 - smooth((elapsed - schedule.duration + 0.3) / 0.3))
+  out.holdL = 0.6
+  out.pinch = 0
+  out.cock = 0
+  out.snap = 0
+  out.curlR = 0.35
+  out.curlL = 0.35
+  out.wristR[0] = 0
+  out.wristR[1] = 0
+  out.wristR[2] = 0
+  out.frameYaw = 0.35
+  out.framePitch = -0.05
+  out.frameRoll = 0.1
+  out.headYaw = 0
+  out.headPitch = DECK_LOOK_PITCH + 0.08
   return out
 }
