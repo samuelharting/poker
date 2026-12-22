@@ -236,6 +236,37 @@ describe('hero look: a hand on the cards while they are bent', () => {
   }
 })
 
+describe('hero look, every style: the thumb and the fingers are on the cards', () => {
+  for (const style of ['lift', 'corner', 'pickup', 'glance', 'cupped'] as const) for (const person of ['male-adult-12', 'female-party-01'] as const) {
+    it(`${style}, ${person}`, async () => {
+      const rig = await createHeroRig(person as 'male-adult-12')
+      ;(rig.hands.dev as Record<string, unknown>).peekStyle = style
+      const side = style === 'corner' ? -1 : 1
+      const vertex = new THREE.Vector3()
+      let worst = 0
+      const motion = watch(rig, 150, () => null, e => {
+        rig.seat.peeking = e < 1.7
+        if (rig.hands.peek.bend < 1) return
+        for (const site of ['thumbTip', 'indexTip'] as const) {
+          const tip = rig.world(side, site)
+          let near = 1
+          for (const card of rig.hands.cards) for (const mesh of [card.faceMesh, card.backMesh]) {
+            mesh.updateWorldMatrix(true, false)
+            const position = mesh.geometry.getAttribute('position')
+            for (let index = 0; index < position.count; index += 1) near = Math.min(near, vertex.fromBufferAttribute(position as THREE.BufferAttribute, index).applyMatrix4(mesh.matrixWorld).distanceTo(tip))
+          }
+          worst = Math.max(worst, near)
+        }
+      })
+      // (A fingertip's middle is about 8 mm inside its skin.)
+      expect(worst).toBeGreaterThan(0.002)
+      expect(worst).toBeLessThan(0.016)
+      expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.085)
+      expect(motion.kick, JSON.stringify(motion)).toBeLessThan(0.04)
+    })
+  }
+})
+
 describe('hero chip riffle: the fingers keep the top chip', () => {
   it('the pinch rides on it as it goes up and down', async () => {
     const rig = await createHeroRig()

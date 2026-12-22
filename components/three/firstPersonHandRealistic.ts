@@ -591,24 +591,45 @@ export const HAND_HOLD_MORPH = 4
 export const HAND_MORPH_SLOTS = HAND_HOLD_MORPH + 5
 
 /**
- * Gripping the hole cards to look at them: the fingers lie nearly straight on the card backs,
- * a little spread, and the thumb reaches round the cards' side to their near corner and bends it
- * up (it passes outside the cards' edge: it never goes through them). Angles as in HandPoseSpec.
+ * Gripping the hole cards to look at them (angles as in HandPoseSpec). Searched, with where the hand
+ * goes (GRIP and the rest in firstPersonHands.ts), against the real hands' own skin and the cards as
+ * they are bent or held: the thumb's pad on the printed side, the fingers on the backs, none through
+ * a card and none over an index the player is reading.
+ *  - here: the thumb bends the near end up, the fingers hold the cards down behind it;
+ *  - `side` (Sideways): the thumb under the near-left corner of the long edge, the fingers behind it;
+ *  - `up` (Pick up): both cards held by their lower right corner, the thumb across the front.
  */
 export const REAL_HOLD = {
-  curls: [[0.12, 0.18, 0.12], [0.14, 0.2, 0.12], [0.18, 0.22, 0.14], [0.24, 0.28, 0.18]] as Array<[number, number, number]>,
-  spreads: [0.07, 0.018, -0.036, -0.104] as [number, number, number, number],
-  thumbYaw: [0.14, 0, 0] as [number, number, number],
-  thumbCurl: [-0.12, 0.08, 0.08] as [number, number, number],
+  curls: [[0.322, 0.468, 0.425], [0.378, 0.313, 0.529], [0.384, 0.342, 0.324], [0.454, 0.427, 0.319]] as Array<[number, number, number]>,
+  spreads: [-0.084, 0.032, 0.072, -0.06] as [number, number, number, number],
+  thumbYaw: [-0.062, -0.033, -0.24] as [number, number, number],
+  thumbCurl: [-0.213, 0.46, -0.043] as [number, number, number],
+  side: {
+    curls: [[0.576, 0.713, 0.348], [0.489, 0.955, 0.513], [0.501, 0.686, 0.375], [0.502, 0.617, 0.297]] as Array<[number, number, number]>,
+    spreads: [0.142, -0.092, -0.048, 0.005] as [number, number, number, number],
+    thumbYaw: [-0.228, 0.19, -0.01] as [number, number, number],
+    thumbCurl: [0.12, 0.372, 0.13] as [number, number, number],
+  },
+  up: {
+    curls: [[0.231, 1.024, 0.37], [0.432, 0.932, 0.32], [0.59, 0.675, 0.36], [0.616, 0.629, 0.391]] as Array<[number, number, number]>,
+    spreads: [0.053, 0.092, 0.091, -0.046] as [number, number, number, number],
+    thumbYaw: [-0.561, 0.208, 0.001] as [number, number, number],
+    thumbCurl: [0.055, 0.063, 0.33] as [number, number, number],
+  },
 }
 
+const holdShape = (shapes: readonly HandPoseSpec[], tune: Pick<typeof REAL_HOLD, 'curls' | 'spreads' | 'thumbYaw' | 'thumbCurl'>): HandPoseSpec => ({
+  ...shapes[0]!,
+  curls: tune.curls.map(curl => [curl[0], curl[1], curl[2]] as const),
+  spreads: tune.spreads.slice(),
+  thumb: { yaw: [...tune.thumbYaw], curl: [...tune.thumbCurl] },
+})
 export function realisticHoldShape(shapes: readonly HandPoseSpec[]): HandPoseSpec {
-  return {
-    ...shapes[0]!,
-    curls: REAL_HOLD.curls.map(curl => [curl[0], curl[1], curl[2]] as const),
-    spreads: REAL_HOLD.spreads.slice(),
-    thumb: { yaw: [...REAL_HOLD.thumbYaw], curl: [...REAL_HOLD.thumbCurl] },
-  }
+  return holdShape(shapes, REAL_HOLD)
+}
+/** [side, up] (see REAL_HOLD). */
+export function realisticHoldShapes(shapes: readonly HandPoseSpec[]): [HandPoseSpec, HandPoseSpec] {
+  return [holdShape(shapes, REAL_HOLD.side), holdShape(shapes, REAL_HOLD.up)]
 }
 
 /**
