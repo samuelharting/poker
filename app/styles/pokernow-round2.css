@@ -1555,6 +1555,11 @@
   opacity: 1;
 }
 
+/* The hand's cards are back in the deck: its name goes with them, never left floating over an empty rail. */
+.table-scene[data-desktop-three='true'][data-phase='between_hands'][data-cards-taken-in='true'] .own-hand-strength {
+  visibility: hidden;
+}
+
 /* Show your cards after a hand: bigger words, the 2D gold for the pick. */
 .table-scene[data-desktop-three='true'] .show-cards-toggle {
   min-width: 260px;

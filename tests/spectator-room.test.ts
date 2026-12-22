@@ -91,6 +91,16 @@ describe('getting onto the rail', () => {
     expect(lobbyEntry(ben!.connection, cat!.playerId)?.isSpectator).toBe(false)
   })
 
+  it('taking a seat from the rail ends an old sit-out: they are dealt into the next hand', () => {
+    const harness = createHarness()
+    const [ann, , cat] = seatTable(harness, ['Ann', 'Ben', 'Cat'])
+    send(harness.server, cat!.connection, { type: 'set_sitting_out', sittingOut: true })
+    send(harness.server, ann!.connection, { type: 'set_player_spectator', targetId: cat!.playerId, spectator: true })
+    seatPlayer(harness.server, cat!.connection)
+    send(harness.server, ann!.connection, { type: 'start_game' })
+    expect(harness.internals.data.gameState.players.find(player => player.id === cat!.playerId)?.holeCards).toHaveLength(2)
+  })
+
   it('benching mid-hand folds them now, shows them the live hands, and clears the seat next hand', () => {
     const harness = createHarness()
     const seats = seatTable(harness, ['Ann', 'Ben', 'Cat'])
