@@ -966,15 +966,22 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     // for nails missed by the bake). On the back (the hand frame's +Y), skin far lighter than this
     // person's own back of the hand is brought down to it, keeping its hue, and is not a nail.
     float hPale = 0.0;
+    float hBright = 1.0;
+    vec3 hOwnTone = vec3(0.0);
+    float hOwn = 0.0;
     {
       vec3 hLumW = vec3(0.2126, 0.7152, 0.0722);
       float hRefLum = max(dot(uHandBackRef * uAvatarSkinTone, hLumW), 0.002);
       float hLum = max(dot(diffuseColor.rgb, hLumW), 0.0001);
-      float hBack = smoothstep(-0.5, 0.1, normalize(vHandN).y);
+      // (Down past the outer edge of the hand, which the eye sees from above at rest: ending on that edge left a pink stripe along it.)
+      float hBack = smoothstep(-0.8, -0.35, normalize(vHandN).y);
+      hBright = hLum / hRefLum;
       hPale = uPaleFix * smoothstep(1.02, 1.3, hLum / hRefLum) * hBack * (1.0 - smoothstep(0.3, 0.55, hNail)) * (1.0 - smoothstep(-0.045, -0.03, vHandP.z));
       // To the back of the hand's own colour (its texture detail kept as a little of its brightness).
       vec3 hBackTone = uHandBackRef * uAvatarSkinTone * (0.9 + 0.2 * clamp(hLum / hRefLum - 1.0, 0.0, 1.0));
       diffuseColor.rgb = mix(diffuseColor.rgb, hBackTone, hPale);
+      hOwnTone = hBackTone;
+      hOwn = uPaleFix * hBack;
     }
     // Past the heel of the hand there is no cloth: whatever the body look does not take for skin
     // there is a nail the baked mask missed (the thumb's, seen from the side), not sleeve. Without
@@ -982,7 +989,9 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     // Not along the middle of a finger though: the pale texels there are the texture's own
     // crease lines, and as "nail" they drew as glossy white specks across each joint.
     float hU = vHandCrease.x;
-    float hMid = clamp(vHandCrease.y, 0.0, 1.0) * smoothstep(0.2, 0.4, hU) * (1.0 - smoothstep(2.2, 2.5, hU));
+    // Nor anywhere short of the last joint: a very dark hand's folds between the fingers and over the
+    // knuckles are too dark for the body look to know as skin, and as "nail" they drew as red streaks.
+    float hMid = 1.0 - clamp(vHandCrease.y, 0.0, 1.0) * smoothstep(2.2, 2.5, hU);
     float hMissed = (1.0 - avatarSkinMask) * (1.0 - smoothstep(-0.05, -0.034, vHandP.z)) * (1.0 - hPale);
     hNail = max(hNail, hMissed * (1.0 - hMid));
     // The baked mask is per vertex and soft: give the nail an edge, and keep the soft part for the fold of skin around it.
@@ -1011,7 +1020,9 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     #ifdef USE_MAP
       vec3 hSoft = texture2D( map, vMapUv, 1.6 ).rgb;
       diffuseColor.rgb = mix(diffuseColor.rgb, hSoft, 0.6 * hCloth);
-      diffuseColor.rgb = mix(diffuseColor.rgb, texture2D( map, vMapUv, 3.0 ).rgb, hMissed * hMid);
+      // (A fold darker than the skin round it is just a fold: only the pale ones are smoothed over. A few
+      // mips down the back of a dark hand has the pale palm beside it bled in, so it takes its own tone.)
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(texture2D( map, vMapUv, 3.0 ).rgb, hOwnTone, hOwn), hMissed * hMid * smoothstep(1.0, 1.25, hBright));
     #endif
     diffuseColor.rgb *= 1.0 - 0.55 * hCloth * smoothstep(0.06, 0.5, hP.z);
     // Skin tone: warm and cool patches, redder over the joints, paler nails.
@@ -1330,7 +1341,7 @@ function applyHandDetail(material: THREE.MeshStandardMaterial, source: Realistic
       // Light bleeding through thin skin: a warm red edge where the hand turns away from the eye.
       .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.62, 0.19, 0.08) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2) * handSkin * handOpen * 0.7;\noutgoingLight += (diffuseColor.rgb * 0.55 + vec3(0.0045, 0.0038, 0.0032)) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 3.0) * handCloth * handOpen;\n#include <opaque_fragment>')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-realistic-v24'
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v25'
   material.needsUpdate = true
 }
 
