@@ -1768,7 +1768,8 @@ function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors, style
   // One controlled "yes": both fists come up a little off the rail, give one firm pull down and in
   // toward the body, hold it a beat and go back down (a row of pumps read as cartoonish, and the
   // owner wants the reactions subtle). The right leads; the left is a beat behind and a little looser.
-  const raise = smooth(w / 0.75) * (1 - smooth((w - (WIN_HOLD_SECONDS - WIN_GATHER_SECONDS + 0.05)) / 0.55))
+  const lower = 1 - smooth((w - (WIN_HOLD_SECONDS - WIN_GATHER_SECONDS + 0.05)) / 0.55)
+  const raise = smooth(w / 0.75) * lower
   for (let index = 0; index < 2; index += 1) {
     const sign: 1 | -1 = index === 0 ? 1 : -1
     const hand = sign === 1 ? out.right : out.left
@@ -1784,7 +1785,8 @@ function poseWin(w: number, out: HeroHandsPose, anchors: HeroHandsAnchors, style
     hand.yaw = lerp(hand.yaw, 0.1 + 0.03 * sway, raise)
     // Turned thumb-up (the pinky side toward the felt) so the curled fingers and the thumb read as a fist.
     hand.roll = lerp(hand.roll, -(lead ? 0.92 : 0.82) - 0.08 * pull, raise)
-    hand.fist = lerp(hand.fist, (lead ? 0.95 : 0.8) * (0.92 + 0.08 * pull), raise)
+    // (The lead hand closes first.)
+    hand.fist = lerp(hand.fist, (lead ? 0.95 : 0.8) * (0.92 + 0.08 * pull), lead ? smooth(w / 0.55) * lower : raise)
     hand.open = lerp(hand.open, lead ? 0 : 0.1 * (1 - pull), raise)
     hand.depth = HAND_DEPTH + (0.05 + 0.04 * pull) * raise
   }
