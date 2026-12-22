@@ -261,7 +261,7 @@ import {
 } from './sceneLighting'
 import { DeferredPmrem } from './deferredPmrem'
 import { installMatrixWalk, updateVisibleMatrixWorld } from './matrixWalk'
-import { collectTextures, CompileQueue, LinkGuard, primeSkinnedBounds, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
+import { collectTextures, CompileQueue, gpuCaughtUp, LinkGuard, primeSkinnedBounds, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
 import { setPbrWorkerBaker, setReliefWorker } from './themeTextures'
 import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels, reliefToNormalInWorker } from './themeTextureWorkerClient'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from './texturePaintQueue'
@@ -5842,6 +5842,10 @@ const LIVE_UPLOAD_BUDGET_MS = 3
 const LIVE_UPLOAD_PATIENCE_MS = 5_000
 /** Shader sources handed to the driver per frame while the first picture is held. */
 const COMPILE_BUDGET_MS = 24
+/** The same once the room is drawing (things that are rarely seen). */
+const LIVE_COMPILE_BUDGET_MS = 3
+/** Longest the links of rarely seen things wait for the players' own. */
+const RARE_LINK_PATIENCE_MS = 8_000
 /** Longest a new avatar (or the hero's own arms) stays on its stand-in while its shaders link. */
 const AVATAR_LINK_WAIT_MS = 20_000
 /** Longest a theme switch holds the last frame while the new look's shaders link. */
@@ -6241,20 +6245,40 @@ function createSceneRuntime(
   let liveUploadsSince = 0
   /** The load-time warm-up has finished (its last, blocking part ran). */
   let sceneWarm = false
-  const linkWaiters: Array<{ reveal: () => void; deadline: number; through: number }> = []
+  const linkWaiters: Array<{ reveal: () => void; deadline: number; wanted: ReadonlySet<object> }> = []
+  /** What the starts since the last whenLinked() are still waiting for. */
+  let startedLinks = new Set<object>()
+  /**
+   * The whole room's links, started once its look is on it (the theme swaps maps and materials, and
+   * hides the decor it does not use: every link started before that would be for a picture nobody sees).
+   */
+  let startRoomLinks: (() => void) | null = null
+  let linksAsked = false
   const shaders: ShaderLinks = {
     deferred: deferLinks,
     get warm() {
       return sceneWarm
     },
     start(root) {
+      // The room's own links have not started yet: they will cover everything that is in the scene.
+      if (startRoomLinks) {
+        let top: THREE.Object3D = root
+        while (top.parent) top = top.parent
+        if (top === scene) return
+      }
+      const since = programGate.newest()
       try {
         if (runtime.postFx) runtime.postFx.startCompile(root)
         else startCompile(renderer, root, camera, scene, null)
         linkGuard?.startShadowCompile(root)
+        for (const program of programGate.unfinishedFor(root, since)) startedLinks.add(program)
         if (sceneWarm) {
           const textures = new Set<THREE.Texture>()
           collectTextures(root, textures)
+          // (What the GPU has already, a second player with the same clothes, costs nothing.)
+          for (const texture of textures) {
+            if ((renderer.properties.get(texture) as { __version?: number }).__version === texture.version) textures.delete(texture)
+          }
           if (liveUploads.length === 0) liveUploadsSince = performance.now()
           liveUploads.push(...textures)
         }
@@ -6264,15 +6288,16 @@ function createSceneRuntime(
     },
     whenLinked(reveal, maxWaitMs = AVATAR_LINK_WAIT_MS) {
       const now = performance.now()
+      const wanted = startedLinks
+      startedLinks = new Set()
       // Nothing new had to be linked (the same avatar model, a second seat):
       // hand over right away, so there is not even one frame of stand-in.
-      if (holdLinksUntil === 0 && linkWaiters.length === 0 && programGate.poll(now) === 0) {
-        liveUploads.length = 0
+      if (holdLinksUntil === 0 && linkWaiters.length === 0 && liveUploads.length === 0 && programGate.allFinished(wanted)) {
         reveal()
         return
       }
-      // (Only for what is linking now: something big started later does not hold this one up.)
-      linkWaiters.push({ reveal, deadline: now + maxWaitMs, through: programGate.newest() })
+      // (Only for its own links: something big started for somebody else does not hold this one up.)
+      linkWaiters.push({ reveal, deadline: now + maxWaitMs, wanted })
     },
     hold(maxWaitMs = THEME_LINK_WAIT_MS) {
       if (!deferLinks) return
@@ -6328,23 +6353,51 @@ function createSceneRuntime(
    */
   let warmProps: { dispose: () => void } | null = null
   const linkRarePropsWhenIdle = () => {
-    if (!deferLinks) return
-    const build = () => {
-      if (runtime.disposed || warmProps) return
-      const drinks = (['beer', 'water'] as const).flatMap(kind => [createDrinkProp(kind), createDrinkProp(kind, { firstPerson: true })])
-      const plain = [THREE.FrontSide, THREE.DoubleSide].map(side => new THREE.Mesh(getChipGeometry(), new THREE.MeshStandardMaterial({ transparent: true, side })))
-      const group = new THREE.Group()
-      group.add(...drinks.map(drink => drink.group), ...plain)
-      shaders.start(group)
-      warmProps = {
-        dispose: () => {
-          drinks.forEach(disposeDrinkProp)
-          plain.forEach(mesh => (mesh.material as THREE.Material).dispose())
-        },
-      }
+    if (!deferLinks || warmProps) return
+    const drinks: ReturnType<typeof createDrinkProp>[] = []
+    const plain = [THREE.FrontSide, THREE.DoubleSide].map(side => new THREE.Mesh(getChipGeometry(), new THREE.MeshStandardMaterial({ transparent: true, side })))
+    warmProps = {
+      dispose: () => {
+        drinks.forEach(disposeDrinkProp)
+        plain.forEach(mesh => (mesh.material as THREE.Material).dispose())
+      },
     }
-    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(build, { timeout: 4000 })
-    else window.setTimeout(build, 1500)
+    // (The frame loop starts the queue's links a few milliseconds at a time.)
+    const link = (root: THREE.Object3D) => {
+      if (runtime.postFx) runtime.postFx.startCompile(root, compileQueue)
+      else startCompile(renderer, root, camera, scene, null, compileQueue)
+    }
+    // One small piece per idle moment.
+    const steps: Array<() => void> = [
+      ...lateRoots.map(root => () => {
+        delete root.userData.linkLater
+        link(root)
+      }),
+      ...(['beer', 'water'] as const).flatMap(kind => [false, true].map(firstPerson => () => {
+        const drink = createDrinkProp(kind, { firstPerson })
+        drinks.push(drink)
+        link(drink.group)
+      })),
+      () => plain.forEach(link),
+    ]
+    const patienceEnds = performance.now() + RARE_LINK_PATIENCE_MS
+    const next = () => {
+      if (runtime.disposed) return
+      // The people sitting down come first: theirs are the links somebody is waiting for.
+      let busy = linkWaiters.length > 0
+      for (const seat of runtime.seats.values()) if (!seat.isHero && seat.avatarLoadStatus === 'loading') busy = true
+      if (busy && performance.now() < patienceEnds) {
+        window.setTimeout(next, 250)
+        return
+      }
+      steps.shift()?.()
+      if (steps.length > 0) whenIdle()
+    }
+    const whenIdle = () => {
+      if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(next, { timeout: 1000 })
+      else window.setTimeout(next, 100)
+    }
+    whenIdle()
   }
   firstPersonHands.linkBeforeSwap = (probe, swap) => {
     if (!deferLinks) {
@@ -6613,6 +6666,18 @@ function createSceneRuntime(
    * whatever was waiting for its own links (a new avatar, the hero's arms).
    */
   const linksReady = (now: number) => {
+    if (startRoomLinks) {
+      // (The very first call comes from the scene build itself, before the page could ask for a theme.)
+      const looksReady = !runtime.themePending && linksAsked
+      linksAsked = true
+      if (!looksReady) {
+        compileQueue.run(COMPILE_BUDGET_MS)
+        return false
+      }
+      const start = startRoomLinks
+      startRoomLinks = null
+      start()
+    }
     if (runtime.themePending) return false
     const roomEnvironmentIn = environment.poll(now)
     const environmentsIn = jewelryEnv.poll(now) && roomEnvironmentIn
@@ -6628,7 +6693,7 @@ function createSceneRuntime(
           collectTextures(scene, textures)
           earlyUploads = [...textures]
         }
-        uploadTextures(renderer, earlyUploads, WARM_UPLOAD_BUDGET_MS, true)
+        if (gpuCaughtUp(renderer)) uploadTextures(renderer, earlyUploads, WARM_UPLOAD_BUDGET_MS, true)
         return false
       }
       earlyUploads = null
@@ -6638,7 +6703,9 @@ function createSceneRuntime(
         collectTextures(scene, textures)
         warmUploads = [...textures]
       }
-      const uploading = uploadTextures(renderer, warmUploads, WARM_UPLOAD_BUDGET_MS)
+      // (A big upload waits for whatever the GPU process has been given before it, page and all: while
+      // that is a hundred shaders, ask a fence instead and look again next frame.)
+      const uploading = gpuCaughtUp(renderer) ? uploadTextures(renderer, warmUploads, WARM_UPLOAD_BUDGET_MS) : warmUploads.length || 1
       if (uploading === 0 && !sceneWarm && !uploadsMarked) {
         uploadsMarked = true
         markLoad('uploads-done')
@@ -6685,7 +6752,7 @@ function createSceneRuntime(
       let turns = linkWaiters.length > 8 ? 4 : 1
       for (let index = 0; index < linkWaiters.length; index += 1) {
         const waiter = linkWaiters[index]!
-        if ((uploading > 0 || !programGate.readyThrough(waiter.through)) && now < waiter.deadline) continue
+        if ((uploading > 0 || !programGate.allFinished(waiter.wanted)) && now < waiter.deadline) continue
         linkWaiters.splice(index, 1)
         try {
           waiter.reveal()
@@ -6699,6 +6766,8 @@ function createSceneRuntime(
       // Nobody is waiting any more: whatever was not uploaded goes up on first draw
       // (and a texture disposed in the meantime must not be uploaded again).
       if (linkWaiters.length === 0) liveUploads.length = 0
+    } else if (compileQueue.length > 0) {
+      compileQueue.run(LIVE_COMPILE_BUDGET_MS)
     }
     return true
   }
@@ -7277,6 +7346,19 @@ function createSceneRuntime(
     if (deferLinks) endDeferredTexturePaint()
   }
 
+  // Nobody sees these in the first seconds: their links wait until the players are in.
+  const lateRoots: THREE.Object3D[] = [
+    // (The low tiers draw the plain light cone instead of the basement's own air.)
+    ...(quality < 2 ? [runtime.effects.cone.mesh] : []),
+    runtime.effects.confetti.mesh, runtime.effects.shockwave.mesh, fadeWarmCard.group,
+    runtime.rit.row2.group, runtime.smoke.group, ...(companion ? [companion.group] : []),
+  ]
+  if (deferLinks) {
+    for (const root of lateRoots) root.userData.linkLater = true
+    // (A review switch only: it links if it is ever turned on.)
+    const backdrop = scene.getObjectByName('static-backdrop-composite')
+    if (backdrop) backdrop.userData.linkLater = true
+  }
   syncPlayers(runtime, viewRef.current)
   syncWagers(runtime, viewRef.current)
   syncPot(runtime, viewRef.current)
@@ -7287,8 +7369,15 @@ function createSceneRuntime(
   if (deferLinks) {
     // Start every link and hold the first frame until they are done (animate
     // polls the gate): the tab stays responsive while the driver compiles.
-    precompileScene(renderer, scene, camera, postFx, false, compileQueue)
-    linkGuard?.startShadowCompile(scene, compileQueue)
+    // The theme does not touch the hero's hands (the slowest link of all) or the chips: those go now.
+    for (const root of [camera, ...runtime.chipInstancer.meshes]) {
+      if (postFx) postFx.startCompile(root, compileQueue)
+      else startCompile(renderer, root, camera, scene, null, compileQueue)
+    }
+    startRoomLinks = () => {
+      precompileScene(renderer, scene, camera, postFx, false, compileQueue)
+      linkGuard?.startShadowCompile(scene, compileQueue)
+    }
     holdLinksUntil = performance.now() + SCENE_LINK_WAIT_MS
   } else {
     precompileScene(renderer, scene, camera, postFx)

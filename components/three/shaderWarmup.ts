@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { FAR_DETAIL_LAYER } from './drawBudget'
 import { isCanvasUnpainted } from './texturePaintQueue'
 
 /**
@@ -73,28 +74,49 @@ function meshKind(object: THREE.Object3D) {
 /**
  * `root` for renderer.compile, visiting one mesh per material and kind of mesh:
  * three works out ~200 parameters for every mesh it visits, and the chips,
- * links and boards of one material all come to the same program.
+ * links and boards of one material all come to the same program. What is never drawn is left out:
+ * decor the theme hides (`userData.themeHidden`) and things that link after the room is up
+ * (`userData.linkLater`; asked for by themselves they do link).
  */
-function distinctDraws(root: THREE.Object3D, targetScene: THREE.Object3D): THREE.Object3D {
+function distinctDraws(root: THREE.Object3D, targetScene: THREE.Object3D, camera: THREE.Camera): THREE.Object3D {
+  // (Far detail is off on the low tiers, not gone: it may come back.)
+  const drawnLayers = camera.layers.mask | (1 << FAR_DETAIL_LAYER)
   return {
     traverse(visit: (object: THREE.Object3D) => void) {
       const seen = new Map<THREE.Material | THREE.Material[], Set<string>>()
-      root.traverse(object => {
+      const walk = (object: THREE.Object3D) => {
+        if (object.userData.themeHidden || (object.userData.linkLater && object !== root)) return
+        look(object)
+        for (const child of object.children) walk(child)
+      }
+      const look = (object: THREE.Object3D) => {
         const { geometry, material } = object as THREE.Mesh
         if (!material || !geometry) return
+        // The stand-ins the instancers draw for (chips, chairs) are on a layer no camera sees.
+        if ((object.layers.mask & drawnLayers) === 0) return
         const kind = meshKind(object)
         let kinds = seen.get(material)
         if (!kinds) seen.set(material, kinds = new Set())
         if (kinds.has(kind)) return
         kinds.add(kind)
         visit(object)
-      })
+      }
+      walk(root)
     },
     traverseVisible(visit: (object: THREE.Object3D) => void) {
       // (compile() takes the target scene's lights itself: only a separate object adds its own.)
       if (root !== targetScene) root.traverseVisible(visit)
     },
   } as unknown as THREE.Object3D
+}
+
+/** Roughly how long a draw's program takes to link, against the others. */
+function linkWeight(mesh: THREE.Mesh) {
+  const material = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshPhysicalMaterial | undefined
+  if (!material) return 0
+  if (!material.isMeshStandardMaterial) return 1
+  const skinned = (mesh as THREE.Mesh & { isSkinnedMesh?: boolean }).isSkinnedMesh || mesh.morphTargetInfluences !== undefined
+  return 3 + (material.isMeshPhysicalMaterial ? 1 : 0) + (material.sheen > 0 ? 3 : 0) + (material.clearcoat > 0 ? 2 : 0) + (skinned ? 5 : 0)
 }
 
 /** Creates the programs `object` needs for `target` and starts their links (spread over `queue` when given). Never waits for them. */
@@ -115,13 +137,16 @@ export function startCompile(
       renderer.setRenderTarget(previous)
     }
   }
-  const draws = distinctDraws(object, scene)
+  const draws = distinctDraws(object, scene, camera)
   if (!queue) {
     compile(draws)
     return
   }
   const objects: THREE.Object3D[] = []
   draws.traverse(draw => { objects.push(draw) })
+  // The slowest links first: they run side by side, and one that starts last is one everybody waits for.
+  const weights = new Map(objects.map(draw => [draw, linkWeight(draw as THREE.Mesh)]))
+  objects.sort((a, b) => weights.get(b)! - weights.get(a)!)
   for (let from = 0; from < objects.length; from += COMPILE_SLICE) {
     const slice = objects.slice(from, from + COMPILE_SLICE)
     queue.add(() => compile({
@@ -171,11 +196,12 @@ export function gpuCaughtUp(renderer: THREE.WebGLRenderer): boolean {
  * Asking the driver whether a link is done is a synchronous round trip to the
  * GPU process (~1 ms each while it is busy compiling): with a hundred programs
  * in flight, asking about each of them every frame cost more main-thread time
- * than the links themselves. So the gate asks rarely and in creation order,
- * and stops at the first program that is still linking (links finish roughly in
- * the order they were started; everything has to be done before the gate opens
- * anyway).
+ * than the links themselves. So the gate asks rarely, in creation order, and
+ * stops after a few programs that are still linking (links finish roughly in the
+ * order they were started).
  */
+const UNFINISHED_ASKS = 3
+
 export class ProgramGate {
   private readonly finished = finishedPrograms
   private lastStatusAt = Number.NEGATIVE_INFINITY
@@ -193,11 +219,27 @@ export class ProgramGate {
     return newest
   }
 
-  /** Is every program up to `newest` ready? (Whatever started linking since does not hold it up.) */
-  readyThrough(newest: number): boolean {
+  /** The programs still linking that came after `since`, or that something under `root` draws with. */
+  unfinishedFor(root: THREE.Object3D, since: number): Set<object> {
+    const wanted = new Set<object>()
     for (const program of (this.renderer.info.programs ?? []) as unknown as LinkedProgram[]) {
-      if ((program.id ?? 0) <= newest && !this.finished.has(program)) return false
+      if ((program.id ?? 0) > since && !this.finished.has(program)) wanted.add(program)
     }
+    root.traverse(object => {
+      const { material } = object as THREE.Mesh
+      if (!material) return
+      for (const one of Array.isArray(material) ? material : [material]) {
+        const { currentProgram } = this.renderer.properties.get(one) as ProgramProperties
+        if (currentProgram && !this.finished.has(currentProgram)) wanted.add(currentProgram)
+      }
+    })
+    return wanted
+  }
+
+  /** Are all of these linked? (A program thrown away since does not hold anybody up.) */
+  allFinished(wanted: ReadonlySet<object>): boolean {
+    if (wanted.size === 0) return true
+    for (const program of this.renderer.info.programs ?? []) if (wanted.has(program) && !this.finished.has(program)) return false
     return true
   }
 
@@ -213,6 +255,7 @@ export class ProgramGate {
     this.lastStatusAt = now
     if (!gpuCaughtUp(this.renderer)) return unfinished
     const start = performance.now()
+    let linking = 0
     for (const program of programs) {
       if (this.finished.has(program)) continue
       let ready = true
@@ -221,8 +264,12 @@ export class ProgramGate {
       } catch {
         ready = true
       }
-      // Still linking: the ones started after it are asked about next time.
-      if (!ready) break
+      if (!ready) {
+        linking += 1
+        // The rest are asked about next time.
+        if (linking >= UNFINISHED_ASKS) break
+        continue
+      }
       try {
         program.getUniforms?.()
       } catch {

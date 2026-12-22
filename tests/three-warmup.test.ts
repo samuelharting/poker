@@ -56,19 +56,19 @@ describe('ProgramGate (background shader links)', () => {
     expect(programs.map(program => program.statusAsks)).toEqual([1, 1])
   })
 
-  it('asks rarely and stops at the first program still linking (each ask is a GPU round trip)', () => {
+  it('asks rarely and stops after a few programs still linking (each ask is a GPU round trip)', () => {
     const programs = [fakeProgram(false), fakeProgram(false), fakeProgram(false), fakeProgram(false)]
     const gate = new ProgramGate(fakeRenderer(programs), 100)
     expect(gate.poll(0)).toBe(4)
-    // Only the oldest unfinished program was asked about.
-    expect(programs.map(program => program.statusAsks)).toEqual([1, 0, 0, 0])
+    // Only the oldest unfinished programs were asked about.
+    expect(programs.map(program => program.statusAsks)).toEqual([1, 1, 1, 0])
     // Inside the interval nothing is asked at all.
     expect(gate.poll(50)).toBe(4)
     expect(gate.poll(99)).toBe(4)
-    expect(programs.map(program => program.statusAsks)).toEqual([1, 0, 0, 0])
+    expect(programs.map(program => program.statusAsks)).toEqual([1, 1, 1, 0])
     programs[0]!.linked = true
     expect(gate.poll(100)).toBe(3)
-    expect(programs.map(program => program.statusAsks)).toEqual([2, 1, 0, 0])
+    expect(programs.map(program => program.statusAsks)).toEqual([2, 2, 2, 1])
   })
 
   it('picks up programs added later (a new avatar) and never draws with one that is not ready', () => {
