@@ -124,11 +124,16 @@ export interface TableDeck {
   strays: Stray[]
   shuffleAt: number
   layers: number
+  /** Width of its cards (table units): nearer true to the board's in front of the hero, the players' own size elsewhere. */
+  size: number
 }
+
+/** The deck's card width in front of the hero, where it lies beside the big readable board. */
+const HERO_DECK_WIDTH = 0.36
 
 export function createTableDeck(): TableDeck {
   return {
-    loose: { count: 0, matrices: Array.from({ length: DECK_LAYERS + 20 }, () => new THREE.Matrix4()), shadow: new THREE.Matrix4(), shadowOpacity: 0 },
+    loose: { count: 0, backFrom: 0, matrices: Array.from({ length: DECK_LAYERS + 20 }, () => new THREE.Matrix4()), shadow: new THREE.Matrix4(), shadowOpacity: 0 },
     position: DEAL_DECK_POINT.clone().setY(FELT_TOP_Y),
     yaw: 0,
     placed: false,
@@ -141,6 +146,7 @@ export function createTableDeck(): TableDeck {
     strays: [],
     shuffleAt: Number.NEGATIVE_INFINITY,
     layers: DECK_LAYERS,
+    size: HOLE_CARD_WIDTH,
   }
 }
 
@@ -179,7 +185,9 @@ const layerPose: DeckLayerPose = { x: 0, y: 0, z: 0, yaw: 0, roll: 0 }
 function getDeckSpot(seat: DeckSeat, where: 'front' | 'dealing' | 'aside', out: THREE.Vector3) {
   seat.root.updateWorldMatrix(true, false)
   const { tap } = seat.anchors
-  if (where === 'aside') out.set(-0.4, 0, seat.cardLocalZ - 0.1)
+  // (The hero looks over the rail: theirs lies further in, under the drawn hand that deals.)
+  if (seat.isHero) out.set(where === 'aside' ? -0.8 : 0.14, 0, tap[2] - 0.34)
+  else if (where === 'aside') out.set(-0.4, 0, seat.cardLocalZ - 0.1)
   else out.set(where === 'front' ? tap[0] * 0.3 : tap[0] * 0.3 - 0.2, 0, tap[2] + 0.02)
   seat.root.localToWorld(out)
   out.y = FELT_TOP_Y
@@ -297,6 +305,7 @@ export function updateTableDeck(deck: TableDeck, frame: DeckFrame) {
   const { time, delta, reducedMotion } = frame
   const loose = deck.loose
   loose.count = 0
+  loose.backFrom = 0
   loose.shadowOpacity = 0
   if (deck.hand !== null && frame.handNumber !== deck.hand) {
     deck.hand = null
@@ -324,7 +333,9 @@ export function updateTableDeck(deck: TableDeck, frame: DeckFrame) {
     deck.position.z = expApproach(deck.position.z, spot.z, rate, delta)
     deck.yaw = expApproach(deck.yaw, nearestYaw(yaw, deck.yaw), rate, delta)
   }
-  const scale = HOLE_CARD_WIDTH * (owner?.root.scale.x ?? 1)
+  const wantedSize = owner?.isHero ? HERO_DECK_WIDTH : HOLE_CARD_WIDTH * (owner?.root.scale.x ?? 1)
+  deck.size = reducedMotion ? wantedSize : expApproach(deck.size, wantedSize, rate, delta)
+  const scale = deck.size
   // How many are in it.
   let out = frame.out
   if (gathering) {
@@ -339,7 +350,10 @@ export function updateTableDeck(deck: TableDeck, frame: DeckFrame) {
   }
   const wanted = Math.max(6, DECK_LAYERS - Math.ceil(Math.max(0, out) / 2))
   deck.layers = wanted
-  const shuffle = gathering && !reducedMotion ? time - deck.shuffleAt : -1
+  // (Only in somebody's hands: in front of the hero it just comes together.)
+  const shuffle = gathering && !reducedMotion && !owner?.isHero ? time - deck.shuffleAt : -1
+  // (Lying squared, only the top few backs can be seen.)
+  if (!(shuffle > 0 && shuffle < SHUFFLE_SECONDS)) loose.backFrom = wanted - 3
   flatten.setFromAxisAngle(UP, deck.yaw)
   for (let index = 0; index < wanted; index += 1) {
     getDeckLayer(index, wanted, shuffle, layerPose)

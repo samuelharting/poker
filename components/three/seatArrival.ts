@@ -8,19 +8,67 @@ import type { AvatarPose } from './avatarAnimator'
  * their feet (pose.stand, strideAngle, strideSwing).
  */
 
-export const ARRIVE_SECONDS = 2.5
-export const LEAVE_SECONDS = 2.3
-const WALK_END = 1.35
-const SIT_END = 1.85
+/** After the walk: down onto the seat, then the chair drawn up to the table. */
+const SIT_SECONDS = 0.5
+const SCOOT_SECONDS = 0.65
+/** Walking pace (seat units a second: an unhurried 1.5 m/s for these bodies) and the length of a step. */
+const WALK_SPEED = 3.3
+const STEP_LENGTH = 1.45
 /** How much higher the body rides on its feet than on the seat (the animator's own figure for a walk). */
 const STAND_RISE = 0.4
-/** Where the walk starts and turns, and where they stand in front of the pulled-out chair. */
-const START = { x: 1.5, z: 3 }
-const TURN = { x: 1.15, z: 0.35 }
+/** In from the door side they reach a point behind the chair, go round it, and stop in front of it (x: on the side they come from). */
+const BEHIND = { x: 1.3, z: 1.8 }
+const TURN = { x: 1.2, z: 0.3 }
 const SPOT = { x: 0, z: 0.42 }
 const CHAIR_OUT = 1
 const SEATED_BACK = 0.42
-const STEPS = 7
+/** The chair goes this far ahead of the one pushing it. */
+const CHAIR_AHEAD = 1.3
+
+/** The way round the chair, by distance walked (x for a right-hand approach). */
+const ROUND: Array<{ d: number; x: number; z: number }> = []
+for (let index = 0; index <= 24; index += 1) {
+  const s = index / 24
+  const x = (1 - s) ** 2 * BEHIND.x + 2 * s * (1 - s) * TURN.x + s * s * SPOT.x
+  const z = (1 - s) ** 2 * BEHIND.z + 2 * s * (1 - s) * TURN.z + s * s * SPOT.z
+  const last = ROUND[index - 1]
+  ROUND.push({ d: last ? last.d + Math.hypot(x - last.x, z - last.z) : 0, x, z })
+}
+const ROUND_LENGTH = ROUND[24]!.d
+
+/** Where the walk starts (or ends): somewhere out of sight, in the seat's own space. */
+export interface SeatMoveStart { x: number; z: number }
+
+function getWalkLength(start: SeatMoveStart) {
+  const side = start.x < 0 ? -1 : 1
+  return Math.hypot(start.x - side * BEHIND.x, start.z - BEHIND.z) + ROUND_LENGTH
+}
+
+/** Seconds the whole move takes. */
+export function getSeatMoveSeconds(start: SeatMoveStart) {
+  return getWalkLength(start) / WALK_SPEED + 0.15 + SIT_SECONDS + SCOOT_SECONDS
+}
+
+const at = { x: 0, z: 0 }
+function walkPoint(start: SeatMoveStart, distance: number) {
+  const side = start.x < 0 ? -1 : 1
+  const straight = getWalkLength(start) - ROUND_LENGTH
+  if (distance < straight) {
+    const k = Math.max(0, distance) / straight
+    at.x = start.x + (side * BEHIND.x - start.x) * k
+    at.z = start.z + (BEHIND.z - start.z) * k
+    return at
+  }
+  const d = Math.min(ROUND_LENGTH, distance - straight)
+  let index = 1
+  while (index < 24 && ROUND[index]!.d < d) index += 1
+  const a = ROUND[index - 1]!
+  const b = ROUND[index]!
+  const k = (d - a.d) / (b.d - a.d)
+  at.x = side * (a.x + (b.x - a.x) * k)
+  at.z = a.z + (b.z - a.z) * k
+  return at
+}
 
 export interface SeatMove {
   /** Scene time it starts (NaN: still waiting for the player's body to load). */
@@ -28,8 +76,7 @@ export interface SeatMove {
   /** Scene time it was asked for. */
   askedAt: number
   leaving: boolean
-  /** Which way round the chair: 1 = by the player's right. */
-  side: number
+  start: SeatMoveStart
 }
 
 export interface SeatMoveFrame {
@@ -42,7 +89,8 @@ export interface SeatMoveFrame {
   /** 0..1 walking (steps and swinging arms). */
   walk: number
   phase: number
-  /** The chair's own way back from the table, and its turn. */
+  /** Where the chair is from its place at the table, and its turn. */
+  chairX: number
   chairZ: number
   chairYaw: number
   /** Leaning in as they sit or stand. */
@@ -51,7 +99,7 @@ export interface SeatMoveFrame {
 }
 
 export function createSeatMoveFrame(): SeatMoveFrame {
-  return { x: 0, y: 0, z: 0, yaw: 0, stand: 0, walk: 0, phase: 0, chairZ: 0, chairYaw: 0, lean: 0, done: true }
+  return { x: 0, y: 0, z: 0, yaw: 0, stand: 0, walk: 0, phase: 0, chairX: 0, chairZ: 0, chairYaw: 0, lean: 0, done: true }
 }
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
@@ -62,42 +110,49 @@ const smooth = (value: number) => {
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 
 /** The move `elapsed` seconds in. Exactly the seated pose (all zero) at the end of an arrival and the start of a leave. */
-export function sampleSeatMove(elapsed: number, leaving: boolean, side: number, out: SeatMoveFrame): SeatMoveFrame {
-  // Leaving is the arrival played back (a touch quicker), except that they turn to walk away.
-  const t = leaving ? ARRIVE_SECONDS * (1 - clamp01(elapsed / LEAVE_SECONDS)) : Math.min(ARRIVE_SECONDS, Math.max(0, elapsed))
-  out.done = leaving ? elapsed >= LEAVE_SECONDS : elapsed >= ARRIVE_SECONDS
-  const w = clamp01(t / WALK_END)
-  // An even walk that eases to a stop by the chair.
-  const s = w < 0.75 ? w * 1.143 : 0.857 + 0.143 * (1 - (1 - (w - 0.75) / 0.25) ** 2)
-  const a = (1 - s) * (1 - s)
-  const b = 2 * s * (1 - s)
-  const c = s * s
-  const sit = smooth((t - WALK_END) / (SIT_END - WALK_END))
-  const scoot = smooth((t - SIT_END + 0.08) / (ARRIVE_SECONDS - SIT_END))
-  out.x = side * (a * START.x + b * TURN.x + c * SPOT.x)
-  out.z = lerp(a * START.z + b * TURN.z + c * SPOT.z, SEATED_BACK, sit) * (1 - scoot)
-  const vx = side * (2 * (1 - s) * (TURN.x - START.x) + 2 * s * (SPOT.x - TURN.x))
-  const vz = 2 * (1 - s) * (TURN.z - START.z) + 2 * s * (SPOT.z - TURN.z)
-  const heading = Math.atan2(-vx, -vz)
+export function sampleSeatMove(elapsed: number, leaving: boolean, start: SeatMoveStart, out: SeatMoveFrame): SeatMoveFrame {
+  const total = getSeatMoveSeconds(start)
+  const length = getWalkLength(start)
+  const walkEnd = total - SIT_SECONDS - SCOOT_SECONDS
+  const side = start.x < 0 ? -1 : 1
+  // Leaving is the arrival played back, except that they face the way they go.
+  const t = leaving ? Math.max(0, total - elapsed) : Math.min(total, Math.max(0, elapsed))
+  out.done = elapsed >= total
+  // An even walk that eases to a stop by the chair (its last 0.3 s takes half the distance).
+  const left = walkEnd - t
+  const distance = left <= 0 ? length : left < 0.3 ? length - (WALK_SPEED * left * left) / 0.6 : length - WALK_SPEED * (left - 0.15)
+  const sit = smooth((t - walkEnd) / SIT_SECONDS)
+  const scoot = smooth((t - walkEnd - SIT_SECONDS + 0.08) / SCOOT_SECONDS)
+  const ahead = walkPoint(start, Math.min(length, distance + 0.5))
+  const ax = ahead.x
+  const az = ahead.z
+  const behind = walkPoint(start, Math.min(distance - 0.5, length - 1))
+  const heading = Math.atan2(-(ax - behind.x), -(az - behind.z))
+  const here = walkPoint(start, distance)
+  out.x = here.x * (1 - scoot)
+  out.z = lerp(here.z, SEATED_BACK, sit) * (1 - scoot)
   // Round to face the table over the last steps.
-  const face = smooth((w - 0.72) / 0.28)
-  if (leaving) {
-    const away = heading + Math.PI * (heading > 0 ? -1 : 1)
-    out.yaw = away * (1 - face)
-  } else out.yaw = heading * (1 - face)
-  out.walk = w >= 1 ? 0 : smooth((1 - w) / 0.12)
-  out.phase = (Math.PI * STEPS * s) * (leaving ? -1 : 1)
+  const face = smooth(1 - (length - distance) / 1.3)
+  out.yaw = (leaving ? heading + Math.PI * (heading > 0 ? -1 : 1) : heading) * (1 - face)
+  out.walk = smooth(left / 0.3)
+  out.phase = ((Math.PI * distance) / STEP_LENGTH) * (leaving ? -1 : 1)
   out.stand = 1 - sit
   const swing = 0.42 * Math.sin(out.phase) * out.walk
   out.y = STAND_RISE * (1 - sit) - 0.75 * (1 - Math.cos(swing))
   // Down onto the seat with the chest forward, then upright.
-  out.lean = Math.sin(clamp01((t - WALK_END + 0.05) / (SIT_END - WALK_END + 0.2)) * Math.PI)
-  // The chair stands pulled out and half turned; they draw it in under them, then up to the table.
-  const under = smooth((t - WALK_END + 0.1) / 0.45)
-  out.chairZ = lerp(CHAIR_OUT, SEATED_BACK, under) * (1 - scoot)
-  out.chairYaw = side * 0.45 * (1 - under)
+  out.lean = Math.sin(clamp01((t - walkEnd + 0.05) / (SIT_SECONDS + 0.2)) * Math.PI)
+  // They bring a chair: pushed ahead of them to its place (dragged off behind them when they go), left
+  // there half turned while they step round it, drawn in under them, then up to the table.
+  const under = smooth((t - walkEnd + 0.1) / 0.45)
+  const pushed = clamp01((distance + CHAIR_AHEAD) / (length - ROUND_LENGTH))
+  const placed = 1 - (1 - pushed) * (1 - pushed * 0.12)
+  const turnIn = smooth((pushed - 0.75) / 0.25)
+  const way = Math.atan2(start.x, start.z - CHAIR_OUT)
+  out.chairX = start.x * (1 - placed)
+  out.chairZ = lerp(lerp(start.z, CHAIR_OUT, placed), SEATED_BACK, under) * (1 - scoot)
+  out.chairYaw = lerp(way, side * 0.45, turnIn) * (1 - under)
   if (out.done && !leaving) {
-    out.x = 0; out.y = 0; out.z = 0; out.yaw = 0; out.stand = 0; out.walk = 0; out.phase = 0; out.chairZ = 0; out.chairYaw = 0; out.lean = 0
+    out.x = 0; out.y = 0; out.z = 0; out.yaw = 0; out.stand = 0; out.walk = 0; out.phase = 0; out.chairX = 0; out.chairZ = 0; out.chairYaw = 0; out.lean = 0
   }
   return out
 }

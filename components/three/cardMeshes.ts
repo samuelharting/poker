@@ -892,8 +892,6 @@ export interface BoardSyncOptions {
  * behind the far betting line. Hole cards and the board both launch from here.
  */
 export const DEAL_DECK_POINT = new THREE.Vector3(0.45, FELT_TOP_Y + 0.05, -2.0)
-/** Seconds a dealt card takes to grow out of the deck (no popping into being). */
-export const DEAL_LAUNCH_SECONDS = 0.06
 /** Radians the board leans back toward the hero's seat (see BOARD_CARD_TILT). */
 const BOARD_TILT = BOARD_CARD_TILT
 /** How far the card's bottom edge sinks into its stand's slot. */
@@ -918,12 +916,10 @@ const SWEEP_SLIDE_FROM = 0.6
  * two far seats' lines (seats 4 and 5) and beyond the betting line, so neither
  * seat's folded cards land on it (they come to rest about 2.2 out, either side;
  * checked 2026-12-21). Its long side lies along that gap, each burn a little off
- * the one under it, and burns are a touch smaller than the board so the pile
- * stays clear of both seats' mucked cards.
+ * the one under it. (Burns are the deck's own size, tableDeck.ts, and lie beside it once there is a dealer.)
  */
 export const BURN_PILE_POINT = new THREE.Vector3(0.6, FELT_TOP_Y + 0.006, -2.06)
 const BURN_PILE_YAW = -0.28
-const BURN_CARD_SCALE = 0.4
 /** Under reduced motion cards and burns are not flown in: they fade in (and out) over this long. */
 export const REDUCED_MOTION_FADE_SECONDS = 0.28
 /** The flop pile: gap between the cards (table units) while they lie on each other. */
@@ -1465,7 +1461,7 @@ function animateBurnCards(board: BoardRuntime, time: number, reducedMotion: bool
     const jitterX = (motionUnit(hashMotionSeed(`burn-x:${index}`), 1) - 0.5) * 0.04
     const jitterZ = (motionUnit(hashMotionSeed(`burn-z:${index}`), 1) - 0.5) * 0.04
     const restYaw = board.burnPile.yaw + (burn.seed - 0.5) * 0.16
-    const size = BOARD_CARD_WIDTH * BURN_CARD_SCALE
+    const size = board.sweepTo.size
     const pile = board.burnPile.position
     pileTarget.set(pile.x + jitterX, BURN_PILE_POINT.y + index * 0.004, pile.z + jitterZ)
     if (burn.leavingAt !== Number.NEGATIVE_INFINITY) {
@@ -1535,6 +1531,8 @@ const CARD_BATCH_CAPACITY = 96
 /** Plain face-down cards with no mesh of their own (the deck, tableDeck.ts): one matrix each, and one soft shadow for the lot. */
 export interface LooseCards {
   count: number
+  /** Backs before this one are covered by the cards on top: only their cut edges are drawn. */
+  backFrom: number
   matrices: THREE.Matrix4[]
   shadow: THREE.Matrix4
   shadowOpacity: number
@@ -1660,9 +1658,11 @@ export function updateCardBatch(batch: CardBatch, cards: Iterable<CardMesh>, sce
   }
   if (loose) {
     for (let index = 0; index < loose.count && backs < CARD_BATCH_CAPACITY && edges < CARD_BATCH_CAPACITY; index += 1) {
-      batch.back.setMatrixAt(backs, loose.matrices[index]!)
+      if (index >= loose.backFrom) {
+        batch.back.setMatrixAt(backs, loose.matrices[index]!)
+        backs += 1
+      }
       batch.edge.setMatrixAt(edges, loose.matrices[index]!)
-      backs += 1
       edges += 1
     }
     if (loose.shadowOpacity > 0.01 && shadows < CARD_BATCH_CAPACITY) {
