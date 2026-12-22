@@ -1049,7 +1049,9 @@ function getContactVertices(geometry: THREE.BufferGeometry) {
   const position = geometry.getAttribute('position')
   const picked: number[] = []
   const step = geometry.getAttribute('handRest') ? 4 : 2
-  for (let index = 0; index < position.count; index += step) if (position.getZ(index) < 0.03) picked.push(index)
+  // (Not the sleeve's extra ones: they are nowhere near the padding, and this runs for every one of them every frame.)
+  const count = Math.min(position.count, (geometry.userData.plainCount as number | undefined) ?? position.count)
+  for (let index = 0; index < count; index += step) if (position.getZ(index) < 0.03) picked.push(index)
   list = Uint32Array.from(picked)
   contactVertices.set(geometry, list)
   return list

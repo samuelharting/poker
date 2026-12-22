@@ -40,6 +40,8 @@ export interface RealisticHandSource {
   axisY: THREE.Vector3
   axisZ: THREE.Vector3
   material: THREE.Material
+  /** The vertices up to here are the hand and arm themselves; the ones after only round off the sleeve's end. */
+  plainCount?: number
   /** Per vertex: fingernail weight and knuckle / finger-joint weight (0..1), from the bones (pose independent). */
   detail: Float32Array
   /** Per vertex: how far along its digit (0 knuckle, 1 and 2 the finger joints, 3 the tip; -0.5 off the digits) and whether it is on one (0..1). */
@@ -144,6 +146,7 @@ export function createRealisticHandSource(scene: THREE.Object3D): RealisticHandS
   }
   let arm = tessellateArm({ ...out, index: Uint32Array.from(triangles.map(vertex => keep[vertex]!)) })
   let result = describe(arm)
+  const plainCount = arm.position.length / 3
   // The sleeve's end is the one hard outline on the arm: still a polygon at that size. Two more levels
   // there (a few centimetres of it) make it a round opening with room for a rolled edge.
   for (const reach of [[0.02, 0.05], [0.009, 0.022]] as const) {
@@ -158,7 +161,7 @@ export function createRealisticHandSource(scene: THREE.Object3D): RealisticHandS
     arm = tessellateArm(arm, band, 1)
     result = describe(arm)
   }
-  return result
+  return { ...result, plainCount }
 }
 
 interface ArmArrays {
@@ -894,6 +897,7 @@ export function buildRiggedHandGeometry(source: RealisticHandSource, rest: HandP
   geometry.setAttribute('handRestN', new THREE.BufferAttribute(base.normal, 3))
   geometry.setIndex(new THREE.BufferAttribute(source.index.slice(), 1))
   geometry.userData.occlusion = shade
+  geometry.userData.plainCount = source.plainCount ?? count
   if (sleeve) geometry.userData.hemZ = sleeve.hemZ
   geometry.computeBoundingSphere()
   return geometry
