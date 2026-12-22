@@ -299,6 +299,28 @@ export class PersonalChipStack {
     this.busyUntil = Math.max(this.busyUntil, time + 0.5)
   }
 
+  /** Changes whenever the chips are laid out anew. */
+  get layoutKey() {
+    return this.layoutSignature
+  }
+
+  /** Chips are still dropping in, leaving or gliding to a new place. */
+  isMoving(time: number) {
+    return time <= this.busyUntil || this.hasPendingMotion()
+  }
+
+  /** Sets standing chips that something else moved down exactly in their own places. */
+  putBack(chips: readonly THREE.Mesh[]) {
+    for (const chip of chips) {
+      const index = this.chips.indexOf(chip)
+      if (index < 0 || this.state[index] !== LIVE) continue
+      chip.visible = true
+      chip.position.copy(this.targets[index]!)
+      chip.rotation.set(this.tilt[index * 2]!, this.yaw[index]!, this.tilt[index * 2 + 1]!)
+      chip.scale.setScalar(1)
+    }
+  }
+
   /** Total chips standing (or on their way in). */
   get count() {
     return this.layout.total
