@@ -68,7 +68,7 @@ export async function createHeroRig(person: RocketboxAvatarModelId = 'male-adult
   const target = getTableWagerAnchor(0)
   const wager: HeroWagerLike = { start: new THREE.Vector3(...stack), target: new THREE.Vector3(...target), yaw: 0, layoutCount: 6, chipBasePositions: Array.from({ length: 6 }, () => ({ x: 0, z: 0 })) }
   const pot = { group: new THREE.Group(), payoutTargets: [new THREE.Vector3(...stack)], payoutRaked: [true] }
-  pot.group.position.set(-1.5, 0.4, 1.3)
+  pot.group.position.set(0, 0.4, 0.86)
   const seat = { playerId: 'me', root: new THREE.Group(), isHero: true, playback: { key: '', cue: 'ready', startedAtMs: 0 }, actionKey: '', actionCue: 'ready', peeking: false, winner: false, passedOut: false, drunkLevel: 0, wagerIntensity: 0.3 }
   const scene = {
     camera,
