@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
 import * as THREE from 'three'
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import {
   advanceActionPlaybackState,
@@ -261,7 +262,8 @@ import {
 } from './sceneLighting'
 import { DeferredPmrem } from './deferredPmrem'
 import { installMatrixWalk, updateVisibleMatrixWorld } from './matrixWalk'
-import { collectTextures, CompileQueue, LinkGuard, primeSkinnedBounds, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
+import { markBackdrop, nearFirst } from './drawOrder'
+import { collectTextures, CompileQueue, gpuCaughtUp, LinkGuard, primeSkinnedBounds, ProgramGate, startCompile, uploadTextures } from './shaderWarmup'
 import { setPbrWorkerBaker, setReliefWorker } from './themeTextures'
 import { bakePbrInWorker, bakeScenePixelsInWorker, prebakeBasementPbr, prebakeScenePixels, reliefToNormalInWorker } from './themeTextureWorkerClient'
 import { beginDeferredTexturePaint, endDeferredTexturePaint, flushTexturePaints, pendingTexturePaints } from './texturePaintQueue'
@@ -5842,6 +5844,10 @@ const LIVE_UPLOAD_BUDGET_MS = 3
 const LIVE_UPLOAD_PATIENCE_MS = 5_000
 /** Shader sources handed to the driver per frame while the first picture is held. */
 const COMPILE_BUDGET_MS = 24
+/** The same once the room is drawing (things that are rarely seen). */
+const LIVE_COMPILE_BUDGET_MS = 3
+/** Longest the links of rarely seen things wait for the players' own. */
+const RARE_LINK_PATIENCE_MS = 8_000
 /** Longest a new avatar (or the hero's own arms) stays on its stand-in while its shaders link. */
 const AVATAR_LINK_WAIT_MS = 20_000
 /** Longest a theme switch holds the last frame while the new look's shaders link. */
@@ -6043,18 +6049,25 @@ function updateLadyLuck(
   setStyleVar(bubble, '--bubble-y', `${y.toFixed(1)}px`)
 }
 
-function createSceneRuntime(
+/**
+ * Builds the room a piece at a time: every `yield` is a place where the page may paint and answer a
+ * click before the next piece (in one go it held the page for half a second right after sitting down).
+ */
+function* createSceneRuntime(
   canvas: HTMLCanvasElement,
   host: HTMLDivElement,
   viewRef: MutableRefObject<ThreeTableViewModel>,
   highlightRef: MutableRefObject<ReadonlyArray<{ rank: string; suit: ThreeCardView['suit'] }>>
-): SceneRuntime {
+): Generator<void, SceneRuntime> {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: false,
     alpha: false,
     powerPreference: 'high-performance',
   })
+  renderer.setOpaqueSort(nearFirst as unknown as Parameters<THREE.WebGLRenderer['setOpaqueSort']>[0])
+  // (Asked before any shader is on its way: later the answer waits behind them.)
+  renderer.capabilities.getMaxAnisotropy()
   const deviceTier = getDeviceTier(renderer.getContext())
   const lowEndOff = lowEndWorkOff()
   host.dataset.deviceTier = String(deviceTier)
@@ -6126,6 +6139,7 @@ function createSceneRuntime(
   setBakedJewelryEnv(jewelryEnv.target.texture)
   if (!deferLinks) jewelryEnv.poll(0, true)
   markLoad('environment')
+  yield
   const lights = createStageLights(scene, { baked: bakedRoomOn })
   const beforeRoom = new Set(scene.children)
   const { neonMaterials } = createRoom(scene)
@@ -6135,25 +6149,29 @@ function createSceneRuntime(
     child.traverse(object => { if ((object as THREE.Mesh).isMesh) object.castShadow = false })
   })
   markLoad('room')
+  yield
   // Back-wall TV (roomTv.ts): fake news and a no-signal screensaver.
   const roomTv = createRoomTv()
   scene.add(roomTv.group)
   // All-time leaderboard chalkboard, over the fridge at the left end of the back wall (roomLeaderboardBoard.ts).
-  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(-8.0, 5.05, -9.45), width: 2.4, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
+  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(-8.0, 5.05, -9.45), width: 2.4, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()), paintLater: true })
   scene.add(leaderboardBoard.mesh)
   const table = createStylizedTable()
   scene.add(table.group)
   markLoad('table')
+  yield
   // The room and the table never move: compute their matrices once and take
   // them (hundreds of objects) out of the per-frame matrix walk. The scene root
   // itself never moves either, so it must not force-update every child.
   scene.matrixAutoUpdate = false
   installMatrixWalk(scene)
   for (const object of [...roomObjects, table.group]) freezeStaticObject(object)
+  for (const object of [...roomObjects, leaderboardBoard.mesh, roomTv.group]) markBackdrop(object)
   // Static backdrop candidates (staticBackdrop.ts filters out casters, live receivers and anything that moves).
   for (const object of [...roomObjects, table.group, leaderboardBoard.mesh]) object.userData.staticBackdrop = true
   const feltMaterial = table.feltMaterial
   const pot = createPotRuntime(scene)
+  yield
   const board = createBoardRuntime(scene)
   let companion: CompanionRuntime | null = null
   const effects = {
@@ -6168,6 +6186,7 @@ function createSceneRuntime(
   // The camera joins the scene so the first-person drink can ride on it.
   scene.add(camera)
   const firstPersonDrink = createFirstPersonDrink(camera)
+  yield
   const firstPersonHands = createFirstPersonHands(camera)
   // A card that fades (a fold, the muck) switches its two printed sides to the
   // see-through form of their shaders. Nothing is see-through at load, so those
@@ -6195,6 +6214,7 @@ function createSceneRuntime(
     chip.castShadow = true
     return chip
   })
+  yield
   try {
     // Her realistic body (about 3 MB) is not part of the room's first download: it loads in
     // idle time once the room is warm (preloadCompanionBody), or on her first summon.
@@ -6209,6 +6229,7 @@ function createSceneRuntime(
   }
 
   markLoad('props')
+  yield
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
   let postFx: PostFx | null = null
   try {
@@ -6241,20 +6262,40 @@ function createSceneRuntime(
   let liveUploadsSince = 0
   /** The load-time warm-up has finished (its last, blocking part ran). */
   let sceneWarm = false
-  const linkWaiters: Array<{ reveal: () => void; deadline: number; through: number }> = []
+  const linkWaiters: Array<{ reveal: () => void; deadline: number; wanted: ReadonlySet<object> }> = []
+  /** What the starts since the last whenLinked() are still waiting for. */
+  let startedLinks = new Set<object>()
+  /**
+   * The whole room's links, started once its look is on it (the theme swaps maps and materials, and
+   * hides the decor it does not use: every link started before that would be for a picture nobody sees).
+   */
+  let startRoomLinks: (() => void) | null = null
+  let linksAsked = false
   const shaders: ShaderLinks = {
     deferred: deferLinks,
     get warm() {
       return sceneWarm
     },
     start(root) {
+      // The room's own links have not started yet: they will cover everything that is in the scene.
+      if (startRoomLinks) {
+        let top: THREE.Object3D = root
+        while (top.parent) top = top.parent
+        if (top === scene) return
+      }
+      const since = programGate.newest()
       try {
         if (runtime.postFx) runtime.postFx.startCompile(root)
         else startCompile(renderer, root, camera, scene, null)
         linkGuard?.startShadowCompile(root)
+        for (const program of programGate.unfinishedFor(root, since)) startedLinks.add(program)
         if (sceneWarm) {
           const textures = new Set<THREE.Texture>()
           collectTextures(root, textures)
+          // (What the GPU has already, a second player with the same clothes, costs nothing.)
+          for (const texture of textures) {
+            if ((renderer.properties.get(texture) as { __version?: number }).__version === texture.version) textures.delete(texture)
+          }
           if (liveUploads.length === 0) liveUploadsSince = performance.now()
           liveUploads.push(...textures)
         }
@@ -6264,15 +6305,16 @@ function createSceneRuntime(
     },
     whenLinked(reveal, maxWaitMs = AVATAR_LINK_WAIT_MS) {
       const now = performance.now()
+      const wanted = startedLinks
+      startedLinks = new Set()
       // Nothing new had to be linked (the same avatar model, a second seat):
       // hand over right away, so there is not even one frame of stand-in.
-      if (holdLinksUntil === 0 && linkWaiters.length === 0 && programGate.poll(now) === 0) {
-        liveUploads.length = 0
+      if (holdLinksUntil === 0 && linkWaiters.length === 0 && liveUploads.length === 0 && programGate.allFinished(wanted)) {
         reveal()
         return
       }
-      // (Only for what is linking now: something big started later does not hold this one up.)
-      linkWaiters.push({ reveal, deadline: now + maxWaitMs, through: programGate.newest() })
+      // (Only for its own links: something big started for somebody else does not hold this one up.)
+      linkWaiters.push({ reveal, deadline: now + maxWaitMs, wanted })
     },
     hold(maxWaitMs = THEME_LINK_WAIT_MS) {
       if (!deferLinks) return
@@ -6328,23 +6370,59 @@ function createSceneRuntime(
    */
   let warmProps: { dispose: () => void } | null = null
   const linkRarePropsWhenIdle = () => {
-    if (!deferLinks) return
-    const build = () => {
-      if (runtime.disposed || warmProps) return
-      const drinks = (['beer', 'water'] as const).flatMap(kind => [createDrinkProp(kind), createDrinkProp(kind, { firstPerson: true })])
-      const plain = [THREE.FrontSide, THREE.DoubleSide].map(side => new THREE.Mesh(getChipGeometry(), new THREE.MeshStandardMaterial({ transparent: true, side })))
-      const group = new THREE.Group()
-      group.add(...drinks.map(drink => drink.group), ...plain)
-      shaders.start(group)
-      warmProps = {
-        dispose: () => {
-          drinks.forEach(disposeDrinkProp)
-          plain.forEach(mesh => (mesh.material as THREE.Material).dispose())
-        },
-      }
+    if (!deferLinks || warmProps) return
+    const drinks: ReturnType<typeof createDrinkProp>[] = []
+    const plain = [THREE.FrontSide, THREE.DoubleSide].map(side => new THREE.Mesh(getChipGeometry(), new THREE.MeshStandardMaterial({ transparent: true, side })))
+    warmProps = {
+      dispose: () => {
+        drinks.forEach(disposeDrinkProp)
+        plain.forEach(mesh => (mesh.material as THREE.Material).dispose())
+      },
     }
-    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(build, { timeout: 4000 })
-    else window.setTimeout(build, 1500)
+    // (The frame loop starts the queue's links a few milliseconds at a time.)
+    const link = (root: THREE.Object3D) => {
+      if (runtime.postFx) runtime.postFx.startCompile(root, compileQueue)
+      else startCompile(renderer, root, camera, scene, null, compileQueue)
+    }
+    // One small piece per idle moment.
+    const steps: Array<() => void> = [
+      ...lateRoots.map(root => () => {
+        delete root.userData.linkLater
+        link(root)
+      }),
+      ...(['beer', 'water'] as const).flatMap(kind => [false, true].map(firstPerson => () => {
+        const drink = createDrinkProp(kind, { firstPerson })
+        drinks.push(drink)
+        link(drink.group)
+      })),
+      () => plain.forEach(link),
+      () => {
+        const target = runtime.postFx?.composer.readBuffer
+        if (!target) return
+        for (const material of funFx.passMaterials) {
+          const quad = (new FullScreenQuad(material) as unknown as { _mesh: THREE.Mesh })._mesh
+          startCompile(renderer, quad, camera, quad as unknown as THREE.Scene, target, compileQueue)
+        }
+      },
+    ]
+    const patienceEnds = performance.now() + RARE_LINK_PATIENCE_MS
+    const next = () => {
+      if (runtime.disposed) return
+      // The people sitting down come first: theirs are the links somebody is waiting for.
+      let busy = linkWaiters.length > 0
+      for (const seat of runtime.seats.values()) if (!seat.isHero && seat.avatarLoadStatus === 'loading') busy = true
+      if (busy && performance.now() < patienceEnds) {
+        window.setTimeout(next, 250)
+        return
+      }
+      steps.shift()?.()
+      if (steps.length > 0) whenIdle()
+    }
+    const whenIdle = () => {
+      if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(next, { timeout: 1000 })
+      else window.setTimeout(next, 100)
+    }
+    whenIdle()
   }
   firstPersonHands.linkBeforeSwap = (probe, swap) => {
     if (!deferLinks) {
@@ -6613,6 +6691,18 @@ function createSceneRuntime(
    * whatever was waiting for its own links (a new avatar, the hero's arms).
    */
   const linksReady = (now: number) => {
+    if (startRoomLinks) {
+      // (The very first call comes from the scene build itself, before the page could ask for a theme.)
+      const looksReady = !runtime.themePending && linksAsked
+      linksAsked = true
+      if (!looksReady) {
+        compileQueue.run(COMPILE_BUDGET_MS)
+        return false
+      }
+      const start = startRoomLinks
+      startRoomLinks = null
+      start()
+    }
     if (runtime.themePending) return false
     const roomEnvironmentIn = environment.poll(now)
     const environmentsIn = jewelryEnv.poll(now) && roomEnvironmentIn
@@ -6628,7 +6718,7 @@ function createSceneRuntime(
           collectTextures(scene, textures)
           earlyUploads = [...textures]
         }
-        uploadTextures(renderer, earlyUploads, WARM_UPLOAD_BUDGET_MS, true)
+        if (gpuCaughtUp(renderer)) uploadTextures(renderer, earlyUploads, WARM_UPLOAD_BUDGET_MS, true)
         return false
       }
       earlyUploads = null
@@ -6638,7 +6728,9 @@ function createSceneRuntime(
         collectTextures(scene, textures)
         warmUploads = [...textures]
       }
-      const uploading = uploadTextures(renderer, warmUploads, WARM_UPLOAD_BUDGET_MS)
+      // (A big upload waits for whatever the GPU process has been given before it, page and all: while
+      // that is a hundred shaders, ask a fence instead and look again next frame.)
+      const uploading = gpuCaughtUp(renderer) ? uploadTextures(renderer, warmUploads, WARM_UPLOAD_BUDGET_MS) : warmUploads.length || 1
       if (uploading === 0 && !sceneWarm && !uploadsMarked) {
         uploadsMarked = true
         markLoad('uploads-done')
@@ -6685,7 +6777,7 @@ function createSceneRuntime(
       let turns = linkWaiters.length > 8 ? 4 : 1
       for (let index = 0; index < linkWaiters.length; index += 1) {
         const waiter = linkWaiters[index]!
-        if ((uploading > 0 || !programGate.readyThrough(waiter.through)) && now < waiter.deadline) continue
+        if ((uploading > 0 || !programGate.allFinished(waiter.wanted)) && now < waiter.deadline) continue
         linkWaiters.splice(index, 1)
         try {
           waiter.reveal()
@@ -6699,6 +6791,11 @@ function createSceneRuntime(
       // Nobody is waiting any more: whatever was not uploaded goes up on first draw
       // (and a texture disposed in the meantime must not be uploaded again).
       if (linkWaiters.length === 0) liveUploads.length = 0
+    } else if (compileQueue.length > 0) {
+      compileQueue.run(LIVE_COMPILE_BUDGET_MS)
+    } else {
+      // Rarely seen things finish their first-use work here, not on the frame that shows them.
+      programGate.poll(now, LIVE_COMPILE_BUDGET_MS)
     }
     return true
   }
@@ -6751,7 +6848,10 @@ function createSceneRuntime(
     if (themeRoot !== bulbRigRoot) {
       bulbRigRoot = themeRoot
       bulbRig = findBulbRig(themeRoot)
-      if (themeRoot) themeRoot.userData.staticBackdrop = true
+      if (themeRoot) {
+        themeRoot.userData.staticBackdrop = true
+        markBackdrop(themeRoot)
+      }
       // The swinging bulb stays live.
       if (bulbRig) for (const part of bulbRig.parts) part.userData.staticBackdrop = false
       runtime.staticBackdrop.invalidate()
@@ -6863,6 +6963,7 @@ function createSceneRuntime(
     roomTv.group.visible = basementRoom
     if (basementRoom) roomTv.update(time, roomLife.tvGlow)
     leaderboardBoard.setActive(basementRoom)
+    leaderboardBoard.settle(() => !isTableBusy(runtime, time))
 
     // A living camera: a slow breathing drift, a subtle lean toward whoever is
     // acting, a punch-in on all-ins, and a push toward the showdown winner.
@@ -7277,6 +7378,20 @@ function createSceneRuntime(
     if (deferLinks) endDeferredTexturePaint()
   }
 
+  yield
+  // Nobody sees these in the first seconds: their links wait until the players are in.
+  const lateRoots: THREE.Object3D[] = [
+    // (The low tiers draw the plain light cone instead of the basement's own air.)
+    ...(quality < 2 ? [runtime.effects.cone.mesh] : []),
+    runtime.effects.confetti.mesh, runtime.effects.shockwave.mesh, fadeWarmCard.group,
+    runtime.rit.row2.group, ...(companion ? [companion.group] : []),
+  ]
+  if (deferLinks) {
+    for (const root of lateRoots) root.userData.linkLater = true
+    // (A review switch only: it links if it is ever turned on.)
+    const backdrop = scene.getObjectByName('static-backdrop-composite')
+    if (backdrop) backdrop.userData.linkLater = true
+  }
   syncPlayers(runtime, viewRef.current)
   syncWagers(runtime, viewRef.current)
   syncPot(runtime, viewRef.current)
@@ -7284,11 +7399,19 @@ function createSceneRuntime(
   settleFirstView(runtime, viewRef.current)
   runtime.syncedPhase = viewRef.current.phase
   markLoad('sync')
+  yield
   if (deferLinks) {
     // Start every link and hold the first frame until they are done (animate
     // polls the gate): the tab stays responsive while the driver compiles.
-    precompileScene(renderer, scene, camera, postFx, false, compileQueue)
-    linkGuard?.startShadowCompile(scene, compileQueue)
+    // The theme does not touch the hero's hands (the slowest link of all) or the chips: those go now.
+    for (const root of [camera, ...runtime.chipInstancer.meshes]) {
+      if (postFx) postFx.startCompile(root, compileQueue)
+      else startCompile(renderer, root, camera, scene, null, compileQueue)
+    }
+    startRoomLinks = () => {
+      precompileScene(renderer, scene, camera, postFx, false, compileQueue)
+      linkGuard?.startShadowCompile(scene, compileQueue)
+    }
     holdLinksUntil = performance.now() + SCENE_LINK_WAIT_MS
   } else {
     precompileScene(renderer, scene, camera, postFx)
@@ -7421,6 +7544,8 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
    * frame). A canvas whose context was lost can never make a new one.
    */
   const [sceneGeneration, setSceneGeneration] = useState(0)
+  /** Counts finished scenes: what follows the runtime (theme, chill, the view itself) runs again once there is one. */
+  const [builtScenes, setBuiltScenes] = useState(0)
   const failedStartsRef = useRef(0)
   /** performance.now() when the 3D table stopped showing (context lost / failed start), or null while it's up. */
   const downSinceRef = useRef<number | null>(null)
@@ -7483,9 +7608,14 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
     canvas.addEventListener('webglcontextlost', handleContextLost)
     canvas.addEventListener('webglcontextrestored', handleContextRestored)
 
-    try {
-      const runtime = createSceneRuntime(canvas, host, viewRef, highlightRef)
+    const steps = createSceneRuntime(canvas, host, viewRef, highlightRef)
+    let building = true
+    let buildTimer = 0
+    const finishBuild = (runtime: SceneRuntime) => {
       runtimeRef.current = runtime
+      // Its look comes with the effects below: nothing is drawn (and no shader linked) before that.
+      runtime.themePending = true
+      if (!disposed) setBuiltScenes(count => count + 1)
       runtime.onBroken = () => {
         runtime.pause()
         if (!rebuildPending) fail('black-frame', 0)
@@ -7572,7 +7702,25 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
         })
       }
       setWebGLStatus('ready')
-    } catch (error) {
+    }
+    /** The next piece of the room; `all` = the rest of it, now. */
+    const build = (all: boolean) => {
+      try {
+        do {
+          const step = steps.next()
+          if (step.done) {
+            building = false
+            finishBuild(step.value)
+            return
+          }
+        } while (all)
+        buildTimer = window.setTimeout(build, 0, false)
+      } catch (error) {
+        building = false
+        failedStart(error)
+      }
+    }
+    const failedStart = (error: unknown) => {
       console.error('Unable to start the desktop 3D poker room.', error)
       downSinceRef.current ??= performance.now()
       setWebGLStatus('error')
@@ -7587,6 +7735,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
         fail('start-failed', Math.min(8_000, 700 * failedStartsRef.current), error)
       }
     }
+    build(false)
 
     // Black-screen watchdog: a loop that stopped producing frames while the tab
     // is visible (a lost context nobody reported, a stuck pause) or a canvas
@@ -7648,6 +7797,9 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       canvas.removeEventListener('webglcontextlost', handleContextLost)
       canvas.removeEventListener('webglcontextrestored', handleContextRestored)
       clearFlatTableOffer()
+      window.clearTimeout(buildTimer)
+      // Half a room cannot be taken down: finish it first.
+      if (building) build(true)
       const finished = runtimeRef.current
       finished?.dispose()
       runtimeRef.current = null
@@ -7666,7 +7818,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       cards.push(...runtime.firstPersonHands.cards.filter(card => card.face))
     }
     applySuitColorMode(cards, suitColorMode)
-  }, [suitColorMode, sceneGeneration])
+  }, [suitColorMode, builtScenes])
 
   // Chill room: hide the clutter by name and calm the effects, in place.
   useEffect(() => {
@@ -7674,13 +7826,13 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
     if (!runtime) return
     runtime.chill = sceneMode === 'chill'
     applySceneMode(runtime.scene, sceneMode)
-  }, [sceneMode, sceneGeneration])
+  }, [sceneMode, builtScenes])
 
   // Table theme (this player's own view): retunes the room in place, after the
   // chill pass so the two layers agree on what is hidden. See themeApply.ts.
   const tableTheme = useTableThemeId()
   // While this room is up it voices its own chips, cards and bodies (lib/audio/tableSoundBus.ts).
-  useEffect(() => claimTableSoundRoom(tableTheme), [tableTheme, sceneGeneration])
+  useEffect(() => claimTableSoundRoom(tableTheme), [tableTheme, builtScenes])
   useEffect(() => {
     const runtime = runtimeRef.current
     if (!runtime) return
@@ -7702,7 +7854,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
     runtime.themePending = true
     const timer = window.setTimeout(apply, 0)
     return () => window.clearTimeout(timer)
-  }, [tableTheme, sceneMode, sceneGeneration])
+  }, [tableTheme, sceneMode, builtScenes])
 
   // Pranks and house-rule drinks: each server event plays exactly once.
   useEffect(() => {
@@ -7722,7 +7874,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       void event
       void queueSeatPop
     }
-  }, [prankEvents, drinkEvents])
+  }, [prankEvents, drinkEvents, builtScenes])
 
   const seenGesturesRef = useRef(new Set<string>())
   useEffect(() => {
@@ -7738,7 +7890,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       const sender = runtime.seats.get(reaction.senderId)
       if (sender) sender.flipOff = { startedAt: now, targetId: reaction.targetId }
     }
-  }, [emoteReactions])
+  }, [emoteReactions, builtScenes])
 
   useEffect(() => {
     if (!runtimeRef.current) return
@@ -7773,7 +7925,7 @@ export const DesktopPokerRoom3D = memo(function DesktopPokerRoom3D({
       }
     })
     liveRuntime.syncedPhase = view.phase
-  }, [view, highlightedCards, moment])
+  }, [view, highlightedCards, moment, builtScenes])
 
   return (
     <div

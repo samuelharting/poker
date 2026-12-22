@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { markFarDetail } from './drawBudget'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { roundedBox } from './roundedBox'
 import type { AvatarAnchors, AvatarPose } from './avatarAnimator'
 import { blendHandShape, copyHandTarget, createHandTarget, type HandTarget } from './avatarHands'
 import { getArmChain, solveArmIK, type ArmChain } from './avatarIK'
@@ -1103,12 +1103,12 @@ export function createSmokeTable(): SmokeTable {
 
   // Zippo-style lighter: origin at the middle of the bottom, +Y up, lid hinged on the -X edge.
   const lighterBody = keep(merged([
-    tint(new RoundedBoxGeometry(LIGHTER_W, LIGHTER_H, LIGHTER_D, 2, 0.008).translate(0, LIGHTER_H / 2, 0), STEEL),
+    tint(roundedBox(LIGHTER_W, LIGHTER_H, LIGHTER_D, 2, 0.008).translate(0, LIGHTER_H / 2, 0), STEEL),
     // The insert: chimney and striker wheel.
     tint(new THREE.BoxGeometry(LIGHTER_W * 0.5, 0.046, LIGHTER_D * 0.66).translate(-LIGHTER_W * 0.08, LIGHTER_H + 0.023, 0), STEEL_DARK),
     tint(new THREE.CylinderGeometry(0.013, 0.013, LIGHTER_D * 0.7, 10).rotateX(Math.PI / 2).translate(LIGHTER_W * 0.3, LIGHTER_H + 0.014, 0), STEEL_DARK),
   ]))
-  const lighterLid = keep(tint(new RoundedBoxGeometry(LIGHTER_W, LIGHTER_LID_H, LIGHTER_D, 2, 0.008).translate(LIGHTER_W / 2, LIGHTER_LID_H / 2, 0), STEEL))
+  const lighterLid = keep(tint(roundedBox(LIGHTER_W, LIGHTER_LID_H, LIGHTER_D, 2, 0.008).translate(LIGHTER_W / 2, LIGHTER_LID_H / 2, 0), STEEL))
 
   // Ashtray: a heavy amber glass dish with a bed of ash and three rests on the rim.
   const dish = new THREE.LatheGeometry([

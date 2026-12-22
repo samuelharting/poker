@@ -5,6 +5,7 @@
 // Works on production builds (the socket is rewritten to a private table).
 // Usage: POKER_APP_URL=http://localhost:3471 node scripts/probe-game.mjs [thresholdMs=50]
 //   GAME_LOCK=<file>  hold a machine-wide lock while running     GAME_SHOTS=<dir>  screenshots at each beat
+//   GAME_TRACE=1     also names what the browser's GPU process was busy with during each gap (idle main thread)
 //   GAME_ONLY=load    stop once the table is full                GAME_TOP=<n>      functions listed per gap
 import { chromium } from '@playwright/test'
 import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -26,7 +27,7 @@ const errors = []
 page.on('pageerror', error => errors.push(error.message.slice(0, 200)))
 page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') errors.push(message.text().slice(0, 200)) })
 
-await page.addInitScript(id => {
+await page.addInitScript(({ id, trace }) => {
   const Native = window.WebSocket
   const sockets = []
   function Patched(url, protocols) {
@@ -59,7 +60,7 @@ await page.addInitScript(id => {
   let step = ''
   const tick = now => {
     const at = performance.now()
-    if (last) { window.__frames.push(at - last); if (at - last > 45) window.__gaps.push({ start: last, end: at }) }
+    if (last) { window.__frames.push(at - last); if (at - last > 28) window.__gaps.push({ start: last, end: at }) }
     last = at
     const now2 = document.querySelector('.desktop-3d-stage')?.dataset.qualityStep
     if (now2 && now2 !== step) { step = now2; window.__beats.push({ at, name: `tier${now2}` }) }
@@ -102,7 +103,22 @@ await page.addInitScript(id => {
   wrap('getProgramInfoLog', args => describe(args[0]))
   wrap('getUniformLocation', args => describe(args[0]))
   for (const name of ['texImage2D', 'texSubImage2D', 'texStorage2D', 'generateMipmap', 'bufferData', 'readPixels', 'clientWaitSync', 'getBufferSubData', 'drawElements', 'drawArrays', 'drawElementsInstanced', 'getError', 'checkFramebufferStatus', 'compileShader', 'useProgram', 'getParameter', 'fenceSync', 'texSubImage3D']) if (proto[name]) wrap(name)
-}, `game${Math.random().toString(36).slice(2, 8)}`)
+  if (!trace) return
+  // What the GPU meets for the first time (a program with a new target or vertex layout is compiled again
+  // inside the GPU process), and every big upload.
+  let program = null, target = 0
+  const targets = new WeakMap(), seen = new Set(), ids = new WeakMap()
+  let nextId = 1
+  const idOf = o => { if (!o) return 0; if (!ids.has(o)) ids.set(o, nextId++); return ids.get(o) }
+  const use = proto.useProgram; proto.useProgram = function (p) { program = p; return use.call(this, p) }
+  const bind = proto.bindFramebuffer; proto.bindFramebuffer = function (t, f) { if (t !== this.READ_FRAMEBUFFER) target = idOf(f); return bind.call(this, t, f) }
+  for (const name of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+    const native = proto[name]
+    proto[name] = function (...args) { const key = `${idOf(program)}/${target}`; if (!seen.has(key)) { seen.add(key); window.__gl.push({ at: performance.now(), ms: 0, name: 'firstDraw', program, extra: `fb${target}` }) } return native.apply(this, args) }
+  }
+  const up = proto.texSubImage2D; proto.texSubImage2D = function (...a) { const src = a.at(-1), w = a.length > 7 ? a[4] : src?.width, h = a.length > 7 ? a[5] : src?.height; if (w * h > 60000) window.__gl.push({ at: performance.now(), ms: 0, name: 'upload', extra: `${w}x${h} ${src?.constructor?.name}` }); return up.apply(this, a) }
+  const bd = proto.bufferData; proto.bufferData = function (...a) { const n = a[1]?.byteLength ?? a[1]; if (n > 100000) window.__gl.push({ at: performance.now(), ms: 0, name: 'buffer', extra: `${Math.round(n / 1024)}K` }); return bd.apply(this, a) }
+}, { id: `game${Math.random().toString(36).slice(2, 8)}`, trace: Boolean(process.env.GAME_TRACE) })
 
 const cdp = await context.newCDPSession(page)
 const beat = name => page.evaluate(n => { window.__beats.push({ at: performance.now(), name: n }) }, name)
@@ -111,6 +127,21 @@ const shot = async name => { if (process.env.GAME_SHOTS) await page.screenshot({
 const click = name => page.evaluate(n => { const b = [...document.querySelectorAll('button')].find(x => new RegExp(n, 'i').test(x.textContent ?? '') && x.offsetParent && !x.disabled); b?.click(); return Boolean(b) }, name)
 const stage = key => page.evaluate(k => Number(document.querySelector('.desktop-3d-stage')?.dataset[k] ?? 0), key)
 
+// The GPU process runs the GL calls the page only queues: uploads, mipmaps, shader variants, presents.
+const gpuTasks = []
+let tracing = null
+if (process.env.GAME_TRACE) {
+  tracing = await browser.newBrowserCDPSession()
+  const names = new Map()
+  tracing.on('Tracing.dataCollected', ({ value }) => {
+    for (const e of value) {
+      if (e.name === 'thread_name') names.set(`${e.pid}/${e.tid}`, e.args?.name)
+      else if (e.ph === 'X' && e.dur > 3000) gpuTasks.push({ at: e.ts / 1000, ms: e.dur / 1000, name: e.name, thread: `${e.pid}/${e.tid}`, args: JSON.stringify(e.args ?? {}).slice(0, 160) })
+    }
+  })
+  tracing.names = names
+  await tracing.send('Tracing.start', { transferMode: 'ReportEvents', bufferUsageReportingInterval: 0, traceConfig: { recordMode: 'recordContinuously', traceBufferSizeInKb: 400000, includedCategories: ['gpu', 'toplevel', 'disabled-by-default-gpu.service', 'viz', 'gpu.angle', 'devtools.timeline'] } }).catch(error => console.log('trace:', error.message))
+}
 await page.goto(`${appUrl}/room/1`, { waitUntil: 'load', timeout: 120000 })
 await cdp.send('Performance.enable')
 await cdp.send('Profiler.enable')
@@ -172,6 +203,11 @@ if (process.env.GAME_ONLY !== 'load') {
 }
 const { profile } = await cdp.send('Profiler.stop')
 const data = await page.evaluate(() => { const linked = []; for (const e of window.__gl) if (e.name === 'linkProgram') { e.diff = linked.length > 60 ? window.__diff(e.program, linked) : ''; linked.push(e.program) } for (const e of window.__gl) { e.note = e.program ? window.__describe(e.program) : ''; delete e.program } return ({ gaps: window.__gaps, beats: window.__beats, gl: window.__gl, frames: window.__frames, marks: performance.getEntriesByType('mark').filter(m => m.name.startsWith('p3d:')).map(m => `${m.name.slice(4)}@${Math.round(m.startTime)}`), late: performance.getEntriesByType('mark').filter(m => m.name.startsWith('p3d-late:')).map(m => `@${Math.round(m.startTime)} ${m.name.slice(9)}`), tier: document.querySelector('.desktop-3d-stage')?.dataset.qualityStep }) })
+if (tracing) {
+  const ended = new Promise(resolve => tracing.once('Tracing.tracingComplete', resolve))
+  await tracing.send('Tracing.end')
+  await ended
+}
 await browser.close()
 
 const byId = new Map(profile.nodes.map(node => [node.id, node]))
@@ -198,12 +234,18 @@ const report = (title, from, to) => {
   console.log(`\n===== ${title}: ${gaps.length} gaps >= ${threshold}ms, total ${Math.round(gaps.reduce((s, g) => s + g.end - g.start, 0))}ms, worst ${Math.round(Math.max(0, ...gaps.map(g => g.end - g.start)))}ms`)
   for (const gap of gaps) {
     const beatNow = data.beats.filter(b => b.at <= gap.end).slice(-3).map(b => b.name).join(' > ')
-    const gl = data.gl.filter(e => e.at >= gap.start && e.at <= gap.end)
+    const gl = data.gl.filter(e => e.at >= gap.start - (tracing ? 40 : 0) && e.at <= gap.end)
     console.log(`\n${Math.round(gap.end - gap.start)}ms @${Math.round(gap.start)} [${beatNow}]`)
     const links = gl.filter(e => e.name === 'linkProgram')
     const slow = gl.filter(e => e.ms > 8).sort((a, b) => b.ms - a.ms).slice(0, 4)
     if (links.length) console.log(`   links ${links.length}: ${links.slice(0, 4).map(e => e.note).join(' ; ')}`)
     if (slow.length) console.log(`   slow gl: ${slow.map(e => `${e.name} ${Math.round(e.ms)}ms ${e.note}`).join(' ; ')}`)
+    const news = gl.filter(e => e.name === 'firstDraw' || e.name === 'upload' || e.name === 'buffer')
+    if (news.length) console.log(`   new to the GPU (${news.length}): ${news.slice(0, 14).map(e => `${e.name} ${e.extra} ${e.note ?? ''}`).join(' ; ')}`)
+    if (tracing) {
+      const busy = gpuTasks.filter(t => t.at - clockOffset < gap.end && t.at + t.ms - clockOffset > gap.start && t.ms > 4 && !/RunTask|ThreadControllerImpl|ThreadPool_RunTask|ExecuteDeferredRequest|CommandBuffer|Flush|FunctionCall|SimpleWatcher|CHROMIUM$/.test(t.name)).sort((a, b) => b.ms - a.ms)
+      if (busy.length) console.log(`   trace: ${busy.slice(0, 8).map(t => `${Math.round(t.ms)} ${t.name} (${tracing.names.get(t.thread) ?? t.thread}) ${t.args === '{}' ? '' : t.args}`).join(' | ')}`)
+    }
     console.log(explain(gap))
   }
 }

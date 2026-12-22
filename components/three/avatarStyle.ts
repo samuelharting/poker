@@ -561,7 +561,7 @@ function getPatchedPhysicalLights() {
     return patchedPhysicalLights
   }
   patchedPhysicalLights = stock
-    .replace('void RE_Direct_Physical(', `${SKIN_SPECULAR_GLSL}\nvoid RE_Direct_Physical(`)
+    .replace('void RE_Direct_Physical(', `#define WRAPPED_LIGHT\n${SKIN_SPECULAR_GLSL}\nvoid RE_Direct_Physical(`)
     .replace(
       DIRECT_DIFFUSE_LINE,
       `vec3 avatarDiffuseIrradiance = irradiance;

@@ -36,12 +36,19 @@ export interface RoomLeaderboardBoardOptions {
   /** Width in world units (the height follows the canvas). */
   width?: number
   anisotropy?: number
+  /** A new text waits for `settle` instead of being painted on the spot (it arrives with the win it counts). */
+  paintLater?: boolean
 }
+
+/** Longest a new text waits for a still table. */
+const PAINT_PATIENCE_MS = 12_000
 
 export interface RoomLeaderboardBoard {
   mesh: THREE.Mesh
   /** The room shows it (basement theme, not the chill room); it still hides with no data. */
   setActive: (active: boolean) => void
+  /** Every frame, with `paintLater`: paints a waiting text once the table is still. */
+  settle: (still: () => boolean) => void
   /** True once after the board was repainted or shown or hidden (for render-on-demand loops). */
   takeChanged: () => boolean
   dispose: () => void
@@ -241,20 +248,43 @@ function createChalkWriter(target: CanvasRenderingContext2D) {
   layer.width = CANVAS_W
   layer.height = CANVAS_H
   const ink = layer.getContext('2d')!
+  // Where the chalk skips: 9000 specks, laid down once and cut out of every text.
+  const skips = document.createElement('canvas')
+  skips.width = CANVAS_W
+  skips.height = CANVAS_H
+  const specks = skips.getContext('2d')!
+  const random = seeded(7)
+  for (let index = 0; index < 9000; index += 1) {
+    specks.fillStyle = `rgba(0, 0, 0, ${0.35 + random() * 0.6})`
+    const size = 1 + random() * 2.4
+    specks.fillRect(FRAME_PX + random() * (CANVAS_W - FRAME_PX * 2), FRAME_PX + random() * (CANVAS_H - FRAME_PX * 2), size, size * (0.6 + random()))
+  }
+  // The empty board: some 5000 strokes that never change, painted once at the size they are shown.
+  const board = document.createElement('canvas')
+  board.width = CANVAS_W * CANVAS_SCALE
+  board.height = CANVAS_H * CANVAS_SCALE
+  const empty = board.getContext('2d')!
+  empty.scale(CANVAS_SCALE, CANVAS_SCALE)
+  paintSlate(empty)
+  paintFrame(empty)
+  paintTray(empty)
   return {
+    /** The board with nothing written on it. */
+    wipe() {
+      target.save()
+      target.setTransform(1, 0, 0, 1, 0, 0)
+      target.clearRect(0, 0, board.width, board.height)
+      target.drawImage(board, 0, 0)
+      target.restore()
+    },
     ink,
     begin() {
       ink.globalCompositeOperation = 'source-over'
       ink.clearRect(0, 0, CANVAS_W, CANVAS_H)
     },
-    finish(seed: number) {
-      const random = seeded(seed)
+    finish() {
       ink.globalCompositeOperation = 'destination-out'
-      for (let index = 0; index < 9000; index += 1) {
-        ink.fillStyle = `rgba(0, 0, 0, ${0.35 + random() * 0.6})`
-        const size = 1 + random() * 2.4
-        ink.fillRect(FRAME_PX + random() * (CANVAS_W - FRAME_PX * 2), FRAME_PX + random() * (CANVAS_H - FRAME_PX * 2), size, size * (0.6 + random()))
-      }
+      ink.drawImage(skips, 0, 0)
       ink.globalCompositeOperation = 'source-over'
       target.save()
       target.shadowColor = 'rgba(225, 230, 220, 0.3)'
@@ -275,12 +305,8 @@ function fitFont(ctx: CanvasRenderingContext2D, text: string, size: number, maxW
   }
 }
 
-/** Board text. Exported for the dev capture only; the board calls it itself. */
-export function paintLeaderboardBoard(ctx: CanvasRenderingContext2D, model: BoardModel, writer = createChalkWriter(ctx)) {
-  ctx.clearRect(0, 0, CANVAS_W, CANVAS_H)
-  paintSlate(ctx)
-  paintFrame(ctx)
-  paintTray(ctx)
+function paintLeaderboardBoard(model: BoardModel, writer: ReturnType<typeof createChalkWriter>) {
+  writer.wipe()
   const { ink } = writer
   writer.begin()
   ink.textBaseline = 'alphabetic'
@@ -364,12 +390,10 @@ export function paintLeaderboardBoard(ctx: CanvasRenderingContext2D, model: Boar
       }
     })
   }
-  let seed = 7
-  for (let index = 0; index < model.key.length; index += 1) seed = (seed * 31 + model.key.charCodeAt(index)) >>> 0
-  writer.finish(seed)
+  writer.finish()
 }
 
-export function createRoomLeaderboardBoard({ center, width = 2.4, anisotropy = 8 }: RoomLeaderboardBoardOptions): RoomLeaderboardBoard {
+export function createRoomLeaderboardBoard({ center, width = 2.4, anisotropy = 8, paintLater = false }: RoomLeaderboardBoardOptions): RoomLeaderboardBoard {
   const height = (width * CANVAS_H) / CANVAS_W
   const canvas = document.createElement('canvas')
   canvas.width = CANVAS_W * CANVAS_SCALE
@@ -406,15 +430,22 @@ export function createRoomLeaderboardBoard({ center, width = 2.4, anisotropy = 8
   let model: BoardModel | null = null
   let paintedKey: string | null = null
   let changed = false
-  const refresh = () => {
+  /** When the text on the board went out of date (performance.now()); null: it is right. */
+  let staleSince: number | null = null
+  const refresh = (now = !paintLater) => {
     const visible = active && model !== null
     if (mesh.visible !== visible) changed = true
     mesh.visible = visible
     if (!model || !active || model.key === paintedKey) return
     if (!ctx) return
+    if (!now && paintedKey !== null) {
+      staleSince ??= performance.now()
+      return
+    }
+    staleSince = null
     paintedKey = model.key
     changed = true
-    paintLeaderboardBoard(ctx, model, writer ??= createChalkWriter(ctx))
+    paintLeaderboardBoard(model, writer ??= createChalkWriter(ctx))
     texture.needsUpdate = true
   }
   const unsubscribe = subscribeRoomLeaderboard(next => {
@@ -428,6 +459,9 @@ export function createRoomLeaderboardBoard({ center, width = 2.4, anisotropy = 8
       if (next === active) return
       active = next
       refresh()
+    },
+    settle(still) {
+      if (staleSince !== null && (performance.now() - staleSince > PAINT_PATIENCE_MS || still())) refresh(true)
     },
     takeChanged() {
       const was = changed

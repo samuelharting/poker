@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { roundedBox } from './roundedBox'
 import {
   getBeerFoamTexture,
   getBeerLiquidTexture,
@@ -209,7 +209,7 @@ export function createDrinkProp(kind: DrinkKind, options: DrinkPropOptions = {})
     // Three ice cubes bobbing at the surface, merged into one mesh.
     const cubes: THREE.BufferGeometry[] = []
     for (const [x, y, z, rx, ry] of [[-0.02, 0.17, 0.012, 0.4, 0.3], [0.024, 0.172, -0.012, 0.2, 0.9], [-0.004, 0.16, -0.034, 0.7, 0.1]] as const) {
-      const cube = new RoundedBoxGeometry(0.036, 0.036, 0.036, 2, 0.007)
+      const cube = roundedBox(0.036, 0.036, 0.036, 2, 0.007)
       cube.rotateX(rx)
       cube.rotateY(ry)
       cube.translate(x, y, z)

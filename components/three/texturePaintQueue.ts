@@ -102,6 +102,19 @@ export function isCanvasUnpainted(canvas: unknown) {
   return typeof canvas === 'object' && canvas !== null && unpainted.has(canvas)
 }
 
+/**
+ * Baked pixels as an image three uploads as it is: no canvas to fill, and none for the browser to
+ * read back again (0.1-0.3 s of a room's load went on that). Null where there is no ImageData.
+ */
+export function pixelImage(pixels: Uint8ClampedArray, width: number, height: number): ImageData | null {
+  if (typeof ImageData !== 'function' || pixels.length !== width * height * 4) return null
+  try {
+    return new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, width, height)
+  } catch {
+    return null
+  }
+}
+
 /** Bakes not on their canvas yet: queued here, or still out with a worker. */
 export function pendingTexturePaints() {
   return queue.length + asyncPending
