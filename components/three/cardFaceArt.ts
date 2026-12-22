@@ -192,8 +192,28 @@ function seeded(seed: number) {
   }
 }
 
+/** Blank stock per print size: the same 700 flecks are under every card, so they are drawn once. */
+const stock = new Map<string, HTMLCanvasElement>()
+
 /** White card stock with a faint warm tint and a little paper tooth. */
 function paintStock(context: Ctx, width: number, height: number) {
+  const key = `${width}x${height}`
+  let sheet = stock.get(key)
+  if (!sheet && typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const blank = canvas.getContext('2d')
+    if (blank && typeof blank.drawImage === 'function') {
+      drawStock(blank, width, height)
+      stock.set(key, sheet = canvas)
+    }
+  }
+  if (sheet) context.drawImage(sheet, 0, 0)
+  else drawStock(context, width, height)
+}
+
+function drawStock(context: Ctx, width: number, height: number) {
   context.fillStyle = STOCK
   context.fillRect(0, 0, width, height)
   const random = seeded(0x9a9e12)

@@ -15,17 +15,20 @@
 //    (the dog lies about 15 m from the hero's seat, under 6k pixels on a
 //    1080p screen: same-camera A/B against the 1024 maps, mean 1.3/255, max
 //    7/255 there; 2026-12-17);
+//  - the body is simplified to about a quarter of its triangles, never more than
+//    0.2% of its size off the source surface (a tenth of a pixel from the seat);
 //  - geometry is meshopt-compressed at level 'high' (8-bit octahedral normals,
 //    filtered morph deltas; the app's loader has the decoder:
 //    components/three/gltfLoader.ts, which turns the quantised attributes back
-//    into floats). 'medium' plus 1024 maps was 906 KB Brotli, this is 428 KB.
+//    into floats). 'medium' plus 1024 maps was 906 KB Brotli, 'high' and 512 maps
+//    428 KB.
 import path from 'node:path'
 import { mkdirSync, statSync } from 'node:fs'
 import sharp from 'sharp'
 import { NodeIO } from '@gltf-transform/core'
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions'
-import { dedup, getBounds, meshopt, prune } from '@gltf-transform/functions'
-import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer'
+import { dedup, getBounds, meshopt, prune, simplify, weld } from '@gltf-transform/functions'
+import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer'
 
 const args = process.argv.slice(2)
 const inspectOnly = args.includes('--inspect')
@@ -44,6 +47,7 @@ const TEXTURES = {
 
 await MeshoptDecoder.ready
 await MeshoptEncoder.ready
+await MeshoptSimplifier.ready
 const io = new NodeIO()
   .registerExtensions(ALL_EXTENSIONS)
   .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder })
@@ -106,6 +110,8 @@ for (const texture of root.listTextures()) {
 await document.transform(
   prune({ keepLeaves: true, keepAttributes: false }),
   dedup(),
+  weld(),
+  simplify({ simplifier: MeshoptSimplifier, ratio: 0.25, error: 0.002 }),
   meshopt({ encoder: MeshoptEncoder, level: 'high' }),
 )
 document.createExtension(EXTMeshoptCompression).setRequired(true)

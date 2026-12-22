@@ -13,6 +13,7 @@ import {
 } from './avatarModelCatalog'
 import { adaptRocketboxRig, REALISTIC_RIG_KEY } from './avatarRigAdapter'
 import { attachHairSway, prepareHairSwayTemplate } from './avatarBodyHair'
+import { withFullMaps } from './glbImageSizes'
 import { createGltfLoader, loadGltf } from './gltfLoader'
 import { avatarLodPath, avatarLodWanted } from './avatarLod'
 import { versionedAssetUrl } from '@/lib/assetVersion'
@@ -106,11 +107,20 @@ export async function createAvatarAssetInstance(
 const rocketboxSourceCache = new Map<string, Promise<GLTF>>()
 
 /**
- * The Rocketbox GLB as loaded (shared, never mutated): the seat rig and the
- * first-person hands both read it. `lod` loads the low-poly copy (avatarLod.ts);
- * the hands never ask for it.
+ * The Rocketbox GLB for the hero's own hands: the seat's (below), with the body's pictures at full
+ * size, because the hands are seen close up (glbImageSizes.ts).
  */
-export function loadRocketboxSource(modelId: RocketboxAvatarModelId, lod = false): Promise<GLTF> {
+export async function loadRocketboxSource(modelId: RocketboxAvatarModelId): Promise<GLTF> {
+  const gltf = await loadRocketboxSeatSource(modelId, false)
+  const scene = await withFullMaps(gltf.scene, /^Body/, cloneSkeleton) as THREE.Group
+  return scene === gltf.scene ? gltf : { ...gltf, scene }
+}
+
+/**
+ * The Rocketbox GLB as loaded (shared, never mutated). `lod` loads the low-poly
+ * copy (avatarLod.ts); the hands never ask for it.
+ */
+function loadRocketboxSeatSource(modelId: RocketboxAvatarModelId, lod: boolean): Promise<GLTF> {
   const key = lod ? `${modelId}:lod1` : modelId
   const cached = rocketboxSourceCache.get(key)
   if (cached) return cached
@@ -162,7 +172,7 @@ function fitRocketboxRig(modelId: RocketboxAvatarModelId, lod: boolean) {
   const cached = rocketboxRigCache.get(key)
   if (cached) return cached
   const request = Promise.all([
-    loadRocketboxSource(modelId, lod),
+    loadRocketboxSeatSource(modelId, lod),
     loadAvatarAssetTemplate(ROCKETBOX_TEMPLATE_KEY),
   ]).then(([gltf, template]) => adaptRocketboxRig(gltf.scene, template.scene, template.animations))
   // A failed load or fit must be retryable.

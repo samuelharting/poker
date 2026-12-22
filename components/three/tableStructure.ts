@@ -34,8 +34,8 @@ export const TRESTLE_FOOT_HALF_LENGTH = 1.5
 export const FLOOR_SHADOW_HALF_SIZE = [7.4, 5.8] as const
 
 export const TABLE_MODEL_URL = '/models/room/poker-table.glb'
-export const TABLE_AO_URL = '/models/room/poker-table-ao.jpg'
-export const TABLE_FLOOR_SHADOW_URL = '/models/room/poker-table-floor.jpg'
+export const TABLE_AO_URL = '/models/room/poker-table-ao.webp'
+export const TABLE_FLOOR_SHADOW_URL = '/models/room/poker-table-floor.webp'
 
 export type Profile = ReadonlyArray<readonly [number, number]>
 

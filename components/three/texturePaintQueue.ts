@@ -115,6 +115,23 @@ export function pixelImage(pixels: Uint8ClampedArray, width: number, height: num
   }
 }
 
+/** Half the pixels each way, every four averaged: what the GPU's own first smaller copy would hold (for data maps, not colours). */
+export function halvePixels(pixels: Uint8ClampedArray, width: number, height: number): Uint8ClampedArray {
+  const across = width >> 1
+  const down = height >> 1
+  const out = new Uint8ClampedArray(across * down * 4)
+  const row = width * 4
+  for (let y = 0, to = 0; y < down; y += 1) {
+    for (let from = y * 2 * row, end = from + across * 8; from < end; from += 8) {
+      for (let channel = 0; channel < 4; channel += 1, to += 1) {
+        const at = from + channel
+        out[to] = (pixels[at]! + pixels[at + 4]! + pixels[at + row]! + pixels[at + row + 4]!) / 4
+      }
+    }
+  }
+  return out
+}
+
 /** Bakes not on their canvas yet: queued here, or still out with a worker. */
 export function pendingTexturePaints() {
   return queue.length + asyncPending

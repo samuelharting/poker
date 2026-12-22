@@ -3660,7 +3660,9 @@ const TableSocialDock = memo(function TableSocialDock({
   useEffect(() => {
     const dock = dockRef.current
     const viewport = typeof window === 'undefined' ? undefined : window.visualViewport
-    if (!isOpen || !dock || !viewport) {
+    // (Reading the visual viewport lays the whole page out on the spot. A screen without touch has no
+    // keyboard that slides up; the CSS defaults are right there.)
+    if (!isOpen || !dock || !viewport || !(navigator.maxTouchPoints > 0)) {
       return
     }
 
