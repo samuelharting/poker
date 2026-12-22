@@ -122,7 +122,7 @@ const material = hair.getMaterial()
 material.setNormalTexture(document.createTexture('hair_normal').setMimeType('image/webp')
   .setImage(await sharp(path.join(work, 'hair-normal.png')).webp({ quality: 70 }).toBuffer()))
 material.setBaseColorTexture(document.createTexture('hair_opacity_color').setMimeType('image/webp')
-  .setImage(await sharp(path.join(work, 'hair.png')).webp({ quality: 84, alphaQuality: 90, smartSubsample: true }).toBuffer()))
+  .setImage(await sharp(path.join(work, 'hair.png')).webp({ quality: style === 'old' ? 78 : 84, alphaQuality: 90, smartSubsample: true }).toBuffer()))
 root.getAsset().extras = { ...root.getAsset().extras, hair: 1 }
 await document.transform(prune({ keepAttributes: true, keepLeaves: true }))
 await io.write(output, document)

@@ -15,26 +15,31 @@ const parse = async (file: string) => {
 }
 let template: CompanionBodyTemplate
 let old: CompanionLook
+const drawImage = vi.fn()
 
 beforeAll(async () => {
   vi.stubGlobal('self', globalThis)
-  vi.stubGlobal('document', { createElementNS: () => ({ addEventListener() {}, removeEventListener() {}, style: {} }) })
-  vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }))
+  vi.stubGlobal('document', {
+    createElementNS: () => ({ addEventListener() {}, removeEventListener() {}, style: {} }),
+    createElement: () => ({ width: 0, height: 0, getContext: () => ({ drawImage }) }),
+  })
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 2048, height: 2048, close() {} }))
   template = prepareCompanionBodyTemplate(await parse('lady-luck.glb'))
   old = prepareCompanionLook(await parse('lady-luck-old-look.glb'))
 }, 30_000)
 afterAll(() => { vi.unstubAllGlobals() })
 beforeEach(() => { setLadyLuckLook('new') })
 
+
 const settle = async () => { for (let turn = 0; turn < 8; turn += 1) await Promise.resolve() }
 
 function worn(body: CompanionBody) {
-  const out: Record<string, { geometry: THREE.BufferGeometry; map: THREE.Texture | null; normalMap: THREE.Texture | null; material: THREE.Material; skeleton: THREE.Skeleton }> = {}
+  const out: Record<string, { geometry: THREE.BufferGeometry; map: THREE.Texture | null; normalMap: THREE.Texture | null; sheen: THREE.Texture | null; material: THREE.Material; skeleton: THREE.Skeleton }> = {}
   body.scene.traverse(object => {
     const mesh = object as THREE.SkinnedMesh
     if (!mesh.isSkinnedMesh) return
     const material = mesh.material as THREE.MeshStandardMaterial
-    out[mesh.name] = { geometry: mesh.geometry, map: material.map, normalMap: material.normalMap, material, skeleton: mesh.skeleton }
+    out[mesh.name] = { geometry: mesh.geometry, map: material.map, normalMap: material.normalMap, sheen: material.roughnessMap, material, skeleton: mesh.skeleton }
   })
   return out
 }
@@ -97,7 +102,12 @@ describe("Lady Luck's look: the change", () => {
     expect(after['Hair-fringe']!.geometry).toBe(after.Hair!.geometry)
     expect(after['Hair-fringe']!.map).toBe(after.Hair!.map)
     // The body is shared, and so are the bones and materials (no shader is built for the change).
-    expect(after.Body).toEqual(before.Body)
+    expect(after.Body!.geometry).toBe(before.Body!.geometry)
+    expect(after.Body!.normalMap).toBe(before.Body!.normalMap)
+    expect(after.Body!.sheen).toBe(before.Body!.sheen)
+    // Her skin's own sheen comes with the face.
+    expect(after.Face!.sheen).toBe(old.parts.get('Face')!.sheen)
+    expect(after.Face!.sheen).not.toBe(before.Face!.sheen)
     expect(after.Bills).toEqual(before.Bills)
     for (const name of Object.keys(before)) {
       expect(after[name]!.material, name).toBe(before[name]!.material)
@@ -111,6 +121,30 @@ describe("Lady Luck's look: the change", () => {
     expect(load).toHaveBeenCalledTimes(1)
   })
 
+  it('has its own tattoo: one small piece of the body picture changes, the shared picture stays as it is', async () => {
+    // (A copy of its own, so its picture is made here and not by an earlier test.)
+    const fresh = prepareCompanionLook(await parse('lady-luck-old-look.glb'))
+    drawImage.mockClear()
+    const { runtime, body } = dressed({ load: async () => fresh })
+    attachCompanionBody(runtime, body)
+    const shared = worn(body).Body!.map!
+    setLadyLuckLook('old')
+    await settle()
+    const inked = worn(body).Body!.map!
+    expect(inked).not.toBe(shared)
+    expect([inked.colorSpace, inked.flipY, inked.wrapS, inked.channel]).toEqual([shared.colorSpace, shared.flipY, shared.wrapS, shared.channel])
+    const { tattoo } = fresh
+    expect(tattoo!.width * tattoo!.height).toBeLessThan(0.02)
+    expect(drawImage.mock.calls).toEqual([[shared.image, 0, 0], [tattoo!.image, 816, 32, 368, 160]])
+    setLadyLuckLook('new')
+    expect(worn(body).Body!.map).toBe(shared)
+    // Picked again: nothing is drawn a second time.
+    const drawn = drawImage.mock.calls.length
+    setLadyLuckLook('old')
+    expect(worn(body).Body!.map).toBe(inked)
+    expect(drawImage).toHaveBeenCalledTimes(drawn)
+  })
+
   it('waits for its pictures to be on the GPU, and forgets it when the pick changed meanwhile', async () => {
     let ready = () => {}
     const prepare = vi.fn((_textures: THREE.Texture[], done: () => void) => { ready = done })
@@ -120,7 +154,7 @@ describe("Lady Luck's look: the change", () => {
     setLadyLuckLook('old')
     await settle()
     expect(prepare).toHaveBeenCalledTimes(1)
-    expect(prepare.mock.calls[0]![0]).toHaveLength(4)
+    expect(prepare.mock.calls[0]![0]).toHaveLength(6)
     expect(worn(body)).toEqual(before)
     setLadyLuckLook('new')
     ready()
@@ -158,7 +192,7 @@ describe("Lady Luck's look: the change", () => {
 
 describe('the old look file', () => {
   it('is small, and holds only her face, head and hair', () => {
-    expect(statSync(path.join(DIR, 'lady-luck-old-look.glb')).size).toBeLessThan(1_300_000)
+    expect(statSync(path.join(DIR, 'lady-luck-old-look.glb')).size).toBeLessThanOrEqual(1_217_800)
     // The file everybody gets did not grow for it.
     expect(statSync(path.join(DIR, 'lady-luck.glb')).size).toBeLessThan(2_955_000)
     expect([...old.parts.keys()].sort()).toEqual(['Face', 'Hair', 'Head'])
