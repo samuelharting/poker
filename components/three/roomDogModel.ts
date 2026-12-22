@@ -116,7 +116,7 @@ function boneKey(name: string) {
 }
 
 const REQUIRED_BONES = [
-  'Body', 'Back', 'Torso', 'Torso2', 'Torso3', 'Neck1', 'Neck2', 'Neck3', 'Head', 'Neck3001',
+  'Body', 'Back', 'Torso', 'Torso2', 'Torso3', 'Neck1', 'Neck2', 'Neck3', 'Head', 'Neck3001', 'Neck3002',
   'Ear1L', 'Ear1R', 'Ear2L', 'Ear2R',
   'FrontUpperLegL', 'FrontLowerLegL', 'FrontUpperLegR', 'FrontLowerLegR',
   'BackLegL', 'BackUpperLegL', 'BackLowerLegL', 'BackLegR', 'BackUpperLegR', 'BackLowerLegR',
@@ -516,13 +516,18 @@ export function poseRoomDogModel(model: RoomDogModel, pose: DogModelPose, time: 
   // The neck rides the breath a little.
   turn(model, bone('Torso3'), X, 0.86 * asleep + neckDown * 0.5 - breath * 0.012 * lying + 0.2 * sniff)
   turn(model, bone('Torso3'), Y, bend * 0.1 + gaze * 0.12)
-  turn(model, bone('Neck1'), X, 1.12 * asleep + neckDown * 0.6 - 0.3 * bow + 0.5 * sniff)
+  turn(model, bone('Neck1'), X, 1.12 * asleep + neckDown * 0.6 - 0.3 * bow + 0.38 * sniff)
   turn(model, bone('Neck1'), Y, bend * 0.16 + gaze * 0.2)
   turn(model, bone('Neck2'), X, neckDown * 0.1 + 0.1 * lying + 0.12 * sniff)
+  // Sitting up, the head stays level while the back tips.
+  turn(model, bone('Neck1'), X, Math.max(0, -pitch) * 0.45 * pose.head)
+  turn(model, bone('Neck3'), X, Math.max(0, -pitch) * 0.35 * pose.head)
   turn(model, bone('Neck2'), Y, bend * 0.14 + gaze * 0.26)
   // Panting: the jaw drops and flutters. Otherwise the mouth is shut (the model's own is open).
   const pant = clamp01(pose.pant ?? 0) * (1 - asleep)
-  turn(model, bone('Neck3001'), X, -0.34 * (1 - pant) - (reducedMotion ? 0 : 0.05 * pant * (1 + Math.sin(time * 19))))
+  // (The tongue and lower lip draw in as it shuts: closed by the angle alone they come out through the muzzle.)
+  bone('Neck3002').scale.setScalar(1 - 0.6 * (1 - pant))
+  turn(model, bone('Neck3001'), X, -0.16 * (1 - pant) - (reducedMotion ? 0 : 0.05 * pant * (1 + Math.sin(time * 19))))
   // The last neck joint carries skull, jaw and ears together: every turn of the head is made here (turning
   // the skull bone alone would pull it off its jaw and ears). Asleep it brings the head back level, so the
   // chin lies along the forepaws.
