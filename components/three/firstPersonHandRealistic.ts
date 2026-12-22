@@ -127,20 +127,38 @@ export function createRealisticHandSource(scene: THREE.Object3D): RealisticHandS
   // The body is a game-resolution mesh (about a thousand triangles for the whole arm): one level of
   // curved subdivision rounds the fingers, the wrist and the sleeve's opening, which are seen from a
   // forearm's length away.
-  const fine = tessellateArm({ ...out, index: Uint32Array.from(triangles.map(vertex => keep[vertex]!)) })
-  const crease = new Float32Array((fine.position.length / 3) * 2)
-  return {
-    ...fine,
-    detail: bakeHandDetail(fine, bind, boneIndex, axisY, crease),
-    crease,
-    bind,
-    boneIndex,
-    toHand: frame.clone().invert(),
-    axisX,
-    axisY,
-    axisZ,
-    material: Array.isArray(mesh.material) ? mesh.material[0]! : mesh.material,
+  const describe = (arm: ArmArrays): RealisticHandSource => {
+    const crease = new Float32Array((arm.position.length / 3) * 2)
+    return {
+      ...arm,
+      detail: bakeHandDetail(arm, bind, boneIndex, axisY, crease),
+      crease,
+      bind,
+      boneIndex,
+      toHand: frame.clone().invert(),
+      axisX,
+      axisY,
+      axisZ,
+      material: (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.Material,
+    }
   }
+  let arm = tessellateArm({ ...out, index: Uint32Array.from(triangles.map(vertex => keep[vertex]!)) })
+  let result = describe(arm)
+  // The sleeve's end is the one hard outline on the arm: still a polygon at that size. Two more levels
+  // there (a few centimetres of it) make it a round opening with room for a rolled edge.
+  for (const reach of [[0.02, 0.05], [0.009, 0.022]] as const) {
+    const sleeve = measureSleeve(result)
+    if (!sleeve) break
+    const inverse = result.toHand
+    const band = new Uint8Array(arm.position.length / 3)
+    for (let vertex = 0; vertex < band.length; vertex += 1) {
+      const z = v.fromArray(arm.position, vertex * 3).applyMatrix4(inverse).z - sleeve.hemZ
+      band[vertex] = z > -reach[0] && z < reach[1] ? 1 : 0
+    }
+    arm = tessellateArm(arm, band, 1)
+    result = describe(arm)
+  }
+  return result
 }
 
 interface ArmArrays {
@@ -162,8 +180,10 @@ const TESSELLATION_CURVE = 0.72
  * original vertices moving or the form shrinking. Midpoints inherit the mean
  * uv, normal and skin weights of their edge; seams stay closed because the
  * push uses position-welded normals.
+ * With `splits` (per vertex) only the edges between two marked vertices are split, and the triangles
+ * around them cut to fit (no cracks): the sleeve's end is refined this way, where its outline is seen.
  */
-function tessellateArm(arm: ArmArrays): ArmArrays {
+function tessellateArm(arm: ArmArrays, splits?: Uint8Array, curve = TESSELLATION_CURVE): ArmArrays {
   const count = arm.position.length / 3
   const weld = weldByPosition(arm.position)
   const smooth = new Float32Array(count * 3)
@@ -189,6 +209,7 @@ function tessellateArm(arm: ArmArrays): ArmArrays {
   const skinWeight: number[] = Array.from(arm.skinWeight)
   const midpoints = new Map<number, number>()
   const midpoint = (a: number, b: number) => {
+    if (splits && !(splits[a] && splits[b])) return -1
     const lo = Math.min(a, b)
     const hi = Math.max(a, b)
     const key = lo * count + hi
@@ -211,7 +232,7 @@ function tessellateArm(arm: ArmArrays): ArmArrays {
     nx /= length
     ny /= length
     nz /= length
-    for (let axis = 0; axis < 3; axis += 1) position.push(m[axis]! + (curved[axis]! - m[axis]!) * TESSELLATION_CURVE)
+    for (let axis = 0; axis < 3; axis += 1) position.push(m[axis]! + (curved[axis]! - m[axis]!) * curve)
     normal.push(nx, ny, nz)
     if (uv && arm.uv) uv.push((arm.uv[lo * 2]! + arm.uv[hi * 2]!) / 2, (arm.uv[lo * 2 + 1]! + arm.uv[hi * 2 + 1]!) / 2)
     // The mean of the two ends' skin weights, the four strongest kept.
@@ -239,7 +260,15 @@ function tessellateArm(arm: ArmArrays): ArmArrays {
     const ab = midpoint(a, b)
     const bc = midpoint(b, c)
     const ca = midpoint(c, a)
-    index.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca)
+    if (ab >= 0 && bc >= 0 && ca >= 0) index.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca)
+    else if (ab < 0 && bc < 0 && ca < 0) index.push(a, b, c)
+    else {
+      // One or two edges split: a fan round the outline from a corner that has a split edge beside it.
+      const ring = [a, ab, b, bc, c, ca].filter(vertex => vertex >= 0)
+      const from = ring.findIndex((vertex, at) => vertex >= 0 && vertex !== a && vertex !== b && vertex !== c && at >= 0)
+      const turned = [...ring.slice(from), ...ring.slice(0, from)]
+      for (let at = 1; at + 1 < turned.length; at += 1) index.push(turned[0]!, turned[at]!, turned[at + 1]!)
+    }
   }
   return {
     position: Float32Array.from(position),
@@ -800,15 +829,12 @@ export function buildRealisticHandGeometry(source: RealisticHandSource, shapes: 
   const sleeve = measureSleeve(source)
   if (sleeve && sleeve.cloth.length === count) {
     const p = new THREE.Vector3()
-    const lip = SLEEVE_LIP
     for (let vertex = 0; vertex < count; vertex += 1) {
-      const z = p.fromArray(source.position, vertex * 3).applyMatrix4(source.toHand).z
-      const d = z - sleeve.hemZ
-      let push = 0
-      if (sleeve.cloth[vertex]! > 0.5 && d > -0.003 && d < lip.width) push = lip.out * (1 - Math.max(0, d) / lip.width)
-      else if (sleeve.cloth[vertex]! <= 0.5 && d <= 0 && d > -lip.tuckWidth) push = -lip.tuck * (1 + d / lip.tuckWidth)
+      p.fromArray(source.position, vertex * 3).applyMatrix4(source.toHand)
+      const { push, along } = getHemShape(sleeve.cloth[vertex]!, p.z - sleeve.hemZ, p.x, p.y)
       if (push === 0) continue
       for (let axis = 0; axis < 3; axis += 1) base.position[vertex * 3 + axis] = base.position[vertex * 3 + axis]! + base.normal[vertex * 3 + axis]! * push
+      base.position[vertex * 3 + 2]! += along
     }
     geometry.userData.hemZ = sleeve.hemZ
   }
@@ -835,21 +861,18 @@ export function buildRiggedHandGeometry(source: RealisticHandSource, rest: HandP
   const jointOf = new Map(jointNames.map((name, joint) => [source.boneIndex.get(name)!, joint]))
   const upperArm = jointNames.indexOf(`${ARM}UpperArm`)
   const sleeve = measureSleeve(source)
-  const lip = SLEEVE_LIP
   for (let vertex = 0; vertex < count; vertex += 1) {
     v.fromArray(source.normal, vertex * 3).applyMatrix3(turn).normalize().toArray(normal, vertex * 3)
     v.fromArray(source.position, vertex * 3).applyMatrix4(source.toHand)
     // The sleeve's hem is a real edge (see buildRealisticHandGeometry).
     if (sleeve && sleeve.cloth.length === count) {
-      const d = v.z - sleeve.hemZ
-      let push = 0
-      if (sleeve.cloth[vertex]! > 0.5 && d > -0.003 && d < lip.width) push = lip.out * (1 - Math.max(0, d) / lip.width)
-      else if (sleeve.cloth[vertex]! <= 0.5 && d <= 0 && d > -lip.tuckWidth) push = -lip.tuck * (1 + d / lip.tuckWidth)
+      const { push, along } = getHemShape(sleeve.cloth[vertex]!, v.z - sleeve.hemZ, v.x, v.y)
       if (push !== 0) {
         for (let axis = 0; axis < 3; axis += 1) base.position[vertex * 3 + axis]! += base.normal[vertex * 3 + axis]! * push
         v.x += normal[vertex * 3]! * push
         v.y += normal[vertex * 3 + 1]! * push
-        v.z += normal[vertex * 3 + 2]! * push
+        v.z += normal[vertex * 3 + 2]! * push + along
+        base.position[vertex * 3 + 2]! += along
       }
     }
     v.toArray(position, vertex * 3)
@@ -878,7 +901,7 @@ export function buildRiggedHandGeometry(source: RealisticHandSource, rest: HandP
 
 const HAND_DETAIL_VERTEX_PARS = '#ifdef USE_SKINNING\nattribute vec3 handRest;\nattribute vec3 handRestN;\n#endif\nattribute vec3 handFx;\nattribute vec2 handCrease;\nvarying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec3 vHandN;\nvarying vec2 vHandCrease;'
 const HAND_DETAIL_VERTEX = 'vHandFx = handFx;\n#ifdef USE_SKINNING\nvHandP = handRest;\nvHandN = handRestN;\n#else\nvHandP = position;\nvHandN = normal;\n#endif\nvHandCrease = handCrease;'
-const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec3 vHandN;\nvarying vec2 vHandCrease;\nuniform vec3 uHandSkinRef;\nuniform vec3 uHandBackRef;\nuniform float uPaleFix;\nuniform float uHemZ;\nuniform vec3 uShirtCuff;'
+const HAND_DETAIL_FRAGMENT_PARS = 'varying vec3 vHandFx;\nvarying vec3 vHandP;\nvarying vec3 vHandN;\nvarying vec2 vHandCrease;\nuniform vec3 uHandSkinRef;\nuniform vec3 uHandBackRef;\nuniform float uPaleFix;\nuniform float uHemZ;\nuniform vec3 uShirtCuff;\nuniform float uClothHem;'
 
 /**
  * What a hand seen from a forearm's length needs on top of the avatars' body
@@ -1024,6 +1047,26 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     float hWFine = 1.0 - smoothstep(0.25, 0.9, length(fwidth(hWQ)));
     vec4 hWeave = fabricNoiseD(hWQ);
     normal = avatarBump(normal, hWeave.yzw * (1500.0 * 0.00005 * hWFine) * hCloth, hP);
+    // The end of the sleeve (uClothHem < -0.5: none found): a rolled edge with a line of stitching behind
+    // it, and the cloth above it pushed up into soft folds across the arm.
+    if (uClothHem > -0.5) {
+      float hD = hP.z - uClothHem;
+      float hGroove = exp(-pow((hD - 0.0105) / 0.0011, 2.0));
+      float hRoll = exp(-pow((hD - 0.0045) / 0.0034, 2.0));
+      // (Heights in metres; their slope along the arm.)
+      float hSlope = -0.0011 * hRoll * 2.0 * (hD - 0.0045) / (0.0034 * 0.0034) + 0.0005 * hGroove * 2.0 * (hD - 0.0105) / (0.0011 * 0.0011);
+      vec3 hFQ = hP * vec3(15.0, 15.0, 46.0) + 3.1;
+      vec4 hFolds = fabricNoiseD(hFQ);
+      float hFoldBand = smoothstep(0.012, 0.03, hD) * (1.0 - 0.6 * smoothstep(0.12, 0.3, hD));
+      vec3 hFoldSlope = hFolds.yzw * vec3(15.0, 15.0, 46.0) * (0.0075 * hFoldBand);
+      normal = avatarBump(normal, (hFoldSlope + vec3(0.0, 0.0, hSlope)) * hCloth, hP);
+      float hStitch = smoothstep(-0.2, 0.5, sin(atan(hP.y, hP.x) * 46.0));
+      diffuseColor.rgb *= 1.0 - hCloth * hGroove * (0.3 + 0.3 * hStitch);
+      diffuseColor.rgb *= 1.0 + hCloth * (0.35 * hRoll + 0.5 * (hFolds.x - 0.5) * hFoldBand);
+      // Near-black cloth still shows its nap under a lamp.
+      diffuseColor.rgb = max(diffuseColor.rgb, vec3(0.021, 0.019, 0.018) * hCloth * (0.8 + 0.4 * hFolds.x));
+    }
+    handCloth = hCloth;
     // Skin is not evenly shiny: oilier patches, drier knuckles; a nail is smooth with a soft gloss.
     float hRough = clamp(0.4 + 0.24 * hM + 0.1 * hKnuckle - 0.06 * hWrinkle.x * hKnuckle, 0.3, 0.9);
     roughnessFactor = mix(max(roughnessFactor, 0.9), mix(hRough + 0.2 * hFold, 0.62, hNail), hSkin);
@@ -1113,7 +1156,26 @@ const sleeveCache = new WeakMap<RealisticHandSource, SleeveHem | null>()
 /** Dev: the last measured arm's cloth share per 5 mm along the forearm (from 5 cm before the wrist). */
 export const sleeveDebug: { bins: string; pale?: string } = { bins: '' }
 /** The sleeve's rolled edge (m): how far the cloth at the hem stands out from the wrist, and over how much of the sleeve it eases back. */
-export const SLEEVE_LIP = { out: 0.0022, width: 0.012, tuck: 0.0012, tuckWidth: 0.008 }
+export const SLEEVE_LIP = { out: 0.0034, width: 0.013, tuck: 0.0016, tuckWidth: 0.009, wave: 0.0016 }
+
+/**
+ * The hem as cloth: how far a vertex `d` metres up the sleeve from the hem stands out along its normal
+ * (a rolled edge: full just inside the end, easing back up the sleeve, the wrist tucked in under it),
+ * and how far the end itself wanders along the arm at this place round it (never a perfect circle).
+ */
+function getHemShape(cloth: number, d: number, x: number, y: number): { push: number; along: number } {
+  const lip = SLEEVE_LIP
+  const round = Math.atan2(y, x)
+  const loose = 0.5 + 0.5 * Math.sin(round * 2 + 0.7) * Math.cos(round * 3 - 1.1)
+  if (cloth > 0.5 && d > -0.003 && d < lip.width) {
+    const k = Math.max(0, d) / lip.width
+    const roll = Math.sqrt(Math.max(0, 1 - Math.pow(1 - Math.min(1, (Math.max(0, d) + 0.0012) / 0.004), 2)))
+    return { push: lip.out * (0.72 + 0.5 * loose) * (0.55 + 0.45 * roll) * (1 - k * k * (3 - 2 * k)), along: lip.wave * (Math.sin(round * 3 + 0.4) * 0.6 + Math.sin(round * 5 + 2) * 0.4) * (1 - k) }
+  }
+  if (cloth <= 0.5 && d <= 0 && d > -lip.tuckWidth) return { push: -lip.tuck * (1 + d / lip.tuckWidth), along: 0 }
+  return NO_HEM
+}
+const NO_HEM = { push: 0, along: 0 }
 /** The strip of shirt cuff showing under the sleeve: its width (m) and colour (linear RGB). */
 export const SHIRT_CUFF = { width: 0.015, color: [0.62, 0.62, 0.6] as [number, number, number] }
 /**
@@ -1216,6 +1278,7 @@ function applyHandDetail(material: THREE.MeshStandardMaterial, source: Realistic
   const sleeve = measureSleeve(source)
   // (A sleeve that reaches over the back of the hand leaves no room for a shirt cuff.)
   const hemZ = { value: sleeve && sleeve.hemZ > -0.014 && SHIRT_UNDER.has(outfitOf.get(source) ?? '') ? sleeve.hemZ : -1 }
+  const clothHem = { value: sleeve ? sleeve.hemZ : -1 }
   const shirt = { value: new THREE.Vector3().fromArray(SHIRT_CUFF.color) }
   material.userData.hemZ = hemZ
   material.onBeforeCompile = (shader, renderer) => {
@@ -1225,17 +1288,18 @@ function applyHandDetail(material: THREE.MeshStandardMaterial, source: Realistic
     shader.uniforms.uPaleFix = paleFix
     shader.uniforms.uHemZ = hemZ
     shader.uniforms.uShirtCuff = shirt
+    shader.uniforms.uClothHem = clothHem
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${HAND_DETAIL_VERTEX_PARS}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${HAND_DETAIL_VERTEX}`)
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${HAND_DETAIL_FRAGMENT_PARS}\nfloat handOpen = 1.0;\nfloat handSkin = 0.0;`)
+      .replace('#include <common>', `#include <common>\n${HAND_DETAIL_FRAGMENT_PARS}\nfloat handOpen = 1.0;\nfloat handSkin = 0.0;\nfloat handCloth = 0.0;`)
       .replace('#include <emissivemap_fragment>', `${HAND_DETAIL_FRAGMENT}\n#include <emissivemap_fragment>`)
       // Shut-in skin gets less of the room's fill and no sheen, not only a darker tone.
       // Light bleeding through thin skin: a warm red edge where the hand turns away from the eye.
-      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.62, 0.19, 0.08) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2) * handSkin * handOpen * 0.7;\n#include <opaque_fragment>')
+      .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.62, 0.19, 0.08) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2) * handSkin * handOpen * 0.7;\noutgoingLight += (diffuseColor.rgb * 0.55 + vec3(0.0045, 0.0038, 0.0032)) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 3.0) * handCloth * handOpen;\n#include <opaque_fragment>')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-realistic-v23'
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v24'
   material.needsUpdate = true
 }
 

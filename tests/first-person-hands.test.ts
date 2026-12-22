@@ -470,8 +470,8 @@ describe('first-person hands: peek, win, flick, deal', () => {
 
   it('a win then raises both fists, and lowers them again', () => {
     const rest = pose('ready', 99)
-    const up = pose('ready', 99, { winnerSeconds: 2.0 })
-    const late = pose('ready', 99, { winnerSeconds: 4.5 })
+    const up = pose('ready', 99, { winnerSeconds: 2.47 })
+    const late = pose('ready', 99, { winnerSeconds: 5 })
     // Clearly off the rail, but life-size fists stay in the lower part of the view.
     expect(up.right.y).toBeGreaterThan(rest.right.y + 0.18)
     expect(up.left.y).toBeGreaterThan(rest.left.y + 0.14)

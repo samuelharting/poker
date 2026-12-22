@@ -29,7 +29,12 @@ import {
   PUNCH_GUARD,
   HERO_PUNCH_SECONDS,
   HERO_CHIP_TRICK_SECONDS,
-  HERO_RAKE,
+  getHeroPace,
+  getHeroPileHeight,
+  getPilePush,
+  getWagerBothHands,
+  getWagerTravelSeconds,
+  WAGER_DEPART_SECONDS,
   RECEIVE_SECONDS,
   FLIP_POSE,
   getRestY,
@@ -50,7 +55,7 @@ import {
   setHandMorphSlots,
 } from './firstPersonHandMesh'
 import { type ThreeActionPlaybackState } from './actionPlayback'
-import { createHeroActionClock, createHeroActionClockOut, resetHeroActionClock, stepHeroActionClock, type HeroActionClock, type HeroActionClockOut } from './heroActionClock'
+import { createHeroActionClock, createHeroActionClockOut, HeroClockState, resetHeroActionClock, stepHeroActionClock, type HeroActionClock, type HeroActionClockOut } from './heroActionClock'
 import { readHeroActionIntent } from '@/lib/heroActionIntent'
 import { loadRocketboxSource } from './avatarAssetLoader'
 import { ROCKETBOX_BODY_SKIN_TONE, type RocketboxAvatarModelId } from './avatarModelCatalog'
@@ -81,6 +86,7 @@ import { addStillSkin, aimForearm, ANGLE, createDirectSkeleton, createHandRig, c
 import { CHIP_TRICK_HOLD_AT, getChipTrickLift } from './avatarAnimator'
 import { getPokerActionMotionProfile } from './pokerActionPose'
 import { getPunchImpactAt } from './prankTimeline'
+import { WAGER_CHIPS_PER_COLUMN } from './tableWagerLayout'
 import { DEFAULT_PEEK_STYLE_3D, readPeekStyle3D, type PeekStyle3D } from '@/lib/peekStyle'
 import { FELT_TOP_Y } from './tableArt'
 import type { ThreeActionCue } from './tableViewModel'
@@ -364,6 +370,9 @@ export interface FirstPersonHands {
   override: { right: HandOverride | null; left: HandOverride | null }
   /** Whether each hand is busy with something of the game's (see getHeroHandsBusy). */
   busy: { right: boolean; left: boolean }
+  /** How the latest pressed action is done (pickHeroStyles), and when the hero's turn began (scene s; -1: not his). */
+  style: { check: 'single' | 'double' | 'knuckle'; fold: 'slide' | 'snap' | 'toss'; finish: number; pace: number }
+  turnSince: number
   /** Pots won and hands lost so far (the reaction styles take turns, so two in a row never match). */
   wins: number
   /** When the hero's latest played-out loss showed (scene s; -1 when none). */
@@ -398,7 +407,7 @@ export interface FirstPersonHands {
    * Development builds only (never read in production): a gesture forced on a fixed clock for
    * capture scripts. It cannot look at the cards: a peek is only ever the real one.
    */
-  debugForce: { cue: ThreeActionCue; elapsedMs: number; wagerShare?: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number; punch?: { seconds: number; x: number; y: number }; received?: { seconds: number; count: number }; winStyle?: number; loseSeconds?: number; loseStyle?: number } | null
+  debugForce: { cue: ThreeActionCue; elapsedMs: number; wagerShare?: number; winnerSeconds?: number; flickSeconds?: number; offTurn?: boolean; turn?: boolean; flipOff?: { seconds: number; x: number; y: number }; hitSeconds?: number; punch?: { seconds: number; x: number; y: number }; received?: { seconds: number; count: number }; winStyle?: number; loseSeconds?: number; loseStyle?: number; style?: Partial<HeroHandsInput['profile']> } | null
   /** Development builds only (not created in production): live tuning tables and a rebuild of the hand shapes. */
   dev?: Record<string, unknown>
 }
@@ -568,6 +577,8 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     layoutTarget: { dealRightX: DEAL_RIGHT_X, dealLeftX: DEAL_LEFT_X, restRightX: REST_X, restLeftX: -REST_X, trayLeftX: 1.2 },
     wasHidden: true,
     winnerSince: -1,
+    style: { check: 'single', fold: 'slide', finish: 0, pace: 1 },
+    turnSince: -1,
     actionClock: createHeroActionClock(),
     actionClockOut: createHeroActionClockOut(),
     chipTrick: { at: Number.NEGATIVE_INFINITY, next: 20, kind: 0, count: 0, enabled: false, gripX: 0, gripY: 0, gripOk: false },
@@ -1229,6 +1240,20 @@ export function getRailFrame(hands: FirstPersonHands, camera: THREE.PerspectiveC
   return { origin: restSpot.clone(), up: railUp.clone(), forward: railForward.clone() }
 }
 
+const placeOnRailBasis = new THREE.Matrix4()
+/**
+ * A place on the padded rail in the hands' own space (camera space, m; as of the last updateHeroHands):
+ * `right` and `forward` from where the hole cards lie, and which way up something lying there is.
+ */
+export function placeOnHeroRail(right: number, forward: number, up: number, position: THREE.Vector3, quaternion: THREE.Quaternion) {
+  position.copy(restSpot).addScaledVector(railRight, right).addScaledVector(railForward, forward).addScaledVector(railUp, getRailTop(forward) + up)
+  // (Leaning back with the near slope of the padding, as the hands' ground does.)
+  gripFingers.copy(railUp).addScaledVector(railForward, -clamp((getRailTop(forward + 0.02) - getRailTop(forward - 0.02)) / 0.04, -0.5, 0.5)).normalize()
+  gripSide.crossVectors(gripFingers, gripPalm.copy(railForward).negate()).normalize()
+  gripPalm.crossVectors(gripSide, gripFingers)
+  quaternion.setFromRotationMatrix(placeOnRailBasis.makeBasis(gripSide, gripFingers, gripPalm))
+}
+
 /** The fold line's distance from the middle of a hole card (metres; 0 for a look with no fold across the card). */
 const FOLD_FROM_MIDDLE = (spec: PeekStyleSpec = PEEK_STYLE_SPECS.lift) => (spec.cards.corner > 0 || spec.cards.tilt > 0 ? 0 : (0.5 - spec.cards.curl) * CARD_ASPECT * HOLE_CARD_WIDTH)
 
@@ -1507,6 +1532,7 @@ function mixJoints(hands: FirstPersonHands, side: 1 | -1, dt: number, snap: bool
  */
 export const ELBOW = { x: 0.36, y: -0.6, z: -0.24 }
 const elbowAt = new THREE.Vector3()
+const elbowHeld = new THREE.Vector3()
 const elbowQuat = new THREE.Quaternion()
 function aimArm(hands: FirstPersonHands, side: 1 | -1) {
   const mesh = side === 1 ? hands.right : hands.left
@@ -1516,7 +1542,10 @@ function aimArm(hands: FirstPersonHands, side: 1 | -1) {
   // (The punch and the raised finger turn hand and forearm as one: they are built that way.)
   const weight = (1 - smoothstep01(clamp(shown.punch, 0, 1))) * (1 - smoothstep01(clamp(shown.flip, 0, 1)))
   // (A hand out over the table lifts its elbow: the sleeve passes over the rail and the cards, not through them.)
-  elbowAt.set(ELBOW.x * side, ELBOW.y + 0.22 * clamp(shown.air, 0, 1), ELBOW.z).sub(mesh.position).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
+  elbowAt.set(ELBOW.x * side, ELBOW.y + 0.22 * clamp(shown.air, 0, 1), ELBOW.z)
+  const held = side === 1 ? hands.override.right : hands.override.left
+  if (held?.elbow) elbowAt.lerp(elbowHeld.fromArray(held.elbow), clamp(held.weight, 0, 1))
+  elbowAt.sub(mesh.position).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
   elbowAt.x *= side
   aimForearm(rig, elbowAt, weight)
   poseHandRig(rig, mesh.skeleton)
@@ -2075,7 +2104,14 @@ export interface HeroWagerLike {
   /** The chip columns are turned this much about the vertical (they face along the betting line). */
   yaw?: number
   layoutCount?: number
-  chipBasePositions?: ReadonlyArray<{ x: number; z: number }>
+  chipBasePositions?: ReadonlyArray<{ x: number; y?: number; z: number }>
+  /** The first of its chips that is on the move (the ones before it are already out). */
+  newFrom?: number
+  /** The hero's: where the hand takes chips off the stack (the top of the pile nearest it, world); null with no stack. */
+  take?: THREE.Vector3 | null
+  /** The hero's bet under way: how high over the felt its chips started (m; 0: pushed along it), and its pace (getHeroPace). */
+  lift?: number
+  pace?: number
   /** The hero's hands push this pile (the room sets it when it slides the hero's chips out). */
   handPushed?: boolean
   /** When the pile's slide began (scene s; it leaves the stack WAGER_DEPART_SECONDS later). */
@@ -2096,7 +2132,16 @@ export interface HeroHandsSceneLike {
     heroHandsPunch?: boolean
   }
   /** The pot (a won pot's chips are raked in by the hero's hands: see HERO_RAKE). */
-  pot?: { group: THREE.Object3D; payoutTargets: ReadonlyArray<THREE.Vector3>; payoutRaked: ReadonlyArray<boolean> }
+  pot?: {
+    group: THREE.Object3D
+    payoutTargets: ReadonlyArray<THREE.Vector3>
+    payoutRaked: ReadonlyArray<boolean>
+    /** When the payout's clock starts (scene s), and half the pot's width as it lies (world m). */
+    payoutStartedAt?: number
+    rakeHalfW?: number
+    /** How high the heap it is swept into stands (world m). */
+    rakeTop?: number
+  }
   /** The dealer's deal in progress (its seat id says who is dealing). */
   dealer: { seatId: string } | null
   firstPersonHands: FirstPersonHands
@@ -2253,7 +2298,7 @@ function projectToNdc(point: THREE.Vector3, camera: THREE.Camera, out: { x: numb
 const ndc = { x: 0, y: 0 }
 const scratchPile = new THREE.Vector3()
 const rakeFrom = new THREE.Vector3()
-const rakeMeet = new THREE.Vector3()
+const pileStart = new THREE.Vector3()
 const pileOffset = new THREE.Vector3()
 
 /** Where the middle of a wager's chips sits relative to its origin (world, metres), the columns' yaw applied. */
@@ -2261,43 +2306,158 @@ export function getPileOffset(wager: HeroWagerLike, out: THREE.Vector3): THREE.V
   const bases = wager.chipBasePositions
   const count = Math.min(wager.layoutCount ?? 0, bases?.length ?? 0)
   if (!bases || count <= 0) return out.set(0, 0, 0)
+  const from = Math.min(count - 1, wager.newFrom ?? 0)
   let cx = 0
   let cz = 0
-  for (let index = 0; index < count; index += 1) {
+  let low = Number.POSITIVE_INFINITY
+  for (let index = from; index < count; index += 1) {
     cx += bases[index]!.x
     cz += bases[index]!.z
+    low = Math.min(low, bases[index]!.y ?? 0)
   }
-  cx /= count
-  cz /= count
+  cx /= count - from
+  cz /= count - from
   const yaw = wager.yaw ?? 0
   const cos = Math.cos(yaw)
   const sin = Math.sin(yaw)
-  return out.set(cx * cos + cz * sin, 0, -cx * sin + cz * cos)
+  return out.set(cx * cos + cz * sin, Math.max(0, low - PILE_CHIP.height / 2), -cx * sin + cz * cos)
 }
 
-/** The room's chips (see DesktopPokerRoom3D): radius and thickness (world m). */
-const PILE_CHIP = { radius: 0.13, height: 0.042, perColumn: 6 }
+/** The room's chips (see DesktopPokerRoom3D CHIP_HEIGHT and the wager's columns): radius, height of a level (world m), levels before the next column. */
+const PILE_CHIP = { radius: 0.13, height: 0.028, perColumn: WAGER_CHIPS_PER_COLUMN }
 const pileSize = { halfW: 0, halfD: 0, height: 0 }
 /** Half the width and depth of a wager's pile and how tall its columns stand (world m; one column before it is laid out). */
 export function getPileSize(wager: HeroWagerLike, out: { halfW: number; halfD: number; height: number }) {
   const bases = wager.chipBasePositions
   const count = Math.min(wager.layoutCount ?? 0, bases?.length ?? 0)
+  const from = Math.min(Math.max(0, count - 1), wager.newFrom ?? 0)
   let minX = 0
   let maxX = 0
   let minZ = 0
   let maxZ = 0
-  for (let index = 0; index < count; index += 1) {
+  let low = 0
+  let high = 0
+  for (let index = from; index < count; index += 1) {
     const base = bases![index]!
-    minX = index ? Math.min(minX, base.x) : base.x
-    maxX = index ? Math.max(maxX, base.x) : base.x
-    minZ = index ? Math.min(minZ, base.z) : base.z
-    maxZ = index ? Math.max(maxZ, base.z) : base.z
+    const y = base.y ?? 0
+    const first = index === from
+    minX = first ? base.x : Math.min(minX, base.x)
+    maxX = first ? base.x : Math.max(maxX, base.x)
+    minZ = first ? base.z : Math.min(minZ, base.z)
+    maxZ = first ? base.z : Math.max(maxZ, base.z)
+    low = first ? y : Math.min(low, y)
+    high = first ? y : Math.max(high, y)
   }
   out.halfW = (maxX - minX) / 2 + PILE_CHIP.radius
   out.halfD = (maxZ - minZ) / 2 + PILE_CHIP.radius
-  out.height = PILE_CHIP.height * Math.min(PILE_CHIP.perColumn, count || 4)
+  // (Without each chip's height: columns filled one after another.)
+  out.height = high > low ? high - low + PILE_CHIP.height : PILE_CHIP.height * (high > 0 ? 1 : Math.min(PILE_CHIP.perColumn, count - from || 4))
   return out
 }
+
+const CHECK_STYLES = ['single', 'double', 'knuckle'] as const
+const FOLD_STYLES_HERO = ['slide', 'snap', 'toss'] as const
+/**
+ * The press picks how this one is done: a style that is not the last one of its kind, and a pace from
+ * how long the hero sat on it and how big it is. The room's sounds follow it (getHeroActionStyle).
+ */
+function pickHeroStyles(hands: FirstPersonHands, cue: ThreeActionCue, time: number, intensity: number) {
+  const style = hands.style
+  const roll = motionRandom(hands.actionClock.seq * 3.7 + time)
+  const next = <T extends string>(all: readonly T[], last: T): T => all[(all.indexOf(last) + 1 + (roll < 0.5 ? 0 : 1)) % all.length]!
+  if (cue === 'check') style.check = next(CHECK_STYLES, style.check)
+  else if (cue === 'fold') style.fold = next(FOLD_STYLES_HERO, style.fold)
+  else style.finish = (style.finish + 1 + (roll < 0.5 ? 0 : 1)) % 3
+  style.pace = getHeroPace(hands.turnSince >= 0 ? time - hands.turnSince : 3, cue === 'check' || cue === 'fold' ? 0.3 : intensity)
+}
+
+/** How the hero's own hand is doing its latest pressed check or fold (null: not pressed here): for the sounds, which land with it. */
+export function getHeroActionStyle(hands: FirstPersonHands, cue: ThreeActionCue): FirstPersonHands['style'] | null {
+  const clock = hands.actionClock
+  return clock.state !== HeroClockState.None && clock.cue === cue ? hands.style : null
+}
+
+/** Seconds a wager's chips wait for the hero's hand, which has the hole cards to lay down first. */
+export function getHeroReachDelay(hands: FirstPersonHands): number {
+  const spec = PEEK_STYLE_SPECS[hands.peek.style]
+  return spec.side === 1 ? clamp(hands.peek.t * spec.timing.down * PEEK_DROP_RUSH - 0.22, 0, 0.45) : 0
+}
+/** A look cut short by an action is put down quicker than one that is simply over. */
+const PEEK_DROP_RUSH = 0.72
+
+/** Whether a wager is picked up off the stack (one column's worth, one hand) rather than pushed. */
+export function isWagerCarried(cue: ThreeActionCue, share: number | undefined, chips: number): boolean {
+  return cue !== 'all_in' && getWagerBothHands(cue, share) < 0.5 && chips <= WAGER_CHIPS_PER_COLUMN
+}
+
+/** The chips a wager moves, as the hero sees them this frame (see HeroHandsAnchors.pileOn, pileUp). */
+function trackPile(hands: FirstPersonHands, wager: HeroWagerLike | undefined, camera: THREE.PerspectiveCamera, input: HeroHandsInput, profile: HeroHandsInput['profile'], pending: boolean) {
+  const { anchors } = hands
+  anchors.pileOn = false
+  if (!wager) return
+  const wagering = input.cue === 'call' || input.cue === 'bet' || input.cue === 'raise' || input.cue === 'all_in'
+  const out = !pending && Boolean(wager.handPushed)
+  // Before the table has answered, the hand already heads for the right place: the top of the near pile, or the stack's foot.
+  // (Nine big blinds is the most one column shows: see getWagerChipCount.)
+  const carried = out ? (wager.lift ?? 0) > 0 : Boolean(wager.take) && isWagerCarried(input.cue, input.wagerShare, profile.wagerIntensity < 0.93 ? 1 : 99)
+  const lift = out ? wager.lift ?? 0 : carried ? Math.max(0, wager.take!.y - wager.start.y - 2 * PILE_CHIP.height) : 0
+  getPileOffset(wager, pileOffset)
+  pileStart.copy(carried && !out ? wager.take! : wager.start).setY(wager.start.y + lift).add(pileOffset)
+  projectToNdc(pileStart, camera, ndc)
+  anchors.stackX = ndc.x
+  anchors.stackY = ndc.y
+  projectToNdc(scratchPile.copy(wager.target).add(pileOffset), camera, ndc)
+  anchors.betX = ndc.x
+  anchors.betY = ndc.y
+  // How big the pile looks where it starts, and how much further off the spot is (see HeroHandsAnchors.pileUp).
+  getPileSize(wager, pileSize)
+  if (carried && !out) pileSize.height = 2 * PILE_CHIP.height
+  const away = Math.max(0.5, pileStart.distanceTo(camera.position))
+  projectToNdc(scratchPile.copy(pileStart).setY(pileStart.y + pileSize.height * 0.8), camera, ndc)
+  anchors.pileUp = clamp(ndc.y - anchors.stackY, 0.01, 0.2)
+  const metre = 1 / (away * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)))
+  anchors.pileHalfW = clamp((pileSize.halfW * metre) / camera.aspect, 0.02, 0.2)
+  // (Seen from above at a slant: the near edge is about half as far down the screen as it is deep.)
+  anchors.pileNear = clamp(pileSize.halfD * metre * 0.55, 0.01, 0.15)
+  anchors.betScale = scratchPile.copy(wager.target).add(pileOffset).distanceTo(camera.position) / away
+  if (!wagering) return
+  const push = getPilePush(input.elapsedMs / 1000, getWagerTravelSeconds(profile)) * (input.pileless ? 0.22 : 1)
+  scratchPile.copy(wager.target).add(pileOffset).sub(pileStart).multiplyScalar(push).add(pileStart)
+  scratchPile.y = wager.start.y + pileOffset.y + getHeroPileHeight(push, lift)
+  anchors.pileFar = scratchPile.distanceTo(camera.position) / away
+  projectToNdc(scratchPile, camera, ndc)
+  anchors.pileX = ndc.x
+  anchors.pileY = ndc.y
+  anchors.pileCarried = carried
+  anchors.pileOn = true
+}
+
+/** A won pot: where it lies, how wide it is, and the foot of the stack the hands draw it to. */
+function trackRake(anchors: HeroHandsAnchors, pot: HeroHandsSceneLike['pot'], wager: HeroWagerLike | undefined, camera: THREE.PerspectiveCamera) {
+  if (!pot) return
+  const raked = pot.payoutRaked.indexOf(true)
+  const home = (raked >= 0 ? pot.payoutTargets[raked] : undefined) ?? wager?.start
+  if (!home) return
+  pot.group.getWorldPosition(rakeFrom)
+  projectToNdc(rakeFrom, camera, ndc)
+  anchors.rakeMeetX = ndc.x
+  anchors.rakeMeetY = ndc.y
+  const away = Math.max(0.5, rakeFrom.distanceTo(camera.position))
+  const metre = 1 / (away * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect)
+  anchors.rakeHalfW = clamp((pot.rakeHalfW ?? 0.5) * metre, 0.03, 0.3)
+  anchors.rakeHeapHalfW = Math.min(anchors.rakeHalfW, (RAKE_HEAP_RADIUS + 0.1) * metre)
+  anchors.rakeScale = away / Math.max(0.5, home.distanceTo(camera.position))
+  projectToNdc(scratchPile.copy(rakeFrom).setY(rakeFrom.y + (pot.rakeTop ?? 0.08)).setZ(rakeFrom.z - RAKE_HEAP_RADIUS * 0.6), camera, ndc)
+  anchors.rakeUp = clamp(ndc.y - anchors.rakeMeetY, 0.01, 0.12)
+  projectToNdc(wager?.take ?? home, camera, ndc)
+  anchors.topX = ndc.x
+  anchors.topY = ndc.y
+  projectToNdc(home, camera, ndc)
+  anchors.rakeHomeX = ndc.x
+  anchors.rakeHomeY = ndc.y
+}
+/** The heap a won pot is swept into: how far its chips' centres are from its middle (world m). */
+export const RAKE_HEAP_RADIUS = 0.2
 
 /** A wager the table made without a press here (another tab, a reconnect): the street's bet over what the hero had. */
 export function getStreetShare(stack: number, bet: number): number {
@@ -2378,43 +2538,6 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   anchors.restLeftX += (target.restLeftX - anchors.restLeftX) * dealEase
   anchors.trayLeftX += (target.trayLeftX - anchors.trayLeftX) * dealEase
   const wager = scene.wagers.get(frame.hero.id)
-  if (wager) {
-    // The pile is a few columns spread around the wager's origin: the hand pushes the pile where it is drawn, not its origin.
-    getPileOffset(wager, pileOffset)
-    projectToNdc(scratchPile.copy(wager.start).add(pileOffset), camera, ndc)
-    anchors.stackX = ndc.x
-    anchors.stackY = ndc.y
-    projectToNdc(scratchPile.copy(wager.target).add(pileOffset), camera, ndc)
-    anchors.betX = ndc.x
-    anchors.betY = ndc.y
-    // How big the pile looks where it starts, and how much further off the spot is (see HeroHandsAnchors.pileUp).
-    getPileSize(wager, pileSize)
-    const away = scratchPile.copy(wager.start).add(pileOffset).distanceTo(camera.position)
-    projectToNdc(scratchPile.copy(wager.start).add(pileOffset).setY(wager.start.y + pileSize.height * 0.8), camera, ndc)
-    anchors.pileUp = clamp(ndc.y - anchors.stackY, 0.01, 0.2)
-    const metre = 1 / (Math.max(0.5, away) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)))
-    anchors.pileHalfW = clamp((pileSize.halfW * metre) / camera.aspect, 0.02, 0.2)
-    // (Seen from above at a slant: the near edge is about half as far down the screen as it is deep.)
-    anchors.pileNear = clamp(pileSize.halfD * metre * 0.55, 0.01, 0.15)
-    anchors.betScale = scratchPile.copy(wager.target).add(pileOffset).distanceTo(camera.position) / Math.max(0.5, away)
-  }
-  // A won pot: where its chips stop in front of the hero (the hands cup them there) and where they go.
-  const pot = scene.pot
-  if (pot) {
-    const raked = pot.payoutRaked.indexOf(true)
-    const home = raked >= 0 ? pot.payoutTargets[raked] : wager?.start
-    if (home) {
-      pot.group.getWorldPosition(rakeFrom)
-      rakeMeet.lerpVectors(rakeFrom, home, HERO_RAKE.meet)
-      projectToNdc(rakeMeet, camera, ndc)
-      anchors.rakeMeetX = ndc.x
-      anchors.rakeMeetY = ndc.y
-      projectToNdc(rakeMeet.copy(home), camera, ndc)
-      anchors.rakeHomeX = ndc.x
-      anchors.rakeHomeY = ndc.y
-    }
-  }
-
   const input = hands.input
   const forced = DEV_HOOKS ? hands.debugForce : null
   // The gesture's own clock: from the button press when there was one (see heroActionClock.ts).
@@ -2437,7 +2560,14 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     const playback = heroSeat.playback
     // (The press is stamped on performance.now(); the room's clock is the same one, offset.)
     const intentAt = frame.time - (performance.now() - intent.atMs) / 1000
-    stepHeroActionClock(hands.actionClock, intent, intentAt, playback.key, playback.cue, playback.startedAtMs / 1000, frame.time, clock)
+    // A wager runs on its chips' own clock: they wait for a hand that still has the cards to put down.
+    let startedAt = playback.startedAtMs / 1000
+    if (wager?.handPushed && wager.startedAt !== undefined && Math.abs(wager.startedAt - WAGER_DEPART_SECONDS - startedAt) < 0.8) startedAt = Math.max(startedAt, wager.startedAt - WAGER_DEPART_SECONDS)
+    const pressed = hands.actionClock.seq
+    stepHeroActionClock(hands.actionClock, intent, intentAt, playback.key, playback.cue, startedAt, frame.time, clock)
+    if (hands.actionClock.seq !== pressed) pickHeroStyles(hands, hands.actionClock.cue, frame.time, hands.actionClock.intensity)
+    if (!frame.turn) hands.turnSince = -1
+    else if (hands.turnSince < 0) hands.turnSince = frame.time
     input.cue = clock.cue
     input.elapsedMs = clock.elapsed * 1000
     // (Pressed but not answered: no chips are out yet, and none may be judged missing.)
@@ -2450,7 +2580,10 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
         hands.winnerSince = frame.time
         hands.wins += 1
       }
-      input.winnerSeconds = frame.time - hands.winnerSince
+      // (The hands move with the pot's chips: on the payout's own clock, and not before there is one.)
+      const paidAt = scene.pot?.payoutStartedAt
+      input.winnerSeconds = paidAt === undefined ? frame.time - hands.winnerSince
+        : scene.pot!.payoutRaked.includes(true) && paidAt > hands.winnerSince - 0.25 ? frame.time - paidAt : -1
       input.winStyle = hands.wins % 3
     } else {
       hands.winnerSince = -1
@@ -2474,11 +2607,20 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   // on the table's style, and the hand rides them.
   const pressedWager = input.cue === 'call' || input.cue === 'bet' || input.cue === 'raise' || input.cue === 'all_in'
   const pressKey = clock.local && !(pressedWager && !clock.pending) ? `press:${hands.actionClock.seq}` : heroSeat.actionKey
-  const profile = getPokerActionMotionProfile(input.cue, {
+  const profile: HeroHandsInput['profile'] = getPokerActionMotionProfile(input.cue, {
     actionKey: pressKey,
     playerId: heroSeat.playerId,
     wagerIntensity: clock.local && clock.pending ? hands.actionClock.intensity : heroSeat.wagerIntensity,
   })
+  if (clock.local) {
+    profile.checkStyle = hands.style.check
+    profile.foldStyle = hands.style.fold
+    profile.finish = hands.style.finish
+    profile.pace = pressedWager && !clock.pending ? wager?.pace ?? 1 : hands.style.pace
+  } else if (forced?.style) Object.assign(profile, forced.style)
+  else if (pressedWager) profile.pace = wager?.pace ?? 1
+  trackPile(hands, wager, camera, input, profile, clock.pending)
+  trackRake(anchors, scene.pot, wager, camera)
   hands.deal.weight = 0
   if (!forced && !frame.reducedMotion && scene.dealer?.seatId === heroSeat.playerId && dealPose && dealPose.weight > 0) {
     const deal = hands.deal
@@ -2584,7 +2726,8 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     ? setReceived(frame.time - hands.hole.landedAt, shownCount)
     : null)
   input.cardsUp = revealed
-  input.leftAway = scene.firstPersonDrink.root.visible || scene.pranks.firstPerson.root.visible
+  // (A cigarette in it, too: the cards are looked at with the right hand alone.)
+  input.leftAway = scene.firstPersonDrink.root.visible || scene.pranks.firstPerson.root.visible || (hands.override.left?.weight ?? 0) > 0.05
   input.hitSeconds = forced?.hitSeconds ?? getHeroHitSeconds(scene, frame.time)
   input.flipOff = forced?.flipOff ? setFlipInput(forced.flipOff.seconds, forced.flipOff.x, forced.flipOff.y) : getHeroFlipOff(scene, heroSeat, frame.time, camera)
   // (Dev: `hands.dev.standInPunch = true` hands the punch back to the old stand-in fist, for before/after captures.)
@@ -2645,10 +2788,11 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   // The look runs on its own clock (see PEEK_TIMING): up while the hand is at the cards, down when it lets go.
   const peek = hands.peek
   const timing = peekSpec.timing
-  const run = (value: number, on: boolean) => snap ? (on ? 1 : 0) : clamp(value + (on ? dt / timing.up : -dt / timing.down), 0, 1)
+  const run = (value: number, on: boolean, quick = 1) => snap ? (on ? 1 : 0) : clamp(value + (on ? dt / timing.up : -dt / (timing.down * quick)), 0, 1)
   const gripTarget = peekSpec.side === 1 ? hands.target.right : hands.target.left
   const guardTarget = peekSpec.side === 1 ? hands.target.left : hands.target.right
-  peek.t = run(peek.t, gripTarget.hold > 0.5)
+  const drop = hands.actionClock.state !== HeroClockState.None && clock.elapsed < 1.5 ? PEEK_DROP_RUSH : 1
+  peek.t = run(peek.t, gripTarget.hold > 0.5, drop)
   peek.guardT = run(peek.guardT, guardTarget.hold > 0.5 && !(drinking && peekSpec.side === 1))
   const part = (value: number, window: readonly number[]) => easeInOut01((value - window[0]!) / Math.max(1e-3, window[1]! - window[0]!))
   peek.reach = part(peek.t, timing.reach)
@@ -2892,12 +3036,16 @@ export interface HandOverride {
   pose: Partial<HandPose>
   /** A held prop's own finger shape (a realistic hand only). */
   shape?: 'smoke' | 'lighter'
+  /** Where its elbow is held (the lens's space, m) instead of out by the ribs: an arm reaching across keeps it tucked in. */
+  elbow?: readonly [number, number, number]
 }
 
 /** Eases the drawn pose toward an override's fields by its weight (and calms the spring, so letting go glides home). */
 function applyOverride(shown: HandPose, velocity: HandVelocity, override: HandOverride | null) {
   const weight = override ? clamp(override.weight, 0, 1) : 0
   if (!override || weight <= 0) return
+  // (It is not on the chips or the cards either, whatever the game's own gesture is reaching for.)
+  shown.touch *= 1 - weight
   for (const key of Object.keys(override.pose) as Array<keyof HandPose>) {
     const value = override.pose[key]
     if (typeof value !== 'number' || !Number.isFinite(value)) continue
