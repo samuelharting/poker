@@ -72,9 +72,9 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
           await expect(prompt).toBeVisible()
           await expect(tableScene(player.page)).toHaveAttribute('data-run-it-twice', 'voting')
         }
-        // Action is closed, so both hands are tabled (with the odds) while the vote is open.
-        await waitForSnapshot(host, (_, tap) => tap.player(guest.tap.yourId)?.holeCards?.length === 2, 'hands tabled for the vote')
-        expect(host.tap.snapshot.handOdds?.mode).toBe('all_in')
+        // The vote is blind: nobody is sent the other hand while it is open.
+        expect(host.tap.player(guest.tap.yourId)?.holeCards ?? []).toEqual([])
+        expect(guest.tap.player(host.tap.yourId)?.holeCards ?? []).toEqual([])
 
         if (choice === 'twice') {
           const firstPrompt = shover.page.getByRole('dialog', { name: 'Run it twice?' })
