@@ -446,13 +446,8 @@ export interface HeroHandsInput {
   punch?: { seconds: number; x: number; y: number } | null
   /** Which hand grips the cards in the look (the peek style decides; the right by default). */
   gripHand?: 1 | -1
-  /**
-   * The idle chip trick (see poseChipTrick): seconds into it, which kind (0 cascade, 1 clicks), how much
-   * of the lifted column has been let go so far (`give`, 0..1), and
-   * where the top chip of the column it works is on screen now (NDC, its lift included: the room
-   * moves the chips and reports it). Null or unset: none.
-   */
-  chipTrick?: { seconds: number; kind: number; x: number; y: number; give?: number } | null
+  /** A small idle thing the hands do off turn (see HeroIdle, poseIdleMove): which, and seconds into it. Null or unset: none. */
+  idle?: { kind: HeroIdle; seconds: number } | null
   anchors: HeroHandsAnchors
 }
 
@@ -610,13 +605,8 @@ export function evaluateHeroHands(input: HeroHandsInput, out: HeroHandsPose): He
     poseLose(input.loseSeconds, out, input.loseStyle ?? 0)
   } else {
     poseIdle(input, out)
-    if (input.chipTrick && !looking && !input.turn) poseChipTrick(input.chipTrick, input, out.right)
     if (input.received && !looking && !input.leftAway) poseReceive(input.received, out.left, anchors)
-    // Now and then, idle, the left hand squares the cards up again (they stay face down: a nudge, never a lift).
-    else if (!looking && !input.leftAway && input.hasCards !== false) {
-      const square = getIdleSquareSeconds(input.time)
-      if (square >= 0) poseReceive({ seconds: square, count: 2 }, out.left, anchors)
-    }
+    else if (input.idle && !looking && !input.turn) poseIdleMove(input.idle, input, out)
     // Looking: the free hand comes off the cards and stands beyond them, a wall against the table.
     if (looking && (gripSide === -1 || !input.leftAway)) guardOf(out, gripSide).hold = 1
   }
@@ -1084,12 +1074,6 @@ function poseIdle(input: HeroHandsInput, out: HeroHandsPose) {
   out.left.x += 0.007 * shift
   out.right.roll += 0.03 * Math.max(0, shift)
   out.left.roll += 0.03 * Math.max(0, -shift)
-  // Off turn, once in a long while, the working hand lifts and lays down one finger (slower and smaller than the turn drum).
-  if (!input.turn) {
-    const lift = getIdleTap(t)
-    out.right.flutter += 0.5 * TURN_FLUTTER * lift
-    out.right.pitch += 0.006 * lift
-  }
   if (input.turn) {
     // Your turn: the working hand shifts a hair toward the chips and, every few seconds,
     // drums two fingers on the rail (tap, tap), the way a player thinking does.
@@ -1103,51 +1087,56 @@ function poseIdle(input: HeroHandsInput, out: HeroHandsPose) {
 }
 
 /**
- * The hero's idle chip trick, the opponents' one (avatarAnimator 4d) done by the first-person right
- * hand: off turn, now and then, it goes over to the stack, takes the top few chips of one column
- * between thumb and fingers, lifts them and lets them drop back (a quick cascade or slow clicks;
- * the room moves the chips on the shared timeline, getChipTrickCarry and getChipTrickLift), then
- * comes home. The chips never leave their column, so nothing passes through the stack or the hand.
- * Lengths per kind (s), and where the wrist sits from the top chip (NDC): left of the column and
- * `below` under its top, so the pinching fingertips are at its side and the chips going up and
- * dropping back show past them (with the hand over the column they were hidden behind it).
+ * The small things the hero's hands do with nothing else to do: a few taps of the fingers, the cards
+ * squared up, the right hand rolled over to rest on its edge for a while, the left laid flat. The rig
+ * picks one now and then (stepHeroIdle in firstPersonHands.ts), never the same one twice running, and
+ * drops it the moment there is something to do.
  */
-export const HERO_CHIP_TRICK_SECONDS = [4.6, 5.4] as const
-export const HERO_CHIP_TRICK_WRIST = { left: 0.08, below: 0.22, pitch: 0.12 }
+export const HeroIdle = { Tap: 0, Square: 1, Edge: 2, Flat: 3 } as const
+export type HeroIdle = (typeof HeroIdle)[keyof typeof HeroIdle]
+/** How long each lasts (s), by kind. */
+export const HERO_IDLE_SECONDS = [1.7, RECEIVE_SECONDS, 9, 8] as const
 
-function poseChipTrick(trick: { seconds: number; kind: number; x: number; y: number; give?: number }, input: HeroHandsInput, hand: HandPose) {
-  const length = HERO_CHIP_TRICK_SECONDS[trick.kind] ?? HERO_CHIP_TRICK_SECONDS[0]
-  const s = trick.seconds
-  // Over to the stack (in by 0.8 s, the chips are taken from 1.0 s), and home once they are set down.
-  const on = smooth(s / 0.8) * (1 - smooth((s - (length - 0.95)) / 0.85))
-  if (on <= 0) return
-  const { anchors } = input
-  // The fingers open on the way, are round the column's top before it is lifted (1.0 s), and let go
-  // once it is down again.
-  const grip = smooth((s - 0.45) / 0.4) * (1 - smooth((s - (length - 1.0)) / 0.3))
-  const wristX = Math.min(Math.max(getRestX(1, anchors), anchors.trayLeftX - HAND_SCREEN_HALF_W * 0.9), trick.x + PUSH_SIDE * 0.3)
-  const wristY = Math.min(MAX_REACH_Y, trick.y - HERO_CHIP_TRICK_WRIST.below)
-  // A small arc up and over on the way (never a straight slide along the rail).
-  const arc = Math.sin(Math.PI * smooth(s / 0.8)) * (1 - smooth((s - 0.8) / 0.2))
-  hand.x = lerp(hand.x, wristX, on)
-  hand.y = lerp(hand.y, wristY, on) + 0.024 * arc * on
-  hand.air = on
-  hand.pitch = lerp(hand.pitch, REST_PITCH + HERO_CHIP_TRICK_WRIST.pitch, on) + 0.06 * arc
-  const aim = Math.min(0.5, Math.max(-STACK_REACH_MAX_YAW, Math.atan2((wristX - trick.x) * anchors.aspect, HAND_SCREEN_REACH * 1.25)))
-  hand.yaw = lerp(hand.yaw, aim + 0.1, on)
-  hand.roll = lerp(hand.roll, 0.1, on)
-  hand.fist = lerp(hand.fist, 0, on)
-  // The rig keeps the pinch on the column's top chip as it goes up and comes down (the room moves the
-  // chips): as the chips under it are let go one after another, the fingers give and close up again.
-  hand.touch = smooth((s - 0.5) / 0.4) * (1 - smooth((s - (length - 0.95)) / 0.4))
-  hand.touchAt = HandTouch.Pinch
-  hand.touchX = trick.x
-  hand.touchY = trick.y
-  const give = clamp01(trick.give ?? 0)
-  hand.chip = grip * (1 - 0.3 * give)
-  hand.open = 0.4 * Math.sin(Math.PI * clamp01((s - 0.15) / 0.6)) + 0.3 * Math.sin(Math.PI * clamp01((s - (length - 1.05)) / 0.5))
-  hand.pitch -= 0.05 * give * on
-  hand.flutter = lerp(hand.flutter, 0.35 * give, on)
+function poseIdleMove(idle: { kind: HeroIdle; seconds: number }, input: HeroHandsInput, out: HeroHandsPose) {
+  const { kind, seconds } = idle
+  const length = HERO_IDLE_SECONDS[kind]
+  if (seconds < 0 || seconds >= length) return
+  if (kind === HeroIdle.Square) {
+    if (!input.leftAway && input.hasCards !== false) poseReceive({ seconds, count: 2 }, out.left, input.anchors)
+    return
+  }
+  if (kind === HeroIdle.Tap) {
+    // (The fingers' own: getIdleTapLift. The wrist only gives a hair with them.)
+    out.right.pitch += 0.012 * Math.max(getIdleTapLift(seconds, 0), getIdleTapLift(seconds, 1))
+    return
+  }
+  // Resting another way: over slowly, a small lift as the weight comes off, and back the same way.
+  const over = smooth(seconds / 1.1) * (1 - smooth((seconds - length + 1.2) / 1.2))
+  const moving = Math.sin(Math.PI * over)
+  if (kind === HeroIdle.Edge) {
+    const { right } = out
+    right.roll += 0.72 * over
+    right.fist += 0.16 * over
+    right.yaw += 0.16 * over
+    right.x += 0.008 * over
+    right.y += 0.008 * moving
+  } else if (!input.leftAway) {
+    const { left } = out
+    left.roll -= 0.42 * over
+    left.rake -= 0.42 * over
+    left.yaw -= 0.16 * over
+    left.x -= 0.012 * over
+    left.y += 0.008 * moving
+  }
+}
+
+/** The idle tap's fingers: how far finger `finger` (0 index, 1 middle) is lifted, 0..1: up slowly, down with a small knock. One, two; one. */
+export function getIdleTapLift(seconds: number, finger: number): number {
+  const lift = (at: number) => {
+    const t = (seconds - at) / 0.3
+    return t <= 0 || t >= 1 ? 0 : t < 0.68 ? smooth(t / 0.68) : 1 - ((t - 0.68) / 0.32) ** 2
+  }
+  return finger === 0 ? Math.max(lift(0.1), lift(0.98) * 0.8) : finger === 1 ? Math.max(lift(0.3), lift(1.18) * 0.7) : 0
 }
 
 /** How long a loss reaction lasts (s): short, over well before the next deal. */
@@ -1220,29 +1209,11 @@ function poseLose(l: number, out: HeroHandsPose, style: number) {
   }
 }
 
-/**
- * Idle card squaring: once every IDLE_SQUARE_EVERY seconds (offset, and on its own clock so it
- * never lines up with the breath, the finger re-seat or the turn tap) the left hand gives the
- * resting hole cards the same little push it gives a card just dealt. Seconds into it, or -1.
- */
-export const IDLE_SQUARE_EVERY = 18.7
-export function getIdleSquareSeconds(time: number): number {
-  const phase = (((time + 9.4) % IDLE_SQUARE_EVERY) + IDLE_SQUARE_EVERY) % IDLE_SQUARE_EVERY
-  return phase < RECEIVE_SECONDS ? phase : -1
-}
-
 /** A slow bump (0..1..0 over about 2.4 s) once every `every` seconds, offset by `at`: idle fingers re-seating. */
 export function settle(time: number, every: number, at: number): number {
   const phase = (((time + at) % every) + every) % every
   const d = phase / 2.4
   return d >= 1 ? 0 : Math.sin(d * Math.PI) ** 2
-}
-
-/** The off-turn idle tap: one slow lift (0..1..0 over 0.5 s) every IDLE_TAP_EVERY seconds. */
-export const IDLE_TAP_EVERY = 23.9
-export function getIdleTap(time: number): number {
-  const phase = (((time + 4.2) % IDLE_TAP_EVERY) + IDLE_TAP_EVERY) % IDLE_TAP_EVERY
-  return phase < 0.5 ? Math.sin((phase / 0.5) * Math.PI) ** 2 : 0
 }
 
 /**
