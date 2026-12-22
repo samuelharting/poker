@@ -636,9 +636,9 @@ const PALETTE = {
   skin: '#f6c7a3',
   skinShade: '#eab091',
   blush: '#ff7f8f',
-  hair: '#fad77e',
-  hairDeep: '#e2ae52',
-  hairLight: '#fff0b8',
+  hair: '#b8905f',
+  hairDeep: '#86623f',
+  hairLight: '#d8b686',
   fabric: '#2a2731',
   pink: '#ff4f9a',
   gold: '#ffc93c',
@@ -1660,15 +1660,6 @@ function buildHair(head: THREE.Group, materials: MaterialSet) {
     return asIs(shapedTube(points, lockRadius(0.07, 0.034), { segments: 28, radial: 10, squash: 0.7, center: p => new THREE.Vector3(0, p.y, 0.1) }))
   })
   addMesh(hairBack, mergeParts(backLocks), materials.hairDeep, materials.outlineThin)
-
-  // Gold hair clip above her right ear.
-  const clip = mergeParts([
-    part(new THREE.CapsuleGeometry(0.0065, 0.05, 4, 8), [0, 0, 0], [0, 0, 1.2]),
-    part(sphere(0.009, 10, 8), [-0.018, -0.009, 0.004]),
-  ])
-  const clipAt = onHead(-1.05, 0.92, 0.05)
-  const clipMesh = addMesh(head, clip, materials.gold, null, clipAt)
-  clipMesh.rotation.set(0, -0.9, 0)
 
   return { hairLeft: sides[0]!, hairRight: sides[1]!, hairBack, bangs }
 }

@@ -260,7 +260,7 @@ export const EXIT_SECONDS = 3.0
 export const HURRIED_EXIT_SECONDS = 1.7
 export const CALM_EXIT_SECONDS = 0.6
 /** Dip of the pelvis that keeps her knees soft (metres). */
-const SOFT_KNEES = 0.016
+const SOFT_KNEES = 0.010
 
 const euler = new THREE.Euler()
 const spare = new THREE.Vector3()
@@ -460,6 +460,9 @@ export function updateCompanionMotion(motion: CompanionMotion, input: CompanionM
   lookAround(motion, input, c, headLead, walk)
   if (input.gesture) applyGesture(motion, input, c)
 
+  // Up on the balls of both feet (round the end of her turn) her hips go up with her heels: no crouch.
+  const tiptoe = THREE.MathUtils.clamp(Math.min(s.feet[0].pitch, s.feet[1].pitch), 0, 0.26)
+  c.py += 0.12 * Math.sin(tiptoe) * (1 - walk) * (1 - spin)
   pose.pelvisOffset.set(c.px, c.py, c.pz)
   pose.pelvis.setFromEuler(euler.set(c.hx, c.hy, c.hz, 'YXZ'))
   pose.chest.setFromEuler(euler.set(c.cx, c.cy, c.cz, 'YXZ'))

@@ -142,5 +142,26 @@ base = low(out[..., 0], np.maximum(clean, 1e-7), 34)
 hair = np.clip((base - gaussian_filter(out[..., 0], 1.2)) / 9, 0, 1.6) * band
 out[..., 0] -= 8.5 * np.clip(gaussian_filter(hair, 1.6), 0, 1)
 out[..., 1] += (9.5 - out[..., 1]) * 0.35 * np.clip(hair, 0, 1)
+# Young skin: the smile folds beside her mouth, the creases under her eyes and at their corners are eased.
+def along(points, wide):
+    '''How near a line through (|a|, b) points, 1 on it.'''
+    best = np.full(a.shape, 1e9)
+    for (a0, b0), (a1, b1) in zip(points[:-1], points[1:]):
+        k = np.clip(((aa - a0) * (a1 - a0) + (b - b0) * (b1 - b0)) / ((a1 - a0) ** 2 + (b1 - b0) ** 2), 0, 1)
+        best = np.minimum(best, np.hypot(aa - a0 - k * (a1 - a0), b - b0 - k * (b1 - b0)))
+    return np.exp(-0.5 * (best / wide) ** 2)
+
+
+fold = along([(9.6, -9.5), (13.0, -14.5), (17.0, -20.5), (17.6, -25.0)], 2.0)
+under = along([(7.5, 1.6), (11.0, 0.4), (16.0, 0.0), (21.0, 1.6)], 1.5) * (1 - smooth(b, 1.8, 2.8) * (aa < 20.5))
+corner = along([(22.0, 4.6), (26.0, 2.6)], 2.0)
+young = np.clip(0.80 * fold + 0.80 * under + 0.75 * corner, 0, 0.85) * (1 - gaussian_filter(np.maximum(inMouth, eye), 3))
+for k in range(3):
+    calm = low(out[..., k], np.maximum(clean, 1e-7), 30)
+    fine = out[..., k] - gaussian_filter(out[..., k], 2.0)
+    out[..., k] += (calm + fine * 0.5 + (1.0 if k == 0 else 0) - out[..., k]) * young
 Image.fromarray((to_rgb(out) + 0.5).astype(np.uint8)).save(f'{work}/face_color.png')
+relief = np.asarray(Image.open(f'{work}/face_normal.webp').convert('RGB')).astype(np.float64)
+flat = np.asarray(Image.fromarray((young * 255).astype(np.uint8)).resize(relief.shape[1::-1])).astype(np.float64)[..., None] / 255
+Image.fromarray((relief + (np.array([128.0, 128, 255]) - relief) * flat + 0.5).astype(np.uint8)).save(f'{work}/face_normal.png')
 print('face: done')
