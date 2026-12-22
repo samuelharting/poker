@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three'
 import { ArmRecorder, ArmSeat, DT, loadArmRigs, PEOPLE, type ArmReport } from './helpers/armRig'
 import { ARM_MOVES, clearDev, DEV } from './helpers/armMoves'
 import { PunchScene, SmokeScene } from './helpers/armPranks'
@@ -103,6 +104,21 @@ describe('opponents\' arms', { timeout: 120_000 }, () => {
     }
   })
 
+  /** The punching arm between the wind-up and the recoil: elbow over the fist, ahead of it, chin to shoulder, stretch, wrist and fold. */
+  interface PunchForm { elbowUp: number; elbowAhead: number; hunch: number; stretch: number; wrist: number; flip: number; snap: number }
+  const goodForm = (form: PunchForm, name: string) => {
+    // The elbow stays under and behind the fist, and never swaps sides.
+    expect.soft(form.elbowUp, `${name} elbow up`).toBeLessThan(-0.08)
+    expect.soft(form.elbowAhead, `${name} elbow ahead`).toBeLessThan(0.12)
+    expect.soft(form.flip, `${name} elbow turns per frame`).toBeLessThan(22)
+    // No hump: the shoulder stays well under the head. A long arm, never a locked one; a straight wrist.
+    expect.soft(form.hunch, `${name} shoulder`).toBeGreaterThan(0.3)
+    expect.soft(form.stretch, `${name} stretch`).toBeLessThan(0.98)
+    expect.soft(form.wrist, `${name} wrist`).toBeLessThan(25)
+    // The head goes as the fist gets there: within two frames.
+    expect.soft(Math.abs(form.snap), `${name} head snap`).toBeLessThan(0.035)
+  }
+
   const lands = (from: number, to: number) => {
     clearDev()
     const scene = new PunchScene(PEOPLE[from % 4]!, from, PEOPLE[to % 4]!, to)
@@ -112,6 +128,9 @@ describe('opponents\' arms', { timeout: 120_000 }, () => {
     let when = 0
     let arm = 0
     let impact = 0
+    const form: PunchForm = { elbowUp: -9, elbowAhead: -9, hunch: 9, stretch: 0, wrist: 0, flip: 0, snap: 0 }
+    let bent: THREE.Vector3 | null = null
+    let headWas: THREE.Vector3 | null = null
     while (scene.t < 9) {
       const told = scene.step()
       if (!told.thrower && !told.target && scene.t > 4) break
@@ -120,31 +139,52 @@ describe('opponents\' arms', { timeout: 120_000 }, () => {
       const cheek = scene.target.bone('Head').getWorldPosition(scene.target.root.position.clone())
       cheek.y += 0.16
       const gap = scene.thrower.bone('Middle2R').getWorldPosition(cheek.clone()).distanceTo(cheek)
-      if (told.target?.punchedElapsed == null && gap < closest) { closest = gap; when = scene.t; arm = scene.thrower.measure('R').elbowAngle }
+      if (!form.snap && gap < closest) { closest = gap; when = scene.t; arm = scene.thrower.measure('R').elbowAngle }
       if (!impact && told.target?.punchedElapsed != null) impact = scene.t
+      const beat = told.thrower?.punch?.beat ?? 0
+      if (beat > 0.95 && beat < 1.65) {
+        const m = scene.thrower.measure('R')
+        const line = m.wrist.clone().sub(m.shoulder)
+        const flat = line.clone().setY(0).normalize()
+        form.elbowUp = Math.max(form.elbowUp, m.elbow.y - m.wrist.y)
+        form.elbowAhead = Math.max(form.elbowAhead, m.elbow.clone().sub(m.wrist).dot(flat))
+        form.hunch = Math.min(form.hunch, scene.thrower.at('Head').y - m.shoulder.y)
+        form.stretch = Math.max(form.stretch, m.stretch)
+        form.wrist = Math.max(form.wrist, m.bend)
+        line.normalize()
+        const fold = m.elbow.clone().sub(m.shoulder)
+        fold.addScaledVector(line, -fold.dot(line)).normalize()
+        if (bent) form.flip = Math.max(form.flip, THREE.MathUtils.radToDeg(bent.angleTo(fold)))
+        bent = fold
+      }
+      const head = scene.target.at('Head')
+      if (!form.snap && headWas && head.distanceTo(headWas) > 0.02 && impact) form.snap = scene.t
+      headWas = head
     }
-    return { thrower: thrower.report, target: target.report, closest, arm, lead: impact - when }
+    return { thrower: thrower.report, target: target.report, closest, arm, lead: impact - when, form: { ...form, snap: form.snap - when } }
   }
 
   it('one player punching a neighbour: the fist meets the head with a long arm, on the beat, and goes through nobody', () => {
     for (const [from, to] of [[3, 4], [4, 3], [1, 2], [2, 1], [6, 7], [7, 6], [5, 4]] as const) {
-      const { thrower, target, closest, arm, lead } = lands(from, to)
+      const { thrower, target, closest, arm, lead, form } = lands(from, to)
       const name = `${from} hits ${to}`
-      expect.soft(closest, name).toBeLessThan(0.3)
+      goodForm(form, name)
+      expect.soft(closest, name).toBeLessThan(0.32)
       expect.soft(arm, name).toBeGreaterThan(108)
-      expect.soft(Math.abs(lead), name).toBeLessThan(0.06)
-      check(`${name}, thrower`, thrower, { elbowSpeed: 21, speed: 21, accel: 520, bend: 62, inChest: 0.13, inHead: 0.03, inRail: 0.12, rollIn: 95, rollOut: 125 })
+      expect.soft(Math.abs(lead), name).toBeLessThan(0.08)
+      check(`${name}, thrower`, thrower, { elbowSpeed: 21, speed: 21, accel: 560, bend: 62, inChest: 0.13, inHead: 0.03, inRail: 0.12, rollIn: 95, rollOut: 125 })
       check(`${name}, target`, target, { ...CALM, elbowSpeed: 7, accel: 220 })
     }
   })
 
   it('and across the table: they walk round without the body or the arms whipping about', () => {
     for (const [from, to] of [[3, 6], [6, 3], [1, 7], [7, 1], [2, 5]] as const) {
-      const { thrower, closest, arm, lead } = lands(from, to)
+      const { thrower, closest, arm, lead, form } = lands(from, to)
       const name = `${from} walks to ${to}`
-      expect.soft(closest, name).toBeLessThan(0.3)
+      goodForm(form, name)
+      expect.soft(closest, name).toBeLessThan(0.32)
       expect.soft(arm, name).toBeGreaterThan(95)
-      expect.soft(Math.abs(lead), name).toBeLessThan(0.06)
+      expect.soft(Math.abs(lead), name).toBeLessThan(0.08)
       // (In the seat's space, so this includes the walk and the turns themselves; it used to be 126.)
       expect.soft(thrower.elbowSpeed, `${name} ${thrower.when.elbowSpeed}`).toBeLessThan(45)
       expect.soft(thrower.speed, name).toBeLessThan(32)

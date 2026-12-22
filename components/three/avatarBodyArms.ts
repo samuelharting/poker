@@ -344,7 +344,7 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     ikTarget.set(pose.handR[0], pose.handR[1], pose.handR[2]).applyMatrix4(root.matrixWorld)
     shoulderWorld.setFromMatrixPosition(rig.R.chain.upper.matrixWorld)
     const gap = shoulderWorld.distanceTo(ikTarget)
-    const over = gap - state.R.length * ARM_MAX_EXTENSION
+    const over = gap - state.R.length * (ARM_MAX_EXTENSION + 0.06 * clamp(pose.lunge, 0, 1))
     if (over > 0.001) {
       const slide = (Math.min(PUNCH_LUNGE_MAX, over) * pose.lunge) / gap
       // Along the floor only, in seat space (the body group's parent).
@@ -546,13 +546,15 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     // that saturates the rotation limiter. The forearm's roll is owned by the
     // twist share below; positions are unaffected (the wrist is on the axis).
     if (!(process.env.NODE_ENV !== 'production' && (globalThis as { __noStrip?: boolean }).__noStrip)) stripTwist(chain.lower, chain.hand)
+    // (People round: a punch lands on a long arm, the elbow only a little bent.)
+    const extension = ARM_MAX_EXTENSION + (out > 0 ? 0.075 * clamp(pose.lunge, 0, 1) : 0)
     mark = profileNow()
-    solveArmIK(chain, ikTarget, ikPole, 1, true)
+    solveArmIK(chain, ikTarget, ikPole, 1, true, extension)
     profileAdd('a.ik', mark)
     mark = profileNow()
     if (updateElbowClearance(ctx, rig, chain, out, st, dt, pose.stand)) {
       ikPole.copy(poleLocal).add(st.push).applyMatrix4(root.matrixWorld)
-      solveArmIK(chain, ikTarget, ikPole, 1, true)
+      solveArmIK(chain, ikTarget, ikPole, 1, true, extension)
     }
     profileAdd('a.clear', mark)
     // Rotation limits (see limitBoneRotation); quick gestures (flick-off, chip
@@ -828,9 +830,12 @@ function orientHand(
   // (Side = the seat's lateral axis made perpendicular to the forearm. The
   // old forearm x world-up was singular for a vertical forearm: with the arm
   // straight up it flipped the palm a half turn.)
-  tmpB.set(out, 0, 0).transformDirection(root.matrixWorld)
+  // (People round: the body's own lateral axis for someone on their feet and turned. Read off the chair,
+  // a fist thrown to the player's right came round upside down, wringing the sleeve.)
+  const turned = pose.stand > 0.01 ? (pose.bodyRotation[1] + pose.bones.Torso[1] + pose.bones.Chest[1]) * clamp(pose.stand, 0, 1) : 0
+  tmpB.set(out * Math.cos(turned), 0, -out * Math.sin(turned)).transformDirection(root.matrixWorld)
   tmpB.addScaledVector(naturalF, -tmpB.dot(naturalF))
-  if (tmpB.lengthSq() < 1e-6) tmpB.set(0, 0, -1).transformDirection(root.matrixWorld)
+  if (tmpB.lengthSq() < 1e-6) tmpB.set(-Math.sin(turned), 0, -Math.cos(turned)).transformDirection(root.matrixWorld)
   tmpB.normalize()
   // palm-down side vector for the current forearm, then roll it in by ~40 degrees
   naturalS.copy(tmpB)

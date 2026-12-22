@@ -549,8 +549,8 @@ describe('punch prank: puncher and target poses', () => {
     expect(impact.bones.Torso[0] + impact.bones.Chest[0]).toBeGreaterThan(0.4)
     expect(impact.handShapeR.weights[HAND_SHAPES.indexOf('fist')]!).toBeGreaterThan(0.8)
     expect(impact.fingerCurlR).toBeGreaterThan(0.8)
-    // Fist pronates into the strike (roll drops sharply from cocked vertical fist to horizontal impact).
-    expect(impact.frameR[3]).toBeLessThan(windup.frameR[3]! - 0.8)
+    // (The solver lays the fist along the forearm: no frame of its own, so the wrist stays straight.)
+    expect(impact.frameR[0]).toBeLessThan(0.05)
     // Fist drives well forward from the cocked wind-up straight toward the target.
     expect(impact.handR[2]).toBeLessThan(windup.handR[2] - 0.6)
     expect(impact.handR[2]).toBeLessThan(anchors.shoulderR[2] - 1.0)
