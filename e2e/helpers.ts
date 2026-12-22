@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
+import { mergeRoomSnapshot } from '../shared/protocol'
 
 export const appUrl = process.env.POKER_APP_URL ?? 'http://localhost:3000'
 
@@ -66,7 +67,8 @@ export class RoomTap {
         }
         switch (message?.type) {
           case 'room_snapshot':
-            this.snapshot = message.state
+            // The room leaves out table-wide fields that did not change: fill them in like the app does.
+            this.snapshot = mergeRoomSnapshot(this.snapshot, message.state, message.kept)
             this.snapshots += 1
             for (const player of message.state?.players ?? []) {
               if (player?.isPeeking) this.everPeeking.add(player.id)
