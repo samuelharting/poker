@@ -84,7 +84,7 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
           await caller.page.getByRole('dialog', { name: 'Run it twice?' }).getByRole('button', { name: 'Twice', exact: true }).click()
           for (const player of players) {
             await expect(tableScene(player.page)).toHaveAttribute('data-run-it-twice', 'accepted')
-            await expect(visible(player.page.getByRole('region', { name: 'Run it twice boards' })).first()).toBeVisible()
+            await expect(visible(player.page.getByRole('region', { name: 'Run it twice', exact: true })).first()).toBeVisible()
             await waitForSnapshot(player, state => (
               state.runItTwice?.boards?.length === 2 &&
               state.runItTwice.boards.every((board: { cards: unknown[] }) => board.cards.length === 5)

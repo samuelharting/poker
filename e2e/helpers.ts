@@ -296,6 +296,8 @@ export interface TableSettingsInput {
   bountyPercent?: number
   rabbitHunting?: boolean
   sevenTwo?: boolean
+  /** Off on a new table; the switch is only on computers. */
+  drinking?: boolean
 }
 
 /** Numbers save when you leave the box, the rest at once. */
@@ -314,6 +316,7 @@ export async function saveTableSettings(page: Page, input: TableSettingsInput) {
   await number('Turn time', input.actionTimerSeconds)
   await number('Pause between hands', input.nextHandDelaySeconds)
   if (input.rabbitHunting !== undefined) await setSwitch(dialog, 'Rabbit hunting', input.rabbitHunting)
+  if (input.drinking !== undefined) await setSwitch(dialog, 'Drinking', input.drinking)
   if (input.sevenTwo !== undefined) {
     await dialog.getByLabel('7-2 bounty').selectOption(input.sevenTwo ? 'small_blind' : 'off')
   }

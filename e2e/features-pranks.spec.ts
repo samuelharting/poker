@@ -2,10 +2,12 @@ import { expect, test, type Page } from '@playwright/test'
 import { SHOT_COOLDOWN_HANDS } from '../lib/drinks'
 import {
   closeAll,
+  closeSettings,
   createTable,
   joinTable,
   newPlayer,
   openTargetPanel,
+  saveTableSettings,
   snap,
   waitForSnapshot,
 } from './helpers'
@@ -37,6 +39,8 @@ test('desktop players flick a chip and buy a shot at each other', async ({ brows
   try {
     const { roomUrl } = await createTable(sam)
     await joinTable(alex, roomUrl)
+    await saveTableSettings(sam.page, { drinking: true })
+    await closeSettings(sam.page)
     // Both desktop clients report drink controls.
     await waitForSnapshot(sam, state => state.players.length === 2 && state.players.every((player: any) => player.drinkCapable === true), 'both players drink-capable')
 
@@ -88,6 +92,8 @@ test('phones get none of it: no prank buttons, and cannot be targeted', async ({
   try {
     const { roomUrl } = await createTable(desk)
     await joinTable(phone, roomUrl)
+    await saveTableSettings(desk.page, { drinking: true })
+    await closeSettings(desk.page)
     await waitForSnapshot(desk, state => state.players.some((player: any) => player.nickname === 'PrankPhone' && player.drinkCapable === false), 'phone is not drink-capable')
 
     // Desktop viewing the phone player: the panel has no prank controls.

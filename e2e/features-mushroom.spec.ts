@@ -46,7 +46,7 @@ test('the pill: a private pick card, a secret spike, then a table-wide reveal an
     await joinTable(guest, roomUrl)
     await joinTable(phone, roomUrl)
     await expect(tableScene(host.page)).toHaveAttribute('data-player-count', '3')
-    await saveTableSettings(host.page, { actionTimerSeconds: 60 })
+    await saveTableSettings(host.page, { actionTimerSeconds: 60, drinking: true })
     await closeSettings(host.page)
     await waitForSnapshot(host, state => state.players.filter((p: { drinkCapable?: boolean }) => p.drinkCapable).length === 2, 'desktop clients report they can drink')
 
@@ -106,7 +106,7 @@ test('a blackout is a quick first-person beat that never folds you or hides your
   try {
     const { roomUrl } = await createTable(host)
     await joinTable(guest, roomUrl)
-    await saveTableSettings(host.page, { actionTimerSeconds: 60 })
+    await saveTableSettings(host.page, { actionTimerSeconds: 60, drinking: true })
     await closeSettings(host.page)
     await clickStartGame(host.page)
     await Promise.all(players.map(player => waitForPhase(player.page, 'in_hand')))
