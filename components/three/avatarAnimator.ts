@@ -1131,6 +1131,8 @@ function positiveModulo(value: number, divisor: number) {
  */
 function getLivePeekWeights(state: AvatarAnimatorState, input: AvatarAnimatorInput): { reach: number; lift: number } {
   const { time } = input
+  // (People round: some look quickly, some take their time over it.)
+  const pace = input.realistic ? 1 + 0.6 * seedHash(state.seed, 31) : 1
   // A quick tap on the owner's phone is over in under a second, which an
   // observer barely registers: keep the look on show for a minimum hold.
   const holdingMinimum = Number.isFinite(state.livePeekSince) && time - state.livePeekSince < LIVE_PEEK_MIN_HOLD_SECONDS
@@ -1143,21 +1145,21 @@ function getLivePeekWeights(state: AvatarAnimatorState, input: AvatarAnimatorInp
   if (able) {
     const since = time - state.livePeekSince
     return {
-      reach: smoothStep(since / 0.38),
-      lift: smoothStep((since - 0.3) / 0.32),
+      reach: smoothStep(since / (0.38 * pace)),
+      lift: smoothStep((since - 0.3 * pace) / (0.32 * pace)),
     }
   }
   if (Number.isFinite(state.livePeekSince)) {
     const since = time - state.livePeekSince
-    state.livePeekReleaseReach = smoothStep(since / 0.38)
-    state.livePeekReleaseLift = smoothStep((since - 0.3) / 0.32)
+    state.livePeekReleaseReach = smoothStep(since / (0.38 * pace))
+    state.livePeekReleaseLift = smoothStep((since - 0.3 * pace) / (0.32 * pace))
     state.livePeekSince = Number.NEGATIVE_INFINITY
     state.livePeekEndedAt = time
   }
   if (!Number.isFinite(state.livePeekEndedAt) || !input.hasCards) return { reach: 0, lift: 0 }
   const after = time - state.livePeekEndedAt
-  const lift = state.livePeekReleaseLift * (1 - smoothStep(after / 0.24))
-  const reach = state.livePeekReleaseReach * (1 - smoothStep((after - 0.14) / 0.5))
+  const lift = state.livePeekReleaseLift * (1 - smoothStep(after / (0.24 * pace)))
+  const reach = state.livePeekReleaseReach * (1 - smoothStep((after - 0.14 * pace) / (0.5 * pace)))
   if (reach <= 0.001) state.livePeekEndedAt = Number.NEGATIVE_INFINITY
   return { reach, lift }
 }
@@ -2278,7 +2280,7 @@ export function computeAvatarTargetPose(
   if (livePeek.reach > 0.001) {
     const reach = livePeek.reach * Math.max(motion, 0.6)
     const lift = livePeek.lift * Math.max(motion, 0.6)
-    const wiggle = Math.sin(time * 5.3 + seed * 9) * 0.012 * lift * motion
+    const wiggle = Math.sin(time * (input.realistic ? 1.7 : 5.3) + seed * 9) * 0.008 * lift * motion
     state.nextPeekAt = Math.max(state.nextPeekAt, time + 4)
     // A small lean and a look down: enough to read as "checking my cards"
     // from across the table without the face disappearing under the hat.
@@ -5097,8 +5099,15 @@ function watchedPunch(pose: AvatarPose, state: AvatarAnimatorState, anchors: Ava
   const jaw: Vec3 = [aim[0] - hx * PUNCH_CHEEK_IN, aim[1] - PUNCH_CHEEK_DROP - 0.05, aim[2] - hz * PUNCH_CHEEK_IN]
   standingShoulder(anchors, 1, 0, rise, 0, turn + HIP_HIT, TWIST_HIT, LEAN_HIT, punchAt)
   const level = Math.sqrt(Math.max(0.2, (reach + PUNCH_FIST_LENGTH) ** 2 - (jaw[1] - punchAt[1]) ** 2))
-  const stepX = Math.max(-1.05, Math.min(1.05, jaw[0] - hx * level - punchAt[0]))
-  const stepZ = Math.max(walked ? -0.3 : -0.45, Math.min(walked ? 1.6 : 0.35, jaw[2] - hz * level - punchAt[2]))
+  // The hips never go over the rail; what that takes off the distance is made up sideways.
+  const stepZ = Math.max(walked ? -0.3 : 0.03, Math.min(walked ? 1.6 : 0.35, jaw[2] - hz * level - punchAt[2]))
+  const across = jaw[2] - punchAt[2] - stepZ
+  const side = Math.sqrt(Math.max(0, level * level - across * across))
+  const stepX = Math.max(-1.05, Math.min(1.05, jaw[0] - punchAt[0] - Math.sign(hx) * (Math.abs(across) < level ? side : 0)))
+  // The line the fist really takes, from where the shoulder ends up.
+  const lineX = jaw[0] - punchAt[0] - stepX
+  const lineZ = jaw[2] - punchAt[2] - stepZ
+  const lineLength = Math.hypot(lineX, lineZ) || 1
 
   // Clocks: hips, chest, then the arm.
   const engage = smoothStep((e - 0.3) / 0.6) * (1 - smoothStep((e - 1.95) / 0.75))
@@ -5171,7 +5180,7 @@ function watchedPunch(pose: AvatarPose, state: AvatarAnimatorState, anchors: Ava
   const hit = PUNCH_FIST_LENGTH - 0.1 * smoothStep((e - PUNCH_IMPACT_AT) / 0.08)
   for (let k = 0; k < 3; k += 1) {
     // Straight down the line; the knuckles carry on a hand's breadth through the jaw as the head goes.
-    const line = k === 0 ? hx : k === 2 ? hz : 0
+    const line = k === 0 ? lineX / lineLength : k === 2 ? lineZ / lineLength : 0
     right[k] = right[k]! + (jaw[k]! - line * hit - right[k]!) * out
   }
   blendTo(pose.handR, right, on)

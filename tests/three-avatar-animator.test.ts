@@ -543,7 +543,8 @@ describe('punch prank: puncher and target poses', () => {
     expect(impact.stand).toBeGreaterThan(0.8)
     expect(impact.bodyPosition[1]).toBeGreaterThan(0.35)
     expect(impact.bodyPosition[1]).toBeLessThan(0.55)
-    expect(impact.bodyPosition[2]).toBeLessThan(-0.3)
+    // The hips stay behind the rail.
+    expect(impact.bodyPosition[2]).toBeGreaterThan(-0.1)
     // Legs stay grounded vertically (no bodyRotation[0] kick-back); forward lean lives in Torso + Chest.
     expect(Math.abs(impact.bodyRotation[0])).toBeLessThan(0.05)
     expect(impact.bones.Torso[0] + impact.bones.Chest[0]).toBeGreaterThan(0.4)
