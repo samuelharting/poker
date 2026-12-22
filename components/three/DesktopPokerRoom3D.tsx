@@ -1990,6 +1990,8 @@ interface SeatDealInfo {
   deckTop?: THREE.Vector3
   /** A changed place at the table is slid to (not under reduced motion, nor on the first look). */
   glide?: boolean
+  /** Seconds until they do: someone getting up is stepping clear of the place first. */
+  glideWait?: number
 }
 
 function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal: SeatDealInfo = { order: 0, count: 1 }, heroHands: FirstPersonHands | null = null) {
@@ -2000,7 +2002,7 @@ function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal:
     seat.shift = undefined
     setSeatPosition(seat, player.visualSeat)
     if (deal.glide && !player.isHero && seat.root.visible) {
-      seat.shift = { from, to: seat.root.position.clone(), yawFrom, yawTo: seat.root.rotation.y, stackFrom, stackTo: seat.stack.group.position.clone(), startedAt: now }
+      seat.shift = { from, to: seat.root.position.clone(), yawFrom, yawTo: seat.root.rotation.y, stackFrom, stackTo: seat.stack.group.position.clone(), startedAt: now + (deal.glideWait ?? 0) }
       stepSeatShift(seat, now)
     }
   }
@@ -2195,6 +2197,8 @@ function stepSeatMove(seat: SeatRuntime, time: number): boolean {
 
 /** When the table makes room (someone joined or left) everybody shuffles round in their chair instead of jumping. */
 const SHIFT_SECONDS = 1.1
+/** One who leaves is out from between the chairs after this long. */
+const LEAVER_CLEAR_SECONDS = 1.7
 function stepSeatShift(seat: SeatRuntime, time: number) {
   const shift = seat.shift
   if (!shift) return
@@ -2304,6 +2308,7 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       dealer: dealerInfo,
       deckTop: runtime.board.deckTop,
       glide: runtime.syncedPhase !== null && !runtime.reducedMotion,
+      glideWait: runtime.leaving.some(seat => seat.move?.startedAt === now) ? LEAVER_CLEAR_SECONDS : 0,
     }, runtime.firstPersonHands)
     setSeatSocialStats(seat.social, player, view)
     // Personal chip stack: sized against the starting stack, from one short
@@ -7436,7 +7441,7 @@ function* createSceneRuntime(
     }
     for (let index = runtime.leaving.length - 1; index >= 0; index -= 1) {
       const seat = runtime.leaving[index]!
-      if (reducedMotion || !seat.move || time - seat.move.startedAt >= getSeatMoveSeconds(seat.move.start)) {
+      if (reducedMotion || !seat.move || time - seat.move.startedAt >= getSeatMoveSeconds(seat.move.start, seat.move.leaving)) {
         runtime.leaving.splice(index, 1)
         retireSeat(runtime, seat)
         continue

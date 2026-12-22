@@ -185,6 +185,9 @@ export interface AvatarPose {
    * carried along with the live one (head in hands), without raising the elbows.
    */
   headFollow: number
+  /** 0..1 the arm hangs from the shoulder: the elbow stays back and in (walking; not smoothed). */
+  hangR: number
+  hangL: number
   /** 0..1 how far the avatar has stood up from their chair (e.g. throwing a punch). */
   stand: number
   /** Walking (the far-seat punch): the leg cycle phase in radians (not smoothed). */
@@ -828,6 +831,8 @@ function emptyPose(handShapeR: HandTarget = NEUTRAL_HAND_TARGET, handShapeL: Han
     stackGrip: 0,
     headFollow: 0,
     stand: 0,
+    hangR: 0,
+    hangL: 0,
     strideAngle: 0,
     strideSwing: 0,
     walkLock: 0,
@@ -5434,6 +5439,8 @@ function readChannels(values: readonly number[], state: AvatarAnimatorState): Av
   pose.handShapeR = state.handTargetR
   pose.handShapeL = state.handTargetL
   pose.instant = false
+  pose.hangR = 0
+  pose.hangL = 0
   let index = 0
   for (const bone of ANIMATED_BONES) {
     const rotation = pose.bones[bone]

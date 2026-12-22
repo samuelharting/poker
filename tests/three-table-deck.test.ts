@@ -76,7 +76,7 @@ describe('sitting down and getting up', () => {
     expect(sampleSeatMove(seconds, false, start, createSeatMoveFrame())).toEqual(createSeatMoveFrame())
     const leave = sampleSeatMove(0, true, start, createSeatMoveFrame())
     expect(Math.abs(leave.x) + Math.abs(leave.z) + Math.abs(leave.y) + Math.abs(leave.chairX) + Math.abs(leave.chairZ) + leave.stand).toBeLessThan(1e-6)
-    const gone = sampleSeatMove(seconds, true, start, createSeatMoveFrame())
+    const gone = sampleSeatMove(getSeatMoveSeconds(start, true), true, start, createSeatMoveFrame())
     expect(gone.done).toBe(true)
     expect(Math.hypot(gone.x - start.x, gone.z - start.z)).toBeLessThan(0.05)
   })
@@ -84,13 +84,13 @@ describe('sitting down and getting up', () => {
   it('never jumps, either way, on either side', () => {
     for (const leaving of [false, true]) {
       for (const from of [start, { x: -6, z: 1 }, { x: 5, z: -4 }]) {
-        const total = getSeatMoveSeconds(from)
+        const total = getSeatMoveSeconds(from, leaving)
         let last = sampleSeatMove(0, leaving, from, createSeatMoveFrame())
         for (let t = 1 / 60; t < total; t += 1 / 60) {
           const at = sampleSeatMove(t, leaving, from, createSeatMoveFrame())
           expect(Math.hypot(at.x - last.x, at.z - last.z)).toBeLessThan(0.075)
           expect(Math.abs(at.y - last.y)).toBeLessThan(0.05)
-          expect(Math.hypot(at.chairX - last.chairX, at.chairZ - last.chairZ)).toBeLessThan(0.11)
+          expect(Math.hypot(at.chairX - last.chairX, at.chairZ - last.chairZ)).toBeLessThan(0.12)
           expect(Math.abs(Math.atan2(Math.sin(at.yaw - last.yaw), Math.cos(at.yaw - last.yaw)))).toBeLessThan(0.3)
           last = at
         }

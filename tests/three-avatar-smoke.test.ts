@@ -64,7 +64,7 @@ function makePose(): AvatarPose {
     frameL: [0, 0, 0, 0],
     stackGrip: 0,
     headFollow: 0,
-    stand: 0,
+    stand: 0, hangR: 0, hangL: 0,
     strideAngle: 0,
     strideSwing: 0,
     walkLock: 0,

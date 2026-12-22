@@ -206,6 +206,10 @@ function smoothstep(edge0: number, edge1: number, x: number) {
   return t * t * (3 - 2 * t)
 }
 
+function mixTo(value: number, to: number, w: number) {
+  return value + (to - value) * w
+}
+
 function clamp(value: number, min: number, max: number) {
   return value < min ? min : value > max ? max : value
 }
@@ -536,9 +540,10 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     const handHigh = smoothstep(shY - 0.5, shY - 0.15, hand[1]) * (1 - raise)
     // (Arms round: a little less out and more down at rest. Everyone sat with their elbows spread
     // in a wide diamond; now they hang just outside the ribs with the forearms coming up onto the rail.)
-    const poleOut = (0.7 + 0.5 * splay + 0.1 * raise) * (1 - handHigh) + 0.5 * handHigh
-    const poleDown = ((0.78 * (1 - splay) + 0.12 * splay) * (1 - raise) - 0.5 * raise) * (1 - handHigh) + 1.0 * handHigh
-    const poleBack = ((0.25 * (1 - splay) + 0.05 * splay) * (1 - raise) + 0.15 * raise) * (1 - handHigh) - 0.1 * handHigh
+    const hang = out > 0 ? pose.hangR : pose.hangL
+    const poleOut = mixTo((0.7 + 0.5 * splay + 0.1 * raise) * (1 - handHigh) + 0.5 * handHigh, 0.3, hang)
+    const poleDown = mixTo(((0.78 * (1 - splay) + 0.12 * splay) * (1 - raise) - 0.5 * raise) * (1 - handHigh) + 1.0 * handHigh, 0.7, hang)
+    const poleBack = mixTo(((0.25 * (1 - splay) + 0.05 * splay) * (1 - raise) + 0.15 * raise) * (1 - handHigh) - 0.1 * handHigh, 0.9, hang)
     const poleC = Math.cos(bodyYaw)
     const poleS = Math.sin(bodyYaw)
     poleLocal.set(shX + out * poleOut * poleC + poleBack * poleS, shY - poleDown, shZ - out * poleOut * poleS + poleBack * poleC)
@@ -550,7 +555,7 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     // twist share below; positions are unaffected (the wrist is on the axis).
     if (!(process.env.NODE_ENV !== 'production' && (globalThis as { __noStrip?: boolean }).__noStrip)) stripTwist(chain.lower, chain.hand)
     // (People round: a punch lands on a long arm, the elbow only a little bent.)
-    const extension = ARM_MAX_EXTENSION + (out > 0 ? 0.075 * clamp(pose.lunge, 0, 1) : 0)
+    const extension = ARM_MAX_EXTENSION + (out > 0 ? 0.075 * clamp(pose.lunge, 0, 1) : 0) + 0.065 * hang
     mark = profileNow()
     solveArmIK(chain, ikTarget, ikPole, 1, true, extension)
     profileAdd('a.ik', mark)
