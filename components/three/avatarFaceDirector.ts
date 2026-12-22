@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { getSmokeFace, type SeatSmokeState } from './avatarSmoke'
 import type { AvatarFaceRig, FaceInput } from './avatarFace'
 import { GAZE, type GazeTargets } from './avatarFaceGaze'
 import { winnerPointFocus } from './avatarAnimator'
@@ -60,6 +61,8 @@ export interface FaceDirectorSeat {
     bigIdleKind?: number
     bigIdleStartedAt?: number
   }
+  /** Their cigarette (avatarSmoke.ts). */
+  smoke?: SeatSmokeState
   /** The seat's latest action (chips going in draw the table's eyes to them). */
   playback?: { cue: string; startedAtMs: number }
 }
@@ -137,6 +140,7 @@ function headPosition(seat: FaceDirectorSeat, out: THREE.Vector3): boolean {
 }
 
 const scratch = new THREE.Vector3()
+const smokeFace = { pull: 0, blow: 0 }
 
 /** (Players alive round) The body's win beat (avatarAnimator realWinBeat) as the face's win style: 0 smug, 1 elated, 2 relieved. */
 const WIN_BEAT_FACE = [0, 1, 2, 2, 1, 0, 1] as const
@@ -292,7 +296,10 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
   ctx.allInStyle = body?.allInStyle ?? -1
   ctx.allInHold = Math.max(0, Math.min(1, body?.allInHold ?? 0))
   const lift = seat.lastPose?.drinkLift ?? 0
-  ctx.drinkLift = seat.passedOut || !(lift > 0) ? 0 : Math.min(1, lift)
+  // (People round) Drawing on a cigarette: the lips close on it, the cheeks and lids draw in; then the exhale.
+  if (seat.smoke && !seat.passedOut) getSmokeFace(seat.smoke, env.time, smokeFace)
+  else smokeFace.pull = smokeFace.blow = 0
+  ctx.drinkLift = seat.passedOut ? 0 : Math.max(lift > 0 ? Math.min(1, lift) : 0, 0.8 * smokeFace.pull, 0.6 * smokeFace.blow)
   const sinceDrink = env.time - (seat.drinkStartedAt ?? Number.NEGATIVE_INFINITY) - (DRINK_SECONDS - 0.85)
   ctx.drinkAfter = seat.passedOut || !(sinceDrink > 0 && sinceDrink < 1.6)
     ? 0

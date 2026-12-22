@@ -105,6 +105,7 @@ import {
   createSmokeTable,
   disposeSeatSmokeRig,
   disposeSmokeTable,
+  isAtLips,
   isSmoking,
   SMOKE_ENABLED,
   stepSeatSmoke,
@@ -4904,7 +4905,7 @@ function animateSeat(
       const lookOffsets = stepAvatarLook(look.state, {
         time,
         delta,
-        enabled: !reducedMotion && !seat.passedOut && !seat.peeking && !dealing && !flipOff && !prank?.punch && prank?.punchedElapsed == null &&
+        enabled: !reducedMotion && !seat.passedOut && !seat.peeking && !isAtLips(seat.smoke) && !dealing && !flipOff && !prank?.punch && prank?.punchedElapsed == null &&
           time - seat.drinkStartedAt > DRINK_DURATION,
         seatInverse: lookInverse.copy(seat.root.matrixWorld).invert(),
         chin: seat.anchors.chin,
