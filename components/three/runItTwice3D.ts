@@ -46,6 +46,7 @@ export function createRunItTwice3D(scene: THREE.Scene): RunItTwice3D {
   const row2 = createBoardRuntime(scene)
   row2.group.name = 'run-it-twice-row-2'
   placeRow2(row2)
+  row2.hop = 0.55
   return {
     row2,
     view: null,
@@ -133,6 +134,12 @@ export function updateRunItTwice3D(
   const view = rit.view
   const timeline = rit.timeline
   if (rit.row2.slots.some(slot => slot.card.group.visible)) {
+    // The same deck the first row comes from and goes back to, in this smaller row's own space.
+    const { position: at, scale } = rit.row2.group
+    rit.row2.deckTop.copy(mainBoard.deckTop).sub(at).divideScalar(scale.x)
+    rit.row2.sweepTo.position.copy(mainBoard.sweepTo.position).sub(at).divideScalar(scale.x)
+    rit.row2.sweepTo.yaw = mainBoard.sweepTo.yaw
+    rit.row2.sweepTo.size = mainBoard.sweepTo.size / scale.x
     animateBoardRuntime(rit.row2, time, reducedMotion)
     for (const slot of rit.row2.slots) cullHiddenCardSide(slot.card, camera.position)
   }

@@ -39,7 +39,7 @@ describe('desktop 3D board cards', () => {
     expect(renderer).toContain('aria-label={`${card.rank} of ${card.suit}`}')
     expect(renderer).toContain("className={`is-face is-${card.suit} is-${side}${shimmer ? ' is-moment-shimmer' : ''}`}")
     expect(renderer).toContain('keepFoldedCardsVisible: player.visibleCards.length > 0')
-    expect(renderer).toContain('seat.cards.visible = seat.keepFoldedCardsVisible || (')
+    expect(renderer).toContain('seat.cards.visible = seat.keepFoldedCardsVisible || mucked || (')
   })
 
   it('places folded-viewer card requests beside each 3D opponent hand', () => {
