@@ -21,7 +21,6 @@ import {
 } from './RunItTwice'
 import { SplitPotButton } from './SplitPotButton'
 import { OwnHand, isOwnHandTucked } from './OwnHand'
-import { getHeroHoleCardLandings } from './ownHandDeal'
 import { PotDisplay } from './PotDisplay'
 import { ShowdownCinematic, useShowdownPresentation } from './ShowdownCinematic'
 import { useDrinks } from './DrinkContext'
@@ -99,14 +98,9 @@ import {
 } from './ActionArea'
 import { formatRebuyCash, formatStackChips, getRebuyStatus, requestRebuy, type LedgerC2SMessage } from './LedgerPanel'
 import { formatTemptation, getRebuyTemptation, pickRebuyHeadline } from './rebuyCashier'
-import {
-  createThreeChatMessages,
-  createThreeEmoteReactions,
-  createThreeTableViewModel,
-  type ThreeChatMessage,
-  type ThreeEmoteReaction,
-  type ThreeTableViewModel,
-} from '@/components/three/tableViewModel'
+import type { ThreeChatMessage, ThreeEmoteReaction, ThreeTableViewModel } from '@/components/three/tableViewModel'
+import { getAllInAnnouncement } from '@/components/three/allInAnnouncement'
+import { getDesktopRoomView } from '@/lib/desktopRoomView'
 
 export type FeedbackTone = 'info' | 'success' | 'error'
 type PokerAction = 'fold' | 'check' | 'call' | 'raise' | 'all_in'
@@ -333,6 +327,8 @@ type WinnerDisplay = {
   delayMs: number
 }
 
+const NO_THREE_REACTIONS: ThreeEmoteReaction[] = []
+const NO_THREE_MESSAGES: ThreeChatMessage[] = []
 type AllInAnnouncementView = NonNullable<ThreeTableViewModel['allInAnnouncement']>
 
 interface CardRevealSeatAction {
@@ -1437,11 +1433,12 @@ function PokerTableView({
       : { ...state, players: showdownPresentedPlayers, companion: presentedCompanion },
     [presentedCompanion, showdownPresentedPlayers, state]
   )
-  const allViewportTableView = useMemo(
-    () => createThreeTableViewModel(showdownPresentedState, yourId),
-    [showdownPresentedState, yourId]
+  // The 3D room's view model is its own chunk; the room page has it before it shows this table in 3D.
+  const roomView = shouldRenderDesktopThree ? getDesktopRoomView() : null
+  const threeTableView = useMemo(
+    () => roomView ? roomView.createThreeTableViewModel(showdownPresentedState, yourId) : null,
+    [roomView, showdownPresentedState, yourId]
   )
-  const threeTableView = shouldRenderDesktopThree ? allViewportTableView : null
   const showdownThreeTableView = useMemo(() => {
     if (!threeTableView) {
       return threeTableView
@@ -1505,7 +1502,10 @@ function PokerTableView({
       hero: base.hero ? withOdds(base.hero) : base.hero,
     }
   }, [momentOddsView, showdownThreeTableView, threeTableView])
-  const latestAllInAnnouncement = allViewportTableView.allInAnnouncement
+  const latestAllInAnnouncement = useMemo(
+    () => threeTableView ? threeTableView.allInAnnouncement : getAllInAnnouncement(showdownPresentedState, yourId),
+    [showdownPresentedState, threeTableView, yourId]
+  )
   const latestAllInActionKey = latestAllInAnnouncement?.actionKey ?? ''
   const [activeAllInAnnouncement, setActiveAllInAnnouncement] = useState<AllInAnnouncementView | null>(null)
   // The table menu plays a short exit when it closes (clicks pass through at once).
@@ -1637,7 +1637,7 @@ function PokerTableView({
     : ''
   const heroDealRef = useRef<{ key: string | null; landsAt: [number, number] | null }>({ key: null, landsAt: null })
   if (heroDealRef.current.key !== heroDealKey) {
-    const landings = heroDealKey && threeTableView && heroDealRef.current.key !== null ? getHeroHoleCardLandings(threeTableView.players) : null
+    const landings = heroDealKey && roomView && threeTableView && heroDealRef.current.key !== null ? roomView.getHeroHoleCardLandings(threeTableView.players) : null
     const dealtAt = Date.now()
     heroDealRef.current = {
       key: heroDealKey,
@@ -1736,7 +1736,7 @@ function PokerTableView({
   // Not content-stabilised on purpose: the room's emote effect re-runs on each
   // snapshot, which is how an emote that arrived before the scene was up still plays.
   const threeEmoteReactions = useMemo(
-    () => createThreeEmoteReactions(
+    () => !roomView ? NO_THREE_REACTIONS : roomView.createThreeEmoteReactions(
       socialState,
       playerIds,
       socialTick,
@@ -1745,11 +1745,11 @@ function PokerTableView({
     ),
     // `state`, not only its lobby list: unchanged parts of a snapshot keep their identity now.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [playerIds, socialState, socialTick, state]
+    [playerIds, roomView, socialState, socialTick, state]
   )
   const threeChatMessages = useMemo(
-    () => createThreeChatMessages(socialState, playerIds, socialTick),
-    [playerIds, socialState, socialTick]
+    () => roomView ? roomView.createThreeChatMessages(socialState, playerIds, socialTick) : NO_THREE_MESSAGES,
+    [playerIds, roomView, socialState, socialTick]
   )
 
   useEffect(() => {

@@ -3,16 +3,14 @@
 import dynamic from 'next/dynamic'
 import { useParams } from 'next/navigation'
 import { normalizeSceneMode, type SceneMode } from '@/components/three/sceneMode'
-import { readStoredTableTheme } from '@/components/three/tableThemes'
-import { setTableTheme } from '@/components/three/useTableTheme'
 import { useThreeFallback } from '@/components/three/threeFallback'
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { PokerTable } from '@/components/table/PokerTable'
 import { TwoDToolbar } from '@/components/ui/TwoDToolbar'
 import { RoomHud } from '@/components/ui/RoomHud'
-import { JoinGate } from '@/components/landing/JoinGate'
 import { clearStoredReconnectToken, loadStoredReconnectToken, useRoom } from '@/hooks/useRoom'
 import { useIsTwoDLayout } from '@/lib/layoutMode'
+import { useDesktopRoomViewReady } from '@/lib/desktopRoomView'
 import { preloadDesktopRoom3D } from '@/lib/preloadRoom3D'
 import { isAllowedEmote, sanitizeText } from '@/shared/protocol'
 import {
@@ -39,6 +37,7 @@ import type { TableSettingsUpdate } from '@/components/table/SettingsModal'
 import type { LedgerC2SMessage } from '@/components/table/LedgerPanel'
 import { LeaveGameDialog } from '@/components/table/LeaveGameDialog'
 import { takeStartNewGameRequest } from '@/lib/tableStatus'
+import './gate-loading.css'
 
 const ignoreFeedback = () => {}
 
@@ -47,6 +46,27 @@ const ignoreFeedback = () => {}
 const DesktopFunLayers = dynamic(
   () => import('@/components/table/DesktopFunLayers').then(module => module.DesktopFunLayers),
   { ssr: false }
+)
+
+/** Empty first screen: the saved name is being read, or the name gate is on its way. */
+function RoomGateLoading() {
+  return (
+    <main className="room-gate-loading" aria-busy="true">
+      <div className="room-loading-state">
+        <div className="room-loading-deal" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </div>
+      </div>
+    </main>
+  )
+}
+
+// Only a visitor without a saved name sees it (the landing page saves one).
+const JoinGate = dynamic(
+  () => import('@/components/landing/JoinGate').then(module => module.JoinGate),
+  { ssr: false, loading: RoomGateLoading }
 )
 
 const NO_PLAYERS: TableState['players'] = []
@@ -80,19 +100,7 @@ export default function RoomPage() {
     }
   }, [])
 
-  if (!profile && !profileChecked) {
-    return (
-      <main className="lp lp-is-gate" aria-busy="true">
-        <div className="room-loading-state">
-          <div className="room-loading-deal" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </div>
-        </div>
-      </main>
-    )
-  }
+  if (!profile && !profileChecked) return <RoomGateLoading />
 
   if (!profile) {
     return <JoinGate onJoin={setProfile} roomCode={code} />
@@ -126,6 +134,9 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
   const threeFallback = useThreeFallback()
   const isNarrowOrTouch = useIsTwoDLayout()
   const isTwoDLayout = isNarrowOrTouch || sceneMode === 'chill' || threeFallback !== null
+  // Asked for on any computer, so switching from the 2D table to 3D does not wait for it.
+  const roomViewReady = useDesktopRoomViewReady(!isNarrowOrTouch)
+  const canShowTable = isTwoDLayout || roomViewReady
   // Chill on a wide mouse screen: the 2D table is zoomed in to fill the space.
   const isChillWide = sceneMode === 'chill' && !isNarrowOrTouch
   // Cards are always shown exactly as dealt. The old drunk "misread" effect
@@ -208,9 +219,6 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
     let stored: string | null = null
     try { stored = sessionStorage.getItem('poker_scene_mode') } catch { /* blocked storage */ }
     setSceneMode(normalizeSceneMode(stored))
-    // 3D is the basement room only now: move anyone saved on an older theme
-    // (lounge, high roller, rooftop) to it. Runs before the lazy 3D room loads.
-    if (readStoredTableTheme() !== 'basement') setTableTheme('basement')
   }, [])
 
   useEffect(() => {
@@ -357,7 +365,7 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
       />
       )}
 
-      {tableState ? (
+      {tableState && canShowTable ? (
         <PokerTable
           state={displayTableState ?? tableState}
           socialState={socialState}
