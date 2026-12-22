@@ -435,6 +435,8 @@ export interface AvatarAnimatorState {
   chipTrickRequest: number
   /** Set by the room once it has picked the trick's column: its top chip (seat space), and how many chips are held. */
   chipTrickGrip: Vec3 | null
+  /** 0..1 the left hand is on its way to the ashtray with a cigarette (set by the room): an all-in starts with the right, the left and the weight join in. */
+  leftBusy: number
   /** The path of the bet going in, and the action it belongs to (from the room, avatarBetCarry.ts). */
   betCarry: BetCarryPlan | null
   betCarryKey: string
@@ -757,6 +759,7 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
     chipTrickAt: Number.NEGATIVE_INFINITY,
     chipTrickKind: 0,
     chipTrickRequest: -1,
+    leftBusy: 0,
     chipTrickGrip: null,
     betCarry: null,
     betCarryKey: '',
@@ -2460,6 +2463,7 @@ export function computeAvatarTargetPose(
         const back = smoothStep((e - letGoAt - (nervousShove ? 0.16 : 0.3)) / 0.55)
         const hold = reach * (1 - back)
         const grip = smoothStep((e - plan.depart + 0.16) / 0.14) * (1 - after)
+        const freeL = 1 - smoothStep(state.leftBusy)
         pose.stackGrip = Math.max(pose.stackGrip, hold)
         const at = sampleBetCarry(plan, Math.min(e + BET_HAND_LEAD, letGoAt + 0.02) - plan.depart, betChips)
         for (const side of ['R', 'L'] as const) {
@@ -2467,7 +2471,7 @@ export function computeAvatarTargetPose(
           const edge = side === 'R' ? pile.right : pile.left
           const x = at[0] + out * (edge + SHOVE_HAND_OUT + 0.16 * wide + 0.05 * after * out)
           blendTo(side === 'R' ? pose.handR : pose.handL,
-            offset(at, x - at[0], SHOVE_HAND_UP + 0.1 * wide + 0.06 * after, pile.back + SHOVE_HAND_BACK + 0.04 * wide), hold)
+            offset(at, x - at[0], SHOVE_HAND_UP + 0.1 * wide + 0.06 * after, pile.back + SHOVE_HAND_BACK + 0.04 * wide), side === 'R' ? hold : hold * freeL)
           if (side === 'R') pose.fingerCurlR = pose.fingerCurlR * (1 - hold) + 0.25 * hold
           else pose.fingerCurlL = pose.fingerCurlL * (1 - hold) + 0.25 * hold
           handShape(pose, side, 'open', hold * (1 - grip) * 0.4)
@@ -2476,10 +2480,10 @@ export function computeAvatarTargetPose(
         }
         // The body: up for a breath, over the chips, and in behind the push; it sits back last.
         const breath = envelope(e, plan.depart, 0.14, 0.18) * motion
-        const drive = smoothStep((e - plan.depart + 0.12) / (letGoAt - plan.depart)) * (1 - smoothStep((e - letGoAt - (nervousShove ? 0.24 : 0.4)) / 0.7))
+        const drive = (0.45 + 0.55 * freeL) * smoothStep((e - plan.depart + 0.12) / (letGoAt - plan.depart)) * (1 - smoothStep((e - letGoAt - (nervousShove ? 0.24 : 0.4)) / 0.7))
         const weight = nervousShove ? 0.75 : 1
         // The chips stand to their right: the trunk turns to them, which is what brings the far hand round behind the pile.
-        const turn = smoothStep((e - 0.05) / (plan.depart * 0.8)) * (1 - smoothStep((e - letGoAt - 0.15) / 0.6))
+        const turn = freeL * smoothStep((e - 0.05) / (plan.depart * 0.8)) * (1 - smoothStep((e - letGoAt - 0.15) / 0.6))
         add(bones.Chest, -0.05 * breath + 0.06 * turn + 0.13 * weight * drive, -0.17 * turn, 0)
         add(bones.Torso, -0.02 * breath + 0.05 * turn + 0.09 * weight * drive, -0.12 * turn, 0)
         pose.bodyPosition[0] += 0.1 * turn

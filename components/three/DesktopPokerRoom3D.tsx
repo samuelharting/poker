@@ -5032,12 +5032,14 @@ function stepSeatSmokeBreak(
     winner,
     winHandsFree: getRealWinHandsFreeAt(seat.animator),
     busy,
+    toAct: seat.acting || cueActive,
     urgent,
     force,
     quiet,
     freeze,
   })
   stepSmokeSprings(seat.smoke, delta, reducedMotion)
+  seat.animator.leftBusy = seat.smoke.value.own
   if (!reducedMotion) applySmokePose(seat.smoke, pose, seat.anchors)
   return true
 }
