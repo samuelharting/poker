@@ -30,7 +30,8 @@ const PLAYER_RULES: readonly Rule[] = [
 
 const BIG_SCREEN_PIXELS = 1300
 
-function onBigScreen() {
+/** Whether this screen is tall enough to come closer to the maps than a 1080p or 1200p one. */
+export function onBigScreen() {
   if (typeof window === 'undefined' || !window.screen) return true
   return Math.max(window.screen.height, window.innerHeight || 0) * (window.devicePixelRatio || 1) > BIG_SCREEN_PIXELS
 }

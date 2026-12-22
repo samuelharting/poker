@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { getSuitInk, type SuitColorMode } from '@/lib/suitColors'
-import { isTexturePaintDeferred, markCanvasPainted, markCanvasUnpainted, pixelImage, queueTexturePaint, trackAsyncTexturePaint } from './texturePaintQueue'
+import { isTexturePaintDeferred, markCanvasPainted, markCanvasUnpainted, halvePixels, pixelImage, queueTexturePaint, trackAsyncTexturePaint } from './texturePaintQueue'
+import { onBigScreen } from './glbImageSizes'
 import {
   clearScenePixelCaches,
   computeScenePixels,
@@ -1097,7 +1098,9 @@ function cachedPixelTexture(
       finish()
     }
     baker(key).then(data => {
-      const image = data ? pixelImage(data, width, height) : null
+      // (The felt's fibres, 4 texels to a pixel at the nearest: half of them do on an ordinary screen.)
+      const half = data && key.startsWith('felt-fibre') && !onBigScreen()
+      const image = !data ? null : half ? pixelImage(halvePixels(data, width, height), width >> 1, height >> 1) : pixelImage(data, width, height)
       if (image) texture.image = image as unknown as HTMLCanvasElement
       else {
         const context = canvas.getContext('2d')

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 import { halvingsFor, pictureSize } from '@/components/three/glbImageSizes'
+import { halvePixels } from '@/components/three/texturePaintQueue'
 
 const dir = 'public/models/avatars/rocketbox'
 
@@ -33,5 +34,13 @@ describe('people\'s pictures', () => {
     const names = ['body_color', 'head_color']
     expect([halvingsFor(names, 'body_color', 1024, false), halvingsFor(names, 'body_color', 1024, true)]).toEqual([1, 0])
     expect(halvingsFor([...names, 'face_color'], 'face_color', 2048, false)).toBe(2)
+  })
+})
+
+describe('halvePixels', () => {
+  it('averages every four pixels', () => {
+    const pixels = new Uint8ClampedArray(4 * 2 * 4)
+    for (let index = 0; index < 8; index += 1) pixels.set([index * 10, index, 200, 255], index * 4)
+    expect([...halvePixels(pixels, 4, 2)]).toEqual([25, 2, 200, 255, 45, 4, 200, 255])
   })
 })
