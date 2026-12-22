@@ -197,46 +197,46 @@ export function buildActionSlots({
  * clicks for a moment and flashes its new label.
  */
 function useSlotSwapGuard(slots: readonly ActionSlot[], guardMs = SLOT_SWAP_GUARD_MS) {
-  const previous = useRef(new Map<ActionSlotKey, { intent: string; state: ActionSlot['state'] }>())
-  const until = useRef(new Map<ActionSlotKey, number>())
-  // One timer per slot, cleared only when that slot is re-guarded or on
-  // unmount: a second change inside the window can never leave a slot stuck.
-  const timers = useRef(new Map<ActionSlotKey, number>())
-  const [swapped, setSwapped] = useState<ReadonlySet<ActionSlotKey>>(() => new Set())
   const signature = slots.map(slot => `${slot.slot}=${slot.state}:${slot.intent}`).join('|')
-
-  useLayoutEffect(() => {
-    const now = performance.now()
-    const changed: ActionSlotKey[] = []
-    for (const slot of slots) {
-      const before = previous.current.get(slot.slot)
-      previous.current.set(slot.slot, { intent: slot.intent, state: slot.state })
-      if (!before || before.intent === slot.intent || slot.state === 'off') continue
+  // Compared while rendering, so the new label and its guard arrive in one update.
+  const [seen, setSeen] = useState<{
+    signature: string
+    slots: readonly ActionSlot[]
+    changed: readonly ActionSlotKey[]
+    swapped: ReadonlySet<ActionSlotKey>
+  }>(() => ({ signature, slots, changed: [], swapped: new Set() }))
+  let current = seen
+  if (seen.signature !== signature) {
+    const changed = slots.filter(slot => {
+      const before = seen.slots.find(other => other.slot === slot.slot)
+      if (!before || before.intent === slot.intent || slot.state === 'off') return false
       // A placeholder turning into a queue toggle is harmless (nothing is sent);
       // anything that can now act, or a toggle that changed meaning, is guarded.
-      if (slot.state === 'live' || before.state !== 'off') {
-        until.current.set(slot.slot, now + guardMs)
-        changed.push(slot.slot)
-      }
-    }
+      return slot.state === 'live' || before.state !== 'off'
+    }).map(slot => slot.slot)
+    current = { signature, slots, changed, swapped: changed.length > 0 ? new Set([...seen.swapped, ...changed]) : seen.swapped }
+    setSeen(current)
+  }
+  const { changed, swapped } = current
+
+  const until = useRef(new Map<ActionSlotKey, number>())
+  // Every change starts its own timer and none is cleared before unmount: a
+  // second change inside the window can never leave a slot stuck.
+  const timers = useRef(new Set<number>())
+  useLayoutEffect(() => {
     if (changed.length === 0) return
-    setSwapped(current => new Set([...current, ...changed]))
-    for (const key of changed) {
-      const pending = timers.current.get(key)
-      if (pending !== undefined) window.clearTimeout(pending)
-      timers.current.set(key, window.setTimeout(() => {
-        timers.current.delete(key)
-        setSwapped(current => {
-          if (!current.has(key)) return current
-          const next = new Set(current)
-          next.delete(key)
-          return next
-        })
-      }, guardMs))
-    }
-    // The signature captures every change that matters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, guardMs])
+    const now = performance.now()
+    for (const key of changed) until.current.set(key, now + guardMs)
+    const timer = window.setTimeout(() => {
+      timers.current.delete(timer)
+      setSeen(state => {
+        // Guarded again since: that change's own timer lets it go.
+        const next = new Set([...state.swapped].filter(key => !changed.includes(key) || until.current.get(key)! > now + guardMs))
+        return next.size === state.swapped.size ? state : { ...state, swapped: next }
+      })
+    }, guardMs)
+    timers.current.add(timer)
+  }, [changed, guardMs])
 
   useEffect(() => () => {
     timers.current.forEach(timer => window.clearTimeout(timer))

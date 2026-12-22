@@ -1533,12 +1533,12 @@ function PokerTableView({
   turnKeyRef.current = turnKey
   const [pendingAction, setPendingAction] = useState<{ key: PokerAction; turnKey: string } | null>(null)
   const pendingActionRef = useRef(pendingAction)
-  const isActionPending = pendingAction !== null && pendingAction.turnKey === turnKey
+  // Once the turn moved on the ref is cleared (below), which retires the state too: no extra render for it.
+  const isActionPending = pendingAction !== null && pendingActionRef.current === pendingAction && pendingAction.turnKey === turnKey
   useEffect(() => {
     if (!pendingAction) return
     if (pendingAction.turnKey !== turnKey) {
-      pendingActionRef.current = null
-      setPendingAction(null)
+      if (pendingActionRef.current === pendingAction) pendingActionRef.current = null
       return
     }
     const timeout = window.setTimeout(() => {
@@ -2025,28 +2025,44 @@ function PokerTableView({
 
   const maxRaise = me ? me.stack + me.bet : 0
   const effectiveMin = Math.min(state.minRaise, maxRaise)
-  const [raiseAmount, setRaiseAmount] = useState(effectiveMin)
   const bettingDecisionKey = `${state.handNumber}:${state.round ?? 'none'}:${state.actingPlayerId ?? 'none'}`
   // The raise sizing row is always on screen (dimmed until it is your turn);
   // the 2D band it sits in has one fixed height (app/styles/action-area.css).
 
-  useEffect(() => {
-    setRaiseAmount(current => resolveRaiseDraftAmount({
-      currentAmount: current,
-      effectiveMin,
-      maxRaise,
-      resetToMinimum: isMyTurn,
-    }))
-  }, [bettingDecisionKey, effectiveMin, isMyTurn, maxRaise])
+  // The amount follows the turn and the limits while rendering, not in an effect:
+  // an effect drew the whole table twice for nearly every action.
+  const raiseLimitsKey = `${bettingDecisionKey}:${effectiveMin}:${maxRaise}:${isMyTurn}`
+  const raiseRef = useRef({ limitsKey: '', amount: effectiveMin })
+  if (raiseRef.current.limitsKey !== raiseLimitsKey) {
+    raiseRef.current = {
+      limitsKey: raiseLimitsKey,
+      amount: resolveRaiseDraftAmount({
+        currentAmount: raiseRef.current.amount,
+        effectiveMin,
+        maxRaise,
+        resetToMinimum: isMyTurn,
+      }),
+    }
+  }
+  const raiseAmount = raiseRef.current.amount
+  const [, renderRaiseAmount] = useState(0)
+  const setRaiseAmount = useCallback((amount: number) => {
+    if (raiseRef.current.amount === amount) return
+    raiseRef.current = { ...raiseRef.current, amount }
+    renderRaiseAmount(count => count + 1)
+  }, [])
 
   // Raw text in the desktop raise box while the player types; clamped only
   // on blur / Enter / submit so "150" is never rewritten mid-keystroke.
-  const [raiseDraft, setRaiseDraft] = useState<string | null>(null)
+  // A draft belongs to one decision; the next one starts without it.
+  const [typedRaise, setTypedRaise] = useState<{ decisionKey: string; text: string } | null>(null)
+  const raiseDraft = typedRaise?.decisionKey === bettingDecisionKey ? typedRaise.text : null
   const raiseInputRef = useRef<HTMLInputElement | null>(null)
-
-  useEffect(() => {
-    setRaiseDraft(null)
-  }, [bettingDecisionKey])
+  const bettingDecisionKeyRef = useRef(bettingDecisionKey)
+  bettingDecisionKeyRef.current = bettingDecisionKey
+  const setRaiseDraft = useCallback((text: string | null) => {
+    setTypedRaise(text === null ? null : { decisionKey: bettingDecisionKeyRef.current, text })
+  }, [])
 
   const clampRaiseAmount = useCallback((amount: number) => {
     if (maxRaise <= 0) {
