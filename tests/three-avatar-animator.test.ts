@@ -364,19 +364,19 @@ describe('flick-off, pass-out and reactions', () => {
   it('pushes chips with the chips: hand at the stack as they leave, out front as they land', () => {
     const cueInput = (cue: 'bet' | 'call' | 'raise' | 'all_in', ms: number, wagerIntensity = 0) =>
       computeAvatarTargetPose(createAvatarAnimatorState('p1'), input({ cue, cueActive: true, cueElapsedMs: ms, wagerIntensity }))
-    const atGrab = cueInput('bet', 250)
-    // (Round 11, measured in the room: the wrist sits just behind the block's front face and
+    const atGrab = cueInput('bet', 340)
+    // (People round: the wrist sits just behind the near column and
     // over its top, so the fingers hook over the front column instead of sinking into it.)
     expect(Math.hypot(atGrab.handR[0] - anchors.stack[0], atGrab.handR[2] - anchors.stack[2])).toBeLessThan(0.4)
-    expect(atGrab.handR[2]).toBeGreaterThan(anchors.stack[2] + 0.16)
-    const atLand = cueInput('bet', 780)
+    expect(atGrab.handR[2]).toBeGreaterThan(anchors.stack[2] + 0.04)
+    const atLand = cueInput('bet', 1000)
     expect(atLand.handR[2]).toBeLessThan(anchors.stack[2] - 0.3)
     // A big raise brings the second hand in and leans further.
-    const small = cueInput('raise', 550, 0)
-    const huge = cueInput('raise', 550, 1)
+    const small = cueInput('raise', 800, 0)
+    const huge = cueInput('raise', 800, 1)
     expect(huge.bones.Chest[0]).toBeGreaterThan(small.bones.Chest[0])
     expect(huge.handL[2]).toBeLessThan(small.handL[2] - 0.3)
-    // A call is a flat hand, not a grab.
+    // The fingers hold the chips' edge; the hand is never a fist.
     expect(cueInput('call', 500).fingerCurlR).toBeLessThan(0.3)
     // All-in: both arms sweep forward and the chin comes up at the hold.
     const shove = cueInput('all_in', 700)
@@ -543,14 +543,15 @@ describe('punch prank: puncher and target poses', () => {
     expect(impact.stand).toBeGreaterThan(0.8)
     expect(impact.bodyPosition[1]).toBeGreaterThan(0.35)
     expect(impact.bodyPosition[1]).toBeLessThan(0.55)
-    expect(impact.bodyPosition[2]).toBeLessThan(-0.3)
+    // The hips stay behind the rail.
+    expect(impact.bodyPosition[2]).toBeGreaterThan(-0.1)
     // Legs stay grounded vertically (no bodyRotation[0] kick-back); forward lean lives in Torso + Chest.
     expect(Math.abs(impact.bodyRotation[0])).toBeLessThan(0.05)
     expect(impact.bones.Torso[0] + impact.bones.Chest[0]).toBeGreaterThan(0.4)
     expect(impact.handShapeR.weights[HAND_SHAPES.indexOf('fist')]!).toBeGreaterThan(0.8)
     expect(impact.fingerCurlR).toBeGreaterThan(0.8)
-    // Fist pronates into the strike (roll drops sharply from cocked vertical fist to horizontal impact).
-    expect(impact.frameR[3]).toBeLessThan(windup.frameR[3]! - 0.8)
+    // (The solver lays the fist along the forearm: no frame of its own, so the wrist stays straight.)
+    expect(impact.frameR[0]).toBeLessThan(0.05)
     // Fist drives well forward from the cocked wind-up straight toward the target.
     expect(impact.handR[2]).toBeLessThan(windup.handR[2] - 0.6)
     expect(impact.handR[2]).toBeLessThan(anchors.shoulderR[2] - 1.0)

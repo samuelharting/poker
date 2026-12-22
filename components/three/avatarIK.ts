@@ -139,10 +139,10 @@ export function getArmChain(upper?: THREE.Bone, lower?: THREE.Bone, hand?: THREE
  * `pole`. `weight` blends from the incoming animated pose to the solved pose.
  * Segment lengths are read from the live joints, so rig scale never matters.
  */
-export function solveArmIK(chain: ArmChain, target: THREE.Vector3, pole: THREE.Vector3, weight = 1, fresh = false) {
+export function solveArmIK(chain: ArmChain, target: THREE.Vector3, pole: THREE.Vector3, weight = 1, fresh = false, extension = ARM_MAX_EXTENSION) {
   if (weight <= 0.001) return
   if (fresh) {
-    solveArmIKFresh(chain, target, pole, weight)
+    solveArmIKFresh(chain, target, pole, weight, extension)
     return
   }
   const { upper, lower, hand } = chain
@@ -157,7 +157,7 @@ export function solveArmIK(chain: ArmChain, target: THREE.Vector3, pole: THREE.V
   toTarget.subVectors(target, shoulder)
   // Never lock the elbow straight: a slightly bent arm reads relaxed, and the
   // renderer leans the torso in for anything further away.
-  const reach = Math.max(Math.abs(a - b) + 1e-3, Math.min(toTarget.length(), (a + b) * ARM_MAX_EXTENSION))
+  const reach = Math.max(Math.abs(a - b) + 1e-3, Math.min(toTarget.length(), (a + b) * extension))
   toTarget.normalize()
   clampedTarget.copy(shoulder).addScaledVector(toTarget, reach)
 
@@ -211,7 +211,7 @@ function aimFresh(bone: THREE.Object3D, childPosition: THREE.Vector3, target: TH
  * current (the room updates the model just before): no parent-chain or subtree
  * refreshes between the two aims, and one subtree update at the end.
  */
-function solveArmIKFresh(chain: ArmChain, target: THREE.Vector3, pole: THREE.Vector3, weight: number) {
+function solveArmIKFresh(chain: ArmChain, target: THREE.Vector3, pole: THREE.Vector3, weight: number, extension: number) {
   const { upper, lower, hand } = chain
   shoulder.setFromMatrixPosition(upper.matrixWorld)
   elbow.setFromMatrixPosition(lower.matrixWorld)
@@ -221,7 +221,7 @@ function solveArmIKFresh(chain: ArmChain, target: THREE.Vector3, pole: THREE.Vec
   if (a < 1e-5 || b < 1e-5) return
 
   toTarget.subVectors(target, shoulder)
-  const reach = Math.max(Math.abs(a - b) + 1e-3, Math.min(toTarget.length(), (a + b) * ARM_MAX_EXTENSION))
+  const reach = Math.max(Math.abs(a - b) + 1e-3, Math.min(toTarget.length(), (a + b) * extension))
   toTarget.normalize()
   clampedTarget.copy(shoulder).addScaledVector(toTarget, reach)
 

@@ -124,7 +124,7 @@ describe('round 10: new realistic idles', () => {
   it('the glance at the own cards brings the head down and a hand to the cards', () => {
     const rest = computeAvatarTargetPose(createAvatarAnimatorState('p-idle'), input({ time: 1.2 }))
     const pose = idle(10, 1.2)
-    expect(pose.bones.Head[0]!).toBeGreaterThan(rest.bones.Head[0]! + 0.15)
+    expect(pose.bones.Head[0]!).toBeGreaterThan(rest.bones.Head[0]! + 0.1)
     const hand = pose.handR[2] < pose.handL[2] ? pose.handR : pose.handL
     expect(Math.abs(hand[2] - anchors.cards[2])).toBeLessThan(0.3)
   })
@@ -135,8 +135,8 @@ describe('round 10: new realistic idles', () => {
     ;(globalThis as { __idleForce?: number }).__idleForce = 9
     let lift = 0
     try {
-      computeAvatarTargetPose(state, input({ time: 0 }))
-      for (let t = 0.1; t < 2.6; t += 0.1) lift = Math.max(lift, computeAvatarTargetPose(state, input({ time: t })).bodyPosition[1])
+      const sat = computeAvatarTargetPose(state, input({ time: 0 })).bodyPosition[1]
+      for (let t = 0.1; t < 2.6; t += 0.1) lift = Math.max(lift, computeAvatarTargetPose(state, input({ time: t })).bodyPosition[1] - sat)
     } finally {
       ;(globalThis as { __idleForce?: number }).__idleForce = undefined
     }

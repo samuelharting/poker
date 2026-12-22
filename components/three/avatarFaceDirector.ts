@@ -456,7 +456,7 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
     w[GAZE.away] = 0.24
     targets.awayMode = 'think'
   } else if (actingSeat) {
-    w[GAZE.acting] = 0.52
+    w[GAZE.acting] = 0.38
     w[GAZE.pot] = 0.12
     w[GAZE.board] = 0.14
     w[GAZE.viewer] = 0.05 + contact * 0.18
@@ -559,7 +559,8 @@ function buildFaceInputInner(face: AvatarFaceRig, seat: FaceDirectorSeat, env: F
     // A new player to act: a beat later the eyes go to them and mostly stay for a couple of seconds.
     if (env.actingVisualSeat !== memo.acting) {
       memo.acting = env.actingVisualSeat
-      if (actingSeat && !acting && free) {
+      // (People round: seven heads swinging to every new actor read as one machine. Four in ten sit it out.)
+      if (actingSeat && !acting && free && seatBeat(face.state.seed + (env.actingVisualSeat ?? 0) * 0.37 + Math.floor(now) * 0.013, 7) > 0.4) {
         memo.actorUntil = now + 2.2 + beat
         gaze.fixUntil = Math.min(gaze.fixUntil, now + 0.12 + 0.4 * beat)
         gaze.returnKind = -1

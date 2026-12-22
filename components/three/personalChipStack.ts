@@ -308,6 +308,25 @@ export class PersonalChipStack {
     return this.layout.columns.reduce((best, entry) => Math.max(best, getColumnTop(entry)), 0)
   }
 
+  /** Stack-local point on top of the front column on the player's left (a bet is taken off it), or its bare spot. */
+  getNearColumnTop(out: THREE.Vector3) {
+    let near = Infinity
+    let top = 0
+    let key = ''
+    for (const entry of this.layout.columns) {
+      if (entry.z < FRONT - 0.01) continue
+      this.place(entry.key, entry.x, entry.z, getColumnTop(entry), out)
+      if (out.x >= near) continue
+      near = out.x
+      top = getColumnTop(entry)
+      key = entry.key
+    }
+    const column = key ? this.layout.columns.find(entry => entry.key === key)! : null
+    this.place(key || 'a:left', column?.x ?? LEFT, column?.z ?? FRONT, top, out)
+    out.y = top * this.levelHeight
+    return out
+  }
+
   /** Stack-local point on top of the tallest column (payout chips land here). */
   getLandingPoint(out: THREE.Vector3) {
     const tallest = this.layout.columns.reduce<PersonalStackColumn | null>(

@@ -1205,7 +1205,10 @@ export function getSeatPrankInput(runtime: PrankRuntime, seat: PrankSeat, time: 
     }
     if (punch.targetId === seat.playerId) {
       // (The rendered fist arrives a frame or two after the pose asks for it.)
-      const sinceImpact = elapsed - getPunchImpactAt(walkSeconds) - PUNCH_CONTACT_LAG
+      // (People round, measured on the rig: between two other players the head left the fist five or six
+      // frames late. Its springs get that head start.)
+      const between = !punch.fromHero && !seat.isHero
+      const sinceImpact = elapsed - getPunchImpactAt(walkSeconds) - (between ? -0.035 : PUNCH_CONTACT_LAG)
       if (sinceImpact >= 0 && sinceImpact <= PUNCH_TARGET_REACT_SECONDS) {
         const entry = ensure()
         entry.punchedElapsed = sinceImpact
