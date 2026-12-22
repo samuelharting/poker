@@ -378,7 +378,7 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     // (People round: except to look at the own cards. The cap undid the duck of a peek, and they held
     // their cards up and stared straight across the table over them.)
     const down = clamp(Math.max(pose.cardLift, 0.7 * Math.abs(pose.cardCorner), 0.8 * pose.cardHold), 0, 1)
-    const over = spine - HEAD_PITCH_CAP - 0.4 * down
+    const over = spine - HEAD_PITCH_CAP - 0.54 * down
     if (over > 0) {
       ctx.applyOffset(rig.head, -(over * over) / (over + HEAD_PITCH_KNEE), 0, 0)
       updateWorldOf(rig.head, rig.head.parent!)
