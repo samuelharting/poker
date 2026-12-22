@@ -3381,9 +3381,6 @@ function PokerTableView({
           pendingAction={isActionPending ? pendingAction?.key ?? null : null}
           shortcuts={!isMobileViewport && !settingsOpen}
           onSlot={actionAreaHandlers.onSlot}
-          style={isMobileViewport
-            ? { ['--turn-pct' as string]: areaTimerActive && clock ? Math.round(clock.percent * 10) / 10 : 0 } as CSSProperties
-            : undefined}
         />
         )}
         </TurnClockSlot>

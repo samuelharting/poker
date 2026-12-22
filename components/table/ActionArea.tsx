@@ -300,7 +300,6 @@ export interface ActionAreaProps {
   pendingAction?: string | null
   shortcuts?: boolean
   onSlot: (slot: ActionSlot) => void
-  style?: CSSProperties
 }
 
 function timerUrgency(timer: ActionAreaHeader['timer']) {
@@ -331,7 +330,6 @@ export const ActionArea = memo(function ActionArea({
   pendingAction = null,
   shortcuts = false,
   onSlot,
-  style,
 }: ActionAreaProps) {
   const { swapped, isGuarded } = useSlotSwapGuard(slots)
   const isDesktop = variant === 'desktop'
@@ -524,7 +522,6 @@ export const ActionArea = memo(function ActionArea({
         aria-busy={reconnecting}
         role="group"
         aria-label="Your actions"
-        style={style}
       >
         <div className="action-area-head turn-prompt" data-tone={tone}>
           {header.tip ? (
@@ -661,7 +658,6 @@ export const ActionArea = memo(function ActionArea({
       data-raise-enabled={raiseEnabled ? 'true' : 'false'}
       role="group"
       aria-label="Your actions"
-      style={style}
     >
       <div className="turn-prompt mobile-turn-prompt action-area-head" data-tone={tone}>
         {header.tip ? (
@@ -678,7 +674,12 @@ export const ActionArea = memo(function ActionArea({
           role="timer"
           aria-label={reconnecting ? 'Reconnecting' : timer ? `${timer.secondsLeft} seconds to act` : 'No clock running'}
         >
-          <span className="mobile-tray-timer-fill" aria-hidden="true" />
+          {/* The clock's variable sits on the bar alone: on the whole panel it restyled every button each second. */}
+          <span
+            className="mobile-tray-timer-fill"
+            aria-hidden="true"
+            style={{ ['--turn-pct' as string]: timer ? Math.round(timer.percent * 10) / 10 : 0 } as CSSProperties}
+          />
           <span className="mobile-tray-timer-label">{reconnecting ? '…' : timer ? `${timer.secondsLeft}s` : ' '}</span>
         </div>
       </div>
