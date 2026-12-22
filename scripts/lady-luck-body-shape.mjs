@@ -81,6 +81,8 @@ for (const [name, target] of [['face', facePrimitive], ['oldhead', head]]) {
   dump(`${name}-pos.f32`, target.getAttribute('POSITION').getArray(), Float32Array)
   dump(`${name}-nrm.f32`, target.getAttribute('NORMAL').getArray(), Float32Array)
 }
+dump('face-uv.f32', facePrimitive.getAttribute('TEXCOORD_0').getArray(), Float32Array)
+dump('face-index.i32', facePrimitive.getIndices().getArray(), Int32Array)
 writeFileSync(path.join(work, 'face_color.webp'), texture('face_color').getImage())
 writeFileSync(path.join(work, 'face_normal.webp'), texture('face_normal').getImage())
 execFileSync(flag('python', 'python'), [path.join(repo, 'scripts/blender/lady-luck-face-finish.py'), work], { stdio: ['ignore', 'pipe', 'inherit'] })
