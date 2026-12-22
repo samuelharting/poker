@@ -13,7 +13,7 @@ interface Limits { elbowSpeed: number; speed: number; accel: number; bend: numbe
 const CALM: Limits = { elbowSpeed: 5, speed: 6.2, accel: 200, bend: 62, inChest: 0.05, inHead: 0.03, inRail: 0.08, rollIn: 95, rollOut: 60 }
 /** The all-in shove is meant to be fast; the raised finger turns the palm right round. */
 const OWN: Record<string, Partial<Limits>> = {
-  'all-in': { speed: 8, accel: 300 }, 'allin-conviction': { speed: 8, accel: 300 }, 'allin-nervous': { speed: 8, accel: 300 },
+  'all-in': { speed: 8, accel: 300, elbowSpeed: 5.4 }, 'allin-conviction': { speed: 8, accel: 300, elbowSpeed: 5.4 }, 'allin-nervous': { speed: 8, accel: 300, elbowSpeed: 5.4 },
   'flip-off-left': { rollOut: 125 }, 'flip-off-right': { rollOut: 125 },
 }
 

@@ -12,6 +12,7 @@ import {
   resetHandTarget,
   updateAvatarHands,
 } from '@/components/three/avatarHands'
+import { HAND_SHAPES } from '@/components/three/avatarHands'
 
 const FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'] as const
 
@@ -173,7 +174,7 @@ describe('hand frames and pose targets', () => {
       loser: false,
       hasCards: false,
       cue: 'bet' as const,
-      cueElapsedMs: 200,
+      cueElapsedMs: 600,
       cueActive: true,
       actionKey: 'a',
       playerId: 'p1',
@@ -186,7 +187,7 @@ describe('hand frames and pose targets', () => {
       anchors,
     }
     const bet = computeAvatarTargetPose(state, base)
-    const grab = bet.handShapeR.weights[6]!
+    const grab = bet.handShapeR.weights[HAND_SHAPES.indexOf('chipHold')]!
     expect(grab).toBeGreaterThan(0.5)
     const idle = computeAvatarTargetPose(state, { ...base, cue: 'ready', cueActive: false, cueElapsedMs: 0 })
     expect(idle.handShapeR.weights[0]).toBeGreaterThan(0.95)

@@ -1,3 +1,4 @@
+import { getBetLetGoAt, getBetTempo, sampleBetCarry, type BetCarryPlan } from './avatarBetCarry'
 import type { PlayerAvatarCelebration, PlayerAvatarIdleTell } from '@/lib/profile'
 import { FOLD_RELUCTANT, FOLD_SLAP, FOLD_SLIDE, FOLD_SPIN, getFoldPushHand, getFoldStyleTiming, pickFoldStyle } from './avatarFoldStyles'
 import {
@@ -431,6 +432,13 @@ export interface AvatarAnimatorState {
   chipTrickRequest: number
   /** Set by the room once it has picked the trick's column: its top chip (seat space), and how many chips are held. */
   chipTrickGrip: Vec3 | null
+  /** The path of the bet going in, and the action it belongs to (from the room, avatarBetCarry.ts). */
+  betCarry: BetCarryPlan | null
+  betCarryKey: string
+  /** Not looking at whoever is to act this time. */
+  lookBusy: boolean
+  /** 0..1 how much of this player's own way of sitting shows (0 under an action). */
+  ownSeat: number
   chipTrickCount: number
   /** (Hands round 4) The fold style (avatarFoldStyles.ts) of the fold under way or last played, the one before it, the fold it was picked for, and a dev override (-1: none). */
   foldStyle: number
@@ -747,6 +755,10 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
     chipTrickKind: 0,
     chipTrickRequest: -1,
     chipTrickGrip: null,
+    betCarry: null,
+    betCarryKey: '',
+    lookBusy: false,
+    ownSeat: 1,
     chipTrickCount: 0,
     foldStyle: -1,
     lastFoldStyle: -1,
@@ -1292,9 +1304,19 @@ function pickThinkingStyle(state: AvatarAnimatorState, input: AvatarAnimatorInpu
     return facingToThinking(style)
   }
   // Realistic: hands together on the rail. (No chin on the fist, and no chip riffled out of thin air.)
-  if (input.realistic) return 2
+  // (People round, filmed: every turn of every player was the same two fists. Now mostly the hands
+  // stay where they were and the player leans in and looks; sometimes a hand goes to the chips or
+  // covers the cards, now and then they clasp.)
+  if (input.realistic) {
+    const roll = reactionHash01(`think:${reactionWho(state, input)}:${key}`)
+    return roll < 0.38 ? THINK_STILL : roll < 0.68 ? ((input.stackHeight ?? 0) > 0.02 ? THINK_CHIPS : THINK_STILL) : roll < 0.86 ? THINK_CARDS : 2
+  }
   return pickEveryday('think', reactionWho(state, input), key, 3, state.thinkingStyle < 3 ? state.thinkingStyle : -1)
 }
+/** Everyday thinking poses of the realistic players (2 is the clasped hands). */
+const THINK_STILL = 6
+const THINK_CHIPS = 7
+const THINK_CARDS = 8
 function facingToThinking(style: number) {
   return style === FACING_STARE ? 5 : 3
 }
@@ -1325,6 +1347,34 @@ function stackLift(input: AvatarAnimatorInput) {
 }
 
 /** Zeroes a pooled pose in place (its arrays may have been swapped for fresh ones by a pose branch). */
+const betChips: Vec3 = [0, 0, 0]
+/** How far ahead along the chips' path the hand aims (s): the spring's own delay. */
+const BET_HAND_LEAD = 0.1
+/** After the chips are let go, how long the bet's gesture still owns the hand. */
+const BET_SETTLE_SECONDS = 0.62
+
+/** The chips' path when the room has not given one (the offline rigs, a bet without chips). */
+function defaultBetCarry(state: AvatarAnimatorState, input: AvatarAnimatorInput): BetCarryPlan {
+  const { anchors } = input
+  const { depart, pace } = getBetTempo(input.playerId)
+  const floor = anchors.stack[1] - 0.06
+  state.betCarry = {
+    from: [anchors.stack[0] - 0.066, floor + (input.stackHeight ?? 0.1), anchors.stack[2] - 0.034],
+    to: [anchors.betSpot[0], floor, anchors.betSpot[2]],
+    floor, height: 0.084, spread: 0, size: input.wagerIntensity, depart, travel: 1 * pace,
+  }
+  state.betCarryKey = input.actionKey
+  return state.betCarry
+}
+
+const BET_CUES: ReadonlySet<string> = new Set(['call', 'bet', 'raise'])
+/** A bet's gesture runs on past the shared action clock until the hand is on its way home. */
+function betStillGoing(state: AvatarAnimatorState, input: AvatarAnimatorInput) {
+  if (!BET_CUES.has(input.cue) || input.folded || input.winner || input.loser || input.passedOut) return false
+  const plan = state.betCarry && state.betCarryKey === input.actionKey ? state.betCarry : null
+  return plan !== null && input.cueElapsedMs / 1000 < plan.depart + getBetLetGoAt(plan) + BET_SETTLE_SECONDS
+}
+
 function resetPose(pose: AvatarPose, shapeR: HandTarget, shapeL: HandTarget): AvatarPose {
   for (const bone of ANIMATED_BONES) pose.bones[bone].fill(0)
   pose.handR.fill(0)
@@ -1494,10 +1544,24 @@ export function computeAvatarTargetPose(
   const habit = (salt: number) => seedHash(seed, salt) - 0.5
   // (From across the table the first amounts, two or three degrees, read as seven men in one pose.
   // The head takes back most of a slouch, so nobody stares at the felt or the ceiling.)
-  const lean = 0.21 * habit(1)
+  // (People round, filmed: they still sat bolt upright, seven straight backs. Realistic bodies now
+  // each have their own seat: well over the rail with a round back, sunk in the chair, or leaning
+  // on one elbow with that shoulder low.)
+  // It gives way to anything done with purpose (a bet, a punch, the deal): those carry their own body.
+  const purpose = input.cueActive || input.punch || input.punchedElapsed != null || input.flipOff || input.dealing || input.passedOut
+  state.ownSeat += ((purpose ? 0 : 1) - state.ownSeat) * (state.initialized ? 1 - Math.exp(-Math.min(0.1, Math.max(0, input.delta)) / (purpose ? 0.12 : 0.6)) : 1)
+  const own = input.realistic ? state.ownSeat : 0
+  const lean = (0.21 + 0.09 * own) * habit(1)
   const slouch = 0.13 * habit(3)
-  add(bones.Chest, 0.08 + lean, 0.17 * habit(2), 0)
-  add(bones.Torso, 0, 0, slouch)
+  add(bones.Chest, 0.08 + 0.05 * own + lean, 0.17 * habit(2), 0)
+  add(bones.Torso, own * (0.04 - 0.22 * Math.max(0, -habit(1))), 0, slouch)
+  if (own > 0) {
+    const low = 0.09 * habit(7) + 0.5 * slouch
+    add(bones.ShoulderR, 0, 0, (-0.03 - low) * own)
+    add(bones.ShoulderL, 0, 0, (0.03 - low) * own)
+    pose.bodyPosition[1] -= (0.03 + 0.05 * Math.max(0, -habit(1))) * own
+    pose.bodyPosition[2] -= 0.12 * habit(1) * own
+  }
   add(bones.Head, 0.04 * habit(4) - 0.6 * lean, -0.1 * habit(2), 0.13 * habit(5) - 0.5 * slouch)
   // Written into the pose's own arrays (no per-frame allocation).
   writeRestingHands(anchors, seed, pose.handR, pose.handL)
@@ -1577,10 +1641,11 @@ export function computeAvatarTargetPose(
   add(bones.ShoulderR, 0, 0, -0.03 * stance)
   add(bones.ShoulderL, 0, 0, -0.03 * stance)
   pose.bodyPosition[0] += 0.02 * stance
-  add(bones.Chest, 0.08 * posture, 0, 0)
-  add(bones.Torso, 0.035 * posture, 0, 0)
-  add(bones.Head, -0.045 * posture, 0, 0)
-  pose.bodyPosition[2] -= 0.025 * posture
+  const sit = 1 + 0.6 * own
+  add(bones.Chest, 0.08 * posture * sit, 0, 0)
+  add(bones.Torso, 0.035 * posture * sit, 0, 0)
+  add(bones.Head, -0.045 * posture * sit, 0, 0)
+  pose.bodyPosition[2] -= 0.025 * posture * sit
   // (Round 11) In a pot they drift in over the rail as the betting heats up; folded, they
   // sit back in the chair. Slow (a couple of seconds) and seat-paced, so the table never
   // moves as one; actions and cues add their own lean on top.
@@ -1622,12 +1687,14 @@ export function computeAvatarTargetPose(
     }
     state.nextGlanceAt = time + 1.4 + state.random() * 3
   }
-  const followActor = someoneElseActing && !input.acting
+  const followActor = someoneElseActing && !input.acting && !state.lookBusy
   // (Round 12, measured over 30 s of real play: when the action moved, every head turned on the
   // same frame. Now each player notices a beat late, 0.08 to 0.5 s, at their own pace, and some
   // only half turn.)
   if (Math.abs(input.lookYaw - state.lookPendingYaw) > 0.04) {
     state.lookPendingYaw = input.lookYaw
+    // (People round: and four times in ten a player is busy with something else and does not look.)
+    state.lookBusy = Boolean(input.realistic) && seedHash(seed, Math.floor(time * 3) + 71) < 0.4
     state.lookNoticeAt = time + (input.reducedMotion ? 0 : 0.08 + 0.22 * seed + 0.2 * state.random())
   }
   if (time >= state.lookNoticeAt) {
@@ -1817,7 +1884,9 @@ export function computeAvatarTargetPose(
   if (canIdle) {
     const cycle = positiveModulo(time + seed * 8.3, 7.2)
     const window = smoothStep((cycle - 4) / 0.4) * smoothStep((6.9 - cycle) / 0.4) * motion * (Number.isFinite(state.cardFidgetStartedAt) ? 0 : 1)
-    if (window > 0.001) {
+    // (People round: a realistic player no longer stirs invisible chips on the rail, and drums one time in four.)
+    const quietTell = input.realistic && (input.idleTell === 'chip_shuffle' || (input.idleTell === 'table_drum' && Math.floor((time + seed * 8.3) / 7.2) % 4 !== 0))
+    if (window > 0.001 && !quietTell) {
       switch (input.idleTell) {
         case 'chip_shuffle': {
           const circle = time * 7 + seed
@@ -2033,7 +2102,8 @@ export function computeAvatarTargetPose(
   // out under the action (THINK_RELEASE) instead of snapping off.
   let think = 0
   if (input.acting && !input.cueActive) {
-    think = smoothStep((time - state.actingSince) / 0.55)
+    // (Realistic: a beat before anything moves, then without hurry.)
+    think = smoothStep(input.realistic ? (time - state.actingSince - 0.12 - 0.2 * seed) / 0.75 : (time - state.actingSince) / 0.55)
     state.thinkingOut = think
     state.actingEndedAt = Number.NaN
   } else if (state.thinkingOut > 0) {
@@ -2046,7 +2116,7 @@ export function computeAvatarTargetPose(
     }
   }
   if (think > 0) {
-    const tap = Math.max(0, Math.sin(time * 9 + seed * 5)) * motion
+    const tap = input.realistic ? 0 : Math.max(0, Math.sin(time * 9 + seed * 5)) * motion
     switch (state.thinkingStyle) {
       case 0:
         add(bones.Chest, 0.12, -0.05, 0, think)
@@ -2093,6 +2163,33 @@ export function computeAvatarTargetPose(
         handFrame(pose, 'L', think, 0.1, 0.1, 0.9)
         break
       }
+      case THINK_STILL:
+        // The hands stay put: a lean in and a look down at the cards and the board.
+        add(bones.Chest, 0.1, 0, 0, think)
+        add(bones.Torso, 0.03, 0, 0, think)
+        add(bones.Head, 0.06, 0, 0.05 * (seed < 0.5 ? 1 : -1), think)
+        break
+      case THINK_CHIPS: {
+        // The bet hand goes over and rests its fingertips on the near column.
+        add(bones.Chest, 0.09, -0.05, 0.02, think)
+        add(bones.Torso, 0.02, 0, -0.02, think)
+        add(bones.Head, 0.05, 0, 0, think)
+        const top = anchors.stack[1] - 0.06 + (input.stackHeight ?? 0)
+        blendTo(pose.handR, [anchors.stack[0] - 0.083, top + 0.16, anchors.stack[2] + 0.1], think)
+        pose.stackGrip = Math.max(pose.stackGrip, think)
+        handShape(pose, 'R', 'chipHold', think * 0.8)
+        handFrame(pose, 'R', think, 0.05, -0.2, 0)
+        break
+      }
+      case THINK_CARDS:
+        // The card hand covers the cards.
+        add(bones.Chest, 0.1, 0, 0, think)
+        add(bones.Head, 0.08, 0, 0.03 * (seed < 0.5 ? 1 : -1), think)
+        blendTo(state.cardHand > 0 ? pose.handR : pose.handL, getCardRestTarget(anchors, CARD_REST_CUP, state.cardHand, time, seed, motion), think)
+        pose.cardTouch = Math.max(pose.cardTouch, think)
+        handShape(pose, state.cardHand > 0 ? 'R' : 'L', 'chipRest', think * 0.6)
+        handFrame(pose, state.cardHand > 0 ? 'R' : 'L', think, 0.2, -0.25, 0)
+        break
       case 3: {
         // Tank: leaning on the forearms, the hands clasped on the rail, very still; the eyes on the
         // board and the bettor (face director). Every several seconds a slow breath out, the
@@ -2144,7 +2241,7 @@ export function computeAvatarTargetPose(
       }
     }
     // Every few seconds, a sidelong glance down at their own chips (not in a tank or a stare-down).
-    const glance = input.acting && state.thinkingStyle !== 3 && state.thinkingStyle !== 5
+    const glance = input.acting && !input.realistic
       ? envelope(positiveModulo(time - state.actingSince - 1.2 + seed * 2, 3.4), 0.9, 0.18, 0.25) * think * motion
       : 0
     if (glance > 0) {
@@ -2275,107 +2372,53 @@ export function computeAvatarTargetPose(
       case 'call':
       case 'bet':
       case 'raise': {
-        // Anticipation (sit up, hand hovers over the stack) → take the chips →
-        // push them out *with* the chips (which leave the stack ~0.25s in and
-        // land ~0.95s in) → release with a little wrist flick → settle back.
-        // A call slides a neat stack with a flat hand; bets grip and push with
-        // a lean that grows with the size of the bet, and big raises bring
-        // the second hand in too.
-        const isCall = input.cue === 'call'
+        // (People round) The hand goes to the top of the near column, takes the chips off it, carries
+        // them round the stack and down to the felt, lets go while they are still moving, hangs there
+        // a moment and comes home. The chips ride the same curve (avatarBetCarry.ts), so the fingers
+        // are on them the whole way whatever the stack's height. The shoulder and chest start first,
+        // the hand arrives after them and the fingers close last. Everyone has their own tempo.
         const isRaise = input.cue === 'raise'
-        // (Round 11: a raise always reads bigger and more assertive than a bet of the same size.)
         const big = clamp01(input.wagerIntensity + (isRaise ? 0.3 : 0))
-        const antic = envelope(t, 0.28, 0.1, 0.14) * motion
-        const reach = smoothStep(t / 0.2)
-        const push = smoothStep((t - 0.25) / 0.55)
-        const release = smoothStep((t - 0.78) / 0.1)
-        // (Arms round, measured: the hand left the chips and was back on the rail inside the
-        // last 0.14 s of the cue, turning at the arm limiter's ceiling (about 750 deg/s), and the
-        // release flicked the wrist 26 degrees in 0.05 s. The hand now starts home earlier and
-        // is only part of the way when the cue ends; the springs carry it the rest, unhurried.)
-        const back = 0.7 * smoothStep((t - 0.82) / 0.3)
-        const flick = pulse(t, 0.8, 0.08, 0.16) * motion
-        // (Hands round 2) Weight: the push carries the hand on a little past the release, then it
-        // recoils before going home, and the eyes ride with the chips out to the line.
-        const follow = pulse(t, 0.74, 0.07, 0.2) * motion
+        const plan = state.betCarry && state.betCarryKey === input.actionKey ? state.betCarry : defaultBetCarry(state, input)
+        const e = input.cueElapsedMs / 1000
+        const letGoAt = plan.depart + getBetLetGoAt(plan)
+        const reach = smoothStep(e / (plan.depart * 0.62))
+        const grip = smoothStep((e - plan.depart + 0.13) / 0.12)
+        const release = smoothStep((e - letGoAt + 0.05) / 0.1)
+        const back = smoothStep((e - letGoAt - 0.16) / 0.5)
         const hold = reach * (1 - back)
         pose.stackGrip = Math.max(pose.stackGrip, hold)
-        // The wrist rides just above the top chips (the fingers curl over the
-        // front of the stack) instead of at the felt inside a tall stack.
-        const lift = stackLift(input)
-        // (Round 11, measured: the hand takes the front-left column, wrist behind its front
-        // face and just over its top, so the fingers hook over the chips instead of sinking
-        // into the block; the block's front face is ~0.16 in front of the anchor.)
-        const grabbed = offset(anchors.stack, -0.11, 0.04 + lift + 0.08 * antic, 0.31)
-        // Push a hand-length or two toward the bet line; the chips fly on.
-        const toBetX = anchors.betSpot[0] - grabbed[0]
-        const toBetZ = anchors.betSpot[2] - grabbed[2]
-        const toBetLength = Math.hypot(toBetX, toBetZ) || 1
-        // (+0.25: the grab now starts behind the block's front face.)
-        const pushDistance = Math.min(toBetLength * 0.85, (isCall ? 0.32 : 0.4 + 0.2 * big) + 0.25)
-        const travel = pushDistance / toBetLength
-        const path: Vec3 = [
-          // (A little left as it goes, so the little-finger side clears the block's left columns.)
-          grabbed[0] + toBetX * travel * push - 0.08 * push,
-          // Once clear of the stack, down toward the felt as the chips slide out.
-          // (Only once clear of the block: the push path crosses its front-left corner.)
-          grabbed[1] - lift * smoothStep((push - 0.6) / 0.4) + (isCall ? 0 : Math.sin(push * Math.PI) * (0.05 + 0.05 * big)) + 0.07 * release,
-          grabbed[2] + toBetZ * travel * push + 0.05 * release,
-        ]
-        path[0] += toBetX / toBetLength * 0.035 * follow
-        path[1] -= 0.012 * follow
-        path[2] += toBetZ / toBetLength * 0.035 * follow
-        blendTo(pose.handR, path, hold)
-        const chipsYaw = Math.atan2(-(anchors.betSpot[0] * 0.5 + anchors.stack[0] * 0.5), -(anchors.betSpot[2] * 0.5 + anchors.stack[2] * 0.5))
-        add(bones.Head, 0.08 * push * (1 - back), 0.35 * chipsYaw * push * (1 - back), 0)
-        if (isCall) {
-          // Flat hand behind the stack, palm down, fingers together.
-          // (Round 11b: less wrist extension; the fingers lie on the top chips instead of 9 cm over them.)
-          add(bones.WristR, -0.12, 0, 0, hold)
-          pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + 0.1 * reach
-          // (Round 12: half chip-rest so the fingers curve over the front of the stack, not splayed flat.)
-          handShape(pose, 'R', 'flat', hold * 0.5)
-          handShape(pose, 'R', 'chipRest', hold * 0.5)
-          handFrame(pose, 'R', hold, 0.04, -0.04 + 0.08 * push, 0)
-        } else {
-          add(bones.WristR, -0.2 * push - 0.24 * flick, 0, 0, hold)
-          pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + (0.9 - 0.75 * release) * reach
-          // Claw round the chips to push them out, then fingers spring open on the release.
-          handShape(pose, 'R', 'grab', hold * (1 - release))
-          handShape(pose, 'R', 'open', hold * release * 0.55)
-          handFrame(pose, 'R', hold, 0.05, -0.08 + 0.22 * release, 0)
+        // (The springs trail their target; the hand aims that much ahead along the curve.)
+        const chips = sampleBetCarry(plan, Math.min(e + BET_HAND_LEAD, letGoAt + 0.02) - plan.depart, betChips)
+        const hover = 0.07 * (1 - smoothStep((e - plan.depart + 0.22) / 0.16))
+        const after = smoothStep((e - letGoAt) / 0.18)
+        blendTo(pose.handR, offset(chips, -0.017 - 0.03 * after, plan.height + 0.15 + hover + 0.08 * after, 0.128 - 0.07 * after), hold)
+        pose.fingerCurlR = pose.fingerCurlR * (1 - hold) + 0.2 * hold
+        handShape(pose, 'R', 'open', hold * (1 - grip) * 0.35)
+        handShape(pose, 'R', 'chipHold', hold * grip * (1 - release))
+        handShape(pose, 'R', 'open', hold * release * 0.3)
+        handFrame(pose, 'R', hold, 0.05, -0.2 + 0.12 * hover + 0.2 * after, 0)
+        // More than one column (or a big raise): the other hand comes in to steady the far side.
+        const second = plan.spread > 0.02 ? 1 : isRaise ? smoothStep((big - 0.75) / 0.2) : 0
+        const helpL = second * smoothStep((e - plan.depart - 0.02) / 0.2) * (1 - back)
+        if (helpL > 0) {
+          blendTo(pose.handL, offset(chips, -0.25 - plan.spread - 0.05 * after, 0.5 * plan.height + 0.1 + 0.07 * after, 0.15 - 0.04 * after), helpL)
+          pose.fingerCurlL = pose.fingerCurlL * (1 - helpL) + 0.15 * helpL
+          handShape(pose, 'L', 'flat', helpL * 0.7)
+          handFrame(pose, 'L', helpL, 0.35, -0.2, 0.75)
         }
-        const twoHands = isCall ? 0 : smoothStep((big - 0.45) / 0.25)
-        if (twoHands > 0) {
-          const fromL = offset(anchors.stack, -0.26, 0.04 + 0.5 * lift + 0.06 * antic, 0.06)
-          const pathL: Vec3 = [
-            fromL[0] + (anchors.betSpot[0] - 0.12 - fromL[0]) * travel * push,
-            // Low, cupping the side of the block (not floating at the height of its top).
-            anchors.stack[1] + 0.02 + 0.05 * antic + 0.07 * release,
-            fromL[2] + (anchors.betSpot[2] - fromL[2]) * travel * push + 0.05 * release,
-          ]
-          blendTo(pose.handL, pathL, hold * twoHands)
-          pose.fingerCurlL = pose.fingerCurlL * (1 - twoHands * reach) + 0.2 * twoHands * reach
-          handShape(pose, 'L', 'chipRest', hold * twoHands * (1 - release))
-          handShape(pose, 'L', 'flat', hold * twoHands * release)
-          handFrame(pose, 'L', hold * twoHands, -0.05, -0.05 + 0.15 * release, 0)
-        }
-        const drive = Math.sin(clamp01((t - 0.2) / 0.66) * Math.PI)
-        // (Arms round: a raise took the head 0.7 forward. Still a lean that grows with the bet, less of it.)
-        const lean = isCall ? 0.12 : 0.13 + 0.13 * clamp01(input.wagerIntensity)
-        add(bones.Chest, -0.06 * antic + lean * drive * (1 - back) + 0.03 * flick, 0.05 * drive * (1 - twoHands), 0)
-        // A raise commits from the hips too (the chest alone tops out).
-        if (isRaise) add(bones.Torso, 0.08 * drive * (1 - back), 0, 0)
-        add(bones.Head, 0.04 * push * (1 - back) - 0.05 * antic, 0, 0)
-        pose.bodyPosition[2] -= (isCall ? 0.04 : 0.05 + 0.07 * big) * drive
-        // Shoulders square and lift a touch as a big bet goes in.
-        add(bones.ShoulderR, 0, 0, -0.06 * big * drive)
-        add(bones.ShoulderL, 0, 0, 0.06 * big * drive)
-        if (input.cue === 'raise') {
-          // Confident: chin up and a little head tilt as the chips land.
-          add(bones.Head, -0.14 * release * (1 - back * 0.5), 0.1 * release * (1 - back), 0.06 * release * (1 - back))
-        }
-        void rail
+        // The body: over to the chips first, then out with them, then it settles back after the hand.
+        const over = smoothStep(e / (plan.depart * 0.8)) * (1 - smoothStep((e - plan.depart) / 0.3))
+        const drive = smoothStep((e - plan.depart + 0.1) / (letGoAt - plan.depart)) * (1 - smoothStep((e - letGoAt - 0.1) / 0.6))
+        const lean = 0.09 + 0.12 * big
+        add(bones.Chest, 0.05 * over + lean * drive, -0.07 * over + 0.1 * drive * (1 - 0.7 * second), 0.03 * over)
+        add(bones.Torso, 0.02 * over + (0.03 + 0.05 * big) * drive, 0, -0.025 * over)
+        pose.bodyPosition[2] -= (0.03 + 0.05 * big) * drive
+        add(bones.ShoulderR, 0, 0, -0.05 * drive)
+        // The eyes go to the chips to take them, and are up again before they are let go.
+        const stackYaw = Math.atan2(-anchors.stack[0], -anchors.stack[2])
+        add(bones.Head, 0.13 * over - 0.02 * drive, 0.4 * stackYaw * over, 0)
+        if (isRaise) add(bones.Head, -0.07 * after * (1 - back), 0, 0.05 * after * (1 - back))
         break
       }
       case 'all_in': {
@@ -2548,8 +2591,8 @@ export function computeAvatarTargetPose(
             add(bones.Chest, 0.06 * grip * (1 - back), 0.1 * cock - 0.12 * follow, 0)
           } else {
             // A slow head shake while hovering, then a sigh as the cards go.
-            const shake = Math.sin(t * 22) * hover * motion
-            add(bones.Head, 0.1 * reach * (1 - back), 0.16 * shake, 0)
+            const shake = Math.sin(t * 11) * hover * motion
+            add(bones.Head, 0.1 * reach * (1 - back), 0.08 * shake, 0)
             add(bones.Chest, 0.05 * reach * (1 - back) - 0.06 * follow, 0, 0)
             pose.bodyPosition[1] -= 0.015 * follow
           }
@@ -2599,8 +2642,7 @@ export function computeAvatarTargetPose(
           handShape(pose, 'R', 'loose', back * 0.5)
         }
         add(bones.Chest, 0.08 * reach * (1 - back) + 0.04 * cock, 0, 0)
-        const disgust = clamp01((input.tableHeat - 0.2) / 0.4) * envelope(t - 0.5, 0.5, 0.08, 0.15) * motion
-        add(bones.Head, 0.05 * (1 - back), 0.2 * Math.sin((t - 0.5) * 38) * disgust, 0)
+        add(bones.Head, 0.05 * (1 - back), 0, 0)
         break
       }
       default:
@@ -5362,6 +5404,7 @@ export function updateAvatarAnimator(
   }
   const profile = process.env.NODE_ENV !== 'production' ? (globalThis as { __animProf?: Record<string, number> }).__animProf : undefined
   const started = profile ? performance.now() : 0
+  if (!input.cueActive && betStillGoing(state, input)) input.cueActive = true
   const pose = updateAvatarAnimatorInner(state, input)
   if (profile) {
     profile.anim = (profile.anim ?? 0) + performance.now() - started
