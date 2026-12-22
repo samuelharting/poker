@@ -87,7 +87,7 @@ const SHAPE_TABLE: Record<HandShapeId, Float32Array> = {
   // the hand drapes over the padding.)
   // (People round 2, close up in play: they still hung off the crown like hooks, tips well below it. Longer
   // now, and closer together.)
-  relaxed: shape(F(20, 10, -14, 16, 18), F(0, 7, 23, 11, 2), F(0, 10, 28, 13, 0), F(1, 14, 32, 15, 1), F(1, 19, 35, 17, 3)),
+  relaxed: shape(F(20, 10, -18, 16, 18), F(0, 7, 23, 11, 2), F(0, 10, 28, 13, 0), F(1, 14, 32, 15, 1), F(1, 19, 35, 17, 3)),
   // A hand left lying on the table, over the cards or beside them: long easy fingers that come down onto it.
   drape: shape(F(2, 4, -10, 4, 6), F(0, 7, 16, 8, 2), F(0, 9, 18, 9, 0), F(0, 11, 21, 10, 0), F(1, 14, 24, 12, 2)),
   // (Round 11: a hand flat on the felt is never dead straight: a few degrees at each finger
