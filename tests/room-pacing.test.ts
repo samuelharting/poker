@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Connection, Room } from 'partykit/server'
-import PokerRoom from '@/partykit/room'
+import PokerRoom, { AUTO_START_DELAY, FOLD_WIN_DELAY_MS } from '@/partykit/room'
 import { getShowdownMinimumDurationMs } from '@/lib/poker/showdown'
 import type { C2SMessage, S2CMessage } from '@/shared/protocol'
 
@@ -218,5 +218,41 @@ describe('PokerRoom reconnect timer', () => {
 
     const runtime = server as unknown as { autoFoldDeadline: number | null }
     expect(runtime.autoFoldDeadline).toBe(timerStart + after.actionTimerDuration)
+  })
+})
+
+describe('PokerRoom pause after a hand everyone folded', () => {
+  function foldOneHand(settings: { rabbitHuntingEnabled?: boolean; autoStartDelay?: number }) {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-09-26T12:00:00.000Z'))
+    const { room, server } = setup()
+    const alice = join(server, room, 'fold-alice', 'Alice')
+    send(server, alice.connection, { type: 'seat_me', seatIndex: 0 })
+    const bob = join(server, room, 'fold-bob', 'Bob')
+    send(server, bob.connection, { type: 'seat_me', seatIndex: 1 })
+    send(server, alice.connection, { type: 'update_table_settings', ...settings })
+    send(server, alice.connection, { type: 'start_game' })
+    const phase = () => last(alice.connection, 'room_snapshot')!.state.phase
+    const actor = last(alice.connection, 'room_snapshot')!.state.actingPlayerId
+    send(server, actor === alice.playerId ? alice.connection : bob.connection, { type: 'player_action', action: 'fold' })
+    expect(phase()).toBe('between_hands')
+    return phase
+  }
+
+  it('deals about four seconds after a fold win when no rabbit cards are shown', () => {
+    const phase = foldOneHand({ rabbitHuntingEnabled: false })
+    expect(FOLD_WIN_DELAY_MS).toBeLessThan(AUTO_START_DELAY)
+    vi.advanceTimersByTime(FOLD_WIN_DELAY_MS - 1)
+    expect(phase()).toBe('between_hands')
+    vi.advanceTimersByTime(2)
+    expect(phase()).toBe('in_hand')
+  })
+
+  it('never waits longer than the pause the host picked, rabbit cards or not', () => {
+    const phase = foldOneHand({ autoStartDelay: 2_000 })
+    vi.advanceTimersByTime(1_999)
+    expect(phase()).toBe('between_hands')
+    vi.advanceTimersByTime(2)
+    expect(phase()).toBe('in_hand')
   })
 })
