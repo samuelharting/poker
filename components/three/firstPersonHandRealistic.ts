@@ -718,6 +718,33 @@ export function realisticTouchShapes(shapes: readonly HandPoseSpec[], person?: s
   return [make(REAL_TOUCH.chip), make(REAL_TOUCH.card), make(REAL_TOUCH.rake)]
 }
 
+/**
+ * The hands on the deck (angles as in HandPoseSpec; `turn`: the hand's pitch, yaw and roll in the deck's
+ * frame). Searched against the real hands' own skin and the cards as they are bent at that moment: each
+ * fingertip on the card it works, no finger through one, on every person.
+ *  - deck: over a packet, the thumb on its near long edge, the first finger curled on top, the others down
+ *    its far edge;
+ *  - riffle: the same with the thumb hooked under the packet's inner end, bending it up;
+ *  - bridge: thumbs together on the crown, fingers under the ends.
+ */
+export const REAL_SHUFFLE = {
+  deck: { turn: [0.118, 0.463, -0.406], curls: [[0.764, 0.951, 0.781], [0.763, 0.793, 0.234], [0.547, 1.113, 0.423], [0.778, 0.513, 0.224]], spreads: [-0.15, 0.076, -0.08, 0.15], thumbYaw: [0.467, 0.455, 0.254], thumbCurl: [0.319, 0.446, 0.665] },
+  riffle: { turn: [0.137, 0.469, -0.404], curls: [[0.609, 1.093, 0.747], [0.759, 0.693, 0.158], [0.534, 1.122, 0.198], [0.78, 0.674, 0.108]], spreads: [-0.149, -0.05, 0.031, 0.15], thumbYaw: [0.397, 0.276, -0.049], thumbCurl: [0.299, 0.251, 0.542] },
+  bridge: { turn: [-0.075, 0.287, -0.846], curls: [[0.9, 1.077, 0.766], [0.829, 0.891, 0.272], [0.735, 1.076, 0.361], [0.949, 1.087, 0.382]], spreads: [-0.15, -0.1, 0.066, 0.004], thumbYaw: [0.41, 0.46, 0.14], thumbCurl: [0.215, 0.442, 0.478] },
+} satisfies Record<string, { turn: number[]; curls: number[][]; spreads: number[]; thumbYaw: number[]; thumbCurl: number[] }>
+
+/** [deck, riffle, bridge]: the hands on the deck (see REAL_SHUFFLE). */
+export function realisticShuffleShapes(shapes: readonly HandPoseSpec[], person?: string | null): [HandPoseSpec, HandPoseSpec, HandPoseSpec] {
+  const relaxed = realisticHandShapes(shapes, person)[0]!
+  const make = (tune: (typeof REAL_SHUFFLE)[keyof typeof REAL_SHUFFLE]): HandPoseSpec => ({
+    ...relaxed,
+    curls: tune.curls.map(curl => [curl[0]!, curl[1]!, curl[2]!] as const),
+    spreads: tune.spreads.slice(),
+    thumb: { yaw: [tune.thumbYaw[0]!, tune.thumbYaw[1]!, tune.thumbYaw[2]!], curl: [tune.thumbCurl[0]!, tune.thumbCurl[1]!, tune.thumbCurl[2]!] },
+  })
+  return [make(REAL_SHUFFLE.deck), make(REAL_SHUFFLE.riffle), make(REAL_SHUFFLE.bridge)]
+}
+
 /** Points on a real hand that props are seated on (see getHeroHandSite in firstPersonHands.ts). */
 export type HandSite = 'palm' | 'indexMid' | 'middleMid' | 'between' | 'indexTip' | 'thumbTip' | 'middleTip' | 'ringTip' | 'littleTip'
 
