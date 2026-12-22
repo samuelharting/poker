@@ -3,6 +3,7 @@ import type { AvatarAnchors } from './avatarAnimator'
 import {
   buildBoardDealSchedule,
   buildHoleDealSchedule,
+  buildShuffleSchedule,
   canDealerDeal,
   findDealCard,
   getBoardCardOffsets,
@@ -36,7 +37,7 @@ export interface DealerSeatLike {
 export interface DealerRuntime {
   seatId: string
   schedule: DealerSchedule
-  kind: 'hole' | 'board'
+  kind: 'hole' | 'board' | 'shuffle'
   /** Hole deals: how many seats are dealt in (cards per round). */
   count: number
 }
@@ -77,6 +78,7 @@ const worldPoint = new THREE.Vector3()
 const localPoint = new THREE.Vector3()
 const wristWorld = new THREE.Vector3()
 const knuckleWorld = new THREE.Vector3()
+const tipWorld = new THREE.Vector3()
 const expected = new THREE.Vector3()
 const expectedLocal: Vec3 = [0, 0, 0]
 
@@ -154,19 +156,11 @@ export function getDealerReleaseWorld(deal: DealerRuntime, dealer: DealerSeatLik
   getDealCardRelease(deal.schedule, cardIndex, dealer.anchors, expectedLocal)
   expected.set(expectedLocal[0], expectedLocal[1], expectedLocal[2])
   dealer.root.localToWorld(expected)
-  const wrist = dealer.isHero ? undefined : dealer.avatar?.bones.get('WristR')
-  if (wrist) {
-    wrist.getWorldPosition(wristWorld)
-    const knuckle = dealer.avatar?.bones.get('Middle1R')
-    if (knuckle) {
-      knuckle.getWorldPosition(knuckleWorld)
-      wristWorld.lerp(knuckleWorld, 0.75)
-    }
-    // A hand that is nowhere near the gesture (a rig mid-load) is not a launch point.
-    if (Number.isFinite(wristWorld.x + wristWorld.y + wristWorld.z) && wristWorld.distanceTo(expected) < 1.4) {
-      out.copy(wristWorld)
-      return true
-    }
+  // From between the fingertips that hold it. (A hand that is nowhere near the gesture, a rig
+  // mid-load, is not a launch point.)
+  if (!dealer.isHero && getDealerTipWorld(dealer, tipWorld) && tipWorld.distanceTo(expected) < 1.4) {
+    out.copy(tipWorld)
+    return true
   }
   out.copy(expected)
   return true
@@ -191,4 +185,20 @@ export function findBurnCardIndex(deal: DealerRuntime, ordinal: number): number 
     seen += 1
   }
   return -1
+}
+
+/** The next dealer takes the cards in and shuffles (nobody is dealt anything yet). */
+export function createShuffle(dealer: DealerSeatLike, startedAt: number, gatherSeconds: number, shuffleSeconds: number): DealerRuntime {
+  return { seatId: dealer.playerId, schedule: buildShuffleSchedule(startedAt, gatherSeconds, shuffleSeconds, 1.2), kind: 'shuffle', count: 0 }
+}
+
+/** Between the dealer's right thumb and index fingertips right now (world), or false when their rig is not in. */
+export function getDealerTipWorld(dealer: DealerSeatLike, out: THREE.Vector3): boolean {
+  const index = dealer.avatar?.bones.get('Index3R') ?? dealer.avatar?.bones.get('Middle1R')
+  const thumb = dealer.avatar?.bones.get('Thumb3R') ?? index
+  if (!index || !thumb) return false
+  index.getWorldPosition(wristWorld)
+  thumb.getWorldPosition(knuckleWorld)
+  out.lerpVectors(knuckleWorld, wristWorld, 0.6)
+  return Number.isFinite(out.x + out.y + out.z)
 }

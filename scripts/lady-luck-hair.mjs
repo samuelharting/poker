@@ -1,7 +1,7 @@
 // Lady Luck's hair (owner, 2026-12-21): shoulder-length honey blonde, centre part, loose waves.
 //
 // usage: node scripts/lady-luck-hair.mjs [--in assets-src/avatars/rocketbox/lady-luck.glb] [--out same] [--keep <dir>]
-//          [--reference scripts/assets/evelyn-hair.jpg] [--python <exe>]
+//          [--reference scripts/assets/evelyn-hair.jpg] [--python <exe>] [--style new|old]
 // Runs after scripts/lady-luck-body-shape.mjs, then `npm run assets:models`. Safe to run again: it always
 // replaces the whole Hair mesh.
 //
@@ -27,6 +27,7 @@ const input = path.resolve(repo, flag('in', 'assets-src/avatars/rocketbox/lady-l
 const output = path.resolve(repo, flag('out', input))
 // (Private, gitignored: the owner's picture of the hair, three views on one sheet.)
 const reference = path.resolve(repo, flag('reference', 'scripts/assets/evelyn-hair.jpg'))
+const style = flag('style', 'new')
 const HAIR_BONE = 'Bip01 MTongue'
 
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS)
@@ -97,7 +98,7 @@ for (const [name, mesh] of [['body', 'Body'], ['face', 'Face'], ['head', 'Head']
   dump(`${name}-p.f32`, primitive(mesh).getAttribute('POSITION').getArray(), Float32Array)
   dump(`${name}-t.i32`, primitive(mesh).getIndices().getArray(), Int32Array)
 }
-log(execFileSync(flag('python', 'python'), [path.join(repo, 'scripts/blender/lady-luck-hair.py'), work, reference], { stdio: ['ignore', 'pipe', 'inherit'] }))
+log(execFileSync(flag('python', 'python'), [path.join(repo, 'scripts/blender/lady-luck-hair.py'), work, reference, style], { stdio: ['ignore', 'pipe', 'inherit'] }))
 
 // The top edge of her forehead, tucked under the hair (only the first time: the hair hides it for good).
 if (!root.getAsset().extras?.hair) for (const [name, mesh] of [['face', 'Face'], ['head', 'Head']]) primitive(mesh).getAttribute('POSITION').setArray(load(`${name}-out.f32`, Float32Array))
@@ -121,7 +122,7 @@ const material = hair.getMaterial()
 material.setNormalTexture(document.createTexture('hair_normal').setMimeType('image/webp')
   .setImage(await sharp(path.join(work, 'hair-normal.png')).webp({ quality: 70 }).toBuffer()))
 material.setBaseColorTexture(document.createTexture('hair_opacity_color').setMimeType('image/webp')
-  .setImage(await sharp(path.join(work, 'hair.png')).webp({ quality: 84, alphaQuality: 90, smartSubsample: true }).toBuffer()))
+  .setImage(await sharp(path.join(work, 'hair.png')).webp({ quality: style === 'old' ? 78 : 84, alphaQuality: 90, smartSubsample: true }).toBuffer()))
 root.getAsset().extras = { ...root.getAsset().extras, hair: 1 }
 await document.transform(prune({ keepAttributes: true, keepLeaves: true }))
 await io.write(output, document)

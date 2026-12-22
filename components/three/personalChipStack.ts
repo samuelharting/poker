@@ -193,6 +193,7 @@ interface Slot {
 }
 
 const sparkleWorld = new THREE.Vector3()
+const takeScratch = new THREE.Vector3()
 /** Owner (2026-12-15): no glow, glint or sparkle on chips. Flip on to bring the effects back. */
 const CHIP_GLOW_FX = false
 
@@ -308,6 +309,25 @@ export class PersonalChipStack {
     return this.layout.columns.reduce((best, entry) => Math.max(best, getColumnTop(entry)), 0)
   }
 
+  /** Stack-local point on top of the front column on the player's left (a bet is taken off it), or its bare spot. */
+  getNearColumnTop(out: THREE.Vector3) {
+    let near = Infinity
+    let top = 0
+    let key = ''
+    for (const entry of this.layout.columns) {
+      if (entry.z < FRONT - 0.01) continue
+      this.place(entry.key, entry.x, entry.z, getColumnTop(entry), out)
+      if (out.x >= near) continue
+      near = out.x
+      top = getColumnTop(entry)
+      key = entry.key
+    }
+    const column = key ? this.layout.columns.find(entry => entry.key === key)! : null
+    this.place(key || 'a:left', column?.x ?? LEFT, column?.z ?? FRONT, top, out)
+    out.y = top * this.levelHeight
+    return out
+  }
+
   /** Stack-local point on top of the tallest column (payout chips land here). */
   getLandingPoint(out: THREE.Vector3) {
     const tallest = this.layout.columns.reduce<PersonalStackColumn | null>(
@@ -319,6 +339,27 @@ export class PersonalChipStack {
     else out.set(0, 0, 0)
     out.y = top * this.levelHeight + this.chipHeight / 2
     return out
+  }
+
+  /**
+   * Stack-local point on top of the pile the player's own hand takes chips from: the front row's,
+   * on the side of their cards (the player's left). False with no chips.
+   */
+  getTakePoint(out: THREE.Vector3): boolean {
+    let found = false
+    let z = 0
+    let x = 0
+    for (const entry of this.layout.columns) {
+      this.place(entry.key, entry.x, entry.z, 0, takeScratch)
+      if (found && (entry.z < z - 0.05 || (entry.z < z + 0.05 && takeScratch.x > x))) continue
+      found = true
+      z = entry.z
+      x = takeScratch.x
+      const top = getColumnTop(entry)
+      this.place(entry.key, entry.x, entry.z, top, out)
+      out.y = top * this.levelHeight
+    }
+    return found
   }
 
   /**

@@ -82,6 +82,9 @@ function hash(text: string) {
   return (h >>> 0) / 4294967296
 }
 
+/** How often each style is dealt out: flick, slap, slide, spin, reluctant. The spin is only there for the dev hook. */
+const FOLD_WEIGHTS = [1.3, 0.35, 1.3, 0, 0.8] as const
+
 /**
  * Which style this fold gets. The same on every client (from the player and the fold's own action
  * key). Each player has a favourite (three times as likely) and a style they never use; a hot table
@@ -94,7 +97,8 @@ export function pickFoldStyle(playerId: string, actionKey: string, tableHeat: nu
   const heat = Math.max(0, Math.min(1, tableHeat))
   const weights = FOLD_STYLES.map((_, style) => {
     if (style === previous || style === never) return 0
-    let weight = style === favourite ? 3 : 1
+    // (People round: no frisbee throws, and a slap is for a hot table only.)
+    let weight = FOLD_WEIGHTS[style]! * (style === favourite ? 3 : 1)
     if (style === FOLD_SLAP || style === FOLD_RELUCTANT) weight *= 1 + 1.5 * heat
     return weight
   })
@@ -126,8 +130,8 @@ export function getFoldPushHand(style: number, t: number): number {
 }
 
 const FOLD_PUSH: Record<number, { distance: number; from: number; to: number }> = {
-  [FOLD_SLAP]: { distance: 0.36, from: 0.23, to: 0.78 },
-  [FOLD_SLIDE]: { distance: 0.26, from: 0.27, to: 0.86 },
+  [FOLD_SLAP]: { distance: 0.5, from: 0.23, to: 0.78 },
+  [FOLD_SLIDE]: { distance: 0.46, from: 0.27, to: 0.86 },
 }
 
 export interface FoldStyleTossSample {

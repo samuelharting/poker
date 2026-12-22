@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { useSeatSizedPictures } from './glbImageSizes'
 
 /**
  * The one way the app (and its tests) read a GLB.
@@ -15,6 +16,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 export function createGltfLoader(): GLTFLoader {
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
+  useSeatSizedPictures(loader)
   return loader
 }
 

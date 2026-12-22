@@ -77,12 +77,12 @@ for (const [name, build] of Object.entries(BUILDS)) {
   await packGlb(path.join(outDir, `${build.glb}.glb`))
   for (const bake of build.bakes) {
     const png = path.join(outDir, `${bake.name}.png`)
-    const jpg = path.join(outDir, `${bake.name}.jpg`)
+    const packed = path.join(outDir, `${bake.name}.webp`)
     let image = sharp(png).greyscale()
     if (bake.negate) image = image.negate()
-    await image.jpeg({ quality: 86, mozjpeg: true }).toFile(jpg)
+    await image.webp({ quality: 82, effort: 6 }).toFile(packed)
     unlinkSync(png)
-    console.log(`  ${bake.name}.jpg ${(statSync(jpg).size / 1024).toFixed(0)} KB`)
+    console.log(`  ${bake.name}.webp ${(statSync(packed).size / 1024).toFixed(0)} KB`)
   }
 }
 for (const file of readdirSync(outDir)) console.log(`${file} ${(statSync(path.join(outDir, file)).size / 1024).toFixed(0)} KB`)

@@ -167,7 +167,8 @@ describe('hero win pose', () => {
     }, createHeroHandsPose())
     let asymmetric = 0
     const ysRight = new Set<number>()
-    for (let t = 0.8; t < 3; t += 0.05) {
+    // (From where the fists come up: they follow the rake, see WIN_GATHER_SECONDS.)
+    for (let t = 1.75; t < 3.95; t += 0.05) {
       const p = win(t)
       expect(p.right.y).toBeLessThan(0)
       expect(p.left.y).toBeLessThan(0)

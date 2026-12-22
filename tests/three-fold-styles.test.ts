@@ -54,7 +54,9 @@ describe('fold styles', () => {
       // A player has variety (one style they never use).
       expect(mine.size).toBeGreaterThanOrEqual(3)
     }
-    expect(seen.size).toBe(FOLD_STYLES.length)
+    // (All but the frisbee spin, which only the dev hook plays.)
+    expect(seen.has(FOLD_STYLES.indexOf('spin'))).toBe(false)
+    expect(seen.size).toBe(FOLD_STYLES.length - 1)
   })
 
   it('moves the cards smoothly from the release to the muck, then fades them', () => {

@@ -32,6 +32,7 @@ import {
   FLOP_SPREAD_SECONDS,
   getWinnerLift,
   sampleBoardCardTurn,
+  getTurnBend,
   sampleDealtCard,
   sampleFlopSpread,
 } from './dealerDeal'
@@ -216,6 +217,9 @@ export interface CardGeometryOptions {
   interiorRows?: number
   /** 0 = dead flat, 1 = the slight natural bow of a card lying on the felt. */
   bow?: number
+  /** Extra bend (sagitta, card widths): edges raised toward the printed face across the width / along the length. */
+  across?: number
+  along?: number
 }
 
 /**
@@ -246,6 +250,52 @@ function getCardGeometry() {
   return sharedGeometry
 }
 
+/** Paper in motion: the bends a card can hold, in steps fine enough never to be seen stepping. */
+export const CARD_CURL_STEP = 0.011
+const CARD_CURL_LEVELS = 18
+const curledGeometry = new Map<number, CardGeometry>()
+
+function getCurledGeometry(across: number, along: number): CardGeometry {
+  // One way at a time: the stiffer bend wins (paper that is bowed one way will not bow the other).
+  const crosswise = Math.abs(across) >= Math.abs(along)
+  const level = Math.max(-CARD_CURL_LEVELS, Math.min(CARD_CURL_LEVELS, Math.round((crosswise ? across : along) / CARD_CURL_STEP)))
+  if (level === 0) return getCardGeometry()
+  const key = level + (crosswise ? 100 : 200)
+  let geometry = curledGeometry.get(key)
+  if (!geometry) {
+    const curl = level * CARD_CURL_STEP
+    geometry = buildCardGeometry(crosswise ? { across: curl } : { along: curl })
+    for (const part of [geometry.face, geometry.back, geometry.edge]) {
+      part.userData.shared = true
+      part.userData.curled = true
+    }
+    curledGeometry.set(key, geometry)
+  }
+  return geometry
+}
+
+/**
+ * Bends a card's stock for this frame (0, 0 = lying as ever). The mesh swaps between a handful of
+ * shared, ready-bent sheets: no shader, no upload while it moves. A card with its own geometry
+ * (the hero's, bent by his fingers) is left alone.
+ */
+export function setCardBend(card: CardMesh, across: number, along = 0) {
+  if (card.edgeMesh.geometry.userData.shared !== true) return
+  const geometry = getCurledGeometry(across, along)
+  if (card.edgeMesh.geometry === geometry.edge) return
+  card.faceMesh.geometry = geometry.face
+  card.backMesh.geometry = geometry.back
+  card.edgeMesh.geometry = geometry.edge
+}
+
+/** Height of a card's middle (card widths) so its lowest point just rests: turned `flip` about its long axis, bowed by `across`. */
+export function getTurnedCardLift(flip: number, across: number) {
+  // Its cross-section is half * u + bow * u * u for u in -1..1: the lowest point is an edge, or inside the bow.
+  const half = 0.5 * Math.abs(Math.sin(flip))
+  const bow = across * Math.cos(flip)
+  return bow > 0 && half < 2 * bow ? (half * half) / (4 * bow) : Math.max(0, half - bow)
+}
+
 /**
  * A card geometry of its own (not the table's shared one): the hero's hole cards are seen from a
  * forearm's length, bent in the hand, so they get rounder corners, a stock thick enough to show
@@ -259,7 +309,12 @@ export function buildCardGeometry(options: CardGeometryOptions = {}): CardGeomet
   const columns = 10
   const interiorRows = options.interiorRows ?? 14
   const bow = options.bow ?? 1
+  const across = options.across ?? 0
+  const along = options.along ?? 0
   const half = { x: 0.5, y: depth / 2 }
+  // (The sheet does not stretch: its edges come in as it bows, 8/3 of the sagitta squared over its length.)
+  const drawInX = 1 - (8 / 3) * across * across
+  const drawInZ = 1 - (8 / 3) * (along / depth) * (along / depth)
   const faceY = (options.thickness ?? CARD_THICKNESS) / 2 + 0.0005
 
   // Row list (shape-space y, half-extent in x): a quarter-circle run at each
@@ -290,7 +345,8 @@ export function buildCardGeometry(options: CardGeometryOptions = {}): CardGeomet
         const z = -row.y
         // The back is the front turned over (rotateZ(PI)): mirrored in x, same UVs.
         const worldX = sign > 0 ? shapeX : -shapeX
-        positions.push(worldX, sign * faceY + bow * cardBend(worldX, z, depth), z)
+        const curl = across * 4 * worldX * worldX + along * ((z * 2) / depth) ** 2
+        positions.push(worldX * drawInX, sign * faceY + bow * cardBend(worldX, z, depth) + curl, z * drawInZ)
         uvs.push(shapeX + 0.5, row.y / depth + 0.5)
       }
     }
@@ -621,6 +677,7 @@ export function setCardFace(card: CardMesh, face: CardFace | null, mode: SuitCol
   card.printedAs = card.holePrint
   card.face = face
   card.suitMode = mode
+  const printed = card.faceMaterial.map !== null
   card.faceMaterial.map = face
     ? card.boardPrint
       ? getBoardCardFaceTexture(face.rank, face.suit, mode)
@@ -633,7 +690,8 @@ export function setCardFace(card: CardMesh, face: CardFace | null, mode: SuitCol
     faceUniforms.uCardSharp.value = face && !isMultiColourFace(face.rank, face.suit) ? 1 : 0
     if (face) faceUniforms.uCardInk.value.set(getSuitInk(face.suit, mode))
   }
-  card.faceMaterial.needsUpdate = true
+  // (One print for another is only a different texture: the shader stays.)
+  if (!printed) card.faceMaterial.needsUpdate = true
 }
 
 /**
@@ -664,8 +722,10 @@ export function cullHiddenCardSide(card: CardMesh, cameraPosition: THREE.Vector3
   cardUp.set(elements[4]!, elements[5]!, elements[6]!)
   cardWorld.setFromMatrixPosition(group.matrixWorld)
   const facing = cardUp.dot(cardToCamera.subVectors(cameraPosition, cardWorld))
-  card.faceMesh.visible = facing > -1e-4
-  card.backMesh.visible = facing < 1e-4
+  // (A bowed card can show a bit of both.)
+  const bowed = card.edgeMesh.geometry.userData.curled === true
+  card.faceMesh.visible = bowed || facing > -1e-4
+  card.backMesh.visible = bowed || facing < 1e-4
   placeCardShadow(card, elements)
 }
 
@@ -804,6 +864,13 @@ export interface BoardRuntime {
   launch?: (slotIndex: number, out: THREE.Vector3) => boolean
   /** The same for a burn card (`scheduleIndex` = which burn of the current deal). */
   launchBurn?: (scheduleIndex: number, out: THREE.Vector3) => boolean
+  /** How high (table units) a card hops on its way in: over another board lying between (run it twice, the second row). */
+  hop: number
+  /** Where the finished board goes: the deck (tableDeck.ts keeps it up to date). */
+  sweepTo: { position: THREE.Vector3; yaw: number; size: number }
+  /** Where the deck lies: cards nobody deals by hand come off the top of it, burns lie beside it. */
+  deckTop: THREE.Vector3
+  burnPile: { position: THREE.Vector3; yaw: number }
   /** Burn cards (one per street), and how many are in play this hand. */
   burns: BurnCard[]
   burnCount: number
@@ -827,10 +894,6 @@ export interface BoardSyncOptions {
  * behind the far betting line. Hole cards and the board both launch from here.
  */
 export const DEAL_DECK_POINT = new THREE.Vector3(0.45, FELT_TOP_Y + 0.05, -2.0)
-/** Seconds a dealt card takes to grow out of the deck (no popping into being). */
-export const DEAL_LAUNCH_SECONDS = 0.06
-/** Where finished boards are swept to (the muck, beside the dealer). */
-const MUCK_ORIGIN = new THREE.Vector3(0, FELT_TOP_Y + 0.02, -2.1)
 /** Radians the board leans back toward the hero's seat (see BOARD_CARD_TILT). */
 const BOARD_TILT = BOARD_CARD_TILT
 /** How far the card's bottom edge sinks into its stand's slot. */
@@ -841,19 +904,24 @@ const STAND_Z_OFFSET = (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_TILT)
 function proppedLift(angle: number, sink: number) {
   return Math.sin(angle) * BOARD_CARD_DEPTH * 0.5 + sink
 }
-/** Seconds the board takes to flip over and slide off to the muck. */
+/** Seconds a new board waits for the last one to start clearing. */
 export const BOARD_CLEAR_SECONDS = 0.34
+/** A board card is its full size this long after it leaves the deck. */
+const BOARD_GROW_SECONDS = 0.2
+/** The finished board swept in: pushed into a pile, turned over as one, slid home to the deck. */
+export const BOARD_SWEEP_SECONDS = 1.1
+const SWEEP_PUSH_SECONDS = 0.42
+const SWEEP_TURN_SECONDS = 0.34
+const SWEEP_SLIDE_FROM = 0.6
 /**
  * The burn pile: face down on the far felt by the deck, in the gap between the
  * two far seats' lines (seats 4 and 5) and beyond the betting line, so neither
  * seat's folded cards land on it (they come to rest about 2.2 out, either side;
  * checked 2026-12-21). Its long side lies along that gap, each burn a little off
- * the one under it, and burns are a touch smaller than the board so the pile
- * stays clear of both seats' mucked cards.
+ * the one under it. (Burns are the deck's own size, tableDeck.ts, and lie beside it once there is a dealer.)
  */
 export const BURN_PILE_POINT = new THREE.Vector3(0.6, FELT_TOP_Y + 0.006, -2.06)
 const BURN_PILE_YAW = -0.28
-const BURN_CARD_SCALE = 0.78
 /** Under reduced motion cards and burns are not flown in: they fade in (and out) over this long. */
 export const REDUCED_MOTION_FADE_SECONDS = 0.28
 /** The flop pile: gap between the cards (table units) while they lie on each other. */
@@ -966,7 +1034,12 @@ export function createBoardRuntime(scene: THREE.Scene): BoardRuntime {
     }
   })
 
-  return { group, slots, visibleCount: 0, clearedAt: Number.NEGATIVE_INFINITY, disposables, burns, burnCount: 0, lastAnimAt: Number.NEGATIVE_INFINITY, restDim: 1, restDimAt: Number.NEGATIVE_INFINITY }
+  return { group, slots, visibleCount: 0, clearedAt: Number.NEGATIVE_INFINITY, disposables, burns,
+    sweepTo: { position: DEAL_DECK_POINT.clone(), yaw: 0, size: BOARD_CARD_WIDTH * 0.4 },
+    deckTop: DEAL_DECK_POINT.clone(),
+    hop: 0,
+    burnPile: { position: BURN_PILE_POINT.clone(), yaw: BURN_PILE_YAW },
+     burnCount: 0, lastAnimAt: Number.NEGATIVE_INFINITY, restDim: 1, restDimAt: Number.NEGATIVE_INFINITY }
 }
 
 /**
@@ -1018,7 +1091,7 @@ export function syncBoardRuntime(
       // A finished board is swept off (flip + slide to the muck) instead of
       // vanishing in one frame; animateBoardRuntime hides it when done.
       if (slot.key && slot.card.group.visible && slot.leavingAt === Number.NEGATIVE_INFINITY) {
-        slot.leavingAt = now + index * 0.03
+        slot.leavingAt = now
         board.clearedAt = now
       }
       slot.key = ''
@@ -1123,6 +1196,8 @@ const burnSample = createDealtCardSample()
 export const BOARD_DEAL_SECONDS = BOARD_CARD_DEAL_SECONDS
 /** How far toward the seated player (of its resting spot) a board card lies face down before it is turned. */
 const BOARD_FACE_DOWN_FORWARD = 0.16
+/** A single board card swings in through this line, clear of the far edges of the cards on the felt. */
+const BOARD_APPROACH_Z = -1.25
 /** Share of the turn's rock (BOARD_TURN_ROCK, sized for the old upright board) the low-lying card dips by. */
 const BOARD_ROCK_SHARE = 0.6
 
@@ -1206,27 +1281,45 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
         setCardOpacity(slot.card, 1 - THREE.MathUtils.smoothstep(fade, 0, 1))
         return
       }
-      const leave = THREE.MathUtils.clamp((time - slot.leavingAt) / BOARD_CLEAR_SECONDS, 0, 1)
-      if (leave >= 1) {
+      // Swept in like a dealer does it: from the far right the cards are pushed one onto the next
+      // into a pile on the first spot, the pile is turned over as one, and it slides home to the deck.
+      const since = time - slot.leavingAt
+      slot.stand.visible = false
+      slot.highlightMesh.visible = false
+      if (since >= BOARD_SWEEP_SECONDS) {
         group.visible = false
-        slot.stand.visible = false
-        slot.highlightMesh.visible = false
         slot.leavingAt = Number.NEGATIVE_INFINITY
+        setCardBend(slot.card, 0)
         group.scale.setScalar(BOARD_CARD_WIDTH)
         return
       }
-      // Flip face-down over the long edge while sliding into a squared pile.
-      const flip = THREE.MathUtils.smoothstep(leave, 0, 0.55)
-      const slide = THREE.MathUtils.smoothstep(leave, 0.2, 1)
-      scratch.lerpVectors(slotTarget, MUCK_ORIGIN, slide)
-      scratch.y += Math.sin(flip * Math.PI) * 0.12 + index * 0.004 * slide
-      const leaveTilt = BOARD_TILT * (1 - flip)
-      scratch.y += proppedLift(leaveTilt, STAND_SINK * (1 - flip))
-      group.position.copy(scratch)
-      group.rotation.set(leaveTilt, slop.yaw * (1 - slide) + slide * (index - 2) * 0.05, Math.PI * flip)
-      slot.stand.visible = false
-      group.scale.setScalar(BOARD_CARD_WIDTH * (1 - slide * 0.18))
-      slot.highlightMesh.visible = false
+      const last = BOARD_XS.length - 1
+      const push = THREE.MathUtils.smoothstep(since / SWEEP_PUSH_SECONDS, 0, 1)
+      const front = THREE.MathUtils.lerp(BOARD_XS[last]! + 0.1, BOARD_XS[0]!, push)
+      // It lies still until the pushed cards reach it, then goes along on top of the next.
+      const x = Math.min(slotTarget.x, front + index * 0.012)
+      const flatFrom = SWEEP_PUSH_SECONDS * 0.8 * (1 - index / last)
+      const lean = BOARD_TILT * (1 - THREE.MathUtils.smoothstep(since, flatFrom - 0.12, flatFrom + 0.04))
+      const turnT = THREE.MathUtils.clamp((since - SWEEP_PUSH_SECONDS) / SWEEP_TURN_SECONDS, 0, 1)
+      const flip = Math.PI * (0.4 * THREE.MathUtils.smoothstep(turnT, 0, 1) + 0.6 * Math.pow(turnT, 2.2))
+      const bend = -0.75 * getTurnBend(turnT)
+      const slideT = THREE.MathUtils.clamp((since - SWEEP_SLIDE_FROM) / (BOARD_SWEEP_SECONDS - SWEEP_SLIDE_FROM), 0, 1)
+      const slide = 1 - Math.pow(1 - THREE.MathUtils.smoothstep(slideT, 0, 1), 1.35)
+      const home = board.sweepTo
+      const size = BOARD_CARD_WIDTH + (home.size - BOARD_CARD_WIDTH) * slide
+      const yaw = slop.yaw * (1 - push) + home.yaw * slide
+      cardEuler.set(lean, yaw, flip)
+      cardNormal.set(0, 1, 0).applyEuler(cardEuler)
+      const stack = (index + 0.5) * FLOP_PILE_GAP * (0.3 + 0.7 * THREE.MathUtils.smoothstep(slotTarget.x - x, 0, 0.2))
+      group.position.set(
+        x + (home.position.x - x) * slide + cardNormal.x * stack,
+        FELT_TOP_Y + 0.008 + (BOARD_CARD_DEPTH / 2) * Math.sin(lean) + size * getTurnedCardLift(flip, bend)
+          + cardNormal.y * stack + 5 * FLOP_PILE_GAP * Math.max(0, -cardNormal.y) + 0.05 * THREE.MathUtils.smoothstep(slide, 0.85, 1),
+        slotTarget.z + (home.position.z - slotTarget.z) * slide + cardNormal.z * stack
+      )
+      group.rotation.set(lean, yaw, flip)
+      group.scale.setScalar(size)
+      setCardBend(slot.card, bend)
       return
     }
 
@@ -1246,10 +1339,12 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
       slot.launched = true
       // (A flop pile leaves the hand as one: every card asks for the first card's release.)
       slot.fromHand = !reducedMotion && board.launch !== undefined && board.launch(slot.spreadIndex > 0 ? 0 : index, slot.origin)
+      if (!slot.fromHand) slot.origin.copy(board.deckTop)
     }
-    const origin = slot.fromHand ? slot.origin : DEAL_DECK_POINT
-    const launch = reducedMotion ? 1 : THREE.MathUtils.clamp((time - slot.dealtAt) / DEAL_LAUNCH_SECONDS, 0, 1)
-    group.scale.setScalar(BOARD_CARD_WIDTH * Math.max(0.001, launch))
+    const origin = slot.origin
+    // It leaves the deck a deck card and is its full (easy to read) board size by the time it is down.
+    const out = reducedMotion ? 1 : THREE.MathUtils.smoothstep((time - slot.dealtAt) / BOARD_GROW_SECONDS, 0, 1)
+    group.scale.setScalar(board.sweepTo.size + (BOARD_CARD_WIDTH - board.sweepTo.size) * out)
     if (slot.spreadIndex >= 0 && !reducedMotion) {
       // The flop as one pile (sampleFlopSpread): pitched face down onto the first spot,
       // turned over as one, then run out left to right, each card falling back onto its lean.
@@ -1270,13 +1365,14 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
       // Face down that order is upside down, so the whole pile rides up by its height.
       cardEuler.set(lean, yaw, flip * slot.flipSide)
       cardNormal.set(0, 1, 0).applyEuler(cardEuler)
+      setCardBend(slot.card, sample.bend, sample.flex)
       const stack = slot.spreadIndex * FLOP_PILE_GAP * sample.stacked
       const pileRaise = 2 * FLOP_PILE_GAP * Math.max(0, -cardNormal.y)
       group.position.set(
         origin.x + (spotX - origin.x) * sample.travel + cardNormal.x * stack,
         spotY + (origin.y - spotY) * sample.height + sample.lift
           + (BOARD_CARD_DEPTH / 2) * Math.sin(lean)
-          + (BOARD_CARD_WIDTH / 2) * Math.abs(Math.sin(flip))
+          + BOARD_CARD_WIDTH * getTurnedCardLift(flip, sample.bend)
           + cardNormal.y * stack + pileRaise,
         origin.z + (spotZ - origin.z) * sample.travel + cardNormal.z * stack
       )
@@ -1294,15 +1390,18 @@ export function animateBoardRuntime(board: BoardRuntime, time: number, reducedMo
       // The lean comes in over the second half of the turn; the rock is a small dip of the raised edge.
       const lean = Math.max(0, BOARD_TILT * THREE.MathUtils.smoothstep(turn.turn, 0.45, 1) - turn.rock * BOARD_ROCK_SHARE)
       const restZ = slotTarget.z + BOARD_FACE_DOWN_FORWARD * (1 - THREE.MathUtils.smoothstep(turn.turn, 0.1, 0.9))
+      // The turn and river come round behind the cards already lying there, never through them.
+      const swing = index >= 3 && origin.z < 0.5 ? 2 * turn.travel * (1 - turn.travel) : 0
       group.position.set(
-        origin.x + (slotTarget.x - origin.x) * turn.travel,
-        slotTarget.y + (origin.y - slotTarget.y) * turn.height + turn.lift
+        origin.x + (slotTarget.x - origin.x) * turn.travel + swing * (slotTarget.x - (origin.x + slotTarget.x) / 2),
+        slotTarget.y + (origin.y - slotTarget.y) * turn.height + turn.lift + board.hop * Math.sin(turn.travel * Math.PI)
           + (BOARD_CARD_DEPTH / 2) * Math.sin(lean)
-          + (BOARD_CARD_WIDTH / 2) * Math.abs(Math.sin(flip)),
-        origin.z + (restZ - origin.z) * turn.travel
+          + BOARD_CARD_WIDTH * getTurnedCardLift(flip, turn.bend),
+        origin.z + (restZ - origin.z) * turn.travel + swing * (BOARD_APPROACH_Z - (origin.z + restZ) / 2)
       )
       // (Euler XYZ: the turn about the card's long axis first, then its yaw, then the lean.)
-      group.rotation.set(lean, slop.yaw + turn.spin, flip * slot.flipSide)
+      group.rotation.set(lean + turn.tiltX * 0.6, slop.yaw + turn.spin, flip * slot.flipSide + turn.tiltZ * 0.6)
+      setCardBend(slot.card, turn.bend, turn.flex)
     }
     // The dark stands were removed: the card rests directly on the felt.
     slot.stand.visible = false
@@ -1363,9 +1462,10 @@ function animateBurnCards(board: BoardRuntime, time: number, reducedMotion: bool
     // Its place on the pile: a hair off the one under it, never quite square.
     const jitterX = (motionUnit(hashMotionSeed(`burn-x:${index}`), 1) - 0.5) * 0.04
     const jitterZ = (motionUnit(hashMotionSeed(`burn-z:${index}`), 1) - 0.5) * 0.04
-    const restYaw = BURN_PILE_YAW + (burn.seed - 0.5) * 0.16
-    const size = BOARD_CARD_WIDTH * BURN_CARD_SCALE
-    pileTarget.set(BURN_PILE_POINT.x + jitterX, BURN_PILE_POINT.y + index * 0.008, BURN_PILE_POINT.z + jitterZ)
+    const restYaw = board.burnPile.yaw + (burn.seed - 0.5) * 0.16
+    const size = board.sweepTo.size
+    const pile = board.burnPile.position
+    pileTarget.set(pile.x + jitterX, BURN_PILE_POINT.y + index * 0.004, pile.z + jitterZ)
     if (burn.leavingAt !== Number.NEGATIVE_INFINITY) {
       const leave = THREE.MathUtils.clamp((time - burn.leavingAt) / (reducedMotion ? REDUCED_MOTION_FADE_SECONDS : BOARD_CLEAR_SECONDS), 0, 1)
       if (leave >= 1) {
@@ -1380,12 +1480,12 @@ function animateBurnCards(board: BoardRuntime, time: number, reducedMotion: bool
         setCardOpacity(burn.card, 1 - THREE.MathUtils.smoothstep(leave, 0, 1))
         return
       }
-      // Swept into the muck with the board, squaring up as it goes.
+      // Pushed back into the deck, squaring up as it goes.
       const slide = THREE.MathUtils.smoothstep(leave, 0, 1)
-      group.position.lerpVectors(pileTarget, MUCK_ORIGIN, slide)
-      group.position.y += Math.sin(slide * Math.PI) * 0.03 + (index + 5) * 0.004 * slide
-      group.rotation.set(0, restYaw * (1 - slide), Math.PI)
-      group.scale.setScalar(size * (1 - slide * 0.18))
+      group.position.lerpVectors(pileTarget, board.sweepTo.position, slide)
+      group.position.y = pileTarget.y
+      group.rotation.set(0, restYaw + (board.sweepTo.yaw - restYaw) * slide, Math.PI)
+      group.scale.setScalar(size)
       return
     }
     if (time < burn.launchAt && !reducedMotion) {
@@ -1396,11 +1496,11 @@ function animateBurnCards(board: BoardRuntime, time: number, reducedMotion: bool
     if (!burn.launched) {
       burn.launched = true
       burn.fromHand = !reducedMotion && board.launchBurn !== undefined && board.launchBurn(burn.scheduleIndex, burn.origin)
+      if (!burn.fromHand) burn.origin.copy(board.deckTop)
     }
-    const origin = burn.fromHand ? burn.origin : DEAL_DECK_POINT
+    const origin = burn.origin
     const progress = reducedMotion ? 1 : THREE.MathUtils.clamp((time - burn.launchAt) / BURN_DEAL_SECONDS, 0, 1)
-    const launch = reducedMotion ? 1 : THREE.MathUtils.clamp((time - burn.launchAt) / DEAL_LAUNCH_SECONDS, 0, 1)
-    group.scale.setScalar(size * Math.max(0.001, launch))
+    group.scale.setScalar(size)
     const dealt = sampleDealtCard(progress, burn.seed, BURN_SPIN_SCALE, burnSample)
     group.position.set(
       origin.x + (pileTarget.x - origin.x) * dealt.travel,
@@ -1408,7 +1508,8 @@ function animateBurnCards(board: BoardRuntime, time: number, reducedMotion: bool
       origin.z + (pileTarget.z - origin.z) * dealt.travel
     )
     // Face down all the way: the burn is never seen.
-    group.rotation.set(0, restYaw + dealt.spin, Math.PI)
+    group.rotation.set(dealt.tiltX * 0.6, restYaw + dealt.spin, Math.PI + dealt.tiltZ * 0.6)
+    setCardBend(burn.card, 0, dealt.flex)
   })
 }
 
@@ -1418,7 +1519,7 @@ function animateBurnCards(board: BoardRuntime, time: number, reducedMotion: bool
 
 /** Hidden layer for cards the batch draws (the camera never renders it). */
 const CARD_BATCH_PROXY_LAYER = 3
-const CARD_BATCH_CAPACITY = 32
+const CARD_BATCH_CAPACITY = 96
 
 /**
  * The opponents' resting, face-down hole cards all look alike: the same back print, the same
@@ -1429,6 +1530,16 @@ const CARD_BATCH_CAPACITY = 32
  * their own geometry) is left to draw itself, exactly as before. Same materials, same
  * matrices, so the same pixels.
  */
+/** Plain face-down cards with no mesh of their own (the deck, tableDeck.ts): one matrix each, and one soft shadow for the lot. */
+export interface LooseCards {
+  count: number
+  /** Backs before this one are covered by the cards on top: only their cut edges are drawn. */
+  backFrom: number
+  matrices: THREE.Matrix4[]
+  shadow: THREE.Matrix4
+  shadowOpacity: number
+}
+
 export interface CardBatch {
   back: THREE.InstancedMesh
   edge: THREE.InstancedMesh
@@ -1489,7 +1600,7 @@ function isDrawn(object: THREE.Object3D, scene: THREE.Scene) {
 }
 
 /** Call once per frame after cullHiddenCardSide has run for these cards. */
-export function updateCardBatch(batch: CardBatch, cards: Iterable<CardMesh>, scene: THREE.Scene) {
+export function updateCardBatch(batch: CardBatch, cards: Iterable<CardMesh>, scene: THREE.Scene, loose?: LooseCards) {
   const geometry = getCardGeometry()
   const backTexture = getCasinoCardBackTexture()
   let backs = 0
@@ -1545,6 +1656,21 @@ export function updateCardBatch(batch: CardBatch, cards: Iterable<CardMesh>, sce
       edge.updateWorldMatrix(false, false)
       batch.edge.setMatrixAt(edges, edge.matrixWorld)
       edges += 1
+    }
+  }
+  if (loose) {
+    for (let index = 0; index < loose.count && backs < CARD_BATCH_CAPACITY && edges < CARD_BATCH_CAPACITY; index += 1) {
+      if (index >= loose.backFrom) {
+        batch.back.setMatrixAt(backs, loose.matrices[index]!)
+        backs += 1
+      }
+      batch.edge.setMatrixAt(edges, loose.matrices[index]!)
+      edges += 1
+    }
+    if (loose.shadowOpacity > 0.01 && shadows < CARD_BATCH_CAPACITY) {
+      batch.shadow.setMatrixAt(shadows, loose.shadow)
+      shadowTint.fill(loose.shadowOpacity * CARD_SHADOW_OPACITY, shadows * 3, shadows * 3 + 3)
+      shadows += 1
     }
   }
   for (const [mesh, count] of [[batch.back, backs], [batch.edge, edges], [batch.shadow, shadows]] as const) {

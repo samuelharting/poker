@@ -1,3 +1,5 @@
+import { getTurnedCardLift } from '@/components/three/cardMeshes'
+import { getSlapBend, getTurnBend } from '@/components/three/dealerDeal'
 import { describe, expect, it } from 'vitest'
 import {
   BOARD_CARD_DEAL_SECONDS,
@@ -89,7 +91,7 @@ describe('flop dealt as one pile, turned and spread', () => {
 
   it('ends exactly at rest for every card', () => {
     for (const index of [0, 1, 2]) {
-      expect(at(1, index)).toEqual({ travel: 1, height: 0, lift: 0, spin: 0, turn: 1, rock: 0, spread: 1, lean: 1, stacked: 0 })
+      expect(at(1, index)).toMatchObject({ travel: 1, height: 0, lift: 0, spin: 0, turn: 1, rock: 0, spread: 1, lean: 1, stacked: 0 })
       expect(at(4, index)).toEqual(at(1, index))
     }
   })
@@ -223,9 +225,9 @@ describe('showdown flip', () => {
   const out = createShowdownFlipSample()
 
   it('starts as it lay and ends turned over, exactly at rest', () => {
-    expect(sampleShowdownFlip(0, out)).toEqual({ turn: 0, lift: 0 })
-    expect(sampleShowdownFlip(1, out)).toEqual({ turn: 1, lift: 0 })
-    expect(sampleShowdownFlip(2, out)).toEqual({ turn: 1, lift: 0 })
+    expect(sampleShowdownFlip(0, out)).toMatchObject({ turn: 0, lift: 0, bend: 0 })
+    expect(sampleShowdownFlip(1, out)).toMatchObject({ turn: 1, lift: 0, bend: 0 })
+    expect(sampleShowdownFlip(2, out)).toMatchObject({ turn: 1, lift: 0, bend: 0 })
   })
 
   it('lifts while it turns, never sinks, and bounces once on landing', () => {
@@ -323,5 +325,26 @@ describe('split pot cut', () => {
     getSplitPileOffsets([-1, -1, 0, -1, 1, -1], out)
     expect(out[0]!).toBeLessThan(out[2]!)
     expect(out[2]!).toBeLessThan(out[4]!)
+  })
+})
+
+describe('paper cards', () => {
+  it('never lets a bowed, turning card cut the felt', () => {
+    for (let flip = 0; flip <= Math.PI; flip += 0.05) {
+      for (let across = -0.2; across <= 0.2; across += 0.04) {
+        const lift = getTurnedCardLift(flip, across)
+        let lowest = Infinity
+        for (let u = -1; u <= 1.0001; u += 0.05) lowest = Math.min(lowest, lift + u * 0.5 * Math.sin(flip) + across * u * u * Math.cos(flip))
+        expect(lowest).toBeGreaterThan(-1e-3)
+        expect(lift).toBeLessThan(0.75)
+      }
+    }
+  })
+
+  it('is bowed through a turn and dead flat before and after it', () => {
+    expect(getTurnBend(0)).toBe(0)
+    expect(getTurnBend(1)).toBe(0)
+    expect(getTurnBend(0.35)).toBeLessThan(-0.12)
+    expect(getSlapBend(1)).toBe(0)
   })
 })

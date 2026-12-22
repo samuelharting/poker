@@ -47,6 +47,7 @@ export const HAND_SHAPES = [
   'lighter',
   'lighterStrike',
   'cupFlame',
+  'chipHold',
 ] as const
 
 export type HandShapeId = (typeof HAND_SHAPES)[number]
@@ -125,6 +126,8 @@ const SHAPE_TABLE: Record<HandShapeId, Float32Array> = {
   lighterStrike: shape(F(30, 10, -34, 44, 38), F(0, 60, 76, 40, 0), F(0, 68, 84, 42, 0), F(3, 74, 88, 44, 0), F(6, 76, 90, 44, 0)),
   // The other hand cupped round the flame: fingers together in one shallow curve.
   cupFlame: shape(F(24, 12, -16, 18, 14), F(0, 26, 34, 18, -3), F(0, 30, 38, 20, 0), F(1, 34, 40, 21, -2), F(2, 38, 44, 22, -3)),
+  // A short stack held from above: the fingers over the far rim, the thumb down the near one.
+  chipHold: shape(F(18, 6, 14, 14, 10), F(0, 26, 46, 22, 5), F(0, 26, 48, 24, 0), F(1, 30, 52, 26, 3), F(2, 38, 56, 28, 6)),
 }
 
 /** Legacy 0..1 curl: 0 = the relaxed hand, ~0.55 = a loose fist, 1 = a tight fist. */

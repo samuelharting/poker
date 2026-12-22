@@ -87,6 +87,10 @@ export function writeFaceMorphs(rig: FaceMorphRig, frame: FaceMorphFrame) {
     w[SHAPE_INDEX[left]] += clamp01(values[0] * scale)
     w[SHAPE_INDEX[right]] += clamp01(values[1] * scale)
   }
+  // (People round, filmed: winners bared their teeth and looked angry. The stretch and lower-lip shapes
+  // are a wince's; on top of a smile they pull its corners flat, and the brows stayed down. A grin is
+  // the corners and the cheeks, with the brow let go.)
+  const grin = clamp01((Math.min(frame.smile[0], frame.smile[1]) - 0.15) / 0.55)
   const L = 0
   const R = 1
   // Lids.
@@ -97,15 +101,15 @@ export function writeFaceMorphs(rig: FaceMorphRig, frame: FaceMorphFrame) {
     w[SHAPE_INDEX[s === L ? 'AK_09_EyeBlinkLeft' : 'AK_10_EyeBlinkRight']] = blink
     w[SHAPE_INDEX[s === L ? 'AK_21_EyeWideLeft' : 'AK_22_EyeWideRight']] = wide * (1 - blink)
     w[SHAPE_INDEX[s === L ? 'AK_19_EyeSquintLeft' : 'AK_20_EyeSquintRight']] = squint * (1 - blink * 0.6)
-    w[SHAPE_INDEX[s === L ? 'AK_07_CheekSquintLeft' : 'AK_08_CheekSquintRight']] = clamp01(frame.lower[s] - 0.2) * 0.7 + clamp01(frame.smile[s] - 0.3) * 0.5
+    w[SHAPE_INDEX[s === L ? 'AK_07_CheekSquintLeft' : 'AK_08_CheekSquintRight']] = clamp01(frame.lower[s] - 0.2) * 0.7 + clamp01(frame.smile[s] - 0.3) * (0.5 + 0.5 * grin)
   }
   // Brows: inner up is one shape for both; down and outer up are per side.
   const innerUp = Math.max(0, (frame.browInner[0] + frame.browInner[1]) * 0.5)
-  w[SHAPE_INDEX.AK_03_BrowInnerUp] = clamp01(innerUp)
+  w[SHAPE_INDEX.AK_03_BrowInnerUp] = clamp01(innerUp * (1 - 0.4 * grin))
   for (const s of [L, R] as const) {
     const down = Math.max(0, -frame.browInner[s]) * 0.85 + Math.max(0, -frame.browOuter[s]) * 0.4 + frame.furrow * 0.45
     // (Round 12: the Rocketbox brow-down shape is strong; at full scale a resting face read as a scowl.)
-    w[SHAPE_INDEX[s === L ? 'AK_01_BrowDownLeft' : 'AK_02_BrowDownRight']] = clamp01(down * 0.7)
+    w[SHAPE_INDEX[s === L ? 'AK_01_BrowDownLeft' : 'AK_02_BrowDownRight']] = clamp01(down * 0.7 * (1 - 0.8 * grin))
     w[SHAPE_INDEX[s === L ? 'AK_04_BrowOuterUpLeft' : 'AK_05_BrowOuterUpRight']] = clamp01(frame.browOuter[s])
   }
   // Gaze (ARKit "in" is toward the nose: for the left (+x) eye that is looking toward -x).
@@ -127,20 +131,22 @@ export function writeFaceMorphs(rig: FaceMorphRig, frame: FaceMorphFrame) {
     }
   }
   // Mouth.
-  side('AK_44_MouthSmileLeft', 'AK_45_MouthSmileRight', frame.smile, 0.95)
+  // (The source smile shape at 1 barely turns the corners up: a grin needs about twice that.)
+  w[SHAPE_INDEX.AK_44_MouthSmileLeft] = clamp01(frame.smile[0]) * (0.95 + 1.05 * grin)
+  w[SHAPE_INDEX.AK_45_MouthSmileRight] = clamp01(frame.smile[1]) * (0.95 + 1.05 * grin)
   w[SHAPE_INDEX.AK_30_MouthFrownLeft] = clamp01(-frame.smile[0] * 0.9)
   w[SHAPE_INDEX.AK_31_MouthFrownRight] = clamp01(-frame.smile[1] * 0.9)
   // Real faces open the jaw much less than the cartoon mouth did (a grin, not a shout).
-  w[SHAPE_INDEX.AK_25_JawOpen] = clamp01(frame.open01 * 0.45)
+  w[SHAPE_INDEX.AK_25_JawOpen] = clamp01(frame.open01 * (0.45 - 0.17 * grin))
   const teeth = clamp01(frame.teeth)
-  const lowerDown = teeth * 0.22 + clamp01(frame.open01 - 0.3) * 0.15
+  const lowerDown = (teeth * 0.22 + clamp01(frame.open01 - 0.3) * 0.15) * (1 - 0.85 * grin)
   w[SHAPE_INDEX.AK_34_MouthLowerDownLeft] = lowerDown
   w[SHAPE_INDEX.AK_35_MouthLowerDownRight] = lowerDown
-  w[SHAPE_INDEX.AK_48_MouthUpperUpLeft] = teeth * 0.3 + clamp01(frame.wrinkle) * 0.25
-  w[SHAPE_INDEX.AK_49_MouthUpperUpRight] = teeth * 0.3 + clamp01(frame.wrinkle) * 0.25
+  w[SHAPE_INDEX.AK_48_MouthUpperUpLeft] = teeth * 0.3 * (1 - 0.8 * grin) + clamp01(frame.wrinkle) * 0.25
+  w[SHAPE_INDEX.AK_49_MouthUpperUpRight] = teeth * 0.3 * (1 - 0.8 * grin) + clamp01(frame.wrinkle) * 0.25
   const narrow = clamp01((1 - frame.width) * 2.2) + clamp01(frame.purse) * 0.6
   w[SHAPE_INDEX.AK_38_MouthPucker] = clamp01(narrow)
-  const stretch = clamp01((frame.width - 1) * 2.5)
+  const stretch = clamp01((frame.width - 1) * 2.5) * (1 - 0.9 * grin)
   w[SHAPE_INDEX.AK_46_MouthStretchLeft] = stretch
   w[SHAPE_INDEX.AK_47_MouthStretchRight] = stretch
   const press = clamp01(frame.press) * 0.7 * (1 - clamp01(frame.open01 * 2))

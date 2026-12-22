@@ -269,18 +269,33 @@ export const KEY_SHADOW_FOCUS = 0.92
 export const KEY_CONE_ANGLE = 0.4
 export const KEY_CONE_PENUMBRA = 1
 
-/** Resizes the key shadow map for a quality tier (the map is reallocated on the next shadow pass). */
+/**
+ * The key's shadow map as three makes it for PCF (WebGLShadowMap.js), but with one byte a pixel
+ * behind the depth instead of four: only the depth is ever read. 12 MB less at 2048.
+ */
+function allocateShadowMap(light: THREE.SpotLight) {
+  const { x, y } = light.shadow.mapSize
+  const map = new THREE.WebGLRenderTarget(x, y, { format: THREE.RedFormat, depthTexture: new THREE.DepthTexture(x, y, THREE.UnsignedIntType) })
+  const depth = map.depthTexture!
+  depth.format = THREE.DepthFormat
+  depth.compareFunction = THREE.LessEqualCompare
+  depth.minFilter = THREE.LinearFilter
+  depth.magFilter = THREE.LinearFilter
+  light.shadow.map = map
+  light.shadow.camera.updateProjectionMatrix()
+}
+
+/** Resizes the key shadow map for a quality tier. */
 export function setKeyShadowQuality(key: THREE.SpotLight, quality: RenderQuality) {
   const size = KEY_SHADOW_MAP_SIZE[quality]
   key.shadow.radius = KEY_SHADOW_RADIUS_2048 * (size / 2048)
   // Bigger texels need a proportionally bigger normal offset to stay acne-free.
   key.shadow.normalBias = KEY_SHADOW_NORMAL_BIAS * (2048 / size)
-  if (key.shadow.mapSize.x === size && key.shadow.mapSize.y === size) return false
+  if (key.shadow.map && key.shadow.mapSize.x === size && key.shadow.mapSize.y === size) return false
   key.shadow.mapSize.set(size, size)
-  if (key.shadow.map) {
-    key.shadow.map.dispose()
-    key.shadow.map = null
-  }
+  key.shadow.map?.depthTexture?.dispose()
+  key.shadow.map?.dispose()
+  if (key.castShadow) allocateShadowMap(key)
   return true
 }
 
@@ -1146,9 +1161,19 @@ export function createPostFx(
   // The scene render keeps its depth (MSAA depth is resolved into it) for the
   // focus pull, which reads it right after the scene pass and before anything
   // else draws into that target.
-  for (const target of [composer.renderTarget1, composer.renderTarget2]) {
-    target.depthTexture = new THREE.DepthTexture(1, 1)
+  // (Multisampled, the scene pass has a target of its own: then these two hold no depth at all.)
+  const setBufferDepth = (wanted: boolean) => {
+    for (const target of [composer.renderTarget1, composer.renderTarget2]) {
+      if (Boolean(target.depthTexture) === wanted) continue
+      const old = target.depthTexture
+      target.depthTexture = wanted ? new THREE.DepthTexture(target.width, target.height) : null
+      target.depthBuffer = wanted
+      old?.dispose()
+      // Its framebuffer is made again on next use.
+      target.dispose()
+    }
   }
+  setBufferDepth(true)
   const focusPull = new FocusPullPass(camera, readBuffer => scenePass.depthTextureFor(readBuffer))
   composer.addPass(focusPull)
   // Contact shadows on the HDR scene colour, before bloom and tone mapping.
@@ -1448,6 +1473,7 @@ export function createPostFx(
       if (scenePass.multisamples === wanted) return
       // Only the scene pass's own target is multisampled (reallocated on next use).
       scenePass.setSamples(wanted)
+      setBufferDepth(wanted === 0)
       multisampled = wanted > 0
       applyPasses()
     },

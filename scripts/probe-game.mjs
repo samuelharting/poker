@@ -6,6 +6,7 @@
 // Usage: POKER_APP_URL=http://localhost:3471 node scripts/probe-game.mjs [thresholdMs=50]
 //   GAME_LOCK=<file>  hold a machine-wide lock while running     GAME_SHOTS=<dir>  screenshots at each beat
 //   GAME_TRACE=1     also names what the browser's GPU process was busy with during each gap (idle main thread)
+//   PARTY_HOST=<host>  another local game server than localhost:1999
 //   GAME_ONLY=load    stop once the table is full                GAME_TOP=<n>      functions listed per gap
 import { chromium } from '@playwright/test'
 import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -24,22 +25,33 @@ const browser = await chromium.launch({ args: ['--use-angle=d3d11', '--enable-gp
 const context = await browser.newContext({ viewport: { width: Number(process.env.SNAP_WIDTH ?? 1920), height: Number(process.env.SNAP_HEIGHT ?? 1080) } })
 const page = await context.newPage()
 const errors = []
+page.on('console', message => { if (message.text().startsWith('[tap]')) console.log(message.text()) })
 page.on('pageerror', error => errors.push(error.message.slice(0, 200)))
 page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') errors.push(message.text().slice(0, 200)) })
 
-await page.addInitScript(({ id, trace }) => {
+await page.addInitScript(({ id, trace, party }) => {
   const Native = window.WebSocket
   const sockets = []
   function Patched(url, protocols) {
-    const next = typeof url === 'string' ? url.replace(/(\/part(?:y|ies)\/[^/]+\/)1(\?|$)/i, `$1${id}$2`) : url
+    const next = typeof url === 'string' ? url.replace(/(\/part(?:y|ies)\/[^/]+\/)1(\?|$)/i, `$1${id}$2`).replace(/localhost:1999/, party) : url
     const socket = protocols === undefined ? new Native(next) : new Native(next, protocols)
     sockets.push(socket)
+    // Lady Luck only comes after a winning streak: window.__lady = { ... } writes her into every snapshot.
+    const listen = socket.addEventListener.bind(socket)
+    socket.addEventListener = (type, listener, options) => listen(type, type !== 'message' ? listener : event => {
+      let out = event
+      if (window.__lady && typeof event.data === 'string' && event.data.startsWith('{"type":"room_snapshot"')) {
+        const data = JSON.parse(event.data)
+        if (data.state) { data.state.companion = window.__lady; out = new MessageEvent('message', { data: JSON.stringify(data) }) }
+      }
+      if (typeof listener === 'function') listener.call(socket, out); else listener.handleEvent(out)
+    }, options)
     socket.addEventListener('message', event => {
       try {
         const data = JSON.parse(event.data)
         if (data.type === 'room_snapshot') window.__snap = data
         if (data.type === 'room_snapshot') {
-          const game = data.room?.gameState ?? data.gameState ?? data.snapshot?.gameState
+          const game = data.state ?? data.room?.gameState ?? data.gameState ?? data.snapshot?.gameState
           const key = `${game?.phase}/${game?.communityCards?.length ?? 0}`
           if (key !== window.__phaseKey) { window.__phaseKey = key; window.__beats.push({ at: performance.now(), name: key }) }
         }
@@ -118,7 +130,7 @@ await page.addInitScript(({ id, trace }) => {
   }
   const up = proto.texSubImage2D; proto.texSubImage2D = function (...a) { const src = a.at(-1), w = a.length > 7 ? a[4] : src?.width, h = a.length > 7 ? a[5] : src?.height; if (w * h > 60000) window.__gl.push({ at: performance.now(), ms: 0, name: 'upload', extra: `${w}x${h} ${src?.constructor?.name}` }); return up.apply(this, a) }
   const bd = proto.bufferData; proto.bufferData = function (...a) { const n = a[1]?.byteLength ?? a[1]; if (n > 100000) window.__gl.push({ at: performance.now(), ms: 0, name: 'buffer', extra: `${Math.round(n / 1024)}K` }); return bd.apply(this, a) }
-}, { id: `game${Math.random().toString(36).slice(2, 8)}`, trace: Boolean(process.env.GAME_TRACE) })
+}, { id: `game${Math.random().toString(36).slice(2, 8)}`, trace: Boolean(process.env.GAME_TRACE), party: process.env.PARTY_HOST ?? 'localhost:1999' })
 
 const cdp = await context.newCDPSession(page)
 const beat = name => page.evaluate(n => { window.__beats.push({ at: performance.now(), name: n }) }, name)
@@ -174,12 +186,13 @@ if (process.env.GAME_ONLY !== 'load') {
   await click('^Start game$')
   const others = () => page.evaluate(() => {
     const s = window.__snap?.room ?? window.__snap?.snapshot ?? window.__snap
-    return (s?.players ?? s?.gameState?.players ?? []).filter(p => p.isBot).map(p => p.id)
+    return (window.__snap?.state?.players ?? s?.players ?? s?.gameState?.players ?? []).filter(p => p.isBot).map(p => p.id)
   })
   const act = kind => page.evaluate(k => {
     const q = k === 'all_in' ? 'button[data-action="all-in"],button[data-action="allin"],button[data-action="all_in"]' : 'button[data-action="check"],button[data-action="call"],button[data-action="check-call"]'
     const b = [...document.querySelectorAll(q)].find(x => !x.disabled); b?.click(); return Boolean(b)
   }, kind)
+  const tap = label => page.evaluate(l => { const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && new RegExp(l, 'i').test(`${x.getAttribute('aria-label') ?? ''} ${x.title}`)); b?.click(); console.log('[tap]', l, b?.getAttribute('aria-label')); return Boolean(b) }, label)
   const playFor = async (ms, kind = 'call') => { const end = Date.now() + ms; while (Date.now() < end) { await act(kind); await sleep(400) } }
   await playFor(9000)
   const ids = await others()
@@ -195,6 +208,13 @@ if (process.env.GAME_ONLY !== 'load') {
     ['trip', () => send({ type: 'dev_fun', action: 'trip' }), 6000],
     ['blackout', () => ids[4] && send({ type: 'dev_fun', action: 'blackout', targetId: ids[4] }), 5000],
     ['new-player', async () => { if (ids[5]) await send({ type: 'remove_player', targetId: ids[5] }); await sleep(2500); await send({ type: 'add_bots', count: 1 }); await click('Fill seats') }, 9000],
+    ['menu-open', () => tap('menu|settings'), 2500],
+    ['menu-close', () => page.keyboard.press('Escape'), 1500],
+    ['chat-open', () => tap('chat'), 2500],
+    ['chat-close', () => page.keyboard.press('Escape'), 1500],
+    ['lady-comes', () => page.evaluate(() => { const s = window.__snap?.state; window.__lady = { id: 'probe-lady', ownerId: s?.viewerId ?? s?.players?.[0]?.id, reason: 'streak', streak: 2, mood: 'arrive', since: Date.now(), muted: false } }), 9000],
+    ['lady-flirts', () => page.evaluate(() => { window.__lady = { ...window.__lady, mood: 'flirt', since: Date.now() } }), 9000],
+    ['lady-goes', () => page.evaluate(() => { window.__lady = { ...window.__lady, mood: 'sulk_leave', since: Date.now() } }), 6000],
     ['all-in-1', () => act('all_in'), 100],
   ]
   for (const [name, run, ms] of steps) { await beat(name); await run(); await playFor(ms); await shot(name) }
