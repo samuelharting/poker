@@ -10,11 +10,12 @@ import type {
 } from '@/lib/profile'
 import type { SocialSnapshot } from '@/shared/protocol'
 import { BUZZ, isSober, normalizeDrinkState } from '@/lib/drinks'
+import { createAllInAnnouncement, getActionCue, getPlayerAnimationKey, getVisualSeat, type ThreeActionCue, type ThreeAllInAnnouncement } from './allInAnnouncement'
 import { getHandOddsView, type SeatOddsView } from '@/lib/poker/handOddsView'
 
 import { REALISTIC_AVATAR_MODEL_KEYS, assignRealisticPeople, rocketboxPersonForSeat, type RealisticAvatarModelKey, type RocketboxAvatarModelId } from './avatarModelCatalog'
 
-export type ThreeActionCue = 'ready' | 'fold' | 'check' | 'call' | 'bet' | 'raise' | 'all_in'
+export type { ThreeActionCue, ThreeAllInAnnouncement }
 export type ThreeBlindRole = 'small' | 'big' | null
 
 export interface ThreeCardView {
@@ -189,15 +190,6 @@ export function getThreeVisibleCardSlots(
   }
 
   return { left: null, right: null }
-}
-
-export interface ThreeAllInAnnouncement {
-  actionKey: string
-  playerId: string
-  nickname: string
-  visualSeat: number
-  amountLabel: string | null
-  isHero: boolean
 }
 
 export interface ThreeTableViewModel {
@@ -691,80 +683,6 @@ function hashPlayerIdentity(value: string): number {
   return hash >>> 0
 }
 
-function getPlayerAnimationKey(
-  player: SeatPlayer,
-  actionCue: ThreeActionCue,
-  state: TableState
-) {
-  if (!player.lastAction || actionCue === 'ready') {
-    return ''
-  }
-
-  if (player.lastActionId) {
-    return `${player.id}:${player.lastActionId}`
-  }
-
-  if (!player.hasActedThisRound && player.status !== 'folded' && player.status !== 'all_in') {
-    return ''
-  }
-
-  return `${player.id}:legacy:${state.handNumber}:${state.round ?? 'none'}:${player.lastAction}:${player.bet}:${player.status}`
-}
-
-function createAllInAnnouncement(players: ThreePlayerView[]): ThreeAllInAnnouncement | null {
-  const latestPlayer = players.reduce<ThreePlayerView | null>((latest, player) => {
-    if (player.actionCue !== 'all_in' || !player.actionKey) {
-      return latest
-    }
-
-    if (!latest) {
-      return player
-    }
-
-    return getActionOrderScore(player) >= getActionOrderScore(latest) ? player : latest
-  }, null)
-
-  if (!latestPlayer) {
-    return null
-  }
-
-  return {
-    actionKey: latestPlayer.actionKey,
-    playerId: latestPlayer.id,
-    nickname: latestPlayer.nickname,
-    visualSeat: latestPlayer.visualSeat,
-    amountLabel: getAllInAmountLabel(latestPlayer),
-    isHero: latestPlayer.isHero,
-  }
-}
-
-function getActionOrderScore(player: ThreePlayerView): number {
-  const source = player.lastActionId || player.actionKey
-  const numericParts = source.match(/\d+/g)
-
-  if (!numericParts?.length) {
-    return 0
-  }
-
-  return numericParts
-    .slice(-3)
-    .reduce((score, part) => score * 1000 + Number(part), 0)
-}
-
-function getAllInAmountLabel(player: ThreePlayerView): string | null {
-  const amountMatch = player.lastAction?.match(/\$([0-9][0-9,]*)/)
-
-  if (amountMatch?.[1]) {
-    return `$${amountMatch[1]}`
-  }
-
-  if (player.bet > 0) {
-    return `$${player.bet.toLocaleString()}`
-  }
-
-  return null
-}
-
 function getBlindRole(player: SeatPlayer): ThreeBlindRole {
   if (player.isBB) {
     return 'big'
@@ -775,10 +693,6 @@ function getBlindRole(player: SeatPlayer): ThreeBlindRole {
   }
 
   return null
-}
-
-function getVisualSeat(playerSeatIndex: number, heroSeatIndex: number): number {
-  return (playerSeatIndex - heroSeatIndex + 8) % 8
 }
 
 /**
@@ -823,36 +737,6 @@ function toThreeCard(card: Card, prefix: string, visible: boolean): ThreeCardVie
     suit: card.suit,
     visible,
   }
-}
-
-function getActionCue(lastAction: string): ThreeActionCue {
-  const normalized = lastAction.toLowerCase()
-
-  if (normalized.includes('fold')) {
-    return 'fold'
-  }
-
-  if (normalized.includes('check')) {
-    return 'check'
-  }
-
-  if (normalized.includes('all-in') || normalized.includes('all in')) {
-    return 'all_in'
-  }
-
-  if (normalized.includes('call')) {
-    return 'call'
-  }
-
-  if (normalized.includes('raise')) {
-    return 'raise'
-  }
-
-  if (normalized.includes('bet')) {
-    return 'bet'
-  }
-
-  return 'ready'
 }
 
 function getPhaseActionLabel(state: TableState): string {

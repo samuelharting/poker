@@ -71,3 +71,6 @@ export function isValidPrankEvent(raw: unknown): raw is PrankEvent {
     (event.rule === undefined || (HOUSE_SHOT_RULES as readonly string[]).includes(event.rule))
   )
 }
+
+/** Seconds after the server's event at which a shot is down: the head is all the way back (prankTimeline.ts). */
+export const SHOT_DOWN_AT = 1.95

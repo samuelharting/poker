@@ -73,6 +73,10 @@ vi.mock('@/components/table/PotDisplay', () => ({
 }))
 
 import { PokerTable } from '@/components/table/PokerTable'
+import { loadDesktopRoomView } from '@/lib/desktopRoomView'
+
+// The room page has this before it shows the table in 3D.
+await loadDesktopRoomView()
 
 function makeTableState(): TableState {
   return {
@@ -851,7 +855,7 @@ describe('PokerTable desktop 3D gate', () => {
       'utf8'
     )
 
-    expect(tableSource).toMatch(/createThreeEmoteReactions\(\s*socialState,\s*playerIds,\s*socialTick,\s*getEmoteGlyph,/)
+    expect(tableSource).toMatch(/roomView\.createThreeEmoteReactions\(\s*socialState,\s*playerIds,\s*socialTick,\s*getEmoteGlyph,/)
     expect(tableSource).toContain('emoteReactions={threeEmoteReactions}')
     expect(tableSource).toContain('selectedTargetId={targetEmotePlayerId}')
     expect(tableSource).toContain('onSelectPlayer={handleSelectEmoteTarget}')
@@ -867,8 +871,8 @@ describe('PokerTable desktop 3D gate', () => {
       'utf8'
     )
 
-    expect(tableSource).toContain('const latestAllInAnnouncement = allViewportTableView.allInAnnouncement')
-    expect(tableSource).toContain('const threeTableView = shouldRenderDesktopThree ? allViewportTableView : null')
+    expect(tableSource).toContain('threeTableView ? threeTableView.allInAnnouncement : getAllInAnnouncement(showdownPresentedState, yourId)')
+    expect(tableSource).toContain('const roomView = shouldRenderDesktopThree ? getDesktopRoomView() : null')
     expect(tableSource).toContain('setActiveAllInAnnouncement(latestAllInAnnouncement)')
     expect(tableSource).toContain('<AllInAnnouncement')
     expect(tableSource).toContain('className="all-in-announcement"')

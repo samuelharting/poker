@@ -84,7 +84,10 @@
   height: auto;
   max-width: none;
   margin: 0;
-  flex: 1 1 auto;
+  /* From 0px, not auto: with auto the browser first lays the table out with no
+     height, and .mobile-arena is a size container, so every seat and card was
+     styled twice over for any small change (30 ms instead of 0.3 ms). */
+  flex: 1 1 0px;
   min-height: 0;
   width: 100%;
   display: block;
@@ -1813,7 +1816,8 @@
   --chip-w: clamp(86px, 25cqw, 150px);
   --edge: 2px;
   position: relative;
-  flex: 1 1 auto;
+  /* 0px for the same reason as .table-stage above. */
+  flex: 1 1 0px;
   min-height: 0;
   container: arena / size;
 }

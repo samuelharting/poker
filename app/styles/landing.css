@@ -561,12 +561,6 @@
   border-top: 0;
 }
 
-.lp-is-gate > .room-loading-state {
-  display: grid;
-  place-items: center;
-  height: 100%;
-}
-
 /* ---- Tablet: one column, a bigger still --------------------------------- */
 
 @media (min-width: 600px) {
