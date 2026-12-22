@@ -5,7 +5,7 @@ import { buildRealisticHandGeometry, buildRiggedHandGeometry, realisticFlipShape
 import { getHandShapePoses } from '@/components/three/firstPersonHandMesh'
 import { createHeroRig, loadHandSource, stubLoaders, type HeroRig } from './support/heroHandsRig'
 import { getRailClearance, getRailFrame } from '@/components/three/firstPersonHands'
-import { CHECK_RAPS, FOLD_GRIP_AT, FOLD_RELEASE_AT, getHeroGestureSeconds, getHeroRakePull, getPilePush, HERO_CHIP_TRICK_SECONDS, getWagerTravelSeconds, HERO_RAKE, WAGER_DEPART_SECONDS } from '@/components/three/firstPersonHandPose'
+import { CHECK_RAPS, FOLD_GRIP_AT, FOLD_RELEASE_AT, getHeroGestureSeconds, getHeroPileHeight, getHeroRakePull, getPilePush, HERO_CHIP_TRICK_SECONDS, getWagerTravelSeconds, HERO_RAKE, WAGER_DEPART_SECONDS } from '@/components/three/firstPersonHandPose'
 import { CHIP_TRICK_HOLD_AT, CHIP_TRICK_LIFT, getChipTrickCarry, getChipTrickLift } from '@/components/three/avatarAnimator'
 import { getPokerActionMotionProfile } from '@/components/three/pokerActionPose'
 import type { ThreeActionCue } from '@/components/three/tableViewModel'
@@ -96,6 +96,32 @@ describe('hero bet: the chips move only under the fingers', () => {
   }
 })
 
+describe('hero bet: picked up off a stack of any height', () => {
+  for (const levels of [1, 5, 9, 14]) for (const chips of [1, 4, 9]) {
+    it(`${chips} chips off a pile ${levels} high`, async () => {
+      const rig = await createHeroRig()
+      const wager = rig.wager as unknown as { layoutCount: number; chipBasePositions: Array<{ x: number; y: number; z: number }>; handPushed: boolean; lift: number }
+      wager.layoutCount = chips
+      wager.chipBasePositions = Array.from({ length: chips }, (_, level) => ({ x: 0, y: 0.013 + level * 0.028, z: 0 }))
+      wager.handPushed = true
+      wager.lift = levels * 0.028
+      const travel = getWagerTravelSeconds(getPokerActionMotionProfile('call', { playerId: 'me', actionKey: '', wagerIntensity: 0.3 }))
+      let worst = 0
+      const motion = watch(rig, 95, e => ({ cue: 'call' as ThreeActionCue, elapsedMs: e * 1000, wagerShare: 0.05 }), e => {
+        const push = getPilePush(e, travel)
+        if (push < 0.001 || push > 0.999) return
+        const pile = new THREE.Vector3().lerpVectors(rig.wager.start, rig.wager.target, push)
+        pile.y = 0.4 + getHeroPileHeight(push, wager.lift) + chips * 0.014
+        // Within half a chip (seen from here) of the middle of the pile.
+        worst = Math.max(worst, gap(rig, screen(rig, pinch(rig, 1)), screen(rig, pile)))
+      })
+      expect(worst, JSON.stringify(motion)).toBeLessThan(0.09)
+      expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.09)
+      expect(motion.kick, JSON.stringify(motion)).toBeLessThan(0.04)
+    })
+  }
+})
+
 describe('hero check: the knuckles knock on the rail', () => {
   it('is clear of the rail between the raps and on it at each', async () => {
     const rig = await createHeroRig()
@@ -150,12 +176,16 @@ describe('hero win: the pot is drawn in by the fingers', () => {
     let worst = 0
     const motion = watch(rig, 200, e => ({ winnerSeconds: e }), e => {
       const pull = getHeroRakePull(e)
-      if (e < HERO_RAKE.pullFrom || pull > 0.999) return
-      const x = a.rakeMeetX + (a.rakeHomeX - a.rakeMeetX) * pull
-      const y = a.rakeMeetY + (a.rakeHomeY - a.rakeMeetY) * pull
-      for (const side of [1, -1] as const) worst = Math.max(worst, gap(rig, screen(rig, threeTips(rig, side)), new THREE.Vector3(x, y, 0)))
+      if (e < HERO_RAKE.gatherFrom + 0.02 || pull > 0.99) return
+      // (In world terms: the heap slides straight from the pot to the stack's foot, as the room moves it.)
+      const pot = (rig.scene as unknown as { pot: { group: THREE.Group; payoutTargets: THREE.Vector3[] } }).pot
+      const heap = screen(rig, new THREE.Vector3().lerpVectors(pot.group.position, pot.payoutTargets[0]!, pull))
+      const reach = Math.max(a.rakeHalfW, a.rakeHeapHalfW) * rig.camera.aspect
+      worst = Math.max(worst, gap(rig, screen(rig, threeTips(rig, 1)), heap) / reach)
+      // The left lets go early and never crosses the hero's cards.
+      if (pull < HERO_RAKE.leftOff * 0.3) worst = Math.max(worst, gap(rig, screen(rig, threeTips(rig, -1)), heap) / reach)
     })
-    expect(worst).toBeLessThan(0.15)
+    expect(worst).toBeLessThan(1.25)
     expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.075)
     expect(motion.kick, JSON.stringify(motion)).toBeLessThan(0.035)
   })

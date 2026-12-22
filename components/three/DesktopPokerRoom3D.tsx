@@ -134,8 +134,12 @@ import {
   getHeroDealTipWorld,
   updateHeroHands,
   type FirstPersonHands,
+  getHeroActionStyle,
+  getHeroReachDelay,
+  isWagerCarried,
+  RAKE_HEAP_RADIUS,
 } from './firstPersonHands'
-import { FOLD_RELEASE_AT as HERO_FOLD_RELEASE_AT, getHeroPushStyle, getHeroRakePull, HERO_CHIP_TRICK_SECONDS, HERO_RAKE, WAGER_DEPART_SECONDS } from './firstPersonHandPose'
+import { FOLD_RELEASE_AT as HERO_FOLD_RELEASE_AT, getHeroFoldTempo, getHeroPileHeight, getHeroPushStyle, getHeroRakeGather, getHeroRakePull, getPilePush, HERO_CHIP_TRICK_SECONDS, HERO_RAKE, WAGER_DEPART_SECONDS } from './firstPersonHandPose'
 import { CHILL_BLOOM_SCALE, applySceneMode, type SceneMode } from './sceneMode'
 import { createRoomTv } from './roomTv'
 import { createRoomLeaderboardBoard } from './roomLeaderboardBoard'
@@ -567,6 +571,11 @@ interface WagerRuntime {
   handPushed?: boolean
   /** An opponent's bet: the path it rides in their hand (avatarBetCarry.ts, seat space), or null for a slide. */
   carry?: BetCarryPlan | null
+  /** The hero's bet (see HeroWagerLike in firstPersonHands.ts). */
+  take?: THREE.Vector3 | null
+  lift?: number
+  pace?: number
+  newFrom?: number
   /** Flight plan of the bet in progress, WAGER_MOTION_STRIDE floats per chip: the pose it starts from, its delay, its kind. */
   motion: Float32Array
   /** Each chip's place (x, y, z) in the tidy stack that is pushed out, before it slumps to rest. */
@@ -642,6 +651,10 @@ interface PotRuntime {
   payoutSeed: number
   /** Per payout target: the hero's own hands rake these chips in (they move with the hands, see HERO_RAKE). */
   payoutRaked: boolean[]
+  /** The heap his hands sweep the pot into (bottom first), and half the pot's width before that (m). */
+  rakeHeap?: PotPileChip[]
+  rakeHalfW?: number
+  rakeTop?: number
   /** A split pot is cut into one pile per winner first: when the cut started (-inf: not divided). */
   divideStartedAt: number
   /** Per payout target: its pile's offset from the mound's middle (pot space x, z). */
@@ -1925,7 +1938,7 @@ interface SeatDealInfo {
   dealer?: { timing: DealTiming; x: number; z: number }
 }
 
-function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal: SeatDealInfo = { order: 0, count: 1 }) {
+function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal: SeatDealInfo = { order: 0, count: 1 }, heroHands: FirstPersonHands | null = null) {
   if (seat.visualSeat !== player.visualSeat) setSeatPosition(seat, player.visualSeat)
   updateRealisticSuitSeat(seat.avatarStyle, player.avatarProfile.outfit ?? seat.visualSeat)
   // Desktop is framed from the local player's chair. Their physical avatar would
@@ -1971,11 +1984,12 @@ function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal:
     const profile = getPokerActionMotionProfile(player.actionCue, { actionKey: player.actionKey, playerId: player.id, wagerIntensity: player.wagerIntensity })
     if (player.actionCue === 'fold' && player.isHero) {
       // The hero's fingers let go on their own gesture's clock (firstPersonHandPose poseFold's tempo).
-      const tempo = profile.foldStyle === 'snap' ? 1.25 : profile.foldStyle === 'toss' ? 1.05 : 0.9
+      const own = heroHands ? getHeroActionStyle(heroHands, 'fold') : null
+      const tempo = getHeroFoldTempo(own ? { foldStyle: own.fold, pace: own.pace } : profile)
       emitFoldSound(seat.root.position.x, seat.root.position.z, HERO_FOLD_RELEASE_AT / tempo, 0.5 / tempo)
     } else if (player.actionCue !== 'fold' || !seat.avatar) {
       // (A rigged seat's fold is heard from animateSeat, once it has picked how it folds.)
-      emitSeatActionSound(player.actionCue, seat.root.position.x, seat.root.position.z, profile.checkStyle === 'double')
+      emitSeatActionSound(player.actionCue, seat.root.position.x, seat.root.position.z, ((player.isHero && heroHands ? getHeroActionStyle(heroHands, 'check')?.check : null) ?? profile.checkStyle) !== 'single' && (player.isHero || profile.checkStyle === 'double'))
     }
   }
   seat.actionKey = player.actionKey
@@ -2126,7 +2140,7 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       order: dealOrder.get(player.id) ?? 0,
       count: Math.max(1, dealOrder.size),
       dealer: dealerInfo,
-    })
+    }, runtime.firstPersonHands)
     setSeatSocialStats(seat.social, player, view)
     // Personal chip stack: sized against the starting stack, from one short
     // column up to a chip tower. Winnings drop in once the payout has landed.
@@ -2142,7 +2156,7 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     const foldWin = isFoldWinSync(runtime, view)
     // A bet's chips stay on the stack until the hand has hold of them.
     const leaveDelay = grew || runtime.reducedMotion ? 0
-      : isWagerAction(player.actionCue) && runtime.wagers.get(player.id)?.actionKey !== player.actionKey ? getWagerDepartSeconds(player)
+      : isWagerAction(player.actionCue) && runtime.wagers.get(player.id)?.actionKey !== player.actionKey ? getWagerDepartSeconds(player) + (player.isHero ? getHeroReachDelay(runtime.firstPersonHands) : 0)
         : 0
     const delay = !grew ? leaveDelay : paying
       ? Math.max(0, runtime.pot.payoutStartedAt + (raked ? HERO_RAKE.pullFrom + HERO_RAKE.pullSeconds : landing) - now)
@@ -3212,8 +3226,12 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     const ownerSeat = runtime.seats.get(player.id)
     if (ownerSeat) {
       // Chips leave the player's own stack (where the hand grabs them).
-      ownerSeat.stack.group.getWorldPosition(wager.start)
-      wager.start.y = TABLE_WAGER_Y
+      // (Not under a pile the hero's hand is moving: it goes on from where it was picked up.)
+      if (!(wager.animating && wager.handPushed)) {
+        ownerSeat.stack.group.getWorldPosition(wager.start)
+        wager.start.y = TABLE_WAGER_Y
+        wager.take = ownerSeat.isHero && ownerSeat.stackFx.getTakePoint(heroTake) ? ownerSeat.stack.group.localToWorld(heroTake) : null
+      }
     } else {
       wager.start.copy(toVector3(getTableWagerStartPoint(visualSeat)))
     }
@@ -3233,7 +3251,8 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       // stack first (a posted blind has no reach, so it goes almost at once).
       blindPost = !isWagerAction(player.actionCue)
       wager.handPushed = !blindPost && Boolean(ownerSeat?.isHero) && runtime.firstPersonHands.root.visible && !runtime.reducedMotion
-      wager.startedAt = now + (blindPost ? 0.05 : getWagerDepartSeconds(player))
+      wager.pace = wager.handPushed ? getHeroActionStyle(runtime.firstPersonHands, player.actionCue)?.pace ?? 1 : 1
+      wager.startedAt = now + (blindPost ? 0.05 : getWagerDepartSeconds(player) + (wager.handPushed ? getHeroReachDelay(runtime.firstPersonHands) : 0))
       wager.carry = null
       wager.animating = true
       launch = true
@@ -3247,7 +3266,7 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       deliverToPot(runtime.pot, wager, now)
       // Raked in once the closing call is on its way; the caller's own pile is taken as it arrives.
       wager.collectStartedAt = now + (closingChips > 0
-        ? getWagerDepartSeconds(player) + (wager.handPushed ? getWagerTravelSeconds(wager, player) + HERO_LET_GO_SECONDS : getWagerTravelSeconds(wager, player) * CLOSING_SWEEP_AT)
+        ? (launch ? wager.startedAt - now : getWagerDepartSeconds(player)) + (wager.handPushed ? getWagerTravelSeconds(wager, player) + HERO_LET_GO_SECONDS : getWagerTravelSeconds(wager, player) * CLOSING_SWEEP_AT)
         : closing ? CLOSING_SWEEP_WAIT_SECONDS : foldWin ? FOLD_WIN_SWEEP_WAIT_SECONDS : 0)
       wager.collectCaptured = false
       wager.collectCount = getWagerChipCount(outAmount || wager.amount, view.bigBlind, wager.chipMeshes.length)
@@ -3307,6 +3326,15 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     }
     if (launch && chipCount > 0) {
       wager.flightSeed = hashMotionSeed(`${player.id}:${player.actionKey}:${bet}`)
+      // The hero picks one column's worth up off the top of the near pile; more is pushed along the felt.
+      wager.newFrom = chipCount > resting ? resting : 0
+      wager.lift = 0
+      const put = player.bet - previousAmount || closingChips
+      if (wager.handPushed && wager.take && isWagerCarried(player.actionCue, put / Math.max(1, put + player.stack), chipCount - wager.newFrom)) {
+        wager.lift = Math.max(0.02, wager.take.y - TABLE_WAGER_Y - (wager.neat[wager.newFrom * 3 + 1]! - CHIP_HEIGHT / 2))
+        wager.start.x = wager.take.x
+        wager.start.z = wager.take.z
+      }
       planWagerMotion(wager, resting, chipCount)
       if (!blindPost && !wager.handPushed && ownerSeat && !ownerSeat.isHero && !slump && !runtime.reducedMotion) planBetCarry(wager, ownerSeat, player, chipCount)
       emitWagerSound(getWagerStyle(wager), wager.startedAt - now, wager.target.x, wager.target.z, chipCount - resting, wager.motionProfile.wagerIntensity, getWagerTravelSeconds(wager), slump, runtime.reducedMotion)
@@ -3442,7 +3470,7 @@ function getWagerTravelSeconds(wager: WagerRuntime, player?: ThreePlayerView) {
     ? getPokerActionMotionProfile(player.actionCue, { actionKey: player.actionKey, playerId: player.id, wagerIntensity: player.wagerIntensity })
     : wager.motionProfile
   const style = !wager.handPushed && (player ? player.actionCue === 'all_in' : wager.slump) ? 'shove' : getHeroPushStyle(profile.wagerStyle)
-  return getWagerPushSeconds(style, profile.wagerIntensity) * (wager.handPushed ? 1 : OPPONENT_PUSH_STRETCH * (style === 'shove' ? 1 : getBetTempo(wager.playerId).pace))
+  return getWagerPushSeconds(style, profile.wagerIntensity) * (wager.handPushed ? wager.pace ?? 1 : OPPONENT_PUSH_STRETCH * (style === 'shove' ? 1 : getBetTempo(wager.playerId).pace))
 }
 /** Seconds from an action to its chips leaving the stack: the hero's hand is quick, everyone else has their own pace. */
 function getWagerDepartSeconds(player: ThreePlayerView) {
@@ -3652,6 +3680,7 @@ function settleWager(wager: WagerRuntime) {
 }
 
 const wagerPose = createChipPose()
+const heroTake = new THREE.Vector3()
 const wagerArcStart: [number, number, number] = [0, 0, 0]
 const wagerArcEnd: [number, number, number] = [0, 0, 0]
 const wagerArcPoint: [number, number, number] = [0, 0, 0]
@@ -3794,6 +3823,8 @@ function animateWagers(runtime: SceneRuntime, time: number, reducedMotion: boole
     // Now the pile rides under the pushing hand for its reach, then slides on alone and slows.)
     const along = wager.handPushed ? progress : getOpponentPushAlong(progress, Math.hypot(wager.target.x - wager.start.x, wager.target.z - wager.start.z))
     interpolateWagerArc(wagerArcStart, wagerArcEnd, THREE.MathUtils.clamp(along * 1.04, 0, 1), carryLift, wagerArcPoint)
+    // (The hero's pile is where his fingers have it: set down from the top of the stack, or slid over the cloth.)
+    if (wager.handPushed) wagerArcPoint[1] = wager.target.y + getHeroPileHeight(getPilePush(elapsed + WAGER_DEPART_SECONDS, duration), wager.lift ?? 0)
     // Offsets are worked out in world space; the group is turned to face along the betting line.
     const yawCos = Math.cos(wager.yaw)
     const yawSin = Math.sin(wager.yaw)
@@ -3983,12 +4014,11 @@ const RAKE_HOME_AT = HERO_RAKE.pullFrom + HERO_RAKE.pullSeconds
 const PAYOUT_ARC_PEAK = 0.6
 /** They stop this far short of the winner's stack (on the pot's side of it), spread over this radius. */
 const PAYOUT_STOP_SHORT = 0.24
-const PAYOUT_SPREAD = 0.11
+/** The hero's raked heap stops this far short of the top of his stack (its own reach and a column's). */
+const RAKE_STOP_SHORT = 0.46
 /** How hard the felt brakes them, and from where on their way they climb onto the stack. */
 const PAYOUT_FRICTION = 1.9
 const PAYOUT_CLIMB_FROM = 0.62
-/** The shove out to the hero's hands (their gesture is timed to it). */
-const HERO_SHOVE_FRICTION = 2.4
 
 /** Seconds from this payout's first chip leaving to the last one landing. */
 function getPotPayoutSeconds(pot: Pick<PotRuntime, 'payoutStagger' | 'payoutFlight' | 'payoutCount' | 'payoutLandAt'>) {
@@ -4089,9 +4119,11 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
         const towardX = pot.group.position.x - target.x
         const towardZ = pot.group.position.z - target.z
         const distance = Math.hypot(towardX, towardZ)
-        if (distance > PAYOUT_STOP_SHORT * 2) {
-          target.x += (towardX / distance) * PAYOUT_STOP_SHORT
-          target.z += (towardZ / distance) * PAYOUT_STOP_SHORT
+        // (The hero's own rake brings a whole heap: it stops with its edge at the stack's foot.)
+        const short = winner.isHero ? RAKE_STOP_SHORT : PAYOUT_STOP_SHORT
+        if (distance > short * 2) {
+          target.x += (towardX / distance) * short
+          target.z += (towardZ / distance) * short
         }
       } else {
         target = toVector3(getTableWagerStartPoint(toVisualSeat(winner.visualSeat)))
@@ -4101,6 +4133,19 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
     })
     pot.payoutHops = []
     pot.payoutRaked = winners.map(winner => winner.isHero && runtime.firstPersonHands.root.visible && !runtime.reducedMotion)
+    if (pot.payoutRaked.some(Boolean)) {
+      // The heap the hero's hands sweep his share into, and how wide the pot lies before they do.
+      pot.rakeHeap = getPotPileLayout(Math.ceil(pot.payoutCount / pot.payoutTargets.length), {
+        chipRadius: CHIP_RADIUS,
+        chipHeight: CHIP_HEIGHT,
+        radiusX: RAKE_HEAP_RADIUS,
+        radiusZ: RAKE_HEAP_RADIUS * 0.8,
+        seed: pot.payoutSeed,
+      })
+      pot.rakeTop = pot.rakeHeap.reduce((top, slot) => Math.max(top, slot.y), 0) + CHIP_HEIGHT / 2
+      pot.rakeHalfW = CHIP_RADIUS
+      for (let index = 0; index < pot.payoutCount; index += 1) pot.rakeHalfW = Math.max(pot.rakeHalfW, Math.abs(pot.chipBasePositions[index]!.x) + CHIP_RADIUS * 0.6)
+    }
     for (const target of pot.payoutTargets) {
       const span: [number, number] = [1, 0]
       getSegmentRectSpan(pot.group.position.x, pot.group.position.z, target.x, target.z, BOARD_KEEP_OUT, span)
@@ -4271,8 +4316,6 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
         chip.visible = false
         return
       }
-      const pileOrder = Math.floor(order / pot.payoutTargets.length)
-      const pileCount = Math.ceil(count / pot.payoutTargets.length)
       const progress = raked
         ? (elapsed > 0 ? THREE.MathUtils.clamp(elapsed / landAt, 0.001, 0.999) : 0)
         : THREE.MathUtils.clamp((elapsed - (landAt - pot.payoutFlight)) / pot.payoutFlight, 0, 1)
@@ -4292,14 +4335,18 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
       payoutLanding.fromArray(pot.payoutLand, index * 3)
       let eased: number
       if (raked) {
-        // Shoved out to where the hands cup round them, drawn home as a heap, then onto the stack one by one.
-        const angle = motionUnit(seed, 1) * Math.PI * 2
-        const radius = PAYOUT_SPREAD * Math.sqrt(motionUnit(seed, 2))
-        const heap = pileCount > 1 ? pileOrder / (pileCount - 1) : 0
-        payoutEnd.set(target.x + Math.cos(angle) * radius, target.y, target.z + Math.sin(angle) * radius)
-        eased = HERO_RAKE.meet * (1 - Math.pow(1 - THREE.MathUtils.clamp((elapsed - heap * 0.12) / HERO_RAKE.meetAt, 0, 1), HERO_SHOVE_FRICTION))
-          + (1 - HERO_RAKE.meet) * getHeroRakePull(elapsed - heap * 0.06)
-        payoutPoint.lerpVectors(payoutStart, payoutEnd, eased)
+        // It lies still until the hands are at its ends, is swept together between them, and goes with
+        // the hand to the foot of the stack; then its chips go up onto the stack one by one.
+        const slot = pot.rakeHeap?.[Math.floor(index / pot.payoutTargets.length)]
+        const swept = getHeroRakeGather(elapsed - (1 - Math.min(1, Math.abs(base.x) / Math.max(0.2, pot.rakeHalfW ?? 1))) * 0.07)
+        eased = getHeroRakePull(elapsed - motionUnit(seed, 1) * 0.045)
+        pot.group.getWorldPosition(payoutEnd)
+        payoutPoint.lerpVectors(payoutEnd, target, eased)
+        payoutPoint.x += base.x + ((slot?.x ?? 0) - base.x) * swept
+        payoutPoint.z += base.z + ((slot?.z ?? 0) - base.z) * swept
+        payoutPoint.y = pot.group.position.y + base.y + ((slot?.y ?? base.y) - base.y) * swept
+        // (Turned over and jostled as it is swept, flat again on the stack.)
+        eased = Math.max(swept * 0.4, eased)
         const hop = THREE.MathUtils.clamp(1 - (landAt - elapsed) / RAKE_HOP_SECONDS, 0, 1)
         if (hop > 0) {
           payoutPoint.lerp(payoutLanding, THREE.MathUtils.smoothstep(hop, 0, 1))
@@ -4317,7 +4364,7 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
       const hopIn = pot.payoutHops[targetIndex * 2] ?? 1
       const hopOut = pot.payoutHops[targetIndex * 2 + 1] ?? 0
       if (hopOut > hopIn) payoutPoint.y += getFeltHopLift(eased, hopIn, hopOut, PAYOUT_ARC_PEAK + (order % 4) * 0.03)
-      payoutPoint.y += Math.sin(progress * Math.PI) * 0.016
+      if (!raked) payoutPoint.y += Math.sin(progress * Math.PI) * 0.016
       pot.group.worldToLocal(payoutPoint)
       chip.position.copy(payoutPoint)
       // Lies down flat and turns a little as it skids.
