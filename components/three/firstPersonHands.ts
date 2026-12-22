@@ -12,6 +12,7 @@ import {
   REST_Y,
   followHandPose,
   HAND_DEPTH,
+  REST_DEPTH,
   REST_PITCH,
   createHandVelocity,
   type HandVelocity,
@@ -258,7 +259,7 @@ export const CARDS_SHOWN = { depth: 0.62, tilt: 0.62, dy: 0.05 }
  * from the lens, the overlap of the two, how far they are askew, and how far left of them the
  * left wrist rests (px at an 850 px tall view): beside them, thumb by their edge, never through them.
  */
-export const CARDS_ON_RAIL = { y: -0.53, depth: 0.78, shift: 0.62, skew: 0.2, restLeftPx: 150 }
+export const CARDS_ON_RAIL = { y: -0.53, depth: 0.78, shift: 0.62, skew: 0.2, restLeftPx: 184 }
 /**
  * The muck: where the hero's folded cards land (screen NDC of the spot on the felt, left of the
  * pot readout and in front of the pot), how big they are there (world units: the table's own
@@ -972,14 +973,28 @@ const castLight = new THREE.Vector3()
 const castProjection = new THREE.Matrix4()
 
 /**
- * The plane a hand's shadows fall on: the rail's (the top of the hole cards lying on it, so a shadow
- * crosses them too), or just under the hand when it is well above the rail (a hand out over the
- * felt pushing chips is on the table there, further off). Returns its height along the rail's up.
+ * Where the leather is under a resting hand, as one plane: under its fingertips just past the crest
+ * (`forward`, `up`: m from where the cards lie), falling away toward the player at `slope`, so that all
+ * of the hand is above it and its shadow is never drawn across the hand itself.
  */
-function getShadowPlane(mesh: THREE.Mesh, look: number) {
-  const rail = restLevel + (peekLevel - restLevel) * look + (2.06 * HOLE_CARD_THICKNESS) * HOLE_CARD_WIDTH + 0.0006
-  return Math.max(rail, mesh.position.dot(railUp) - 0.05 * HAND_SCALE)
+const UNDER_LYING = { forward: 0.085, up: 0.0158, slope: 0.43 }
+/** A hand that lies there shuts more of the light out under it than one just over the rail: its shadows are this much darker. */
+const LYING_SHADE = 0.5
+
+/**
+ * The plane a hand's shadows fall on: the rail's (the top of the hole cards lying on it, so a shadow
+ * crosses them too; the leather itself under a hand that lies there), or just under the hand when it is
+ * well above the rail (a hand out over the felt pushing chips is on the table there, further off).
+ * Writes its normal, returns how far along it the plane is.
+ */
+function getShadowPlane(mesh: THREE.Mesh, look: number, normal: THREE.Vector3) {
+  const rest = lying[mesh.scale.x < 0 ? 1 : 0]!
+  normal.copy(railUp).addScaledVector(railForward, -UNDER_LYING.slope * rest).normalize()
+  const cards = (2.06 * HOLE_CARD_THICKNESS) * HOLE_CARD_WIDTH + 0.0006
+  shadowOn.copy(restSpot).addScaledVector(railForward, UNDER_LYING.forward).addScaledVector(railUp, (peekLevel - restLevel) * look + cards + (UNDER_LYING.up - cards) * rest)
+  return Math.max(shadowOn.dot(normal), mesh.position.dot(normal) - 0.05 * HAND_SCALE)
 }
+const shadowOn = new THREE.Vector3()
 
 /** 1 for a hand lying on the rail, falling to 0 as it rises off it (fists in the air on a win). */
 function getGrounded(pose: HandPose) {
@@ -998,13 +1013,13 @@ function applyHandCast(cast: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose, look:
   cast.visible = mesh.visible && strength > 0.02
   if (!cast.visible) return
   // World up, and "toward the player along the table", in the camera's frame (the hands' parent).
-  castNormal.copy(railUp)
+  const plane = getShadowPlane(mesh, look, castNormal)
   castBack.copy(railForward).negate()
   castSide.copy(railRight).negate()
   const inward = mesh.position.x > 0 ? 1 : -1
-  castLight.copy(castNormal).multiplyScalar(-1).addScaledVector(castBack, CAST_LIGHT.back).addScaledVector(castSide, -inward * CAST_LIGHT.inward).normalize()
+  castLight.copy(railUp).multiplyScalar(-1).addScaledVector(castBack, CAST_LIGHT.back).addScaledVector(castSide, -inward * CAST_LIGHT.inward).normalize()
   const d = castLight.dot(castNormal)
-  const k = getShadowPlane(mesh, look) / d
+  const k = plane / d
   const n = castNormal
   const l = castLight
   castProjection.set(
@@ -1019,7 +1034,7 @@ function applyHandCast(cast: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose, look:
   const influences = mesh.morphTargetInfluences
   const own = cast.morphTargetInfluences
   if (influences && own) for (let index = 0; index < influences.length; index += 1) own[index] = influences[index]!
-  ;(cast.material as THREE.MeshBasicMaterial).opacity = HAND_CAST_OPACITY * strength
+  ;(cast.material as THREE.MeshBasicMaterial).opacity = HAND_CAST_OPACITY * strength * (1 + LYING_SHADE * lying[mesh.scale.x < 0 ? 1 : 0]!)
 }
 
 /** How dark the contact shadow gets under a resting hand (the cast shadow above carries the shape). */
@@ -1043,7 +1058,7 @@ function applyHandShadow(shadow: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose, l
   const strength = getGrounded(pose)
   shadow.visible = mesh.visible && strength > 0.02
   if (!shadow.visible) return
-  shadowUp.copy(railUp)
+  const plane = getShadowPlane(mesh, look, shadowUp)
   // The fingers' direction, flattened into the table plane.
   shadowFingers.set(0, 0, -1).applyQuaternion(mesh.quaternion)
   shadowForward.copy(shadowFingers).addScaledVector(shadowUp, -shadowFingers.dot(shadowUp))
@@ -1054,12 +1069,12 @@ function applyHandShadow(shadow: THREE.Mesh, mesh: THREE.Mesh, pose: HandPose, l
   shadow.quaternion.setFromRotationMatrix(shadowBasis)
   // Under the palm, dropped straight onto the plane, a touch toward the player: the bulb hangs ahead of the hero.
   shadow.position.copy(mesh.position).addScaledVector(shadowFingers, 0.05 * HAND_SCALE)
-  shadow.position.addScaledVector(shadowUp, getShadowPlane(mesh, look) - shadow.position.dot(shadowUp)).addScaledVector(shadowForward, -0.012 * HAND_SCALE)
+  shadow.position.addScaledVector(shadowUp, plane - shadow.position.dot(shadowUp)).addScaledVector(shadowForward, -0.012 * HAND_SCALE)
   // A hand on its edge (guarding the cards, a fist) covers a narrower strip.
   shadowSide.set(1, 0, 0).applyQuaternion(mesh.quaternion)
   const onEdge = Math.min(1, Math.abs(shadowSide.dot(shadowUp)) / 0.8)
   shadow.scale.set(HAND_SHADOW_WIDTH * HAND_SCALE * (1 - 0.45 * onEdge), 1, HAND_SHADOW_LENGTH * HAND_SCALE)
-  ;(shadow.material as THREE.MeshBasicMaterial).opacity = HAND_SHADOW_OPACITY * strength
+  ;(shadow.material as THREE.MeshBasicMaterial).opacity = HAND_SHADOW_OPACITY * strength * (1 + LYING_SHADE * lying[mesh.scale.x < 0 ? 1 : 0]!)
 }
 
 /** The hand's own vertices (not the forearm) that can touch the rail: every other one, by geometry. */
@@ -1086,7 +1101,7 @@ const seatPoint = new THREE.Vector3()
  * `edgeF` (nothing rests there: a wrist past the edge hangs in front of the rail). `lift`: the gap
  * a resting hand keeps (no shading seam). `on`: 0 turns the seating off (dev).
  */
-export const SEAT = { crest: 0.017, crestF: 0.07, rise: 0.075, fall: 1.6, edgeF: -0.004, lift: -0.0008, on: 1 }
+export const SEAT = { crest: 0.017, crestF: 0.07, rise: 0.075, fall: 1.6, edgeF: 0.02, lift: -0.0008, on: 1 }
 /** The rail's height (see SEAT) at `f` metres ahead of the cards' spot. */
 export function getRailTop(f: number) {
   const t = SEAT
@@ -1148,10 +1163,13 @@ export function getRailClearance(mesh: THREE.Mesh, origin: THREE.Vector3, up: TH
  * into it. Only at rest (it fades out as the hand leaves its resting place, lifts, grips or gives
  * the finger), so moves start and end on the rail without a jump.
  */
+/** How much each hand (right, left) lies on the rail this frame, 0..1. */
+const lying = [0, 0]
 function seatOnRail(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1) {
   if (!mesh.visible) return
   const near = (value: number, soft: number, hard: number) => 1 - smoothstep01((Math.abs(value) - soft) / (hard - soft))
-  const w = getGrounded(pose) * near(pose.y - getRestY(side), 0.03, 0.1) * near(pose.depth - HAND_DEPTH, 0.03, 0.1) * (1 - clamp(pose.air, 0, 1)) * (1 - clamp(pose.flip, 0, 1)) * (1 - clamp(pose.hold, 0, 1))
+  const w = getGrounded(pose) * near(pose.y - getRestY(side), 0.03, 0.1) * near(pose.depth - REST_DEPTH, 0.03, 0.1) * (1 - clamp(pose.air, 0, 1)) * (1 - clamp(pose.flip, 0, 1)) * (1 - clamp(pose.hold, 0, 1))
+  lying[side === 1 ? 0 : 1] = w
   if (w <= 0.001 || !SEAT.on) return
   const gap = getRailClearance(mesh, restSpot, railUp, railForward) - SEAT.lift
   if (!Number.isFinite(gap)) return
@@ -1671,6 +1689,8 @@ function mixJoints(hands: FirstPersonHands, side: 1 | -1, dt: number, snap: bool
  * takes up the difference, so a hand that cocks, dips or turns does it at the wrist.
  */
 export const ELBOW = { x: 0.36, y: -0.6, z: -0.24 }
+/** ...and where a resting arm's elbow is instead, from there: out to the side and a little forward, so forearm and hand lie in one line. */
+const ELBOW_AT_REST = { x: 0.12, y: -0.04, z: -0.015 }
 const elbowAt = new THREE.Vector3()
 const elbowHeld = new THREE.Vector3()
 const elbowQuat = new THREE.Quaternion()
@@ -1682,7 +1702,8 @@ function aimArm(hands: FirstPersonHands, side: 1 | -1) {
   // (The punch and the raised finger turn hand and forearm as one: they are built that way.)
   const weight = (1 - smoothstep01(clamp(shown.punch, 0, 1))) * (1 - smoothstep01(clamp(shown.flip, 0, 1)))
   // (A hand out over the table lifts its elbow: the sleeve passes over the rail and the cards, not through them.)
-  elbowAt.set(ELBOW.x * side, ELBOW.y + 0.22 * clamp(shown.air, 0, 1), ELBOW.z)
+  const rest = lying[side === 1 ? 0 : 1]!
+  elbowAt.set((ELBOW.x + ELBOW_AT_REST.x * rest) * side, ELBOW.y + ELBOW_AT_REST.y * rest + 0.22 * clamp(shown.air, 0, 1), ELBOW.z + ELBOW_AT_REST.z * rest)
   const held = side === 1 ? hands.override.right : hands.override.left
   if (held?.elbow) elbowAt.lerp(elbowHeld.fromArray(held.elbow), clamp(held.weight, 0, 1))
   elbowAt.sub(mesh.position).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
@@ -2407,7 +2428,7 @@ function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame) {
   const dealLeft = clamp(toNdcX(clearLeftPx), -0.52, -0.22)
   hands.layoutTarget.dealRightX = dealRight
   hands.layoutTarget.dealLeftX = dealLeft
-  const clearance = 104 * handPx
+  const clearance = 130 * handPx
   // Left hand just left of the cards; right hand just right of them, tucked toward the tray when it
   // is close but never under the cards (a hand half under the card row is a ghost, one half under the
   // tray's glass is still seen).
@@ -2417,7 +2438,7 @@ function measureLayout(hands: FirstPersonHands, frame: HeroHandsFrame) {
   anchors.aspect = width / Math.max(1, height)
   // The right hand rests just left of the chip stack, its fingertips by the stack's near corner
   // (straight under it, the chips stood on the back of the hand).
-  hands.layoutTarget.restRightX = clamp(toNdcX(clamp(trayLeft - REST_RIGHT_FROM_TRAY_PX * handPx, cardsRight + 72 * handPx, cardsRight + clearance)), 0.12, 0.6)
+  hands.layoutTarget.restRightX = clamp(toNdcX(clamp(trayLeft - REST_RIGHT_FROM_TRAY_PX * handPx, cardsRight + 98 * handPx, cardsRight + clearance)), 0.12, 0.6)
 }
 
 /** How far left of the action tray the right hand rests (px at an 850 px tall view). */
@@ -3196,7 +3217,7 @@ function applyOverride(shown: HandPose, velocity: HandVelocity, override: HandOv
 function isHandBusy(pose: HandPose, side: 1 | -1, anchors: HeroHandsAnchors) {
   return pose.show < 0.9 || pose.hold > 0.05 || pose.punch > 0.01 || pose.flip > 0.01 || pose.bird > 0.01
     || Math.abs(pose.x - getRestX(side, anchors)) > 0.04 || Math.abs(pose.y - getRestY(side)) > 0.04
-    || Math.abs(pose.depth - HAND_DEPTH) > 0.05
+    || Math.abs(pose.depth - REST_DEPTH) > 0.05
 }
 
 /**

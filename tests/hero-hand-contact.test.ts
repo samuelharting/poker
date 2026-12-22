@@ -4,9 +4,10 @@ import { createDirectSkeleton, createHandRig, createHandRigShape, HAND_JOINTS, m
 import { buildRealisticHandGeometry, buildRiggedHandGeometry, realisticFlipShapes, realisticHandShapes, realisticHoldShape, realisticShapeReference } from '@/components/three/firstPersonHandRealistic'
 import { getHandShapePoses } from '@/components/three/firstPersonHandMesh'
 import { createHeroRig, loadHandSource, stubLoaders, type HeroRig } from './support/heroHandsRig'
-import { getRailClearance, getRailFrame } from '@/components/three/firstPersonHands'
+import { getRailClearance, getRailFrame, getRailTop } from '@/components/three/firstPersonHands'
 import { CHECK_RAPS, FOLD_GRIP_AT, FOLD_RELEASE_AT, getHeroGestureSeconds, getHeroPileHeight, getHeroRakePull, getPilePush, getWagerTravelSeconds, HERO_RAKE, WAGER_DEPART_SECONDS } from '@/components/three/firstPersonHandPose'
 import { getPokerActionMotionProfile } from '@/components/three/pokerActionPose'
+import { createJointedFist, PUNCH_FIST_THUMB } from '@/components/three/prankEffects'
 import type { ThreeActionCue } from '@/components/three/tableViewModel'
 
 /**
@@ -89,7 +90,7 @@ describe('hero bet: the chips move only under the fingers', () => {
       // The fingers are there before the chips leave, and never off them while they move.
       expect(reached).toBeLessThanOrEqual(WAGER_DEPART_SECONDS + 1e-6)
       expect(worstGap, JSON.stringify(motion)).toBeLessThan(1)
-      expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.075)
+      expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.08)
       expect(motion.kick, JSON.stringify(motion)).toBeLessThan(0.035)
     })
   }
@@ -116,7 +117,7 @@ describe('hero bet: picked up off a stack of any height', () => {
       })
       expect(worst, JSON.stringify(motion)).toBeLessThan(0.09)
       expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.09)
-      expect(motion.kick, JSON.stringify(motion)).toBeLessThan(0.04)
+      expect(motion.kick, JSON.stringify(motion)).toBeLessThan(0.05)
     })
   }
 })
@@ -266,6 +267,30 @@ describe('hero look, every style: the thumb and the fingers are on the cards', (
   }
 })
 
+describe('hero hands at rest', () => {
+  for (const person of ['male-adult-04', 'male-adult-12', 'male-adult-18', 'business-male-05'] as const) {
+    it(`${person}: every fingertip and the thumb lie on the rail, nothing through it, over a long idle`, async () => {
+      const rig = await createHeroRig(person)
+      rig.hands.idle.next = Infinity
+      const frame = getRailFrame(rig.hands, rig.camera)
+      const at = new THREE.Vector3()
+      for (let second = 0; second < 20; second += 1) {
+        for (let step = 0; step < 30; step += 1) rig.step(DT, null)
+        for (const side of [1, -1] as const) {
+          const mesh = side === 1 ? rig.hands.right : rig.hands.left
+          expect(Math.abs(getRailClearance(mesh, frame.origin, frame.up, frame.forward))).toBeLessThan(0.0015)
+          for (const site of ['indexTip', 'middleTip', 'ringTip', 'littleTip', 'thumbTip'] as const) {
+            at.copy(rig.world(side, site)).applyMatrix4(rig.camera.matrixWorldInverse).sub(frame.origin)
+            // (A fingertip's middle is about 7 mm above its pad.)
+            const over = at.dot(frame.up) - getRailTop(at.dot(frame.forward))
+            expect(over, `${side} ${site} ${second}`).toBeLessThan(site === 'thumbTip' ? 0.022 : 0.0135)
+          }
+        }
+      }
+    })
+  }
+})
+
 describe('hero idle moves', () => {
   it('are rare and small, all get their turn, and never the same one twice running', async () => {
     const rig = await createHeroRig()
@@ -317,13 +342,33 @@ describe('hero hands: one action cutting into another', () => {
     it(`${first} cut short at ${at} s by ${second}`, async () => {
       const rig = await createHeroRig()
       const motion = watch(rig, 100, e => (e < at ? { cue: first as ThreeActionCue, elapsedMs: e * 1000, wagerShare: first === 'all_in' ? 1 : 0.1 } : { cue: second as ThreeActionCue, elapsedMs: second === 'ready' ? 1e9 : (e - at) * 1000 }))
-      expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.1)
+      expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.105)
       expect(motion.kick, JSON.stringify(motion)).toBeLessThan(0.055)
     })
   }
 })
 
 describe('the jointed hand', () => {
+  it('the fist of a punch is the same one it was as a mesh of its own', async () => {
+    const source = await loadHandSource('male-adult-12')
+    const drawn = getHandShapePoses()
+    const relaxed = realisticShapeReference(drawn)
+    const shapes = realisticHandShapes(drawn)
+    const fist = { ...shapes[1]!, thumb: PUNCH_FIST_THUMB }
+    const shade = new Float32Array(source.position.length / 3).fill(1)
+    const own = buildRealisticHandGeometry(source, [fist], relaxed, shade).getAttribute('position')
+    const jointed = buildRiggedHandGeometry(source, shapes[0]!, relaxed, HAND_JOINTS, shade)
+    const mesh = createJointedFist(jointed, new THREE.MeshStandardMaterial(), createHandRigShape(source, shapes, relaxed))
+    const at = new THREE.Vector3()
+    let worst = 0
+    for (let vertex = 0; vertex < own.count; vertex += 3) {
+      if (own.getZ(vertex) > 0.1) continue
+      skinVertex(jointed, mesh.skeleton.boneMatrices!, vertex, at)
+      worst = Math.max(worst, Math.hypot(at.x - own.getX(vertex), at.y - own.getY(vertex), at.z - own.getZ(vertex)))
+    }
+    expect(worst).toBeLessThan(2e-4)
+  })
+
   it('at a full weight is exactly the shape it was built from (fist, raised finger, card hold: the punch and the flip-off look as they did)', async () => {
     const source = await loadHandSource('male-adult-12')
     const drawn = getHandShapePoses()

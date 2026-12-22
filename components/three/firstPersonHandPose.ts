@@ -170,37 +170,32 @@ const K = HAND_SIZE / 0.66
 /** Hands sit this far in front of the lens: close enough to read as yours, never near the 0.1 clip plane. */
 export const HAND_DEPTH = 0.72
 export const MIN_HAND_DEPTH = 0.45
-/** Fingers lean up the screen this much when the hand lies on the rail. */
+/** Fingers lean up the screen this much when a hand works off the rail (the gestures' own level). */
 export const REST_PITCH = 0.62
 /**
- * Resting hands: wrists on the near edge of the rail either side of the hole
- * cards, high enough that the whole hand, the wrist and the cuff are in view
- * (not just fingertips over the bottom edge of the screen).
+ * Resting hands lie on the rail either side of the hole cards: the heel of the hand against its near
+ * edge, the fingers over the crest with their pads on the leather, the forearm coming up to it from
+ * the player's side in one line with the hand. Where the wrist is (NDC, metres from the lens) and how
+ * the hand is turned were searched with the fingers themselves (REAL_LIE in firstPersonHandRealistic.ts)
+ * against the rail as measured in the room; the rig then lays each person's hand down on it.
  */
-export const REST_Y = -0.58
+export const REST_Y = -0.594
+export const REST_DEPTH = 0.722
 export const REST_X = 0.3
-/** Resting hands turn in toward the cards, so the forearms run out to the elbows instead of straight down the screen. */
+/** A working hand's own turn in toward the cards (the gestures start and end on it). */
 export const REST_YAW_RIGHT = 0.3
-export const REST_YAW_LEFT = 0.78
-/**
- * The two hands do not rest as mirror images. The right is the working hand:
- * it sits up by the hole cards, flat and ready. The left is parked: a little
- * further out and nearer the player, the forearm lying more across the rail,
- * the hand rolled onto its outer edge with the fingers loosely curled.
- */
+/** How the two hands lie. Not mirror images: the left is turned in a little more, and lies a little further out. */
+export const LIE_PITCH_RIGHT = 0.478
+export const LIE_YAW_RIGHT = 0.7
+export const REST_ROLL_RIGHT = 0.216
+export const REST_YAW_LEFT = 0.8
+export const REST_PITCH_LEFT = 0.466
+export const REST_ROLL_LEFT = 0.2
 export const REST_LEFT_OUT = 0.045
-export const REST_LEFT_DROP = 0.022
-export const REST_PITCH_LEFT = 0.5
-export const REST_ROLL_RIGHT = 0.34
-export const REST_ROLL_LEFT = 0.66
-/** ...and half closed (the cupped shape), as if round something that is not there. */
-export const REST_RAKE_LEFT = 0.55
-/** The left hand lies beside the hole cards, fingers loosely curled (it never lies on them: see CARDS_ON_RAIL.restLeftPx). */
-export const REST_FIST_LEFT = 0.04
-/** The working hand lies loose by the chips: rolled a little onto its outer edge, fingers softly curled, never spread flat and stiff. */
-export const REST_FIST_RIGHT = 0.05
-/** It rests a touch nearer the player than the top of the rail (it lies on the padding, it does not hover over the felt). */
-export const REST_RIGHT_DROP = 0.005
+export const REST_LEFT_DROP = 0
+export const REST_RIGHT_DROP = 0.006
+/** The left's fingers are a touch more bent than the right's. */
+export const REST_RAKE_LEFT = 0
 /**
  * On the hero's turn the right hand comes off its rest a little toward the
  * chips (up the rail, wrist lifted, index and middle finger raised): ready to
@@ -511,11 +506,11 @@ export function getRestY(side: 1 | -1): number {
 function setRest(hand: HandPose, side: 1 | -1, anchors: HeroHandsAnchors) {
   hand.x = getRestX(side, anchors)
   hand.y = getRestY(side)
-  hand.depth = HAND_DEPTH
-  hand.pitch = side === 1 ? REST_PITCH : REST_PITCH_LEFT
-  hand.yaw = side === 1 ? REST_YAW_RIGHT : REST_YAW_LEFT
+  hand.depth = REST_DEPTH
+  hand.pitch = side === 1 ? LIE_PITCH_RIGHT : REST_PITCH_LEFT
+  hand.yaw = side === 1 ? LIE_YAW_RIGHT : REST_YAW_LEFT
   hand.roll = side === 1 ? REST_ROLL_RIGHT : REST_ROLL_LEFT
-  hand.fist = side === 1 ? REST_FIST_RIGHT : REST_FIST_LEFT
+  hand.fist = 0
   hand.open = 0
   hand.pinch = 0
   hand.flutter = 0
@@ -777,7 +772,7 @@ function applyOwnPunch(input: HeroHandsInput, out: HeroHandsPose) {
     left.y += PUNCH_GUARD.up * guard - PUNCH_GUARD.press * press
     left.yaw += PUNCH_GUARD.yaw * guard
     left.pitch -= PUNCH_GUARD.pitch * press
-    left.fist = lerp(left.fist, REST_FIST_LEFT * 0.5, guard)
+    left.fist = lerp(left.fist, 0, guard)
     left.open = Math.max(left.open, PUNCH_GUARD.spread * guard)
     left.flutter *= 1 - guard
   }
@@ -830,7 +825,7 @@ function poseReceive(received: { seconds: number; count: number }, left: HandPos
   left.yaw += 0.03 * w
   left.pitch -= 0.06 * tap
   // Only a little flatter than at rest: straightened out, the fingers reached over the near card.
-  left.fist = lerp(left.fist, REST_FIST_LEFT * 0.5, flat * full)
+  left.fist = lerp(left.fist, 0, flat * full)
   left.open = Math.max(left.open, 0.08 * flat * full)
 }
 
@@ -1057,16 +1052,17 @@ function poseIdle(input: HeroHandsInput, out: HeroHandsPose) {
   out.left.pitch += breathLeft * 0.012
   out.right.roll += Math.sin(t * 0.43) * 0.012
   out.left.roll += Math.sin(t * 0.39 + 1.7) * 0.012
-  out.right.fist += 0.02 + 0.03 * Math.sin(t * 0.7)
-  out.left.fist += 0.03 + 0.035 * Math.sin(t * 0.6 + 2)
+  // (Small: the hands lie on the rail, and the fingertips stay on it.)
+  out.right.fist += 0.008 + 0.008 * Math.sin(t * 0.7)
+  out.left.fist += 0.008 + 0.008 * Math.sin(t * 0.6 + 2)
   // Every so often the fingers settle: they ease open a touch and close again over a couple of
   // seconds (each hand on its own clock), the way a resting hand re-seats itself.
-  out.right.fist += 0.07 * settle(t, 11.3, 2.1)
-  out.left.fist -= 0.06 * settle(t, 13.7, 7.9)
+  out.right.fist += 0.02 * settle(t, 11.3, 2.1)
+  out.left.fist += 0.018 * settle(t, 13.7, 7.9)
   out.right.roll -= 0.025 * settle(t, 11.3, 2.1)
   // Fingers never quite still, never lifted stiff: a slow, small drift around the resting curl.
-  out.right.flutter = 0.22 * Math.sin(t * 0.52 + 0.4) * Math.sin(t * 0.21)
-  out.left.flutter = 0.3 * Math.sin(t * 0.47 + 2.1) * Math.sin(t * 0.19 + 1)
+  out.right.flutter = 0.06 * Math.sin(t * 0.52 + 0.4) * Math.sin(t * 0.21)
+  out.left.flutter = 0.07 * Math.sin(t * 0.47 + 2.1) * Math.sin(t * 0.19 + 1)
   // Now and then the weight drifts onto one forearm: both hands slide a touch the same
   // way and the loaded wrist rolls in (slow, irregular, never a loop you can spot).
   const shift = Math.sin(t * 0.23 + 0.7) * Math.sin(t * 0.11)
@@ -1748,8 +1744,8 @@ function poseDeal(deal: HeroDealInput, out: HeroHandsPose, anchors: HeroHandsAnc
   const left = out.left
   right.x = lerp(right.x, anchors.dealRightX - 0.03 * deal.cock + 0.02 * deal.snap, w)
   right.y = lerp(right.y, anchors.dealRightY - 0.05 * deal.cock + 0.07 * deal.snap, w)
-  right.pitch = REST_PITCH + w * (0.12 - 0.28 * deal.cock + 0.35 * deal.snap)
-  right.yaw = REST_YAW_RIGHT + w * 0.06
+  right.pitch = lerp(right.pitch, REST_PITCH + 0.12 - 0.28 * deal.cock + 0.35 * deal.snap, w)
+  right.yaw = lerp(right.yaw, REST_YAW_RIGHT + 0.06, w)
   // (A quick deal is one card every 0.085 s: through the springs alone the snaps ran together.)
   right.direct = 0.4 * w
   right.pinch = deal.pinch * w
@@ -1760,7 +1756,7 @@ function poseDeal(deal: HeroDealInput, out: HeroHandsPose, anchors: HeroHandsAnc
   left.pitch = lerp(REST_PITCH_LEFT, REST_PITCH + 0.08, w)
   left.yaw = lerp(REST_YAW_LEFT, REST_YAW_RIGHT + 0.04, w)
   left.roll = lerp(REST_ROLL_LEFT, 0.08, w)
-  left.fist = lerp(REST_FIST_LEFT, 0.5 * deal.holdLeft, w)
+  left.fist = 0.5 * deal.holdLeft * w
 }
 
 function poseFlick(f: number, hand: HandPose, anchors: HeroHandsAnchors) {
@@ -1770,8 +1766,8 @@ function poseFlick(f: number, hand: HandPose, anchors: HeroHandsAnchors) {
   const back = smooth((f - 0.62) / 0.35)
   const hold = reach * (1 - back)
   blendTo(hand, anchors.cardsX + 0.24, -0.5, hold)
-  hand.pitch = REST_PITCH + 0.1 * hold
-  hand.yaw = REST_YAW_RIGHT + 0.1 * hold
+  hand.pitch = lerp(hand.pitch, REST_PITCH + 0.1, hold)
+  hand.yaw = lerp(hand.yaw, REST_YAW_RIGHT + 0.1, hold)
   hand.pinch = hold * (1 - snap)
   hand.open = snap * (1 - back) * 0.9
   hand.fist = 0

@@ -482,27 +482,29 @@ function shapeOf(source: RealisticHandSource, spec: HandPoseSpec, relaxed: HandP
 }
 
 /**
- * A real hand at rest on the rail.
- * `fan`: the sideways turn of each finger (rad about the back-of-hand axis, index to little finger)
- * on top of the body's own bind pose, whose fingers are spread: these draw them in toward the
- * middle finger, so a resting hand's fingers lie nearly together.
- * `curls`: per finger (knuckle, middle, tip joints): long fingers, gently curved along their length
- * and lying on the padding (more curl read as a claw or a half-clenched fist, knuckles up), each
- * finger a little different, the little finger curling most.
- * `thumbOut`, `thumbYaw`, `thumbCurl`: the thumb against the drawn hand's relaxed thumb: swung out
- * from the index finger and lifted so it lies beside the hand on the rail, not hanging under it.
+ * What the opening, pinching and other loose shapes have of a real hand's fan and thumb (the hand at
+ * rest is REAL_LIE). `fan`: the sideways turn of each finger (rad about the back-of-hand axis, index to
+ * little finger); `thumbOut`, `thumbYaw`, `thumbCurl`: the thumb against the drawn hand's relaxed one.
  */
 export const REAL_REST = {
   fan: [-0.03, -0.02, 0.02, 0.05] as [number, number, number, number],
-  curls: [
-    [0.12, 0.35, 0.18],
-    [0.17, 0.41, 0.22],
-    [0.23, 0.47, 0.26],
-    [0.31, 0.53, 0.3],
-  ] as Array<[number, number, number]>,
   thumbOut: -0.02,
   thumbYaw: [0, 0, 0] as [number, number, number],
   thumbCurl: [-0.36, 0.08, 0.1] as [number, number, number],
+}
+
+/**
+ * The hand as it lies on the rail with nothing to do, and so what is on screen most of the time: the
+ * heel against the near edge, the fingers over the crest with their pads down on the leather, one soft
+ * even curl from the index to the little finger, close together, the thumb down beside the index.
+ * Searched against the real rail's own profile (measured in the room) and all four people's hands at
+ * once, together with how the hand lies there (REST_* in firstPersonHandPose.ts): fingertips on the
+ * rail to about a millimetre, nothing through it.
+ */
+export const REAL_LIE: Omit<HandPoseSpec, 'wristBend'> = {
+  curls: [[0.208, 0.208, 0.15], [0.267, 0.273, 0.15], [0.269, 0.325, 0.211], [0.172, 0.326, 0.187]],
+  spreads: [-0.14, -0.021, 0.019, 0.14],
+  thumb: { yaw: [-0.134, 0.049, -0.011], curl: [-0.06, 0.099, 0.157] },
 }
 
 /** A thumb's angles for one shape (as HandPoseSpec.thumb, against the relaxed thumb). */
@@ -566,23 +568,21 @@ export function realisticHandShapes(allShapes: readonly HandPoseSpec[], person?:
     yaw: [thumb.yaw[0] + rest.thumbOut * amount + rest.thumbYaw[0] * own, thumb.yaw[1] + rest.thumbYaw[1] * own, thumb.yaw[2] + rest.thumbYaw[2] * own],
     curl: [thumb.curl[0] + rest.thumbCurl[0] * own, thumb.curl[1] + rest.thumbCurl[1] * own, thumb.curl[2] + rest.thumbCurl[2] * own],
   })
-  const restCurls: ReadonlyArray<readonly [number, number, number]> = rest.curls
+  const restCurls = REAL_LIE.curls
   // (How much of the resting thumb's own lift each shape keeps: relaxed and flutter all of it.)
   const owns = [1, 0, 0.5, 0.3, 1]
   const amounts = [1, 0.12, 1.9, 0.55, 1.15]
   const thumbs = [1, 0, 1.5, 0.2, 1]
-  return shapes.map((shape, index) => ({
+  return shapes.map((shape, index) => (index === 0 ? { ...shape, ...REAL_LIE } : {
     ...shape,
-    curls: index === 0
-      ? restCurls
-      // Flutter is the relaxed hand with a few fingers lifted: keep its lift on the real resting curls.
-      : index === 4
+    // Flutter is the relaxed hand with a few fingers lifted: keep its lift on the real resting curls.
+    curls: index === 4
         ? shape.curls.map((curl, finger) => [0, 1, 2].map(joint => restCurls[finger]![joint]! + curl[joint]! - relaxed.curls[finger]![joint]!) as unknown as readonly [number, number, number])
         : index === 1
           ? REAL_FIST.curls.map(curl => [curl[0], curl[1], curl[2]] as const)
           : shape.curls,
-    spreads: fan(amounts[index] ?? 1),
-    thumb: index === 1 ? thumbOf(REAL_FIST, person) : thumbOut(shape.thumb, thumbs[index] ?? 1, owns[index] ?? 0),
+    spreads: index === 4 ? REAL_LIE.spreads : fan(amounts[index] ?? 1),
+    thumb: index === 4 ? REAL_LIE.thumb : index === 1 ? thumbOf(REAL_FIST, person) : thumbOut(shape.thumb, thumbs[index] ?? 1, owns[index] ?? 0),
   }))
 }
 
@@ -688,7 +688,10 @@ export const REAL_LIGHTER = {
 
 /** The smoke's two hand shapes on a real hand: [cigarette, lighter] (see REAL_SMOKE). */
 export function realisticPropShapes(shapes: readonly HandPoseSpec[], person?: string | null): [HandPoseSpec, HandPoseSpec] {
-  const relaxed = realisticHandShapes(shapes, person)[0]!
+  const rest = shapes[0]!
+  // (The thumb hangs loose, a little lifted.)
+  const thumb = { yaw: [rest.thumb.yaw[0] + REAL_REST.thumbOut, rest.thumb.yaw[1], rest.thumb.yaw[2]] as [number, number, number], curl: [0, 1, 2].map(joint => rest.thumb.curl[joint]! + REAL_REST.thumbCurl[joint]!) as [number, number, number] }
+  const relaxed: HandPoseSpec = { ...realisticHandShapes(shapes, person)[0]!, thumb }
   return [
     { ...relaxed, curls: REAL_SMOKE.curls.map(curl => [curl[0], curl[1], curl[2]] as const), spreads: REAL_SMOKE.spreads.slice() },
     {
@@ -1013,7 +1016,7 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     float hU = vHandCrease.x;
     // Nor anywhere short of the last joint: a very dark hand's folds between the fingers and over the
     // knuckles are too dark for the body look to know as skin, and as "nail" they drew as red streaks.
-    float hMid = 1.0 - clamp(vHandCrease.y, 0.0, 1.0) * smoothstep(2.2, 2.5, hU);
+    float hMid = 1.0 - clamp(vHandCrease.y, 0.0, 1.0) * smoothstep(2.05, 2.35, hU);
     float hMissed = (1.0 - avatarSkinMask) * (1.0 - smoothstep(-0.05, -0.034, vHandP.z)) * (1.0 - hPale);
     hNail = max(hNail, hMissed * (1.0 - hMid));
     // The baked mask is per vertex and soft: give the nail an edge, and keep the soft part for the fold of skin around it.
@@ -1022,8 +1025,10 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     float hNailFold = hNailSoft * (1.0 - hNail);
     // The seam where the cuff ends and the wrist begins: a soft shadow line under the hem, so
     // the sleeve reads as cloth lying over the wrist and not as paint on the arm.
-    float hHem = 4.0 * avatarSkinMask * (1.0 - avatarSkinMask) * (1.0 - hNail);
-    float hSkin = max(max(max(avatarSkinMask, smoothstep(0.1, 0.5, hNail)), hMissed * hMid), hPale);
+    // (Only at the wrist: a strongly coloured back of the hand is half skin, half not to the body look
+    // all over, and drew as dark blotches.)
+    float hHem = 4.0 * avatarSkinMask * (1.0 - avatarSkinMask) * (1.0 - hNail) * smoothstep(-0.05, -0.03, vHandP.z);
+    float hSkin = max(max(min(avatarSkinMask + hMissed, 1.0), smoothstep(0.1, 0.5, hNail)), hPale);
     // A strip of shirt cuff between the sleeve's hem and the wrist (uHemZ < -0.5: none). It is cloth.
     float hShirt = 0.0;
     float hShirtEdge = 0.0;
@@ -1140,9 +1145,10 @@ const HAND_DETAIL_FRAGMENT = /* glsl */ `
     diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.34, 0.17, 0.13), vec3(0.2), hCloth), clamp(hShut * 1.5, 0.0, 1.0));
     // The nail's own skin-ness also feeds the lights (wrap, fill, soft sheen).
     avatarSkinMask = hSkin;
-    avatarSkinLobe = max(avatarSkinLobe, hSkin * (1.0 - hNail));
+    // (Most of it: the nail of a thumb that lies on its side faces away from the lamp, and without it went grey.)
+    avatarSkinLobe = max(avatarSkinLobe, hSkin * (1.0 - 0.3 * hNail));
     handOpen = mix(1.0, hOpen, 0.75);
-    handSkin = hSkin * (1.0 - hNail);
+    handSkin = hSkin * (1.0 - 0.3 * hNail);
   }
 `
 
@@ -1363,7 +1369,7 @@ function applyHandDetail(material: THREE.MeshStandardMaterial, source: Realistic
       // Light bleeding through thin skin: a warm red edge where the hand turns away from the eye.
       .replace('#include <opaque_fragment>', 'outgoingLight *= mix(0.72, 1.0, handOpen);\noutgoingLight += diffuseColor.rgb * vec3(0.62, 0.19, 0.08) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2) * handSkin * handOpen * 0.7;\noutgoingLight += (diffuseColor.rgb * 0.55 + vec3(0.0045, 0.0038, 0.0032)) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 3.0) * handCloth * handOpen;\n#include <opaque_fragment>')
   }
-  material.customProgramCacheKey = () => 'first-person-hand-realistic-v25'
+  material.customProgramCacheKey = () => 'first-person-hand-realistic-v28'
   material.needsUpdate = true
 }
 

@@ -18,7 +18,7 @@ import {
   getActiveRealisticHand,
   realisticHandShapes,
 } from './firstPersonHandRealistic'
-import { createDirectSkeleton, createHandRig, flattenHandSpec, poseHandRig } from './firstPersonHandRig'
+import { createDirectSkeleton, createHandRig, flattenHandSpec, poseHandRig, type HandRigShape } from './firstPersonHandRig'
 import { FELT_TOP_Y } from './tableArt'
 import {
   CHIP_BONK_REACT_SECONDS,
@@ -575,7 +575,18 @@ const FP_PUNCH_FRAME = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3
  * The punch fist thumb: wrapped across the outside of the index and middle fingers. (The
  * shared realistic fist bends the thumb back, which reads as a thumbs-up when punching.)
  */
-const PUNCH_FIST_THUMB: { yaw: [number, number, number]; curl: [number, number, number] } = { yaw: [0.15, -0.62, -0.42], curl: [0.34, 0.7, 0.85] }
+export const PUNCH_FIST_THUMB: { yaw: [number, number, number]; curl: [number, number, number] } = { yaw: [0.15, -0.62, -0.42], curl: [0.34, 0.7, 0.85] }
+
+/** A hand on the hero's own jointed geometry, closed in the punch's fist for good. */
+export function createJointedFist(geometry: THREE.BufferGeometry, material: THREE.Material, shape: HandRigShape): THREE.SkinnedMesh {
+  const rig = createHandRig(shape)
+  rig.angles.set(flattenHandSpec({ ...realisticHandShapes(getHandShapePoses())[1]!, thumb: PUNCH_FIST_THUMB }))
+  const mesh = new THREE.SkinnedMesh(geometry, material)
+  mesh.bindMode = THREE.DetachedBindMode
+  mesh.bind(createDirectSkeleton(), new THREE.Matrix4())
+  poseHandRig(rig, mesh.skeleton)
+  return mesh
+}
 
 function createPunchFist(skin: THREE.ColorRepresentation, sleeve: THREE.ColorRepresentation): PunchFist {
   const colors: HandColors = {
@@ -591,14 +602,7 @@ function createPunchFist(skin: THREE.ColorRepresentation, sleeve: THREE.ColorRep
     // One more of the hero's own jointed hand, closed: the same geometry, material and shader as the
     // hands on the rail. (It used to be a mesh of its own, twice, about 80 ms early in a game.)
     ;({ geometry, material } = realistic)
-    const rig = createHandRig(realistic.shape)
-    rig.angles.set(flattenHandSpec({ ...realisticHandShapes(getHandShapePoses())[1]!, thumb: PUNCH_FIST_THUMB }))
-    const skeleton = createDirectSkeleton()
-    poseHandRig(rig, skeleton)
-    const jointed = new THREE.SkinnedMesh(geometry, material)
-    jointed.bindMode = THREE.DetachedBindMode
-    jointed.bind(skeleton, new THREE.Matrix4())
-    mesh = jointed
+    mesh = createJointedFist(geometry, material, realistic.shape)
   } else {
     geometry = buildHandGeometry()
     material = createHandMaterial(colors)

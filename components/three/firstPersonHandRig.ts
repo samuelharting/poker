@@ -197,6 +197,9 @@ export function mixHandAngles(rig: HandRig, dt: number, snap: boolean) {
   rig.fresh = false
 }
 
+/** The sleeve above the elbow is drawn out this much further (m): a hand reaching right over the table still has its arm run out of the view, never its cut end in it. */
+const ARM_RUN = 0.2
+
 /** Works the joints out from the drawn angles and the forearm's direction, and writes the skeleton's matrices. */
 export function poseHandRig(rig: HandRig, skeleton: THREE.Skeleton) {
   const { shape, q, t, angles } = rig
@@ -209,7 +212,7 @@ export function poseHandRig(rig: HandRig, skeleton: THREE.Skeleton) {
   q[FOREARM]!.copy(shape.forearm).premultiply(turn)
   t[FOREARM]!.set(0, 0, 0)
   q[UPPER]!.copy(shape.upper.q).premultiply(turn)
-  t[UPPER]!.copy(shape.upper.t).applyQuaternion(turn)
+  t[UPPER]!.copy(shape.upper.t).applyQuaternion(turn).addScaledVector(rig.forearm, ARM_RUN)
 
   for (let finger = 0; finger < 4; finger += 1) {
     const first = FINGER + finger * 3

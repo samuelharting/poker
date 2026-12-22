@@ -25,7 +25,6 @@ import {
   HAND_DEPTH,
   MAX_REACH_Y,
   MIN_HAND_DEPTH,
-  REST_FIST_RIGHT,
   REST_Y,
   WAGER_DEPART_SECONDS,
   type HeroHandsInput,
@@ -82,9 +81,7 @@ describe('first-person hands: resting', () => {
       expect(hand.y).toBeGreaterThan(-0.7)
       expect(hand.show).toBe(1)
       expect(hand.depth).toBeGreaterThanOrEqual(MIN_HAND_DEPTH)
-      // Loosely curled (never flat and stiff), and nowhere near a fist.
-      // (The resting curl lives in the real hand's own finger curls now; only a little fist is mixed in.)
-      expect(hand.fist).toBeGreaterThan(0.02)
+      // Nowhere near a fist (the resting curl is the real hand's own shape, REAL_LIE).
       expect(hand.fist).toBeLessThan(0.36)
     }
     expect(rest.right.x).toBeGreaterThan(0)
@@ -105,7 +102,7 @@ describe('first-person hands: resting', () => {
       expect(rest.right.y).toBeCloseTo(getRestY(1), 5)
       // (The left hand is parked a little lower than the right: the two do not mirror each other.)
       expect(rest.left.y).toBeCloseTo(getRestY(-1), 5)
-      expect(rest.right.fist).toBe(REST_FIST_RIGHT)
+      expect(rest.right.fist).toBe(0)
       expect(rest.cards.visible).toBe(false)
       expect(rest.cards.held).toBe(0)
       // Looking at the cards still means gripping them: a still grip in the right hand, no gesture.
@@ -699,12 +696,14 @@ describe('first-person hands: invariants', () => {
     let range = 0
     for (let t = 0; t < 40; t += 0.5) {
       const p = pose('ready', 99, { time: t })
-      if (Math.abs(p.right.flutter - p.left.flutter) > 0.05) differs += 1
+      if (Math.abs(p.right.flutter - p.left.flutter) > 0.015) differs += 1
       range = Math.max(range, Math.abs(p.right.flutter))
       expect(Math.abs(p.right.flutter)).toBeLessThanOrEqual(0.6)
     }
     expect(differs).toBeGreaterThan(10)
-    expect(range).toBeGreaterThan(0.15)
+    // (Small: the fingertips stay on the leather.)
+    expect(range).toBeGreaterThan(0.03)
+    expect(range).toBeLessThan(0.15)
   })
 
   it('followHandPose eases toward the target and snaps when asked', () => {
