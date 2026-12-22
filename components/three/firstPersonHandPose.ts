@@ -1087,15 +1087,14 @@ function poseIdle(input: HeroHandsInput, out: HeroHandsPose) {
 }
 
 /**
- * The small things the hero's hands do with nothing else to do: a few taps of the fingers, the cards
- * squared up, the right hand rolled over to rest on its edge for a while, the left laid flat. The rig
- * picks one now and then (stepHeroIdle in firstPersonHands.ts), never the same one twice running, and
- * drops it the moment there is something to do.
+ * The small things the hero's hands do with nothing else to do: a few taps of the fingers, or the
+ * cards squared up. The rig picks one now and then (stepHeroIdle in firstPersonHands.ts), turn about,
+ * and drops it the moment there is something to do.
  */
-export const HeroIdle = { Tap: 0, Square: 1, Edge: 2, Flat: 3 } as const
+export const HeroIdle = { Tap: 0, Square: 1 } as const
 export type HeroIdle = (typeof HeroIdle)[keyof typeof HeroIdle]
 /** How long each lasts (s), by kind. */
-export const HERO_IDLE_SECONDS = [1.7, RECEIVE_SECONDS, 9, 8] as const
+export const HERO_IDLE_SECONDS = [1.7, RECEIVE_SECONDS] as const
 
 function poseIdleMove(idle: { kind: HeroIdle; seconds: number }, input: HeroHandsInput, out: HeroHandsPose) {
   const { kind, seconds } = idle
@@ -1105,29 +1104,8 @@ function poseIdleMove(idle: { kind: HeroIdle; seconds: number }, input: HeroHand
     if (!input.leftAway && input.hasCards !== false) poseReceive({ seconds, count: 2 }, out.left, input.anchors)
     return
   }
-  if (kind === HeroIdle.Tap) {
-    // (The fingers' own: getIdleTapLift. The wrist only gives a hair with them.)
-    out.right.pitch += 0.012 * Math.max(getIdleTapLift(seconds, 0), getIdleTapLift(seconds, 1))
-    return
-  }
-  // Resting another way: over slowly, a small lift as the weight comes off, and back the same way.
-  const over = smooth(seconds / 1.1) * (1 - smooth((seconds - length + 1.2) / 1.2))
-  const moving = Math.sin(Math.PI * over)
-  if (kind === HeroIdle.Edge) {
-    const { right } = out
-    right.roll += 0.72 * over
-    right.fist += 0.16 * over
-    right.yaw += 0.16 * over
-    right.x += 0.008 * over
-    right.y += 0.008 * moving
-  } else if (!input.leftAway) {
-    const { left } = out
-    left.roll -= 0.42 * over
-    left.rake -= 0.42 * over
-    left.yaw -= 0.16 * over
-    left.x -= 0.012 * over
-    left.y += 0.008 * moving
-  }
+  // (The fingers' own: getIdleTapLift. The wrist only gives a hair with them.)
+  out.right.pitch += 0.012 * Math.max(getIdleTapLift(seconds, 0), getIdleTapLift(seconds, 1))
 }
 
 /** The idle tap's fingers: how far finger `finger` (0 index, 1 middle) is lifted, 0..1: up slowly, down with a small knock. One, two; one. */
