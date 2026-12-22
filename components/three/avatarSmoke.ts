@@ -98,6 +98,7 @@ export type SmokeMode =
   | 'light'
   | 'hold'
   | 'drag'
+  | 'tap'
   | 'park'
   | 'parked'
   | 'resume'
@@ -149,6 +150,9 @@ export interface SeatSmokeState {
   burn: number
   dragsLeft: number
   nextDragAt: number
+  /** Room time the ash is next tapped off over the tray (after a drag or two), and when it last was. */
+  nextTapAt: number
+  tapAt: number
   big: boolean
   /** A long drag is owed (a win while already smoking). */
   wantBig: boolean
@@ -224,6 +228,8 @@ export function createSeatSmokeState(seedSource: string): SeatSmokeState {
     burn: 0,
     dragsLeft: 0,
     nextDragAt: 0,
+    nextTapAt: Number.POSITIVE_INFINITY,
+    tapAt: Number.NEGATIVE_INFINITY,
     big: false,
     wantBig: false,
     fromLips: false,
@@ -293,6 +299,19 @@ export function isSmoking(state: SeatSmokeState) {
   return state.mode !== 'idle'
 }
 
+/** The cigarette is on its way to the mouth or at it: the face has to wait for it. */
+export function isAtLips(state: SeatSmokeState) {
+  return state.mode !== 'idle' && (state.goal.mouth > 0 || state.goal.cup > 0)
+}
+
+/** 0..1 how hard they are drawing on it, and how far into blowing the smoke out they are. */
+export function getSmokeFace(state: SeatSmokeState, time: number, out: { pull: number; blow: number }) {
+  out.pull = state.mode === 'drag' || state.mode === 'light' ? clamp01(state.value.glow) : 0
+  const s = (time - state.exhaleAt) / Math.max(0.1, state.exhaleFor + 0.25)
+  out.blow = s > 0 && s < 1 ? Math.min(1, s / 0.2, (1 - s) / 0.35) : 0
+  return out
+}
+
 /** True while the cigarette is burning (in the hand, the lips or the ashtray). */
 export function isLit(state: SeatSmokeState) {
   return state.lit
@@ -323,7 +342,7 @@ function startExhale(state: SeatSmokeState, time: number) {
   if (state.inhaled <= 0.05) return
   state.exhaleAt = time
   state.exhaleBig = state.inhaled > 1.2
-  state.exhaleFor = state.exhaleBig ? 1.0 : 0.6
+  state.exhaleFor = state.exhaleBig ? 1.3 : 0.9
   state.inhaled = 0
 }
 
@@ -468,7 +487,23 @@ export function stepSeatSmoke(state: SeatSmokeState, roster: SmokeRoster, input:
         state.big = state.wantBig
         state.wantBig = false
         enter(state, 'drag', time)
+      } else if ((time >= state.nextTapAt && state.nextDragAt - time > 2.6) || force === 'tap') {
+        state.nextTapAt = Number.POSITIVE_INFINITY
+        enter(state, 'tap', time)
       }
+      break
+    }
+    case 'tap': {
+      // Over to the ashtray, two light taps with the finger, and back to where the hand was.
+      goal.own = 1
+      goal.pinch = 1
+      goal.tray = t < 1.3 ? 0.94 : 0
+      goal.dab = (t >= 0.8 && t < 0.92) || (t >= 1.04 && t < 1.16) ? 0.95 : 0
+      if (crossed(state, t, 0.9)) state.tapAt = time
+      if (input.urgent) enter(state, 'park', time, 0.5)
+      else if (input.busy) enter(state, 'park', time, 0.3)
+      else if (force === 'stub') enter(state, 'stub', time)
+      else if (t >= 2.2) enter(state, 'hold', time)
       break
     }
     case 'drag': {
@@ -493,6 +528,8 @@ export function stepSeatSmoke(state: SeatSmokeState, roster: SmokeRoster, input:
         state.dragsLeft -= 1
         state.big = false
         scheduleDrag(state, time)
+        // The ash goes now and then, not after every drag.
+        if (state.dragsLeft > 0 && state.random() < 0.6) state.nextTapAt = time + 0.8 + state.random() * 1.6
         enter(state, 'hold', time)
       }
       break
@@ -698,7 +735,8 @@ export function applySmokePose(state: SeatSmokeState, pose: AvatarPose, anchors:
     let y = restY + m * (mouthY + fix.mouth[1] - restY) + c * (cupY - restY) + tr * (spots.tray[1] + 0.16 + fix.tray[1] - restY) + pk * (spots.pack[1] + 0.15 + fix.pack[1] - restY)
     let z = restZ + m * (mouthZ + fix.mouth[2] - restZ) + c * (cupZ - restZ) + tr * (spots.tray[2] + 0.2 + fix.tray[2] - restZ) + pk * (spots.pack[2] + 0.2 + fix.pack[2] - restZ)
     x -= 0.05 * arc
-    z -= 0.12 * arc
+    // (People round: further out in front, or the lit end came up through the cheek.)
+    z -= 0.14 * arc
     // A lift on the way over to the ashtray or the pack, and the dabs that put it out.
     y += 0.05 * 4 * (tr * (1 - tr) + pk * (1 - pk)) - 0.022 * v.dab
     pose.handL[0] = mix(pose.handL[0], x, own)
