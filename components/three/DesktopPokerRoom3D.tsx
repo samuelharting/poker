@@ -49,7 +49,7 @@ import {
 } from './avatarAnimator'
 import { getArmChain, solveArmIK } from './avatarIK'
 import { updateAvatarHands } from './avatarHands'
-import { solveAvatarArms, type ArmSolveContext } from './avatarBodyArms'
+import { keepFingersOut, solveAvatarArms, type ArmSolveContext } from './avatarBodyArms'
 import { blendHeldPose, followFingers, followHoldFingers, getHeldCentre, getHoleCardsPose, HOLD_FAN, HOLE_CARD_LENGTH, HOLE_CARD_NEAR_EDGE_INSET, HOLE_CARD_SPREAD, HOLE_CARD_STACK_GAP, HOLE_CARD_WIDTH, type CardHoldRequest, type HoleCardsLift, type HoleCardsPose } from './avatarCardHold'
 import { measureCardFingers } from './avatarCardFingers'
 import { updateHatSecondary } from './avatarBodySecondary'
@@ -5269,6 +5269,7 @@ function animateSeat(
       reducedMotion,
       seed: seat.animator.seed,
     })
+    keepFingersOut({ root: seat.root, bones, anchors: seat.anchors }, pose, delta)
     // After the fingers are posed: the cigarette sits on the live finger bones, the filter on the lips.
     if (smoking && smokeTable && seat.smokeRig) {
       updateSeatSmoke(seat.smoke, seat.smokeRig, smokeTable, {

@@ -59,6 +59,43 @@ describe('opponents\' arms', { timeout: 120_000 }, () => {
     })
   })
 
+  it('no finger goes through the table, and a hand kept on the cards really lies on them', () => {
+    const joints = ['Index', 'Middle', 'Ring', 'Pinky'].flatMap(name => [`${name}3`, `${name}4`]).concat('Thumb3')
+    for (const [index, move] of ARM_MOVES.entries()) {
+      clearDev()
+      const sim = new ArmSeat(PEOPLE[(index + 1) % PEOPLE.length]!, index % 2 ? 1 : 4)
+      for (let i = 0; i < 180; i += 1) sim.step()
+      move.setup?.(sim)
+      const { cards, railR } = sim.anchors
+      let deep = 0
+      let when = ''
+      for (let t = 0; t < move.seconds; t += DT) {
+        sim.step(move.input?.(t, sim) ?? {})
+        for (const side of ['R', 'L']) for (const joint of joints) {
+          const p = sim.at(joint + side)
+          if (p.z > railR[2] - 0.36 || cards[1] - 0.02 - p.y <= deep) continue
+          deep = cards[1] - 0.02 - p.y
+          when = `${joint}${side} at ${t.toFixed(2)}`
+        }
+      }
+      expect.soft(deep, `${move.name}: ${when}`).toBeLessThan(0.03)
+    }
+    for (const person of PEOPLE) for (const rest of [1, 3]) for (const hand of [1, -1] as const) {
+      clearDev()
+      DEV.__cardRest = rest
+      const sim = new ArmSeat(person, 4)
+      sim.state.cardHand = hand
+      for (let i = 0; i < 260; i += 1) sim.step()
+      const { cards } = sim.anchors
+      const tips = ['Index4', 'Middle4', 'Ring4'].map(name => sim.at(name + (hand > 0 ? 'R' : 'L')))
+      const name = `${person} rest ${rest} ${hand > 0 ? 'right' : 'left'}`
+      expect.soft(Math.min(...tips.map(p => p.y)) - cards[1], name).toBeGreaterThan(0)
+      expect.soft(Math.min(...tips.map(p => p.y)) - cards[1], name).toBeLessThan(0.07)
+      // Out in front of the hand, not folded away under it.
+      expect.soft(sim.at(`Wrist${hand > 0 ? 'R' : 'L'}`).z - Math.min(...tips.map(p => p.z)), name).toBeGreaterThan(0.24)
+    }
+  })
+
   it('at rest the arms are quiet: a hand hardly moves for half a minute', () => {
     for (const [k, person] of PEOPLE.entries()) {
       clearDev()

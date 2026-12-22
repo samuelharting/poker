@@ -1055,18 +1055,20 @@ function restWristZ(railZ: number, shoulder: Vec3, shift: number) {
  * a few millimetres.
  */
 const CARD_REST_GOAL: Vec3 = [0, 0, 0]
+/** The wrist over the card backs with the hand lying there: its fingertips just come down onto them. */
+const CARD_REST_UP = 0.155
 // (Hands round 3, probed: the fingertip bones sat 0 to 2 mm over the card backs, so the finger
 // pads sank about a centimetre into the cards. Both rests sit a centimetre higher.)
 function getCardRestTarget(anchors: AvatarAnchors, rest: number, side: 1 | -1, time: number, seed: number, motion: number): Vec3 {
   const drift = 0.004 * Math.sin(time * 0.7 + seed * 11) * motion
   if (rest === CARD_REST_CUP) {
     CARD_REST_GOAL[0] = anchors.cards[0] + side * (HOLE_PAIR_HALF_WIDTH * 0.45)
-    CARD_REST_GOAL[1] = anchors.cards[1] + 0.095 + drift
-    CARD_REST_GOAL[2] = anchors.cards[2] + HOLE_CARD_LENGTH / 2 + 0.11
+    CARD_REST_GOAL[1] = anchors.cards[1] + CARD_REST_UP + drift
+    CARD_REST_GOAL[2] = anchors.cards[2] + HOLE_CARD_LENGTH / 2 + 0.13
   } else {
     CARD_REST_GOAL[0] = anchors.cards[0] + side * (HOLE_PAIR_HALF_WIDTH * 0.95)
-    CARD_REST_GOAL[1] = anchors.cards[1] + 0.142 + drift
-    CARD_REST_GOAL[2] = anchors.cards[2] + HOLE_CARD_LENGTH / 2 + 0.08
+    CARD_REST_GOAL[1] = anchors.cards[1] + CARD_REST_UP + drift
+    CARD_REST_GOAL[2] = anchors.cards[2] + HOLE_CARD_LENGTH / 2 + 0.17
   }
   return CARD_REST_GOAL
 }
@@ -1894,9 +1896,9 @@ export function computeAvatarTargetPose(
       } else {
         // Protecting them: a flat hand laid over the cards, fingers over the far half.
         // (Hands round 2: the wrist just behind the near edge; the hand now covers the whole pair.)
-        blendTo(hand, offset(anchors.cards, side * 0.03, 0.07, HOLE_CARD_LENGTH / 2 + 0.03), w)
+        blendTo(hand, offset(anchors.cards, side * 0.03, CARD_REST_UP, HOLE_CARD_LENGTH / 2 + 0.1), w)
         pose.cardTouch = Math.max(pose.cardTouch, w)
-        handShape(pose, S, 'flat', w * 0.85)
+        handShape(pose, S, 'drape', w)
         handFrame(pose, S, w, 0.25, -0.12, 0)
         add(bones.Head, 0.08, 0, 0, w)
       }
@@ -2831,11 +2833,11 @@ export function computeAvatarTargetPose(
         const settle = smoothStep((elapsed - 0.2) / 0.8)
         // Palm on the cards, fingers over their far edge; a lean to reach.
         // (Hands round 2: from the real card's near edge; the wrist just behind it, the palm over the backs.)
-        blendTo(pose.handR, offset(anchors.cards, 0.04, 0.07, HOLE_CARD_LENGTH / 2 + 0.03), w)
+        blendTo(pose.handR, offset(anchors.cards, 0.04, CARD_REST_UP, HOLE_CARD_LENGTH / 2 + 0.1), w)
         pose.cardTouch = Math.max(pose.cardTouch, w)
         pose.handR[1] += 0.004 * Math.sin(elapsed * 2.1) * motion
-        pose.fingerCurlR = pose.fingerCurlR * (1 - w) + 0.12 * w
-        handShape(pose, 'R', 'flat', w * 0.85)
+        pose.fingerCurlR *= 1 - w
+        handShape(pose, 'R', 'drape', w)
         // A slow tap of the index on the card back mid-way.
         pose.handShapeR.drum = Math.max(pose.handShapeR.drum, 0.5 * envelope(elapsed - 1.8, 1.2, 0.3, 0.3) * w * motion)
         handFrame(pose, 'R', w, 0.25, -0.12, 0)
@@ -3315,8 +3317,9 @@ export function computeAvatarTargetPose(
         add(bones.Chest, -0.2, 0, 0, g)
         add(bones.Torso, -0.07, 0, 0, g)
         add(bones.Head, -0.16 * exhale + 0.05, 0, 0.05 * side, g)
-        add(pose.handR, 0.04, -0.05, 0.17, g)
-        add(pose.handL, -0.04, -0.05, 0.17, g)
+        // (Only back over the crown: any further or lower and the knuckles went into the padding.)
+        add(pose.handR, 0.04, 0.035, 0.1, g)
+        add(pose.handL, -0.04, 0.035, 0.1, g)
         pose.fingerCurlR += 0.1 * g
         pose.fingerCurlL += 0.1 * g
         pose.bodyPosition[2] += 0.12 * g
@@ -4900,16 +4903,17 @@ export function computeAvatarTargetPose(
       const S: Side = cardRestSide > 0 ? 'R' : 'L'
       if (cardRest === CARD_REST_CUP) {
         // Fingers draped forward over the backs, slightly cupped, angled in toward the middle.
-        handShape(pose, S, 'cup', on * 0.7)
-        handShape(pose, S, 'flat', on * 0.3)
-        handFrame(pose, S, on, 0.32, -0.58, 0.12)
+        // (People round 2: tipped down and curled the fingers went through the felt, and all that showed
+        // was the back of a hand: a stump. It lies along the table now, every finger to be seen.)
+        handShape(pose, S, 'drape', on)
+        handFrame(pose, S, on, 0.3, -0.1, 0.06)
       } else {
-        // Index and middle fingertips on the near corner, the rest curled loosely.
-        handShape(pose, S, 'chipRest', on)
-        handFrame(pose, S, on, 0.2, -0.75, 0.06)
+        // The fingertips on the near corner, the hand lying easy behind them.
+        handShape(pose, S, 'drape', on)
+        handFrame(pose, S, on, 0.2, -0.1, 0.04)
       }
-      if (S === 'R') pose.fingerCurlR = pose.fingerCurlR * (1 - on) + 0.12 * on
-      else pose.fingerCurlL = pose.fingerCurlL * (1 - on) + 0.12 * on
+      if (S === 'R') pose.fingerCurlR *= 1 - on
+      else pose.fingerCurlL *= 1 - on
       pose.cardTouch = Math.max(pose.cardTouch, on)
     }
   }

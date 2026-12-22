@@ -48,6 +48,7 @@ export const HAND_SHAPES = [
   'lighterStrike',
   'cupFlame',
   'chipHold',
+  'drape',
 ] as const
 
 export type HandShapeId = (typeof HAND_SHAPES)[number]
@@ -84,7 +85,11 @@ const SHAPE_TABLE: Record<HandShapeId, Float32Array> = {
   // (Hands round, close crops at the rail: 24 to 42 degrees at the knuckles stood the fingers straight
   // down off the crown of the rail like a claw. Less at the knuckle, the same soft bend further out:
   // the hand drapes over the padding.)
-  relaxed: shape(F(24, 12, -18, 18, 20), F(0, 13, 36, 18, 4), F(0, 17, 43, 22, 1), F(1, 22, 48, 25, 3), F(2, 28, 52, 28, 6)),
+  // (People round 2, close up in play: they still hung off the crown like hooks, tips well below it. Longer
+  // now, and closer together.)
+  relaxed: shape(F(20, 10, -14, 16, 18), F(0, 7, 23, 11, 2), F(0, 10, 28, 13, 0), F(1, 14, 32, 15, 1), F(1, 19, 35, 17, 3)),
+  // A hand left lying on the table, over the cards or beside them: long easy fingers that come down onto it.
+  drape: shape(F(2, 4, -10, 4, 6), F(0, 7, 16, 8, 2), F(0, 9, 18, 9, 0), F(0, 11, 21, 10, 0), F(1, 14, 24, 12, 2)),
   // (Round 11: a hand flat on the felt is never dead straight: a few degrees at each finger
   // joint, a little more toward the pinky, so it lies like a hand and not a board.)
   flat: shape(F(6, 0, -18, 4, 4), F(0, -3, 6, 3, 0), F(0, -3, 7, 3, 0), F(0, -2, 8, 4, 0), F(0, -1, 9, 5, 1)),
