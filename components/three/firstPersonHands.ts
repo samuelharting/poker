@@ -2998,13 +2998,13 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
 }
 
 /** Seconds between idle moves (from the end of one), and the calm there is first after anything else the hands did. */
-export const HERO_IDLE_GAP = { min: 13, spread: 13, calm: 5 }
+export const HERO_IDLE_GAP = { min: 18, spread: 16, calm: 5 }
 const idleInput: { kind: HeroIdle; seconds: number } = { kind: HeroIdle.Tap, seconds: 0 }
 
 /**
  * Starts, runs and drops the hero's idle moves: only with the hands truly free (off turn, no action
- * under way, no look, no win or loss, no deal or shuffle, nothing held, no prank). Never the same one
- * twice running. Returns the pose input (null: none this frame).
+ * under way, no look, no win or loss, no deal or shuffle, nothing held, no prank). A tap and
+ * the cards squared up take turns. Returns the pose input (null: none this frame).
  */
 function stepHeroIdle(hands: FirstPersonHands, input: HeroHandsInput, frame: HeroHandsFrame, forced: boolean, gestureSeconds: number) {
   const { idle } = hands
@@ -3022,9 +3022,7 @@ function stepHeroIdle(hands: FirstPersonHands, input: HeroHandsInput, frame: Her
   if (!free) idle.next = Math.max(idle.next, time + HERO_IDLE_GAP.calm)
   else if (!Number.isFinite(idle.at) && time >= idle.next) {
     idle.count += 1
-    let kind = ((idle.kind + 1 + Math.floor(motionRandom(idle.count) * 3)) % 4) as HeroIdle
-    const possible = (which: HeroIdle) => (which === HeroIdle.Square ? input.hasCards !== false && !input.leftAway : which !== HeroIdle.Flat || !input.leftAway)
-    if (!possible(kind)) kind = idle.kind === HeroIdle.Tap ? HeroIdle.Edge : HeroIdle.Tap
+    let kind: HeroIdle = idle.kind === HeroIdle.Tap && input.hasCards !== false && !input.leftAway ? HeroIdle.Square : HeroIdle.Tap
     if (DEV_HOOKS && typeof hands.dev?.idleKind === 'number') kind = hands.dev.idleKind as HeroIdle
     idle.kind = kind
     idle.at = time
