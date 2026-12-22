@@ -48,7 +48,7 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
         await recordAttribute(page, '.desktop-3d-stage', 'data-winner-ids', 'winners')
       } else {
         await recordAttribute(page, '.mobile-bet-indicator', 'aria-label', 'bets')
-        await recordAttribute(page, '.is-collecting', 'class', 'collect')
+        await recordAttribute(page, '.pn-flight.is-bet', 'class', 'collect')
         await recordAttribute(page, '.is-winner', 'class', 'winner')
       }
 
@@ -109,14 +109,7 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
         const bets = await recordedAttribute(page, 'bets')
         expect(bets.some(value => /bet \$/.test(value)), `bet chips ${bets.join(' > ')}`).toBe(true)
         const collect = await recordedAttribute(page, 'collect')
-        if (!collect.some(value => value.includes('is-collecting'))) {
-          // Wager -> pot chip flight on the 2D table. Reported rather than failed while
-          // the 2D table is being rebuilt; the pot/bet data above still proves the flow.
-          test.info().annotations.push({
-            type: 'ui-issue',
-            description: 'Mobile 2D: no bet-to-pot chip animation (.is-collecting) rendered when a street closed',
-          })
-        }
+        expect(collect.some(value => value.includes('is-bet')), `chips slide into the pot ${collect.join(' > ')}`).toBe(true)
         const winner = await recordedAttribute(page, 'winner')
         expect(winner.some(value => value.includes('is-winner')), 'winner highlight shown').toBe(true)
       }

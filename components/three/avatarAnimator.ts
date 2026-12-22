@@ -1,4 +1,4 @@
-import { getBetLetGoAt, getBetTempo, sampleBetCarry, type BetCarryPlan } from './avatarBetCarry'
+import { getBetLetGoAt, getBetTempo, sampleBetCarry, SHOVE_DEPART_SECONDS, SHOVE_TRAVEL_SECONDS, type BetCarryPlan } from './avatarBetCarry'
 import type { PlayerAvatarCelebration, PlayerAvatarIdleTell } from '@/lib/profile'
 import { FOLD_RELUCTANT, FOLD_SLAP, FOLD_SLIDE, FOLD_SPIN, getFoldPushHand, getFoldStyleTiming, pickFoldStyle } from './avatarFoldStyles'
 import {
@@ -185,6 +185,9 @@ export interface AvatarPose {
    * carried along with the live one (head in hands), without raising the elbows.
    */
   headFollow: number
+  /** 0..1 the arm hangs from the shoulder: the elbow stays back and in (walking; not smoothed). */
+  hangR: number
+  hangL: number
   /** 0..1 how far the avatar has stood up from their chair (e.g. throwing a punch). */
   stand: number
   /** Walking (the far-seat punch): the leg cycle phase in radians (not smoothed). */
@@ -432,6 +435,8 @@ export interface AvatarAnimatorState {
   chipTrickRequest: number
   /** Set by the room once it has picked the trick's column: its top chip (seat space), and how many chips are held. */
   chipTrickGrip: Vec3 | null
+  /** 0..1 the left hand is on its way to the ashtray with a cigarette (set by the room): an all-in starts with the right, the left and the weight join in. */
+  leftBusy: number
   /** The path of the bet going in, and the action it belongs to (from the room, avatarBetCarry.ts). */
   betCarry: BetCarryPlan | null
   betCarryKey: string
@@ -754,6 +759,7 @@ export function createAvatarAnimatorState(seedSource: string): AvatarAnimatorSta
     chipTrickAt: Number.NEGATIVE_INFINITY,
     chipTrickKind: 0,
     chipTrickRequest: -1,
+    leftBusy: 0,
     chipTrickGrip: null,
     betCarry: null,
     betCarryKey: '',
@@ -828,6 +834,8 @@ function emptyPose(handShapeR: HandTarget = NEUTRAL_HAND_TARGET, handShapeL: Han
     stackGrip: 0,
     headFollow: 0,
     stand: 0,
+    hangR: 0,
+    hangL: 0,
     strideAngle: 0,
     strideSwing: 0,
     walkLock: 0,
@@ -1354,12 +1362,26 @@ const betChips: Vec3 = [0, 0, 0]
 const BET_HAND_LEAD = 0.1
 /** After the chips are let go, how long the bet's gesture still owns the hand. */
 const BET_SETTLE_SECONDS = 0.62
+const SHOVE_SETTLE_SECONDS = 1
+
+/** Where the wrists are to the pile's back corners in an all-in: out to the side, up off the felt, and behind. */
+const SHOVE_HAND_OUT = 0.04
+const SHOVE_HAND_UP = 0.12
+const SHOVE_HAND_BACK = 0.12
+const DEFAULT_PILE = { left: 0.27, right: 0.27, back: 0.13 }
 
 /** The chips' path when the room has not given one (the offline rigs, a bet without chips). */
 function defaultBetCarry(state: AvatarAnimatorState, input: AvatarAnimatorInput): BetCarryPlan {
   const { anchors } = input
   const { depart, pace } = getBetTempo(input.playerId)
   const floor = anchors.stack[1] - 0.06
+  if (input.cue === 'all_in') {
+    state.betCarryKey = input.actionKey
+    return state.betCarry = {
+      from: [anchors.stack[0], floor, anchors.stack[2]], to: [anchors.betSpot[0], floor, anchors.betSpot[2]],
+      floor, height: 0.2, spread: 0.2, size: 1, depart: SHOVE_DEPART_SECONDS, travel: SHOVE_TRAVEL_SECONDS, shove: DEFAULT_PILE,
+    }
+  }
   state.betCarry = {
     from: [anchors.stack[0] - 0.066, floor + (input.stackHeight ?? 0.1), anchors.stack[2] - 0.034],
     to: [anchors.betSpot[0], floor, anchors.betSpot[2]],
@@ -1369,12 +1391,12 @@ function defaultBetCarry(state: AvatarAnimatorState, input: AvatarAnimatorInput)
   return state.betCarry
 }
 
-const BET_CUES: ReadonlySet<string> = new Set(['call', 'bet', 'raise'])
+const BET_CUES: ReadonlySet<string> = new Set(['call', 'bet', 'raise', 'all_in'])
 /** A bet's gesture runs on past the shared action clock until the hand is on its way home. */
 function betStillGoing(state: AvatarAnimatorState, input: AvatarAnimatorInput) {
   if (!BET_CUES.has(input.cue) || input.folded || input.winner || input.loser || input.passedOut) return false
   const plan = state.betCarry && state.betCarryKey === input.actionKey ? state.betCarry : null
-  return plan !== null && input.cueElapsedMs / 1000 < plan.depart + getBetLetGoAt(plan) + BET_SETTLE_SECONDS
+  return plan !== null && input.cueElapsedMs / 1000 < plan.depart + getBetLetGoAt(plan) + (plan.shove ? SHOVE_SETTLE_SECONDS : BET_SETTLE_SECONDS)
 }
 
 function resetPose(pose: AvatarPose, shapeR: HandTarget, shapeL: HandTarget): AvatarPose {
@@ -2424,84 +2446,59 @@ export function computeAvatarTargetPose(
         break
       }
       case 'all_in': {
-        // Gather (a breath: lean back, arms open wide around the stack), then
-        // both arms sweep the whole stack forward as the torso lunges, chin
-        // up — a brief defiant hold — then sit back.
-        const gather = envelope(t, 0.3, 0.1, 0.12) * motion
-        const grip = smoothStep((t - 0.06) / 0.16)
-        pose.stackGrip = Math.max(pose.stackGrip, grip * (1 - smoothStep((t - 0.72) / 0.28)))
-        const shove = smoothStep((t - 0.22) / 0.32)
-        const hold = smoothStep((t - 0.5) / 0.08)
-        const settle = smoothStep((t - 0.72) / 0.28)
-        // (Players alive round) Conviction slams it in harder; a nervous shove is softer.
+        // (People round 2, filmed close: the hands swept the air a hand's width off the chips, which had
+        // already left on their own.) Both hands go out round the whole stack and close on its back
+        // corners; the back straightens for a breath; then the weight of the body goes in behind the
+        // hands and the pile is driven out at arm's length, let go still sliding. They stay out there
+        // a moment, and the hands come home before the body sits back. Chips and hands share one
+        // curve (avatarBetCarry.ts, sampleShove).
+        const plan = state.betCarry && state.betCarryKey === input.actionKey ? state.betCarry : defaultBetCarry(state, input)
+        const pile = plan.shove ?? DEFAULT_PILE
+        const e = input.cueElapsedMs / 1000
+        const letGoAt = plan.depart + getBetLetGoAt(plan)
         const nervousShove = state.allInStyle === ALLIN_NERVOUS
-        const slam = pulse(t, 0.52, 0.05, 0.16) * motion * (nervousShove ? 0.6 : 1.3)
-        add(bones.Chest, -0.16 * gather, 0, 0)
-        add(bones.Head, -0.08 * gather, 0, 0)
-        add(bones.ShoulderR, 0, 0, 0.08 * gather)
-        add(bones.ShoulderL, 0, 0, -0.08 * gather)
-        pose.bodyPosition[2] += 0.06 * gather
-        // Hands start wide around the stack and converge as they sweep in.
-        const toX = anchors.betSpot[0] - anchors.stack[0]
-        const toZ = anchors.betSpot[2] - anchors.stack[2]
-        // (Round 11, measured: the hands stay at the block's back corners, outside its
-        // columns, down at the felt, and drive it a reachable half metre; the old sweep
-        // converged into the chips and reached for the bet line, so the arms ran out of
-        // length and the hands hung in the air.)
-        // (Arms round: 0.34 of the way to the bet line was past arm's length on every seat, so the
-        // solver leaned the whole trunk in after the hands and the head travelled 0.6 to 0.9. The
-        // hands now push a forearm's length and let go; the chips slide on.)
-        const drive = shove * 0.22
-        // (Arms round, measured on three seats: the fingertips ran 3 to 6 cm under the felt
-        // through the shove. The wrists ride a little higher; the little-finger edges still touch.)
-        const sweepY = 0.055 + 0.08 * gather + 0.03 * Math.sin(shove * Math.PI)
-        // (Probed on every seat: where the rail sits close to the chips the hands' start was over
-        // the rail cushion and the arm solver held them up at its crown. Start just inside it.)
-        const behind = Math.min(0.2, anchors.railR[2] - 0.43 - anchors.stack[2])
-        // (Round 12: the hands drive mostly straight ahead and the inner hand stays outside the
-        // player's own cards; driving at the bet line took both hands across the cards.)
-        const leftX = Math.max(anchors.stack[0] - 0.33 + 0.05 * shove + 0.3 * toX * drive, anchors.cards[0] + 0.5) - anchors.stack[0]
-        blendTo(pose.handR, offset(anchors.stack, 0.5 - 0.08 * shove + 0.3 * toX * drive, sweepY, behind + toZ * drive), grip * (1 - settle))
-        blendTo(pose.handL, offset(anchors.stack, leftX, sweepY, behind + toZ * drive), grip * (1 - settle))
-        add(bones.WristR, -0.25 * shove, 0, 0, 1 - settle)
-        add(bones.WristL, -0.25 * shove, 0, 0, 1 - settle)
-        pose.fingerCurlR = pose.fingerCurlR * (1 - grip) + 0.35 * grip * (1 - settle)
-        pose.fingerCurlL = pose.fingerCurlL * (1 - grip) + 0.35 * grip * (1 - settle)
-        // Hands spread wide around the stack, claw in, then cup behind it and drive it
-        // forward on their little-finger edges, palms toward each other (Round 11: how
-        // real players shove; a flat palm-down hand read as knuckles on the rail).
+        const reach = smoothStep(e / (plan.depart * 0.7))
+        const wide = 1 - smoothStep((e - plan.depart * 0.45) / (plan.depart * 0.5))
+        const after = smoothStep((e - letGoAt) / 0.2)
+        const back = smoothStep((e - letGoAt - (nervousShove ? 0.16 : 0.3)) / 0.55)
+        const hold = reach * (1 - back)
+        const grip = smoothStep((e - plan.depart + 0.16) / 0.14) * (1 - after)
+        const freeL = 1 - smoothStep(state.leftBusy)
+        pose.stackGrip = Math.max(pose.stackGrip, hold)
+        const at = sampleBetCarry(plan, Math.min(e + BET_HAND_LEAD, letGoAt + 0.02) - plan.depart, betChips)
         for (const side of ['R', 'L'] as const) {
-          handShape(pose, side, 'open', gather * 0.8)
-          handShape(pose, side, 'grab', grip * (1 - shove) * (1 - settle))
-          handShape(pose, side, 'cup', 0.7 * shove * (1 - settle))
-          handShape(pose, side, 'flat', 0.3 * shove * (1 - settle))
-          handFrame(pose, side, grip * (1 - settle), 0.15 + 0.2 * shove, -0.05 + 0.1 * shove, 0.95 * shove)
+          const out = side === 'R' ? 1 : -1
+          const edge = side === 'R' ? pile.right : pile.left
+          const x = at[0] + out * (edge + SHOVE_HAND_OUT + 0.16 * wide + 0.05 * after * out)
+          blendTo(side === 'R' ? pose.handR : pose.handL,
+            offset(at, x - at[0], SHOVE_HAND_UP + 0.1 * wide + 0.06 * after, pile.back + SHOVE_HAND_BACK + 0.04 * wide), side === 'R' ? hold : hold * freeL)
+          if (side === 'R') pose.fingerCurlR = pose.fingerCurlR * (1 - hold) + 0.25 * hold
+          else pose.fingerCurlL = pose.fingerCurlL * (1 - hold) + 0.25 * hold
+          handShape(pose, side, 'open', hold * (1 - grip) * 0.4)
+          handShape(pose, side, 'flat', hold * grip * 0.8)
+          handFrame(pose, side, hold, 0.3 + 0.25 * grip, -0.12 + 0.2 * after, 0.8 * (1 - 0.25 * after))
         }
-        // Lunge with the shove, chin up and hold.
-        // (Arms round, probed in the room: this lean (0.42 rad at the chest and 0.23 forward)
-        // stacked on the lean the arm solver already adds for a far reach, so the head travelled
-        // 0.65 and the neck cranked back to keep the chin up. The solver's reach lean now does
-        // most of the work, sized to what the arms need; this is only the push from the hips.)
-        add(bones.Chest, (0.12 * shove + 0.05 * slam) * (1 - settle), 0, 0)
-        add(bones.Torso, 0.04 * shove * (1 - settle), 0, 0)
-        // (Hands round 2) The shove comes from the shoulders: both roll forward into it, and drop on the slam.
-        add(bones.ShoulderR, 0, 0, (-0.07 * shove - 0.04 * slam) * (1 - settle))
-        add(bones.ShoulderL, 0, 0, (0.07 * shove + 0.04 * slam) * (1 - settle))
-        add(bones.Neck, -0.04 * hold * (1 - settle), 0, 0)
-        add(bones.Head, (0.04 * shove - 0.1 * hold) * (1 - settle), 0, 0)
+        // The body: up for a breath, over the chips, and in behind the push; it sits back last.
+        const breath = envelope(e, plan.depart, 0.14, 0.18) * motion
+        const drive = (0.45 + 0.55 * freeL) * smoothStep((e - plan.depart + 0.12) / (letGoAt - plan.depart)) * (1 - smoothStep((e - letGoAt - (nervousShove ? 0.24 : 0.4)) / 0.7))
+        const weight = nervousShove ? 0.75 : 1
+        // The chips stand to their right: the trunk turns to them, which is what brings the far hand round behind the pile.
+        const turn = freeL * smoothStep((e - 0.05) / (plan.depart * 0.8)) * (1 - smoothStep((e - letGoAt - 0.15) / 0.6))
+        add(bones.Chest, -0.05 * breath + 0.06 * turn + 0.13 * weight * drive, -0.17 * turn, 0)
+        add(bones.Torso, -0.02 * breath + 0.05 * turn + 0.09 * weight * drive, -0.12 * turn, 0)
+        pose.bodyPosition[0] += 0.1 * turn
+        pose.bodyPosition[2] += 0.03 * breath - 0.05 * turn - 0.1 * weight * drive
+        add(bones.ShoulderR, 0, 0, 0.05 * breath - 0.06 * drive)
+        add(bones.ShoulderL, 0, 0, -0.05 * breath + 0.06 * drive)
+        // Down at the chips to take them, then up across the table as they go (nervous: the eyes stay on them).
+        const look = smoothStep(e / 0.25) * (1 - smoothStep((e - plan.depart) / 0.35))
+        const stackYaw = Math.atan2(-anchors.stack[0], -anchors.stack[2])
+        add(bones.Head, 0.13 * look, 0.35 * stackYaw * look + 0.24 * turn * (1 - look), 0)
+        add(bones.Head, nervousShove ? 0.12 * drive : -0.1 * drive, 0, 0)
         if (nervousShove) {
-          // A glance down at the cards before committing, then the eyes stay down on the chips and
-          // the shoulders come up round the neck.
-          const doubt = envelope(t, 0.34, 0.1, 0.12) * motion
-          add(bones.Head, 0.14 * doubt + 0.12 * hold, 0, 0, 1 - settle)
-          add(bones.ShoulderR, 0, 0, 0.05 * hold, 1 - settle)
-          add(bones.ShoulderL, 0, 0, -0.05 * hold, 1 - settle)
-        } else {
-          // Conviction: chin up and held, looking straight across the table.
-          add(bones.Head, -0.05 * hold, 0, 0, 1 - settle)
-          add(bones.Neck, -0.02 * hold, 0, 0, 1 - settle)
+          add(bones.ShoulderR, 0, 0, 0.05 * after, 1 - back)
+          add(bones.ShoulderL, 0, 0, -0.05 * after, 1 - back)
         }
-        pose.bodyPosition[2] -= (0.06 * shove + 0.03 * slam) * (1 - settle)
         break
       }
       case 'fold': {
@@ -5446,6 +5443,8 @@ function readChannels(values: readonly number[], state: AvatarAnimatorState): Av
   pose.handShapeR = state.handTargetR
   pose.handShapeL = state.handTargetL
   pose.instant = false
+  pose.hangR = 0
+  pose.hangL = 0
   let index = 0
   for (const bone of ANIMATED_BONES) {
     const rotation = pose.bones[bone]

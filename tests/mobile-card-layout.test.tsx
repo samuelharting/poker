@@ -47,9 +47,6 @@ describe('2D layout cards and seats', () => {
       /\.mobile-board-zone \.community-cards\[data-visible-count='0'\] \.community-card-slot\s*\{[^}]*visibility:\s*hidden;/s
     )
     expect(table2dCss).toMatch(
-      /\.mobile-board-zone \.community-card-slot:not\(\.is-live\)\s*\{[^}]*border:\s*1px dashed/s
-    )
-    expect(table2dCss).toMatch(
       /\.mobile-board-zone \.community-card-slot\s*\{[^}]*width:\s*var\(--board-card-w\);/s
     )
     expect(table2dCss).toContain('@keyframes boardCardDeal')
@@ -72,9 +69,6 @@ describe('2D layout cards and seats', () => {
 
   it('shows revealed opponent hands as a compact row inside the seat chip', () => {
     expect(pokerTableSource).toContain("hasVisibleHoleCards ? 'has-visible-cards' : ''")
-    expect(table2dCss).toMatch(
-      /\.mobile-edge-seat > \.mobile-edge-seat-cards\.is-revealed\s*\{[^}]*grid-area:\s*cards;/s
-    )
   })
 
   it('shows each current bet as a small badge inside the seat chip', () => {
@@ -83,8 +77,6 @@ describe('2D layout cards and seats', () => {
     expect(pokerTableSource).toContain('key={`${player.id}-${player.bet}`}')
     expect(pokerTableSource).toContain('className="mobile-edge-bet-anchor"')
     expect(pokerTableSource).toContain('className="mobile-hero-bet-anchor"')
-    expect(table2dCss).toContain('@keyframes mobileBetCommit')
-    expect(table2dCss).toMatch(/\.mobile-bet-indicator\s*\{[^}]*animation:\s*mobileBetCommit 280ms/s)
     expect(table2dCss).not.toContain('@keyframes chipsToPot')
   })
 

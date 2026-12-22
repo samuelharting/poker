@@ -143,6 +143,9 @@ function renderWithMedia(queryMatches: Record<string, boolean>, element: React.R
   }
 }
 
+/** A phone: the 2D table. */
+const PHONE_MEDIA = { '(min-width: 1024px)': false, [TWO_D_LAYOUT_QUERY]: true }
+
 describe('PokerTable desktop 3D gate', () => {
   it('does not render the desktop 3D room before a desktop viewport is confirmed', () => {
     const socialState: SocialSnapshot = {
@@ -390,7 +393,7 @@ describe('PokerTable desktop 3D gate', () => {
     ]
     state.actingPlayerId = 'villain'
 
-    const markup = renderToStaticMarkup(
+    const markup = renderWithMedia(PHONE_MEDIA,
       <PokerTable
         state={state}
         socialState={socialState}
@@ -421,7 +424,7 @@ describe('PokerTable desktop 3D gate', () => {
     expect(markup).not.toContain('own-hand-show-cards')
     expect(markup).not.toContain('show-cards-toggle')
     expect(markup).toContain('Ask Villain for permission to see their cards')
-    expect(markup).toContain('player-card-reveal-control')
+    expect(markup).toContain('mobile-card-reveal-control')
     expect(markup).not.toContain('card-reveal-request-panel')
     // Your own folded cards stay face-up to you; opponents stay hidden.
     expect(markup).toContain('A of spades')
@@ -433,7 +436,6 @@ describe('PokerTable desktop 3D gate', () => {
 
   it.each([
     ['desktop 3D', { '(min-width: 1024px)': true }],
-    ['desktop 2D', { '(min-width: 1024px)': false, [TWO_D_LAYOUT_QUERY]: false }],
     ['mobile 2D', { [TWO_D_LAYOUT_QUERY]: true }],
   ])('keeps the card request control beside the opponent cards after a heads-up fold on %s', (label, media) => {
     const state = makeTableState()
@@ -490,9 +492,7 @@ describe('PokerTable desktop 3D gate', () => {
     expect(markup).not.toContain('card-reveal-request-panel')
     expect(markup).toContain(label === 'desktop 3D'
       ? 'cinematic-card-reveal-control'
-      : label === 'mobile 2D'
-        ? 'mobile-card-reveal-control'
-        : 'player-card-reveal-control')
+      : 'mobile-card-reveal-control')
   })
 
   it('asks the card owner to allow or deny a folded player request', () => {
@@ -583,7 +583,7 @@ describe('PokerTable desktop 3D gate', () => {
       }),
     ]
 
-    const markup = renderToStaticMarkup(
+    const markup = renderWithMedia(PHONE_MEDIA,
       <PokerTable
         state={state}
         socialState={{ active: [], chatLog: [] }}
@@ -612,8 +612,7 @@ describe('PokerTable desktop 3D gate', () => {
 
     expect(markup).not.toContain('K of hearts')
     expect(markup).not.toContain('Q of diamonds')
-    expect(markup).toContain('player-card-back player-card-back-left')
-    expect(markup).toContain('player-card-back player-card-back-right')
+    expect(markup).toContain('mobile-edge-card-back')
   })
 
   it('shows local show-card controls after the hand has a winner', () => {
@@ -913,7 +912,7 @@ describe('PokerTable desktop 3D gate', () => {
       }),
     ]
 
-    const markup = renderToStaticMarkup(
+    const markup = renderWithMedia(PHONE_MEDIA,
       <PokerTable
         state={state}
         socialState={socialState}
@@ -940,9 +939,7 @@ describe('PokerTable desktop 3D gate', () => {
       />
     )
 
-    expect(markup).toContain('player-held-cards is-revealed')
-    expect(markup).toContain('player-card-face player-card-face-left')
-    expect(markup).toContain('player-card-face player-card-face-right')
+    expect(markup).toContain('mobile-edge-seat-cards is-revealed')
     expect(markup).not.toContain('public-card-reveals')
     expect(markup).not.toContain('Villain shows')
     expect(markup).toContain('Q of clubs')
@@ -1013,9 +1010,6 @@ describe('PokerTable desktop 3D gate', () => {
     )
 
     expect(markup).toContain('data-desktop-three="true"')
-    expect(markup).toContain('player-emote-badge-targeted')
-    expect(markup).toContain('Sender')
-    expect(markup).toContain('Target')
     const tableSource = readFileSync(
       join(process.cwd(), 'components', 'table', 'PokerTable.tsx'),
       'utf8'

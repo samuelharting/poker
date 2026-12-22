@@ -275,7 +275,7 @@ describe('hero idle moves', () => {
       if (Number.isFinite(idle.at) && seen.at(-1)?.at !== idle.at) seen.push({ kind: idle.kind, at: idle.at })
     })
     expect(seen.length).toBeGreaterThan(12)
-    expect(new Set(seen.map(move => move.kind)).size).toBe(4)
+    expect(new Set(seen.map(move => move.kind)).size).toBe(2)
     for (let index = 1; index < seen.length; index += 1) {
       expect(seen[index]!.kind).not.toBe(seen[index - 1]!.kind)
       expect(seen[index]!.at - seen[index - 1]!.at).toBeGreaterThan(13)
@@ -283,12 +283,12 @@ describe('hero idle moves', () => {
     expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.02)
   })
 
-  for (const kind of [0, 1, 2, 3]) {
+  for (const kind of [0, 1]) {
     it(`kind ${kind} stops at once when it is your turn`, async () => {
       const rig = await createHeroRig()
       const still = await createHeroRig()
       ;(rig.hands.dev as { idleNow: (kind: number) => void }).idleNow(kind)
-      for (let frame = 0; frame < (kind < 2 ? 14 : 180); frame += 1) { rig.step(DT, null); still.step(DT, null) }
+      for (let frame = 0; frame < 14; frame += 1) { rig.step(DT, null); still.step(DT, null) }
       expect(Number.isFinite(rig.hands.idle.at)).toBe(true)
       still.hands.idle.next = Infinity
       rig.frame.turn = still.frame.turn = true

@@ -109,7 +109,6 @@
       linear-gradient(180deg, rgba(240, 190, 80, 0.2), rgba(240, 190, 80, 0.05)),
       rgba(10, 17, 18, 0.88);
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34), 0 0 0 3px rgba(240, 190, 80, 0.32), 0 0 30px rgba(240, 190, 80, 0.5);
-    animation: ui-acting-ring 1.3s ease-in-out infinite;
   }
 
   /* Soft gold pool of light under the plate, spilling toward the player. */
@@ -124,7 +123,6 @@
     transform: translateX(-50%);
     pointer-events: none;
     z-index: -1;
-    animation: ui-acting-pool 1.3s ease-in-out infinite;
   }
 
   /* Owner asked (2026-12-15) to remove the mint diamond under the acting plate. */
@@ -181,63 +179,6 @@
   }
 
   /* Bet label sits right on its chip stack, with a nib touching the chips. */
-  .desktop-3d-stage .cinematic-seat .cinematic-seat-bet {
-    padding: 2px 9px 3px;
-    border: 1.5px solid rgba(255, 217, 106, 0.9);
-    background: rgba(8, 14, 15, 0.94);
-    color: #ffe9a3;
-    font-size: 14.5px;
-    font-weight: 800;
-    letter-spacing: 0.01em;
-    line-height: 1.15;
-    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 5px));
-    box-shadow: 0 5px 12px rgba(0, 0, 0, 0.55);
-    animation: ui-bet-in 360ms var(--ease-pop) both;
-  }
-
-  .desktop-3d-stage .cinematic-seat .cinematic-seat-bet::after {
-    content: '';
-    position: absolute;
-    left: 50%;
-    bottom: -5px;
-    width: 7px;
-    height: 7px;
-    border-right: 1.5px solid rgba(255, 217, 106, 0.9);
-    border-bottom: 1.5px solid rgba(255, 217, 106, 0.9);
-    background: rgba(8, 14, 15, 0.94);
-    transform: translateX(-50%) rotate(45deg);
-  }
-
-  @keyframes ui-bet-in {
-    from {
-      opacity: 0;
-      transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% + 2px)) scale(0.85);
-    }
-    to {
-      opacity: 1;
-      transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, calc(-100% - 5px));
-    }
-  }
-
-  @keyframes ui-acting-ring {
-    0%,
-    100% {
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34), 0 0 0 3px rgba(240, 190, 80, 0.3), 0 0 24px rgba(240, 190, 80, 0.4);
-    }
-    50% {
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34), 0 0 0 6px rgba(240, 190, 80, 0.16), 0 0 40px rgba(240, 190, 80, 0.72);
-    }
-  }
-
-  @keyframes ui-acting-pool {
-    0%,
-    100% {
-      opacity: 0.65;
-    }
-    50% {
-      opacity: 1;
-    }
-  }
 
   @keyframes ui-acting-arrow {
     0%,
@@ -566,10 +507,6 @@
   }
 
   /* The plates are shrunk here, so the plate-side additions are sized up to stay legible. */
-  .desktop-3d-stage .cinematic-seat .cinematic-seat-bet {
-    padding: 2px 10px 3px;
-    font-size: 18px;
-  }
 
   .desktop-3d-stage .cinematic-seat .cinematic-seat-in-bet {
     height: 20px;
@@ -629,10 +566,6 @@
 
   .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-target::after {
     transform: translateX(-50%) rotate(45deg);
-  }
-
-  .desktop-3d-stage .cinematic-seat .cinematic-seat-bet {
-    animation: none;
   }
 
   .table-scene[data-desktop-three='true'] .btn-action:hover,
@@ -798,10 +731,6 @@
     font-size: 17px;
   }
 
-  .table-scene[data-desktop-three='true'] .betting-tray .raise-input-wrap:is([data-digits='6'], [data-digits='7']) .raise-input {
-    font-size: 13px;
-  }
-
   .table-scene[data-desktop-three='true'] .btn-quick-frac {
     font-size: 1.2em;
     line-height: 1;
@@ -937,13 +866,6 @@
   }
 }
 
-@media (min-width: 1024px) and (max-width: 1180px) {
-  /* Narrower pre-action dock so it clears the hero plate. */
-  .table-scene[data-desktop-three='true'] > .check-fold-pre-action-dock {
-    width: 340px;
-  }
-}
-
 @media (min-width: 1024px) {
   /* Still holding live cards while sitting out: a slim pill above the drinks
      row instead of a card over your hand (and your own turn). */
@@ -1037,11 +959,6 @@
     top: clamp(280px, 41vh, 370px);
   }
 
-  /* All in: slams over the board, not over the shover's own plate. */
-  .table-scene[data-desktop-three='true'] > .all-in-announcement {
-    top: clamp(340px, 50vh, 460px);
-  }
-
   /* Winning: your cards and hand name stay bright, your plate goes gold. */
   .table-scene[data-phase='between_hands'] .own-hand-area.is-winner .own-card-row,
   .table-scene[data-phase='between_hands'] .own-hand-area.is-winner .own-hand-strength {
@@ -1084,8 +1001,8 @@
    tray, and the table makes room for it; with another dock down there it
    moves under the top bar instead. Toasts sit in the top bar, off the seats. */
 @media (max-width: 1023px), (hover: none) and (pointer: coarse) {
-  .room-shell:has(.table-scene[data-layout='2d']) > .membership-sitout,
-  .room-shell:has(.table-scene[data-layout='2d']) > .membership-notice ~ .membership-sitout {
+  .room-shell > .table-scene[data-layout='2d'] ~ .membership-sitout,
+  .room-shell > .table-scene[data-layout='2d'] ~ .membership-notice ~ .membership-sitout {
     top: auto;
     right: calc(8px + env(safe-area-inset-right));
     bottom: calc(8px + env(safe-area-inset-bottom));
@@ -1098,34 +1015,34 @@
     transform: none;
   }
 
-  .room-shell:has(.table-scene[data-layout='2d']) > .membership-sitout .membership-sitout-copy {
+  .room-shell > .table-scene[data-layout='2d'] ~ .membership-sitout .membership-sitout-copy {
     flex: 1 1 auto;
   }
 
-  .room-shell:has(.table-scene[data-layout='2d']) > .membership-sitout .membership-sitout-copy span {
+  .room-shell > .table-scene[data-layout='2d'] ~ .membership-sitout .membership-sitout-copy span {
     display: none;
   }
 
-  .room-shell:has(.table-scene[data-layout='2d']) > .membership-sitout .membership-sitout-back {
+  .room-shell > .table-scene[data-layout='2d'] ~ .membership-sitout .membership-sitout-back {
     min-height: 44px;
   }
 
-  .room-shell:has(> .membership-sitout) .table-scene[data-layout='2d'] .mobile-poker-field {
+  .room-shell[data-sitout] .table-scene[data-layout='2d'] .mobile-poker-field {
     padding-bottom: calc(76px + env(safe-area-inset-bottom)) !important;
   }
 
   /* Your turn: the tray owns the bottom edge. */
 
-  .room-shell:has(.table-scene[data-layout='2d'] > :is(.mobile-between-hands-dock, .rabbit-hunt-dock, .check-fold-pre-action-dock, .run-it-twice-prompt, .card-reveal-consent)) > .membership-sitout {
+  .room-shell > .table-scene[data-layout='2d'][data-dock] ~ .membership-sitout {
     top: calc(var(--hud-h, 56px) + env(safe-area-inset-top) + 6px);
     bottom: auto;
   }
 
-  .room-shell:has(.table-scene[data-layout='2d'] > :is(.mobile-between-hands-dock, .rabbit-hunt-dock, .check-fold-pre-action-dock, .run-it-twice-prompt, .card-reveal-consent)):has(> .membership-sitout) .table-scene[data-layout='2d'] .mobile-poker-field {
+  .room-shell[data-sitout] > .table-scene[data-layout='2d'][data-dock][data-dock][data-dock] .mobile-poker-field {
     padding-bottom: 8px !important;
   }
 
-  .room-shell:has(.table-scene[data-layout='2d']) > .membership-notice {
+  .room-shell > .table-scene[data-layout='2d'] ~ .membership-notice {
     /* Over the top bar's centre (not under it), for its five seconds. */
     z-index: 400;
     background: var(--c-ink-900);

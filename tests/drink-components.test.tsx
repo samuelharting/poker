@@ -5,7 +5,6 @@ import { DrinkProvider } from '@/components/table/DrinkContext'
 import { DrinkControls } from '@/components/table/DrinkControls'
 import { DrinkToasts } from '@/components/table/DrinkToasts'
 import { DrunkVisionLayer } from '@/components/table/DrunkVisionLayer'
-import { SeatDrinkBadge } from '@/components/table/SeatDrinkBadge'
 import { EMPTY_DRINK_STATE, type PlayerDrinkState } from '@/lib/drinks'
 import type { SeatPlayer } from '@/lib/poker/types'
 
@@ -96,17 +95,5 @@ describe('drink components', () => {
     const html = renderWithDrinks(<DrinkControls variant="desktop" />, drinks({ level: 3, beers: 3, waters: 1, sobering: 1 }))
     expect(html).not.toContain('kicking in')
     expect(html).not.toContain('is-sobering')
-  })
-
-  it('renders seat badges for other players', () => {
-    expect(renderToStaticMarkup(<SeatDrinkBadge drinks={drinks()} nickname="Mia" />)).toBe('')
-    const tipsy = renderToStaticMarkup(<SeatDrinkBadge drinks={drinks({ level: 3, beers: 3 })} nickname="Mia" />)
-    expect(tipsy).toContain('×3')
-    expect(tipsy).not.toContain('data-wobble')
-    const wobbly = renderToStaticMarkup(<SeatDrinkBadge drinks={drinks({ level: 5, beers: 6 })} nickname="Mia" />)
-    expect(wobbly).toContain('data-wobble="true"')
-    const asleep = renderToStaticMarkup(<SeatDrinkBadge drinks={drinks({ level: 10, beers: 10, passedOut: true })} nickname="Mia" />)
-    expect(asleep).toContain('💤')
-    expect(asleep).toContain('Mia passed out')
   })
 })

@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
+import { mergeRoomSnapshot } from '../shared/protocol'
 
 export const appUrl = process.env.POKER_APP_URL ?? 'http://localhost:3000'
 
@@ -66,7 +67,8 @@ export class RoomTap {
         }
         switch (message?.type) {
           case 'room_snapshot':
-            this.snapshot = message.state
+            // The room leaves out table-wide fields that did not change: fill them in like the app does.
+            this.snapshot = mergeRoomSnapshot(this.snapshot, message.state, message.kept)
             this.snapshots += 1
             for (const player of message.state?.players ?? []) {
               if (player?.isPeeking) this.everPeeking.add(player.id)
@@ -296,6 +298,8 @@ export interface TableSettingsInput {
   bountyPercent?: number
   rabbitHunting?: boolean
   sevenTwo?: boolean
+  /** Off on a new table; the switch is only on computers. */
+  drinking?: boolean
 }
 
 /** Numbers save when you leave the box, the rest at once. */
@@ -314,6 +318,7 @@ export async function saveTableSettings(page: Page, input: TableSettingsInput) {
   await number('Turn time', input.actionTimerSeconds)
   await number('Pause between hands', input.nextHandDelaySeconds)
   if (input.rabbitHunting !== undefined) await setSwitch(dialog, 'Rabbit hunting', input.rabbitHunting)
+  if (input.drinking !== undefined) await setSwitch(dialog, 'Drinking', input.drinking)
   if (input.sevenTwo !== undefined) {
     await dialog.getByLabel('7-2 bounty').selectOption(input.sevenTwo ? 'small_blind' : 'off')
   }

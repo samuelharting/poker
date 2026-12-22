@@ -29,6 +29,8 @@ export interface BetCarryPlan {
   /** Seconds from the start of the action to the chips leaving the stack, and from there to rest. */
   depart: number
   travel: number
+  /** An all-in: the whole pile is pushed along the felt by both hands. Its reach either side of its middle, and back toward the player. */
+  shove?: { left: number; right: number; back: number }
 }
 
 /** Share of the travel the chips are in the hand; the rest they slide alone. */
@@ -36,6 +38,14 @@ export const BET_CARRY_SHARE = 0.54
 /** How far the chips come up off the column, and how the carry gathers speed (1 = steady). */
 const LIFT = 0.045
 const SWING = 1.75
+
+/** An all-in's hands start for the chips at once and are round the pile by here (s); the push then takes this long, the slide after it included. */
+export const SHOVE_DEPART_SECONDS = 0.46
+export const SHOVE_TRAVEL_SECONDS = 1.12
+/** Share of it the hands are on the pile, how the push gathers speed, and how far it goes (an arm and a lean's length). */
+const SHOVE_SHARE = 0.46
+const SHOVE_SWING = 1.7
+const SHOVE_REACH = 0.44
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x)
 const smooth = (x: number) => {
@@ -80,6 +90,7 @@ const end: Vec3 = [0, 0, 0]
 /** The chips `e` seconds after they left the stack. */
 export function sampleBetCarry(plan: BetCarryPlan, e: number, out: Vec3): Vec3 {
   const { from, to } = plan
+  if (plan.shove) return sampleShove(plan, e, out)
   letGo(plan, end)
   const u = clamp01(e / plan.travel)
   const carry = Math.min(1, u / BET_CARRY_SHARE)
@@ -106,7 +117,37 @@ export function sampleBetCarry(plan: BetCarryPlan, e: number, out: Vec3): Vec3 {
   return out
 }
 
+/**
+ * The all-in: straight ahead off the player's place with a slowly turning push, let go at arm's length
+ * still moving, and on along the same line to the betting spot at the speed the hands gave it.
+ */
+function sampleShove(plan: BetCarryPlan, e: number, out: Vec3): Vec3 {
+  const { from, to } = plan
+  const u = clamp01(e / plan.travel)
+  // Where the hands let go, and the line from there to the spot.
+  const endZ = from[2] - SHOVE_REACH
+  const endX = from[0] + 0.05 * (to[0] - from[0])
+  const midX = endX + (endX - to[0]) * (SHOVE_REACH * 0.5) / Math.max(0.2, endZ - to[2])
+  const midZ = from[2] - SHOVE_REACH * 0.5
+  out[1] = plan.floor
+  if (u < SHOVE_SHARE) {
+    const s = Math.pow(u / SHOVE_SHARE, SHOVE_SWING)
+    const a = 2 * s * (1 - s)
+    const b = s * s
+    out[0] = (1 - a - b) * from[0] + a * midX + b * endX
+    out[2] = (1 - a - b) * from[2] + a * midZ + b * endZ
+    return out
+  }
+  // Slides on: starts at the push's own last speed, then the felt stops it.
+  const y = (u - SHOVE_SHARE) / (1 - SHOVE_SHARE)
+  const speed = (SHOVE_SWING * Math.hypot(endX - midX, endZ - midZ) * 2 / SHOVE_SHARE) * (1 - SHOVE_SHARE) / Math.hypot(to[0] - endX, to[2] - endZ)
+  const slide = 1 - Math.pow(1 - y, Math.min(3, Math.max(1.5, speed)))
+  out[0] = endX + (to[0] - endX) * slide
+  out[2] = endZ + (to[2] - endZ) * slide
+  return out
+}
+
 /** The bet's `e` at which the hand has let go. */
 export function getBetLetGoAt(plan: BetCarryPlan) {
-  return plan.travel * BET_CARRY_SHARE
+  return plan.travel * (plan.shove ? SHOVE_SHARE : BET_CARRY_SHARE)
 }

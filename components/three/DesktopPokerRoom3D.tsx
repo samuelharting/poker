@@ -1,6 +1,6 @@
 'use client'
 
-import { getActionPace, getBetTempo, sampleBetCarry, type BetCarryPlan } from './avatarBetCarry'
+import { getActionPace, getBetLetGoAt, getBetTempo, sampleBetCarry, SHOVE_DEPART_SECONDS, SHOVE_TRAVEL_SECONDS, type BetCarryPlan } from './avatarBetCarry'
 import { memo, useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
@@ -515,6 +515,8 @@ interface SeatRuntime {
   actionCue: ThreeActionCue
   actionKey: string
   playback: ThreeActionPlaybackState
+  /** An opponent putting a blind in: when the hand sets off for the chips (scene s). It is a small call to the animator. */
+  blind: { at: number; key: string } | null
   /** Walking in and sitting down, or getting up and leaving (seatArrival.ts). */
   move?: SeatMove
   /** On the way round to another place at the table. */
@@ -608,6 +610,8 @@ interface WagerRuntime {
   handPushed?: boolean
   /** An opponent's bet: the path it rides in their hand (avatarBetCarry.ts, seat space), or null for a slide. */
   carry?: BetCarryPlan | null
+  /** An opponent's all-in is the very chips that stood in their stack: this many, counting any already out (0: a bet's usual pile). */
+  shoveCount: number
   /** The hero's bet (see HeroWagerLike in firstPersonHands.ts). */
   take?: THREE.Vector3 | null
   lift?: number
@@ -1576,6 +1580,7 @@ function createSeatRuntime(player: ThreePlayerView, now: number): SeatRuntime {
     actionCue: player.actionCue,
     actionKey: player.actionKey,
     playback: createActionPlaybackState(player.actionKey, player.actionCue),
+    blind: null,
     hadCards: player.hasCards,
     dealStartedAt: now,
     avatarGeneration: 0,
@@ -1988,6 +1993,8 @@ interface SeatDealInfo {
   deckTop?: THREE.Vector3
   /** A changed place at the table is slid to (not under reduced motion, nor on the first look). */
   glide?: boolean
+  /** Seconds until they do: someone getting up is stepping clear of the place first. */
+  glideWait?: number
 }
 
 function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal: SeatDealInfo = { order: 0, count: 1 }, heroHands: FirstPersonHands | null = null) {
@@ -1998,7 +2005,7 @@ function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal:
     seat.shift = undefined
     setSeatPosition(seat, player.visualSeat)
     if (deal.glide && !player.isHero && seat.root.visible) {
-      seat.shift = { from, to: seat.root.position.clone(), yawFrom, yawTo: seat.root.rotation.y, stackFrom, stackTo: seat.stack.group.position.clone(), startedAt: now }
+      seat.shift = { from, to: seat.root.position.clone(), yawFrom, yawTo: seat.root.rotation.y, stackFrom, stackTo: seat.stack.group.position.clone(), startedAt: now + (deal.glideWait ?? 0) }
       stepSeatShift(seat, now)
     }
   }
@@ -2193,6 +2200,8 @@ function stepSeatMove(seat: SeatRuntime, time: number): boolean {
 
 /** When the table makes room (someone joined or left) everybody shuffles round in their chair instead of jumping. */
 const SHIFT_SECONDS = 1.1
+/** One who leaves is out from between the chairs after this long. */
+const LEAVER_CLEAR_SECONDS = 1.7
 function stepSeatShift(seat: SeatRuntime, time: number) {
   const shift = seat.shift
   if (!shift) return
@@ -2302,6 +2311,7 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       dealer: dealerInfo,
       deckTop: runtime.board.deckTop,
       glide: runtime.syncedPhase !== null && !runtime.reducedMotion,
+      glideWait: runtime.leaving.some(seat => seat.move?.startedAt === now) ? LEAVER_CLEAR_SECONDS : 0,
     }, runtime.firstPersonHands)
     setSeatSocialStats(seat.social, player, view)
     // Personal chip stack: sized against the starting stack, from one short
@@ -2319,7 +2329,7 @@ function syncPlayers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     // A bet's chips stay on the stack until the hand has hold of them.
     const leaveDelay = grew || runtime.reducedMotion ? 0
       : isWagerAction(player.actionCue) && runtime.wagers.get(player.id)?.actionKey !== player.actionKey ? getWagerDepartSeconds(player) + (player.isHero ? getHeroReachDelay(runtime.firstPersonHands) : 0)
-        : 0
+        : getBlindWait(runtime, view, player) ?? 0
     const delay = !grew ? leaveDelay : paying
       ? Math.max(0, runtime.pot.payoutStartedAt + (raked ? HERO_RAKE.pullFrom + HERO_RAKE.pullSeconds : landing) - now)
       : player.isWinner ? landing + (foldWin ? FOLD_WIN_LEAD_SECONDS : 0) : 0
@@ -3420,6 +3430,7 @@ function createWagerRuntime(
     restKey: '',
     flightSeed: 0,
     slump: false,
+    shoveCount: 0,
     shownCount: 0,
     collectHop: [0, 0],
     collectHops: false,
@@ -3516,10 +3527,14 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       blindPost = !isWagerAction(player.actionCue)
       wager.handPushed = !blindPost && Boolean(ownerSeat?.isHero) && runtime.firstPersonHands.root.visible && !runtime.reducedMotion
       wager.pace = wager.handPushed ? getHeroActionStyle(runtime.firstPersonHands, player.actionCue)?.pace ?? 1 : 1
-      wager.startedAt = now + (blindPost ? 0.05 : getWagerDepartSeconds(player) + (wager.handPushed ? getHeroReachDelay(runtime.firstPersonHands) : 0))
+      const blindWait = blindPost ? getBlindWait(runtime, view, player) : null
+      if (blindWait !== null && ownerSeat) ownerSeat.blind = { at: now + blindWait - getBetTempo(player.id).depart, key: `blind:${view.handNumber ?? 0}:${player.id}` }
+      wager.startedAt = now + (blindPost ? blindWait ?? 0.05 : getWagerDepartSeconds(player) + (wager.handPushed ? getHeroReachDelay(runtime.firstPersonHands) : 0))
       wager.carry = null
       wager.animating = true
       launch = true
+      readShovedStack(player.actionCue === 'all_in' && !runtime.reducedMotion ? ownerSeat : undefined)
+      wager.shoveCount = shoved.length > 0 ? Math.min(wager.chipMeshes.length, (wager.amount > 0 ? wager.shownCount : 0) + shoved.length) : 0
       // (A bet that somehow lands mid-sweep ends the sweep: those chips are in the pot.)
       deliverToPot(runtime.pot, wager, now)
       wager.collectStartedAt = Number.NEGATIVE_INFINITY
@@ -3533,7 +3548,7 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
         ? (launch ? wager.startedAt - now : getWagerDepartSeconds(player)) + (wager.handPushed ? getWagerTravelSeconds(wager, player) + HERO_LET_GO_SECONDS : getWagerTravelSeconds(wager, player) * CLOSING_SWEEP_AT)
         : closing ? CLOSING_SWEEP_WAIT_SECONDS : foldWin ? FOLD_WIN_SWEEP_WAIT_SECONDS : 0)
       wager.collectCaptured = false
-      wager.collectCount = getWagerChipCount(outAmount || wager.amount, view.bigBlind, wager.chipMeshes.length)
+      wager.collectCount = Math.max(wager.shoveCount, getWagerChipCount(outAmount || wager.amount, view.bigBlind, wager.chipMeshes.length))
       emitSweepSound(wager.target.x, wager.target.z, wager.collectCount, WAGER_COLLECT_SECONDS, wager.collectStartedAt - now)
       // Raked along the felt; only a line that crosses the propped board has to hop it.
       const sweepTo = runtime.pot.group.position
@@ -3566,7 +3581,7 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
     const collecting = now - wager.collectStartedAt < WAGER_COLLECT_SECONDS
     const chipCount = collecting
       ? wager.collectCount
-      : getWagerChipCount(bet, view.bigBlind, wager.chipMeshes.length)
+      : Math.max(bet > 0 ? wager.shoveCount : 0, getWagerChipCount(bet, view.bigBlind, wager.chipMeshes.length))
     // How the pile rests is fixed for the street (a growing bet keeps the chips already out where
     // they are) and only re-seeded as new chips go out; a shove rests slumped the way it was pushed.
     const fresh = launch || previousAmount === 0
@@ -3600,7 +3615,7 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
         wager.start.z = wager.take.z
       }
       planWagerMotion(wager, resting, chipCount)
-      if (!blindPost && !wager.handPushed && ownerSeat && !ownerSeat.isHero && !slump && !runtime.reducedMotion) planBetCarry(wager, ownerSeat, player, chipCount)
+      if ((!blindPost || ownerSeat?.blind) && !wager.handPushed && ownerSeat && !ownerSeat.isHero && !runtime.reducedMotion) planBetCarry(wager, ownerSeat, player, chipCount)
       emitWagerSound(getWagerStyle(wager), wager.startedAt - now, wager.target.x, wager.target.z, chipCount - resting, wager.motionProfile.wagerIntensity, getWagerTravelSeconds(wager), slump, runtime.reducedMotion)
     }
     wager.shownCount = collecting && now >= wager.collectStartedAt ? 0 : chipCount
@@ -3636,6 +3651,7 @@ function settleFirstView(runtime: SceneRuntime, view: ThreeTableViewModel) {
     seat.dealStartedAt = past
     seat.stackFx.settle()
   }
+  for (const seat of runtime.seats.values()) seat.blind = null
   for (const wager of runtime.wagers.values()) settleWager(wager)
   for (const slot of runtime.board.slots) if (slot.key) slot.dealtAt = past
   runtime.pot.jostledAt = Number.POSITIVE_INFINITY
@@ -3734,11 +3750,38 @@ function getWagerTravelSeconds(wager: WagerRuntime, player?: ThreePlayerView) {
     ? getPokerActionMotionProfile(player.actionCue, { actionKey: player.actionKey, playerId: player.id, wagerIntensity: player.wagerIntensity })
     : wager.motionProfile
   const style = !wager.handPushed && (player ? player.actionCue === 'all_in' : wager.slump) ? 'shove' : getHeroPushStyle(profile.wagerStyle)
-  return getWagerPushSeconds(style, profile.wagerIntensity) * (wager.handPushed ? wager.pace ?? 1 : OPPONENT_PUSH_STRETCH * (style === 'shove' ? 1 : getBetTempo(wager.playerId).pace))
+  if (style === 'shove') return SHOVE_TRAVEL_SECONDS
+  return getWagerPushSeconds(style, profile.wagerIntensity) * (wager.handPushed ? wager.pace ?? 1 : OPPONENT_PUSH_STRETCH * getBetTempo(wager.playerId).pace)
 }
 /** Seconds from an action to its chips leaving the stack: the hero's hand is quick, everyone else has their own pace. */
 function getWagerDepartSeconds(player: ThreePlayerView) {
-  return player.isHero || player.actionCue === 'all_in' ? WAGER_DEPART_SECONDS : getBetTempo(player.id).depart
+  return player.isHero ? WAGER_DEPART_SECONDS : player.actionCue === 'all_in' ? SHOVE_DEPART_SECONDS : getBetTempo(player.id).depart
+}
+
+/** A dealer who also has the small blind (heads-up) deals first. */
+const BLIND_AFTER_DEAL_SECONDS = 1.7
+/** The two blinds go in one after the other, not as one machine. */
+const BLIND_START_SECONDS = 0.12
+const BIG_BLIND_LATER_SECONDS = 0.22
+/** Longest a blind keeps the hand: the reach, the carry and the way home. */
+const BLIND_SECONDS = 1.9
+
+/** Seconds until an opponent's blind leaves their stack in their hand, or null when this sync posts none (or nobody is there to do it). */
+function getBlindWait(runtime: SceneRuntime, view: ThreeTableViewModel, player: ThreePlayerView): number | null {
+  if (runtime.reducedMotion || player.isHero || view.phase !== 'in_hand' || player.bet <= 0 || isWagerAction(player.actionCue)) return null
+  if ((runtime.wagers.get(player.id)?.amount ?? 0) > 0) return null
+  const seat = runtime.seats.get(player.id)
+  if (!seat?.avatar || seat.passedOut || seat.move) return null
+  return (player.isDealer ? BLIND_AFTER_DEAL_SECONDS : BLIND_START_SECONDS) + (player.blindRole === 'big' ? BIG_BLIND_LATER_SECONDS : 0) + getBetTempo(player.id).depart
+}
+
+/** The chips standing in the stack an opponent is about to shove, lowest first (none: not a shove). */
+const shoved: THREE.Mesh[] = []
+function readShovedStack(seat: SeatRuntime | undefined) {
+  shoved.length = 0
+  if (!seat || seat.isHero || !seat.avatar) return
+  for (const chip of seat.stack.chipMeshes) if (chip.visible) shoved.push(chip)
+  shoved.sort((a, b) => a.position.y - b.position.y)
 }
 
 const carryPoint = new THREE.Vector3()
@@ -3777,6 +3820,45 @@ function planBetCarry(wager: WagerRuntime, seat: SeatRuntime, player: ThreePlaye
   }
   const to = local(carryPoint.set(wager.target.x + x * cos + z * sin, wager.target.y + low, wager.target.z - x * sin + z * cos))
   const floor = local(carryPoint.copy(wager.target))[1]
+  if (wager.slump) {
+    // All in: the stack itself, pushed from where it stands by both hands on its back corners. Every chip
+    // starts in its place in the stack; once the hands have let go the towers spill into the resting pile.
+    const from = local(seat.stack.group.getWorldPosition(carryPoint))
+    from[1] = floor
+    to[1] = floor
+    const pile = { left: 0, right: 0, back: 0 }
+    const moved: number[] = []
+    for (let index = 0; index < count; index += 1) if (wager.motion[index * WAGER_MOTION_STRIDE + 7] === CHIP_MOTION_PUSH) moved.push(index)
+    // Low chips stay low: both piles in order of height.
+    moved.sort((a, b) => wager.neat[a * 3 + 1]! - wager.neat[b * 3 + 1]!)
+    const base = seat.stack.group.getWorldPosition(new THREE.Vector3())
+    moved.forEach((index, rank) => {
+      const offset = index * WAGER_MOTION_STRIDE
+      const chip = shoved[rank]
+      wager.motion.fill(0, offset, offset + 6)
+      if (!chip) return
+      chip.getWorldPosition(carryPoint)
+      // Off the line the pile rides (which runs from the stack's foot to the pile's middle), in the group's own turn.
+      const dx = carryPoint.x - base.x
+      const dz = carryPoint.z - base.z
+      wager.motion[offset] = dx * cos - dz * sin + x - wager.neat[index * 3]!
+      wager.motion[offset + 1] = carryPoint.y - wager.target.y - wager.neat[index * 3 + 1]!
+      wager.motion[offset + 2] = dx * sin + dz * cos + z - wager.neat[index * 3 + 2]!
+      wager.chipMeshes[index]!.userData.denomination = chip.userData.denomination
+      wager.motion[offset + 4] = seat.root.rotation.y + chip.rotation.y - wager.yaw - Number(wager.chipMeshes[index]!.userData.baseYaw ?? 0)
+      const spot = local(carryPoint)
+      pile.left = Math.max(pile.left, from[0] - spot[0] + CHIP_RADIUS)
+      pile.right = Math.max(pile.right, spot[0] - from[0] + CHIP_RADIUS)
+      pile.back = Math.max(pile.back, spot[2] - from[2] + CHIP_RADIUS)
+    })
+    const plan: BetCarryPlan = {
+      from, to, floor, height: high - low, spread: (maxX - minX) / 2, size: 1, depart: SHOVE_DEPART_SECONDS, travel: SHOVE_TRAVEL_SECONDS, shove: pile,
+    }
+    wager.carry = plan
+    seat.animator.betCarry = plan
+    seat.animator.betCarryKey = player.actionKey
+    return
+  }
   seat.stackFx.getNearColumnTop(carryPoint)
   const from = local(seat.stack.group.localToWorld(carryPoint))
   const plan: BetCarryPlan = {
@@ -3785,7 +3867,7 @@ function planBetCarry(wager: WagerRuntime, seat: SeatRuntime, player: ThreePlaye
   }
   wager.carry = plan
   seat.animator.betCarry = plan
-  seat.animator.betCarryKey = player.actionKey
+  seat.animator.betCarryKey = isWagerAction(player.actionCue) ? player.actionKey : seat.blind?.key ?? player.actionKey
 }
 
 /** Share of the sweep over which the chips set off one after another (the rest is each chip's own slide). */
@@ -4114,6 +4196,10 @@ function animateWagers(runtime: SceneRuntime, time: number, reducedMotion: boole
     const energy = (0.7 + wagerIntensity * 0.5) * calm
     const tossArc = 0.42 + wagerIntensity * 0.2
     const slumpAt = duration * WAGER_SLUMP_AT
+    // A shoved stack holds together under the hands, then its towers run out into the resting pile.
+    const letGo = wager.carry?.shove ? getBetLetGoAt(wager.carry) : 0
+    const spill = letGo > 0 ? 1 - THREE.MathUtils.smoothstep(elapsed, letGo - 0.05, duration * 0.92) : 0
+    const spillDrop = letGo > 0 ? 1 - THREE.MathUtils.smoothstep(elapsed, letGo + 0.05, duration * 0.82) : 0
     const count = Math.min(wager.chipMeshes.length, wager.layoutCount)
     for (let index = 0; index < count; index += 1) {
       const offset = index * WAGER_MOTION_STRIDE
@@ -4144,6 +4230,12 @@ function animateWagers(runtime: SceneRuntime, time: number, reducedMotion: boole
           base.x, base.y, base.z, restRx, restRy, restRz,
           Boolean(chip.userData.loose), seed
         )
+        if (spill > 0) {
+          wagerPose.x += wager.motion[offset]! * spill
+          wagerPose.y += wager.motion[offset + 1]! * spillDrop
+          wagerPose.z += wager.motion[offset + 2]! * spill
+          wagerPose.ry += wager.motion[offset + 4]! * spill
+        }
         wagerPose.x += carryX
         wagerPose.y += carryY
         wagerPose.z += carryZ
@@ -4920,12 +5012,14 @@ function stepSeatSmokeBreak(
     winner,
     winHandsFree: getRealWinHandsFreeAt(seat.animator),
     busy,
+    toAct: seat.acting || cueActive,
     urgent,
     force,
     quiet,
     freeze,
   })
   stepSmokeSprings(seat.smoke, delta, reducedMotion)
+  seat.animator.leftBusy = seat.smoke.value.own
   if (!reducedMotion) applySmokePose(seat.smoke, pose, seat.anchors)
   return true
 }
@@ -4936,7 +5030,7 @@ function stepSeatSmokeBreak(
  * prank, a peek, a win or loss, the hero) keeps the full rate.
  */
 function isSeatIdle(seat: SeatRuntime, prank: SeatPrankInput | null, dealer: DealerRuntime | null, time: number) {
-  if (seat.move || seat.shift || seat.isHero || seat.acting || seat.winner || seat.loser || seat.peeking || prank || seatHasDevReaction(seat.visualSeat)) return false
+  if (seat.blind || seat.move || seat.shift || seat.isHero || seat.acting || seat.winner || seat.loser || seat.peeking || prank || seatHasDevReaction(seat.visualSeat)) return false
   if (dealer && dealer.seatId === seat.playerId) return false
   if (time - seat.drinkStartedAt < DRINK_DURATION + 0.3) return false
   return !getSeatPlayback(seat, time * 1000).isActive
@@ -5023,6 +5117,16 @@ function animateSeat(
       playback = { cue: forced.cue, elapsedMs, isActive: elapsedMs < ACTION_ANIMATION_DURATION_MS }
     }
   }
+  // A blind going in is a small call, unless they are already doing something that counts.
+  let actionKey = seat.actionKey
+  if (seat.blind) {
+    const elapsed = time - seat.blind.at
+    if (playback.isActive || seat.folded || reducedMotion || elapsed > BLIND_SECONDS) seat.blind = null
+    else if (elapsed >= 0) {
+      playback = { cue: 'call', elapsedMs: elapsed * 1000, isActive: elapsed * 1000 < ACTION_ANIMATION_DURATION_MS }
+      actionKey = seat.blind.key
+    }
+  }
   const forcedWinner = forced?.winner ?? seat.winner
   const forcedLoser = forced?.loser ?? seat.loser
   const actionPoseOptions = {
@@ -5071,9 +5175,9 @@ function animateSeat(
     cue: playback.cue,
     cueElapsedMs: playback.elapsedMs,
     cueActive: playback.isActive,
-    actionKey: seat.actionKey,
+    actionKey,
     playerId: seat.playerId,
-    wagerIntensity: forced?.wager ?? seat.wagerIntensity,
+    wagerIntensity: seat.blind ? 0 : forced?.wager ?? seat.wagerIntensity,
     lookYaw: headTurn.yaw,
     lookPitch: headTurn.pitch,
     tableHeat,
@@ -7319,7 +7423,7 @@ function* createSceneRuntime(
     }
     for (let index = runtime.leaving.length - 1; index >= 0; index -= 1) {
       const seat = runtime.leaving[index]!
-      if (reducedMotion || !seat.move || time - seat.move.startedAt >= getSeatMoveSeconds(seat.move.start)) {
+      if (reducedMotion || !seat.move || time - seat.move.startedAt >= getSeatMoveSeconds(seat.move.start, seat.move.leaving)) {
         runtime.leaving.splice(index, 1)
         retireSeat(runtime, seat)
         continue

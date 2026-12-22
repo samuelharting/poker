@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { ArmRecorder, ArmSeat, DT, loadArmRigs, PEOPLE, type ArmReport } from './helpers/armRig'
 import { ARM_MOVES, clearDev, DEV } from './helpers/armMoves'
 import { PunchScene, SmokeScene } from './helpers/armPranks'
+import { applySeatMove, createSeatMoveFrame, getSeatMoveSeconds, sampleSeatMove } from '@/components/three/seatArrival'
 
 /**
  * Every move an opponent's arms can make, on the real bodies at a side seat and a middle seat,
@@ -68,6 +69,37 @@ describe('opponents\' arms', { timeout: 120_000 }, () => {
       expect(record.report.speed, person).toBeLessThan(0.35)
       expect(record.report.elbowSpeed, person).toBeLessThan(0.6)
       expect(record.report.inChest, person).toBeLessThan(0.05)
+    }
+  })
+
+  it('walking in and out: long swinging arms with the elbow by the ribs, one hand on the chair', () => {
+    for (const leaving of [false, true]) for (const from of [{ x: 7, z: 3 }, { x: -6, z: 2 }]) {
+      clearDev()
+      const sim = new ArmSeat('male-adult-12', 4)
+      const frame = createSeatMoveFrame()
+      const total = getSeatMoveSeconds(from, leaving)
+      let t = 0
+      sim.overlay = pose => { sampleSeatMove(t, leaving, from, frame); applySeatMove(pose, frame, sim.anchors.shoulderR, sim.anchors.bodyZ ?? 0) }
+      for (let i = 0; i < 60; i += 1) sim.step({ hasCards: false })
+      let swing = [9, -9]
+      let held = 0
+      for (; t < total; t += DT) {
+        sim.step({ hasCards: false })
+        const name = `${leaving ? 'out' : 'in'} from ${from.x} at ${t.toFixed(2)}`
+        const free = sim.measure(frame.chairHand > 0 ? 'L' : 'R')
+        const holding = sim.measure(frame.chairHand > 0 ? 'R' : 'L')
+        expect.soft(free.inChest, name).toBeLessThan(0.05)
+        expect.soft(free.bend, name).toBeLessThan(62)
+        if (frame.walk < 0.99 || t < 0.4) continue
+        // The upper arm hangs (it used to stick out level, hands by the hips), the hand swings past the leg.
+        expect.soft(Math.hypot(free.elbow.x - free.shoulder.x, free.elbow.z - free.shoulder.z), name).toBeLessThan(0.52)
+        expect.soft(free.elbowAngle, name).toBeGreaterThan(118)
+        const forward = -(free.wrist.x - free.shoulder.x) * Math.sin(frame.yaw) - (free.wrist.z - free.shoulder.z) * Math.cos(frame.yaw)
+        swing = [Math.min(swing[0]!, forward), Math.max(swing[1]!, forward)]
+        if (Math.abs(holding.wrist.y - 1.56) < 0.08) held += DT
+      }
+      expect(swing[1]! - swing[0]!).toBeGreaterThan(0.5)
+      expect(held).toBeGreaterThan(0.6)
     }
   })
 

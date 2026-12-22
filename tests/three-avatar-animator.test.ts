@@ -379,7 +379,7 @@ describe('flick-off, pass-out and reactions', () => {
     // The fingers hold the chips' edge; the hand is never a fist.
     expect(cueInput('call', 500).fingerCurlR).toBeLessThan(0.3)
     // All-in: both arms sweep forward and the chin comes up at the hold.
-    const shove = cueInput('all_in', 700)
+    const shove = cueInput('all_in', 940)
     expect(shove.handR[2]).toBeLessThan(anchors.stack[2])
     expect(shove.handL[2]).toBeLessThan(anchors.stack[2])
   })

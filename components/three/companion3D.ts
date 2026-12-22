@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type { ThreeActionCue, ThreeTableViewModel } from './tableViewModel'
 import { FELT_TOP_Y, RAIL_WIDTH } from './tableArt'
 import { TABLE_FELT_SEMI_AXIS_X, TABLE_FELT_SEMI_AXIS_Z } from './tableWagerLayout'
-import { applyCompanionLook, getCompanionLookTextures, loadCompanionLook, type CompanionLook } from './companionLook'
+import { applyCompanionLook, getCompanionLookTextures, loadCompanionLook, prepareCompanionBodyPicture, type CompanionLook } from './companionLook'
 import {
   getLadyLuckMoodContext,
   hashLadyLuckSeed,
@@ -1917,8 +1917,12 @@ function syncCompanionLook(runtime: CompanionRuntime) {
   look.loading = true
   // She stays as she is until all of it is here and on the GPU.
   ;(look.source.load ?? loadCompanionLook)()
+    .then(async old => {
+      await prepareCompanionBodyPicture(old, slot.body)
+      return old
+    })
     .then(old => new Promise<CompanionLook>(resolve => {
-      if (look.source.prepare) look.source.prepare(getCompanionLookTextures(old), () => resolve(old))
+      if (look.source.prepare) look.source.prepare(getCompanionLookTextures(old, slot.body), () => resolve(old))
       else resolve(old)
     }))
     .then(old => {

@@ -80,7 +80,7 @@ SCALE = 0.00053
 CROWN = 1.7690
 AXIS_Z = -0.058
 # (The bob is the same picture, less tall.)
-TALLNESS = 0.000448 if OLD else SCALE
+TALLNESS = 0.000492 if OLD else SCALE
 height = lambda y: CROWN - (y - TOP) * TALLNESS
 row_at = lambda h: TOP + (CROWN - h) / TALLNESS
 half = gaussian_filter1d(((FRONT[1] - FRONT[0]) + (BACK[1] - BACK[0])) / 4, 10)
@@ -90,7 +90,7 @@ HALF = gaussian_filter1d(HALF, 3)
 HALF[0] = 0.0005
 if OLD:
     # Full round the chin, turned in a little at the ends.
-    HALF = HALF * np.interp(ROWS, [184, 330, 480, 640, 760, 872], [1.0, 0.965, 0.965, 0.915, 0.90, 0.80])
+    HALF = HALF * np.interp(ROWS, [184, 330, 480, 640, 760, 872], [1.0, 0.955, 0.845, 0.755, 0.735, 0.68])
 
 # Her face shows between the front pieces: low soft hairline, the pieces falling forward over the edge of her face.
 OPEN = (lambda f: (lambda h: np.interp(-np.asarray(h, float), *np.array([(-a, b) for a, b in f]).T)))(
@@ -103,9 +103,9 @@ def opening(h, side):
         return OPEN(h)
     # Her left side is swept across from the parting and frames her eye; her right side falls straight from it.
     left = np.interp(-np.asarray(h, float), *np.array([(-a, b) for a, b in [
-        (1.684, PART), (1.683, -0.018), (1.679, -0.004), (1.673, 0.009), (1.664, 0.021), (1.652, 0.032), (1.636, 0.0425), (1.616, 0.0505), (1.59, 0.0555), (1.56, 0.0560), (1.53, 0.0545), (1.50, 0.053), (1.46, 0.056)]]).T)
+        (1.684, PART), (1.682, -0.019), (1.676, -0.006), (1.668, 0.007), (1.657, 0.019), (1.644, 0.030), (1.629, 0.0405), (1.612, 0.0485), (1.59, 0.0545), (1.56, 0.0570), (1.53, 0.0550), (1.50, 0.052), (1.46, 0.052), (1.42, 0.056)]]).T)
     right = np.interp(-np.asarray(h, float), *np.array([(-a, b) for a, b in [
-        (1.684, -PART), (1.682, 0.030), (1.674, 0.0355), (1.660, 0.0425), (1.640, 0.0490), (1.616, 0.0535), (1.59, 0.0570), (1.56, 0.0570), (1.53, 0.0555), (1.50, 0.055), (1.46, 0.058)]]).T)
+        (1.684, -PART), (1.682, 0.0275), (1.673, 0.0310), (1.658, 0.0370), (1.638, 0.0440), (1.616, 0.0510), (1.59, 0.0580), (1.56, 0.0590), (1.53, 0.0570), (1.50, 0.054), (1.46, 0.054), (1.42, 0.057)]]).T)
     return np.where(np.asarray(side) > 0, left, right)
 
 
@@ -124,7 +124,8 @@ def volume(u, v, inset=0.0):
     side = np.where(u < 0.5, 1.0, -1.0)
     s = 1 - np.abs(u - 0.5) * 2
     a = np.interp(y, ROWS, HALF)
-    gap = np.clip(opening(h, side), -a * 0.42, a * 0.8) if OLD else np.minimum(OPEN(h), a * 0.8)
+    # (Above her hairline both sides start on one and the same line, all the way up to the crown.)
+    gap = np.clip(opening(h, side), -a * 0.42, np.where(h > 1.684, a * 0.42, a * 0.8)) if OLD else np.minimum(OPEN(h), a * 0.8)
     # Her front pieces wave too: in over the edge of her cheek and out again.
     gap = gap + 0.0050 * np.sin(2 * np.pi * h / 0.105 + 0.7 + 0.5 * side) * smooth(-h, -1.645, -1.58)
     start = np.arcsin(np.clip(gap / np.maximum(a, 1e-4), -1 if OLD else 0, 1))
@@ -133,13 +134,16 @@ def volume(u, v, inset=0.0):
     round_ = np.clip(a / (0.112 if OLD else 0.099), 0, 1)
     ahead = round_ * np.interp(-h, [-1.70, -1.64, -1.56, -1.50, -1.40], [0.124, 0.123, 0.126, 0.118, 0.112])
     behind = round_ * np.interp(-h, [-1.70, -1.62, -1.54, -1.47, -1.40], [0.136, 0.143, 0.146, 0.152, 0.146])
+    if OLD:
+        # The front falls in to her neck, not out in the air before it.
+        ahead = ahead * (1 - 0.17 * smooth(-h, -1.565, -1.47))
     a, ahead, behind = (np.maximum(k - inset, 0.0003) for k in (a, ahead, behind))
     z = AXIS_Z + np.where(np.cos(phi) > 0, ahead, behind) * np.cos(phi)
     x = side * a * np.sin(phi)
     # The front edge rolls in to her face instead of standing off it.
     z = z - 0.020 * np.exp(-((s / 0.055) ** 1.5)) * smooth(gap, 0.012, 0.045)
     # Over her shoulders it is a little shorter; front and back hang free.
-    ends = smooth(-h, -1.55, -1.42) * (0.25 if OLD else 1)
+    ends = smooth(-h, -1.55, -1.42) * (0.85 if OLD else 1)
     h = h + 0.022 * ends * np.sin(phi) ** 6 + 0.006 * ends * np.sin(phi * 5 + side)
     # A thin parting from the hairline to the crown.
     groove = np.exp(-((x - (np.maximum(PART, -a * 0.42) if OLD else 0)) / 0.004) ** 2) * (z > AXIS_Z - 0.02) * (h > 1.69) * 0.0022
@@ -316,33 +320,36 @@ def tint(l, row_):
 deep = gaussian_filter(lum, 10)
 lum = np.clip(deep + (lum - deep) * (1.0 + 0.35 * combed), 3, 240)
 # The parting: hair darkens into it from both sides.
-lum = lum * (1 - 0.42 * combed * np.exp(-strand_s / 0.0055))
+lum = lum * (1 - (0.22 if OLD else 0.42) * combed * np.exp(-strand_s / 0.0055))
 atlas = np.zeros((TALL, WIDE, 3))
 cover = np.zeros((TALL, WIDE))
 atlas[:SHELL] = tint(lum, y * (1 - combed) + (TOP + 16 + (strand_y - 252) / 0.72) * combed)
 fringe = smooth(y, 742, 800)
-cover[:SHELL] = 1 - fringe * (1 - alpha)
+cover[:SHELL] = 1 - (0 if OLD else fringe * (1 - alpha))
+if OLD:
+    # (The felt throws green up into pale tips: they are a little warmer than the rest.)
+    atlas[:SHELL] *= 1 + smooth(y, 560, 780)[..., None] * np.array([0.03, -0.035, -0.10])
 # Uneven ends that thin out strand by strand (the strands lean with the waves they come from).
 lean = 26 * np.sin(y / 38 + uu * 2 * np.pi * 9)
 at = [np.zeros_like(y).ravel(), ((uu * WIDE + lean) % WIDE).ravel()]
 noise = lambda sigma: (lambda v: v / v.std())(gaussian_filter1d(rng.normal(size=WIDE), sigma, mode='wrap'))
-length = 812 + 13 * noise(1.6) + 11 * noise(7) + 11 * noise(38)
+length = 800 + 5 * noise(1.8) + 13 * noise(11) + 11 * noise(40) if OLD else 812 + 13 * noise(1.6) + 11 * noise(7) + 11 * noise(38)
 length = map_coordinates(length[None], at, order=1, mode='grid-wrap').reshape(y.shape)
-cover[:SHELL] = np.minimum(cover[:SHELL], smooth(length - y, -9, 15))
+cover[:SHELL] = np.minimum(cover[:SHELL], smooth(length - y, *((-14, 40) if OLD else (-9, 15))))
 cover[SHELL - 3:SHELL] = 0
 # The front edge runs out in long strands too, never a cut line.
 # They leave the edge at a slant, so each one tapers off over her skin.
 grain = gaussian_filter(rng.normal(size=(900, 500)), (34, 1.5))
 grain /= grain.std()
 run = map_coordinates(grain, [(edge_along / 0.0004) % 899, ((edge_far * 1.0 + edge_along * 0.055) / 0.0003) % 499], order=1, mode='grid-wrap')
-soft = 0.007 + 0.008 * smooth(-point[..., 1], -1.655, -1.60)
-cover[:SHELL] *= smooth(edge_far / soft + 0.20 * run, 0.12, 1.0)
+soft = (0.007 if OLD else 0.007) + (0.005 if OLD else 0.008) * smooth(-point[..., 1], -1.655, -1.60)
+cover[:SHELL] *= smooth(edge_far / soft + (0.09 if OLD else 0.20) * run, 0.12, 1.0)
 
 # --- how far the waves stand out -------------------------------------------------------------------------------
 relief = gaussian_filter(lum, 7) - gaussian_filter(lum, 46)
 relief = np.clip(relief / (relief.std() * 2.2), -1, 1) * (0.0010 + 0.0064 * smooth(y, 400, 590) * (1 - 0.55 * smooth(y, 700, 800)))
 if OLD:
-    relief = relief * (1 + 0.45 * smooth(y, 430, 560))
+    relief = relief * (1 - 0.12 * smooth(y, 430, 560))
 
 CARD_Y, CARD_H = SHELL + 8, 68
 left = 4
@@ -519,13 +526,18 @@ def surface_normals(p):
 u, v = grid_u, grid_v
 outer, _ = shell_at(u, v)
 outer = keep_off(outer, 0.009, outer.shape[:2])
+if OLD:
+    # The two sides are one along the parting: no slit between them.
+    joined = outer[:, 0, 1] > 1.6838
+    outer[joined, 0] = outer[joined, -1] = (outer[joined, 0] + outer[joined, -1]) / 2
 # Along her hairline it comes down onto her skin: nothing to look in under.
 fronts = ways[:, 2] > 0.25
 face_xy, face_at = cKDTree(spots[fronts][:, :2]), spots[fronts]
 for sd in (1, -1):
     line = EDGE[sd][0]
     mine = (np.sign(u - 0.5) != sd) | (u == 0.5)
-    d_, _ = cKDTree(line).query(outer[mine])
+    # (Both sides are measured from both lines, so they stay together all along the parting.)
+    d_, _ = cKDTree(np.vstack([EDGE[1][0], EDGE[-1][0]]) if OLD else line).query(outer[mine])
     _, near_ = face_xy.query(outer[mine][:, :2], k=6)
     skin_z = face_at[near_][..., 2].mean(1) + 0.0032
     hug = (1 - smooth(d_, 0.0, 0.052 if OLD else 0.034)) ** 1.6 * (1 - smooth(np.abs(outer[mine][:, 0]), *((0.040, 0.057) if OLD else (0.026, 0.047)))) * (outer[mine][:, 2] > 0)
@@ -562,7 +574,7 @@ add(under, round_normal(under), np.stack([1 - bu, bv * SHELL / TALL * 0.996], -1
 # Her hairline: the strips of fine hair, flat on her skin.
 for sd in (1, -1):
     line, long_ = EDGE[sd]
-    part_ = line[line[:, 1] > 1.600]
+    part_ = line[line[:, 1] > (1.652 if OLD else 1.600)]
     along_, reach_ = even_steps(part_, 26)
     tangent = np.gradient(along_[:, :2], axis=0)
     tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
@@ -583,11 +595,13 @@ FRONTS = [  # starts at, ends at (height), how far in over her cheek, how far of
     (1.632, 1.560, 0.0045, 0.0030, 0.010, 2), (1.615, 1.465, -0.0020, 0.0070, 0.019, 0),
 ]
 if OLD:
-    FRONTS = [(1.668, 1.560, 0.0020, 0.0040, 0.013, 2), (1.650, 1.520, -0.0010, 0.0060, 0.016, 1), (1.622, 1.490, -0.0010, 0.0070, 0.018, 0)]
+    FRONTS = [(1.606, 1.500, 0.0010, 0.0035, 0.012, 2), (1.598, 1.455, -0.0015, 0.0050, 0.016, 1)]
 for sd in (1, -1):
     line, _ = EDGE[sd]
     down = np.argsort(-line[:, 1])
     for k, (h0, h1, over_, off_, wide_, which) in enumerate(FRONTS):
+        if OLD and sd < 0 and k != 1:
+            continue  # (That side is swept off her cheek.)
         h0, h1 = h0 - (0 if sd > 0 else 0.004 * (k % 2)), h1 + (0 if sd > 0 else 0.014 * np.sin(k * 2.1))
         f = np.linspace(0, 1, 20)
         h_ = h0 + (h1 - h0) * f

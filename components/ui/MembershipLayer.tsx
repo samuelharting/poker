@@ -40,6 +40,19 @@ export function shortLedgerText(message: string): string {
   return `${name(who)} ${added ? '+' : '-'}${amount}`
 }
 
+/** Which "you are not playing" bar shows: out of chips mid-hand, sitting out, or none. */
+export function getSitOutBar(tableState: TableState | null, yourId: string): 'busted' | 'away' | null {
+  const me = tableState?.players.find(player => player.id === yourId)
+  if (!me) return null
+  // No chips and not in the hand (an all-in player also shows a $0 stack).
+  const isLiveInHand = Boolean(me.hasCards && (me.status === 'active' || me.status === 'all_in'))
+  const isBusted = me.stack <= 0 && !isLiveInHand
+  // Busted mid-hand: say so right away and point at the rebuy. Between hands
+  // the cashier card (desktop) or the between-hands dock (phones) takes over.
+  if (isBusted) return tableState?.phase === 'in_hand' ? 'busted' : null
+  return me.isAway ? 'away' : null
+}
+
 interface MembershipLayerProps {
   tableState: TableState | null
   yourId: string
@@ -93,13 +106,9 @@ export function MembershipLayer({
   }
 
   const me = tableState?.players.find(player => player.id === yourId)
-  // No chips and not in the hand (an all-in player also shows a $0 stack).
-  const isLiveInHand = Boolean(me?.hasCards && (me.status === 'active' || me.status === 'all_in'))
-  const isBusted = Boolean(me && me.stack <= 0 && !isLiveInHand)
-  // Busted mid-hand: say so right away and point at the rebuy. Between hands
-  // the cashier card (desktop) or the between-hands dock (phones) takes over.
-  const showBustedBar = isBusted && tableState?.phase === 'in_hand'
-  const isSittingOut = Boolean(me?.isAway) && !isBusted
+  const bar = getSitOutBar(tableState, yourId)
+  const showBustedBar = bar === 'busted'
+  const isSittingOut = bar === 'away'
   const rebuy = showBustedBar && tableState ? getRebuyStatus(tableState, yourId) : null
   // Still holding live cards: the bar slims down and moves off the hand.
   const holdingCards = Boolean(me?.hasCards && me.status !== 'folded') ? 'true' : 'false'

@@ -7,7 +7,7 @@
  *   1. your cards and the action buttons
  *   2. the board and the pot
  *   3. whose turn it is (one green ring round the box plus its timer bar)
- *   4. each seat's name, stack and bet (bets are red chips with white text)
+ *   4. each seat's name, stack and bet (chips: the size of the pile is the money)
  *   then everything else, small and quiet.
  *
  * Colours: one accent (green, --calm-accent) plus neutrals. Red only for
@@ -249,27 +249,127 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 }
 
 /* ==========================================================================
-   6. (Chip piles: removed from the 2D table at every size. The stack is
-      the number in the seat box.)
+   6. Chips (components/table/ChipPile.tsx): the size of a pile is the money.
+      Every chip is worth the same and red; a big pile has a few black ones on
+      top. One painted element per column: 3px a chip, --n chips, --b black.
    ========================================================================== */
 
+.chip-pile {
+  --chip-h: 3px;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1px;
+  pointer-events: none;
+}
+
+.chip-pile > i {
+  --chips: calc(var(--n) * var(--chip-h));
+  display: block;
+  width: 11px;
+  height: calc(var(--chips) + 2px);
+  border-radius: 2px;
+  background:
+    repeating-linear-gradient(to top, transparent 0 calc(var(--chip-h) - 1px), rgba(0, 0, 0, 0.42) calc(var(--chip-h) - 1px) var(--chip-h)),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.28), transparent 35% 65%, rgba(0, 0, 0, 0.28)),
+    /* Edge spots, a little to the left on one chip and to the right on the next. */
+    repeating-linear-gradient(to top, transparent 0 var(--chip-h), #f6ead6 var(--chip-h) calc(var(--chip-h) * 2)) 2px 0 / 3px 100% no-repeat,
+    repeating-linear-gradient(to top, #f6ead6 0 var(--chip-h), transparent var(--chip-h) calc(var(--chip-h) * 2)) 6px 0 / 3px 100% no-repeat,
+    linear-gradient(to bottom, #26282c calc(var(--b) * var(--chip-h) + min(var(--b), 1) * 2px), var(--calm-bet, #d4372f) 0);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* A player's own pile stands beside the cards, on the outer end of the box. */
+.room-shell[data-skin='pn'] .mobile-arena .seat-pile {
+  --chip-h: 2px;
+  position: absolute;
+  z-index: 1;
+  right: auto;
+  bottom: calc(100% + 1px);
+  left: 3px;
+}
+
+.room-shell[data-skin='pn'] .mobile-arena :is([data-vseat='5'], [data-vseat='6'], [data-vseat='7']) .seat-pile {
+  right: 3px;
+  left: auto;
+}
+
+/* Top and bottom of the table: beside the box, clear of the cards. */
+.room-shell[data-skin='pn'] .mobile-arena :is([data-vseat='4'], [data-vseat='0'], .mobile-hero-lane) .seat-pile {
+  right: auto;
+  bottom: 1px;
+  left: calc(100% + 5px);
+}
+
+/* Shown cards need the whole width. */
+.room-shell[data-skin='pn'] .mobile-arena :is([data-vseat='1'], [data-vseat='2'], [data-vseat='3'], [data-vseat='5'], [data-vseat='6'], [data-vseat='7']) .has-visible-cards .seat-pile {
+  visibility: hidden;
+}
+
+/* The pot's chips stand on the pot line, over the figure. */
+.mobile-pot-wrap > .pot-pile {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* Heads-up the split button stands there: the chips move beside the figure. */
+.mobile-pot-wrap:has(> .split-pot-dock) > .pot-pile {
+  right: calc(50% + 66px);
+  bottom: 2px;
+  left: auto;
+  transform: none;
+}
+
+.mobile-arena .mobile-pot-wrap {
+  position: relative;
+}
+
+/* Chips on the move (TwoDChipFlights). */
+.pn-flight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform, opacity;
+}
+
+.pn-flight-pot {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+}
+
+.pn-flight-figure {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(14, 15, 17, 0.72);
+  color: #fff;
+  font: 800 16px / 1.2 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ==========================================================================
-   7. Bets: red chips with big white figures, facing the pot
+   7. Bets: the chips and a big white figure, facing the pot
    ========================================================================== */
 
 .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-bet-indicator {
-  height: 26px;
+  gap: 5px;
+  height: 24px;
   min-width: 32px;
-  padding: 0 7px;
-  border: 1.5px solid #fff;
+  padding: 0 8px 0 6px;
+  border: 0;
   border-radius: 999px;
-  background: var(--calm-bet);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.42);
+  box-shadow: none;
   color: #fff;
   font: 800 var(--calm-fs-l) / 1 var(--font-ui);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
-  animation: pnBetIn 140ms ease-out both;
+}
+
+.room-shell[data-skin='pn'] .table-scene .mobile-bet-indicator > .chip-pile {
+  align-self: flex-end;
+  margin-bottom: 5px;
 }
 
 .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-bet-indicator::before {
@@ -335,11 +435,11 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
   animation: none !important;
 }
 
-/* Narrow phones (360): the board sits 6px lower, so it clears the pot pill
-   and the upper side seats (and their shown cards at showdown). */
+/* Narrow phones (360): the board sits a touch higher, clear of the cards the
+   lower side seats show at showdown. */
 @media (max-width: 380px) {
-  .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-zone .community-cards {
-    translate: 0 6px;
+  .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-board-zone {
+    margin-top: -9px;
   }
 }
 
@@ -473,14 +573,6 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
   display: none;
 }
 
-/* Win chips flying to the winner: plain chips, no gold glow. */
-.room-shell[data-skin='pn'] .pn-flight-chip.is-win.is-big {
-  width: 20px;
-  height: 20px;
-  margin: -10px 0 0 -10px;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28);
-}
-
 /* ==========================================================================
    12. Top bar: one quiet row (no boxes)
    ========================================================================== */
@@ -549,7 +641,7 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 }
 
 /* Chip and seat notices under the bar: plain dark, no gold edge. */
-.room-shell[data-skin='pn']:has(.table-scene[data-layout='2d']:not([data-chill-wide='true'])) > .membership-notice {
+.room-shell[data-skin='pn']:not([data-chill-wide='true']) > .table-scene[data-layout='2d'] ~ .membership-notice {
   border-color: rgba(255, 255, 255, 0.1);
   background: rgba(20, 21, 24, 0.94);
   box-shadow: none;

@@ -317,7 +317,6 @@
    arena (the whole table) is measured instead. */
 @container arena (max-width: 560px) {
   .room-shell .mobile-board-zone .rit {
-    --rit-card-w: clamp(30px, min(calc((100cqw - 70px) / 5.6), calc((100cqh - 120px) / 5.2)), 54px);
     --rit-gap: 4px;
     gap: 6px;
   }
@@ -397,7 +396,6 @@
    shrink a little; both runs plus the caption stay between the seat rows. */
 @container arena (max-width: 560px) and (max-height: 540px) {
   .room-shell .mobile-board-zone .rit {
-    --rit-card-w: clamp(30px, min(calc((100cqw - 130px) / 5.2), calc((100cqh - 60px) / 3.6)), 42px);
     gap: 5px;
   }
 
@@ -441,7 +439,6 @@
 
 @container board (max-width: 520px) {
   .room-shell .mobile-board-zone .rit {
-    --rit-card-w: clamp(30px, min(calc((100cqw - 58px) / 5.2), calc((100cqh - 96px) / 3.15)), 60px);
     --rit-gap: 4px;
     gap: 6px;
   }

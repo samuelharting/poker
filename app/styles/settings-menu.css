@@ -57,6 +57,11 @@
   margin-top: 12px;
 }
 
+/* The rows "More" opens belong to the group above. */
+.tm-section + .tm-section.tm-more-rows {
+  margin-top: 0;
+}
+
 .tm-section h3 {
   margin: 0 0 2px;
   color: #9aa1a8;
@@ -417,6 +422,15 @@
 
   .is-host > .tm-body > .tm-people {
     grid-column: 1 / -1;
+  }
+
+  /* "More" opens under both columns, two rows side by side. */
+  .is-host > .tm-body > .tm-more-rows {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 56px;
+    margin-top: -20px;
   }
 
   .tm-people > .tm-players {

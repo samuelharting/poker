@@ -4,7 +4,6 @@ import type {
   InternalGameState,
   InternalPlayer,
   BettingRound,
-  Pot,
   SeatPlayer,
   ShowCardsMode,
   SplitPotView,
@@ -45,11 +44,6 @@ export function setPlayerLastAction(
   player.lastActionId = `${state.handNumber}:${state.actionSequence}`
 }
 
-function getSeatedPlayers(state: InternalGameState): InternalPlayer[] {
-  return state.players.filter(
-    p => p.status !== 'waiting' && p.status !== 'sitting_out'
-  )
-}
 
 function getActivePlayers(state: InternalGameState): InternalPlayer[] {
   return state.players.filter(

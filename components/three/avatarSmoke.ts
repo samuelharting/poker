@@ -285,6 +285,8 @@ export interface SeatSmokeInput {
   winHandsFree: number
   /** Their turn, a loss, a drink: the cigarette is parked in the ashtray first. */
   busy: boolean
+  /** Their turn or an action of theirs: a cigarette already at the lips stays there and both hands are free. */
+  toAct?: boolean
   /** A gesture owns the arms right now (an action cue, a peek, a prank): let go at once. */
   urgent: boolean
   /** Dev: 'win' | 'break' | 'big' | 'stub' | 'park', consumed once. */
@@ -510,8 +512,13 @@ export function stepSeatSmoke(state: SeatSmokeState, roster: SmokeRoster, input:
       const pull = state.big ? SMOKE_BIG_DRAG_SECONDS : SMOKE_DRAG_SECONDS
       const down = DRAG_REACH_SECONDS + pull
       if ((input.busy || input.urgent) && t < down) {
-        // Their turn in the middle of a drag: the hand turns round for the ashtray; what was
-        // taken in is let out on the way.
+        // Their turn in the middle of a drag: it stays between the lips, and both hands are free at once.
+        if (input.toAct && state.value.mouth > 0.86) {
+          enter(state, 'lips', time)
+          break
+        }
+        // On its way up (or for anything else): the hand turns round for the ashtray; what was taken
+        // in is let out on the way.
         if (state.inhaled > 0.05) startExhale(state, time + 0.35)
         enter(state, 'park', time, input.urgent ? 0.5 : 0)
         break
@@ -589,6 +596,11 @@ export function stepSeatSmoke(state: SeatSmokeState, roster: SmokeRoster, input:
     }
     case 'lips': {
       goal.sLips = 1
+      // (A loss may bring the hands to the face: out of the mouth with it.)
+      if (state.lit && input.busy && !input.urgent && !input.toAct) {
+        enter(state, 'unlip', time)
+        break
+      }
       if (free && time - state.freeSince > 0.9 && t > 0.6) {
         if (state.lit) enter(state, 'unlip', time)
         else {

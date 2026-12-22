@@ -72,19 +72,19 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
           await expect(prompt).toBeVisible()
           await expect(tableScene(player.page)).toHaveAttribute('data-run-it-twice', 'voting')
         }
-        // Action is closed, so both hands are tabled (with the odds) while the vote is open.
-        await waitForSnapshot(host, (_, tap) => tap.player(guest.tap.yourId)?.holeCards?.length === 2, 'hands tabled for the vote')
-        expect(host.tap.snapshot.handOdds?.mode).toBe('all_in')
+        // The vote is blind: nobody is sent the other hand while it is open.
+        expect(host.tap.player(guest.tap.yourId)?.holeCards ?? []).toEqual([])
+        expect(guest.tap.player(host.tap.yourId)?.holeCards ?? []).toEqual([])
 
         if (choice === 'twice') {
           const firstPrompt = shover.page.getByRole('dialog', { name: 'Run it twice?' })
-          await firstPrompt.getByRole('button', { name: 'Yes, twice' }).click()
+          await firstPrompt.getByRole('button', { name: 'Twice', exact: true }).click()
           await expect(firstPrompt).toContainText('Yes locked in')
-          await expect(caller.page.getByRole('dialog', { name: 'Run it twice?' }).locator('.run-it-twice-voter.is-yes')).toHaveCount(1)
-          await caller.page.getByRole('dialog', { name: 'Run it twice?' }).getByRole('button', { name: 'Yes, twice' }).click()
+          await expect(caller.page.getByRole('dialog', { name: 'Run it twice?' }).locator('.rit-offer-vote[data-vote="yes"]')).toHaveCount(1)
+          await caller.page.getByRole('dialog', { name: 'Run it twice?' }).getByRole('button', { name: 'Twice', exact: true }).click()
           for (const player of players) {
             await expect(tableScene(player.page)).toHaveAttribute('data-run-it-twice', 'accepted')
-            await expect(visible(player.page.getByRole('region', { name: 'Run it twice boards' })).first()).toBeVisible()
+            await expect(visible(player.page.getByRole('region', { name: 'Run it twice', exact: true })).first()).toBeVisible()
             await waitForSnapshot(player, state => (
               state.runItTwice?.boards?.length === 2 &&
               state.runItTwice.boards.every((board: { cards: unknown[] }) => board.cards.length === 5)
@@ -128,7 +128,8 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
           expect(indexes.every((value, index) => value >= 0 && (index === 0 || value >= indexes[index - 1]!)), `${player.name} stages: ${stages.join(' > ')}`).toBe(true)
           expect(played[0], `${player.name} stages: ${stages.join(' > ')}`).toBe('intro')
           expect(played.at(-1)).toBe('complete')
-          const missed = ['reveal', 'highlight', 'payout'].filter(stage => !played.includes(stage))
+          // (Run it twice pays each run as it is called out, so it has no payout beat of its own.)
+          const missed = ['reveal', 'highlight', ...(choice === 'once' ? ['payout'] : [])].filter(stage => !played.includes(stage))
           if (player.viewport === 'mobile') {
             // The 2D table has no WebGL work competing with the timeline: every beat must render.
             expect(missed, `${player.name} stages: ${stages.join(' > ')}`).toEqual([])
