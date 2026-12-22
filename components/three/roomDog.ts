@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { markFarDetail } from './drawBudget'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { roundedBox } from './roundedBox'
 import { DOG_GROUND, DOG_MODEL_SCALE, DOG_STEP_CYCLE, loadRoomDogModel, poseRoomDogModel, type RoomDogModel } from './roomDogModel'
 
 /**
@@ -582,7 +582,7 @@ export function createDogBedGeometry() {
   }
   const mattressY = FLOOR_Y + bed.palletLayer * 2
   parts.push(tint(
-    new RoundedBoxGeometry(bed.width - 0.1, bed.mattress, bed.length - 0.1, 3, 0.11).translate(bed.x, mattressY + bed.mattress / 2, bed.z),
+    roundedBox(bed.width - 0.1, bed.mattress, bed.length - 0.1, 3, 0.11).translate(bed.x, mattressY + bed.mattress / 2, bed.z),
     '#bdb6a4',
     (_x, y) => (y < mattressY + 0.1 ? 0.8 : 1)
   ))

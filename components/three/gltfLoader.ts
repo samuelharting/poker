@@ -35,13 +35,19 @@ export async function parseGltf(data: ArrayBuffer): Promise<GLTF> {
 function toFloat(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): THREE.BufferAttribute {
   const { itemSize, count } = attribute
   const values = new Float32Array(count * itemSize)
-  const source = 'isInterleavedBufferAttribute' in attribute ? null : attribute.array
-  if (source && source.length === values.length && (source instanceof Int16Array || source instanceof Uint16Array || source instanceof Int8Array || source instanceof Uint8Array)) {
+  // (Two- and three-part values are padded to four bytes, so most of them come interleaved.)
+  const interleaved = 'isInterleavedBufferAttribute' in attribute ? attribute as THREE.InterleavedBufferAttribute : null
+  const source = attribute.array
+  const stride = interleaved ? interleaved.data.stride : itemSize
+  const offset = interleaved ? interleaved.offset : 0
+  if (attribute.normalized && source.length >= offset + (count - 1) * stride + itemSize && (source instanceof Int16Array || source instanceof Uint16Array || source instanceof Int8Array || source instanceof Uint8Array)) {
     // The same arithmetic as three's denormalize (what getComponent does), without a call per value.
     const signed = source instanceof Int16Array || source instanceof Int8Array
     const scale = source instanceof Int16Array ? 32767 : source instanceof Uint16Array ? 65535 : source instanceof Int8Array ? 127 : 255
-    if (signed) for (let index = 0; index < values.length; index += 1) values[index] = Math.max(source[index]! / scale, -1)
-    else for (let index = 0; index < values.length; index += 1) values[index] = source[index]! / scale
+    const floor = signed ? -1 : 0
+    for (let index = 0, from = offset; index < values.length; index += itemSize, from += stride) {
+      for (let component = 0; component < itemSize; component += 1) values[index + component] = Math.max(source[from + component]! / scale, floor)
+    }
     const restored = new THREE.BufferAttribute(values, itemSize)
     restored.name = attribute.name
     return restored

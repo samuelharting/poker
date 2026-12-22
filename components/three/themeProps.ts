@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { roundedBox } from './roundedBox'
 import type { NeonSpec, ThemePropsId } from './tableThemes'
 import {
   BASEMENT_ATLAS,
@@ -547,7 +547,7 @@ const BASEMENT_CEILING_Y = 7.6
 const TRIM_UV_SCALE = 0.5
 
 function rounded(w: number, h: number, d: number, radius: number, x: number, y: number, z: number, segments = 3) {
-  return new RoundedBoxGeometry(w, h, d, segments, radius).translate(x, y, z)
+  return roundedBox(w, h, d, segments, radius).translate(x, y, z)
 }
 
 /**

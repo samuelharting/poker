@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { getSuitInk, type SuitColorMode } from '@/lib/suitColors'
-import { isTexturePaintDeferred, markCanvasPainted, markCanvasUnpainted, queueTexturePaint, trackAsyncTexturePaint } from './texturePaintQueue'
+import { isTexturePaintDeferred, markCanvasPainted, markCanvasUnpainted, pixelImage, queueTexturePaint, trackAsyncTexturePaint } from './texturePaintQueue'
 import {
   clearScenePixelCaches,
   computeScenePixels,
@@ -1095,10 +1095,14 @@ function cachedPixelTexture(
       finish()
     }
     baker(key).then(data => {
-      const context = canvas.getContext('2d')
-      if (!context || !put(context, data)) {
-        paintHere()
-        return
+      const image = data ? pixelImage(data, width, height) : null
+      if (image) texture.image = image as unknown as HTMLCanvasElement
+      else {
+        const context = canvas.getContext('2d')
+        if (!context || !put(context, data)) {
+          paintHere()
+          return
+        }
       }
       markCanvasPainted(canvas)
       texture.needsUpdate = true

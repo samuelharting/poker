@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { drawSuit, type FeltLayout } from './sceneTextures'
 import type { FeltPalette, ThemeTextureKind } from './tableThemes'
-import { isTexturePaintDeferred, markCanvasPainted, markCanvasUnpainted, queueTexturePaint, trackAsyncTexturePaint } from './texturePaintQueue'
+import { isTexturePaintDeferred, markCanvasPainted, markCanvasUnpainted, pixelImage, queueTexturePaint, trackAsyncTexturePaint } from './texturePaintQueue'
 import {
   computePbrPixels,
   EXTRA_PBR_RECIPES,
@@ -148,6 +148,14 @@ function putPixels(canvas: HTMLCanvasElement, pixels: Uint8ClampedArray) {
   return true
 }
 
+/** Hands finished pixels to every texture wrapped around a canvas that was given out blank (three uploads them as they are). */
+function fillBlank(canvas: HTMLCanvasElement, pixels: Uint8ClampedArray) {
+  const source = canvasSources.get(canvas)
+  const image = source ? pixelImage(pixels, canvas.width, canvas.height) : null
+  if (source && image) source.data = image
+  else putPixels(canvas, pixels)
+}
+
 function canvasFromPixels(width: number, height: number, pixels: Uint8ClampedArray) {
   const canvas = blankCanvas(width, height)
   return putPixels(canvas, pixels) ? canvas : null
@@ -184,9 +192,9 @@ function bakePbr(key: string, recipe: PbrRecipe): PbrCanvases | null {
     pbrCache.set(key, baked)
     const finish = trackAsyncTexturePaint()
     const apply = (pixels: BakedPbrPixels) => {
-      putPixels(baked.albedo, pixels.albedo)
-      putPixels(baked.normal, pixels.normal)
-      if (baked.roughness && pixels.roughness) putPixels(baked.roughness, pixels.roughness)
+      fillBlank(baked.albedo, pixels.albedo)
+      fillBlank(baked.normal, pixels.normal)
+      if (baked.roughness && pixels.roughness) fillBlank(baked.roughness, pixels.roughness)
       for (const canvas of canvases) {
         for (const texture of unpaintedCanvases.get(canvas) ?? []) texture.needsUpdate = true
         unpaintedCanvases.delete(canvas)
@@ -533,7 +541,7 @@ export function createBasementAtlasNormal(sink: TextureSink) {
         markCanvasUnpainted(target)
         const finish = trackAsyncTexturePaint()
         const apply = (pixels: Uint8ClampedArray | null) => {
-          if (pixels) putPixels(target, pixels)
+          if (pixels) fillBlank(target, pixels)
           for (const texture of unpaintedCanvases.get(target) ?? []) texture.needsUpdate = true
           unpaintedCanvases.delete(target)
           markCanvasPainted(target)
