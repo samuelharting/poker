@@ -1240,6 +1240,20 @@ export function getRailFrame(hands: FirstPersonHands, camera: THREE.PerspectiveC
   return { origin: restSpot.clone(), up: railUp.clone(), forward: railForward.clone() }
 }
 
+const placeOnRailBasis = new THREE.Matrix4()
+/**
+ * A place on the padded rail in the hands' own space (camera space, m; as of the last updateHeroHands):
+ * `right` and `forward` from where the hole cards lie, and which way up something lying there is.
+ */
+export function placeOnHeroRail(right: number, forward: number, up: number, position: THREE.Vector3, quaternion: THREE.Quaternion) {
+  position.copy(restSpot).addScaledVector(railRight, right).addScaledVector(railForward, forward).addScaledVector(railUp, getRailTop(forward) + up)
+  // (Leaning back with the near slope of the padding, as the hands' ground does.)
+  gripFingers.copy(railUp).addScaledVector(railForward, -clamp((getRailTop(forward + 0.02) - getRailTop(forward - 0.02)) / 0.04, -0.5, 0.5)).normalize()
+  gripSide.crossVectors(gripFingers, gripPalm.copy(railForward).negate()).normalize()
+  gripPalm.crossVectors(gripSide, gripFingers)
+  quaternion.setFromRotationMatrix(placeOnRailBasis.makeBasis(gripSide, gripFingers, gripPalm))
+}
+
 /** The fold line's distance from the middle of a hole card (metres; 0 for a look with no fold across the card). */
 const FOLD_FROM_MIDDLE = (spec: PeekStyleSpec = PEEK_STYLE_SPECS.lift) => (spec.cards.corner > 0 || spec.cards.tilt > 0 ? 0 : (0.5 - spec.cards.curl) * CARD_ASPECT * HOLE_CARD_WIDTH)
 
@@ -2708,7 +2722,8 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     ? setReceived(frame.time - hands.hole.landedAt, shownCount)
     : null)
   input.cardsUp = revealed
-  input.leftAway = scene.firstPersonDrink.root.visible || scene.pranks.firstPerson.root.visible
+  // (A cigarette in it, too: the cards are looked at with the right hand alone.)
+  input.leftAway = scene.firstPersonDrink.root.visible || scene.pranks.firstPerson.root.visible || (hands.override.left?.weight ?? 0) > 0.05
   input.hitSeconds = forced?.hitSeconds ?? getHeroHitSeconds(scene, frame.time)
   input.flipOff = forced?.flipOff ? setFlipInput(forced.flipOff.seconds, forced.flipOff.x, forced.flipOff.y) : getHeroFlipOff(scene, heroSeat, frame.time, camera)
   // (Dev: `hands.dev.standInPunch = true` hands the punch back to the old stand-in fist, for before/after captures.)
