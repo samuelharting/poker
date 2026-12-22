@@ -2381,16 +2381,17 @@ export function computeAvatarTargetPose(
         // cards visibly lifts off them first. Same heights: felt and card backs are level.)
         blendTo(pose.handR, offset(cards048, HOLE_PAIR_HALF_WIDTH + 0.13, 0.215 + 0.05 * cock - 0.105 * tap + 0.06 * lift, 0.24 + 0.02 * lift), reach)
         add(bones.WristR, 0.5 * tap - 0.35 * cock - 0.2 * lift, 0, 0, reach)
-        pose.fingerCurlR = pose.fingerCurlR * (1 - reach) + reach
-        // Knuckle rap (a fist) or a two-finger tap, by the player's style; the
+        pose.fingerCurlR *= 1 - reach
+        // A pat with the whole hand or a two-finger tap, by the player's style; the
         // hand dips toward the felt on each tap and cocks back between them.
-        const knuckles = input.reaction?.family === 'check'
+        // (People round 2: the pat was a knuckle rap. From across the table a fist on the felt is a stump.)
+        const pat = input.reaction?.family === 'check'
           ? input.reaction.style === CHECK_KNUCKLE
           : getPokerActionMotionProfile('check', actionPoseOptions).checkStyle === 'knuckle'
-        handShape(pose, 'R', knuckles ? 'fist' : 'tap', reach)
+        handShape(pose, 'R', pat ? 'drape' : 'tap', reach)
         // (Round 11, measured: rolled a touch so both tapping fingertips meet the felt together;
         // the middle used to dip 3 cm into it while the index hovered.)
-        handFrame(pose, 'R', reach, 0.05, -0.12 - 0.22 * tap + 0.16 * cock, knuckles ? 0 : -0.22 * reach)
+        handFrame(pose, 'R', reach, 0.05, -0.12 - 0.22 * tap + 0.16 * cock, pat ? 0 : -0.22 * reach)
         add(bones.Head, 0.1 * reach + 0.07 * tap, 0, 0)
         add(bones.Chest, 0.05 * tap, 0, 0)
         break
