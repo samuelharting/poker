@@ -370,3 +370,12 @@ describe('room UI layering', () => {
     )
   })
 })
+
+describe('2D table layout cost', () => {
+  it('never measures the size container (.mobile-arena) at no height first', () => {
+    // flex-basis auto here restyles every seat and card twice on each small change.
+    const css = readFileSync(join(process.cwd(), 'app', 'styles', 'table-2d.css'), 'utf8').replace(/\r\n/g, '\n')
+    expect(css).toMatch(/\.table-scene\[data-layout='2d'\] > \.table-stage \{[^}]*flex: 1 1 0px;/)
+    expect(css).toMatch(/\n\.mobile-arena \{[^}]*flex: 1 1 0px;[^}]*container: arena \/ size;/)
+  })
+})

@@ -18,6 +18,10 @@ vi.mock('@/components/three/threeFallback', async importOriginal => ({
 }))
 
 import { PokerTable } from '@/components/table/PokerTable'
+import { loadDesktopRoomView } from '@/lib/desktopRoomView'
+
+// The room page has this before it shows the table in 3D.
+await loadDesktopRoomView()
 
 const noop = () => {}
 

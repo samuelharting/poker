@@ -1,6 +1,5 @@
 import { TWO_D_LAYOUT_QUERY } from '@/lib/layoutMode'
-import { readStoredTableTheme } from '@/components/three/tableThemes'
-import { prebakeBasementPbr, prebakeScenePixels } from '@/components/three/themeTextureWorkerClient'
+import { loadDesktopRoomView } from '@/lib/desktopRoomView'
 import { versionedAssetUrl } from '@/lib/assetVersion'
 import { preloadRoomFirstFrameAssets } from '@/lib/roomAssets'
 
@@ -82,15 +81,17 @@ export function wantsDesktopRoom3D(): boolean {
  */
 export function preloadDesktopRoom3D(): void {
   if (!wantsDesktopRoom3D()) return
+  // The small one first: the table waits for it.
+  const view = loadDesktopRoomView()
   void loadDesktopRoom3D().catch(() => {})
   preloadRoomFirstFrameAssets()
-  try {
+  void view.then(({ prebakeScenePixels, prebakeBasementPbr }) => {
     // Table maps first (short), so a one-worker pool does not queue them behind the basement.
     prebakeScenePixels()
-    if (readStoredTableTheme() === 'basement') prebakeBasementPbr()
-  } catch {
+    prebakeBasementPbr()
+  }).catch(() => {
     // The room starts them itself.
-  }
+  })
 }
 
 /** Puts a file in the browser's cache, behind anything the page itself wants. */
@@ -112,6 +113,7 @@ export async function warmRoom(path: string, { tableLoaded, signal }: { tableLoa
   const files = new Set(page.match(/\/_next\/static\/css\/[\w-]+\.css/g) ?? [])
   const desktop = wantsDesktopRoom3D()
   if (desktop) {
+    void loadDesktopRoomView().catch(() => {})
     void loadDesktopRoom3D().catch(() => {})
     // The landing's own 3D room already fetched these.
     if (!tableLoaded) preloadRoomFirstFrameAssets()

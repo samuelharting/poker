@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { PlayerDrinkState } from '@/lib/drinks'
-import { SHOT_DOWN_AT } from '@/components/three/prankTimeline'
+import { SHOT_DOWN_AT } from '@/lib/pranks'
 
 /** The server adds a shot's +3 the moment it is poured; you feel it once it's down. */
 export const SHOT_FEEL_DELAY_MS = Math.round(SHOT_DOWN_AT * 1000) + 100

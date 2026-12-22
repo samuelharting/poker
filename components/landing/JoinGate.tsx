@@ -1,6 +1,5 @@
 'use client'
 
-import Link from 'next/link'
 import type { PlayerProfile } from '@/lib/profile'
 import { JoinForm } from './JoinForm'
 import { TableStatusLine, useTableStatus } from './TableStatusLine'
@@ -55,7 +54,7 @@ export function JoinGate({
         </section>
         <footer className="lp-foot">
           <p className="lp-fine">
-            Play money. No sign-up. <Link href="/" className="lp-link">Home</Link>
+            Play money. No sign-up. <a href="/" className="lp-link">Home</a>
           </p>
         </footer>
       </div>

@@ -1,0 +1,21 @@
+/* The room's empty first screen. Same ground as the name gate (.lp in landing.css), which loads on demand. */
+.room-gate-loading {
+  position: relative;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  color: #f4f5f6;
+  background: #131517;
+  font-family: var(--font-ui);
+}
+
+.room-gate-loading,
+.room-gate-loading * {
+  box-sizing: border-box;
+}
+
+.room-gate-loading > .room-loading-state {
+  display: grid;
+  place-items: center;
+  height: 100%;
+}

@@ -1753,6 +1753,12 @@ export default class PokerRoom implements PartyServer {
     }
 
     this.seatPlayerAt(playerId, seatIndex)
+    if (wasSpectator) {
+      // Taking a seat from the rail is saying "I'm back": an old sit-out must not
+      // leave them in the chair without cards.
+      delete this.data.membership.awayIds[playerId]
+      this.markPlayerPresent(playerId)
+    }
 
     this.sendActionResult(conn)
     this.broadcastState()

@@ -32,6 +32,8 @@ export interface DealerSeatLike {
   isHero: boolean
   cards: THREE.Object3D
   cardLocalZ: number
+  /** Walking in or out (seatArrival.ts): their hands are nowhere near the deck. */
+  move?: object
 }
 
 export interface DealerRuntime {
@@ -62,7 +64,7 @@ export function findDealingSeat<S extends DealerSeatLike & { avatarLoaded?: bool
   const dealer = players.find(player => player.isDealer)
   if (!dealer) return null
   const seat = seats.get(dealer.id)
-  if (!seat) return null
+  if (!seat || seat.move) return null
   const ok = canDealerDeal({
     reducedMotion,
     isHero: dealer.isHero,
