@@ -124,7 +124,7 @@ test('a blackout is a quick first-person beat that never folds you or hides your
     await waitForSnapshot(actor, (_, tap) => tap.me()?.status === 'folded', 'folded by their own choice')
 
     // They come to on their own a few seconds later, hungover.
-    await waitForSnapshot(actor, (_, tap) => tap.me()?.drinks?.passedOut === false, 'came to', 15_000)
+    await waitForSnapshot(actor, (_, tap) => Boolean(tap.me()) && !tap.me()?.drinks?.passedOut, 'came to', 15_000)
     expect(actor.tap.me()?.drinks?.hungover).toBe(true)
     expect(actor.tap.me()?.drinks?.level).toBe(1)
   } finally {

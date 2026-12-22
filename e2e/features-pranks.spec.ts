@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { SHOT_COOLDOWN_HANDS } from '../lib/drinks'
+import { SHOT_COOLDOWN_HANDS, SHOT_LEVEL_BOOST } from '../lib/drinks'
 import {
   closeAll,
   closeSettings,
@@ -63,7 +63,7 @@ test('desktop players flick a chip and buy a shot at each other', async ({ brows
     panel = await openTargetPanel(sam, 'PrankAlex')
     await panel.getByRole('button', { name: /Buy PrankAlex a shot/ }).click()
     await waitForSnapshot(alex, (_, tap) => tap.me()?.drinks?.shots === 1 && tap.me()?.drinks?.level >= 3, 'Alex got the shot')
-    expect(alexPranks.some(event => event.kind === 'shot' && event.levelAdded === 3)).toBe(true)
+    expect(alexPranks.some(event => event.kind === 'shot' && event.levelAdded === SHOT_LEVEL_BOOST)).toBe(true)
     // First-person: the warm burn once the glass is slammed.
     await expect(alex.page.locator('.desktop-3d-stage[data-flashes-shot]')).toBeAttached({ timeout: 10_000 })
     await snap(alex.page, 'pranks-alex-after-shot')

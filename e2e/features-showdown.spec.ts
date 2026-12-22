@@ -128,7 +128,8 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
           expect(indexes.every((value, index) => value >= 0 && (index === 0 || value >= indexes[index - 1]!)), `${player.name} stages: ${stages.join(' > ')}`).toBe(true)
           expect(played[0], `${player.name} stages: ${stages.join(' > ')}`).toBe('intro')
           expect(played.at(-1)).toBe('complete')
-          const missed = ['reveal', 'highlight', 'payout'].filter(stage => !played.includes(stage))
+          // (Run it twice pays each run as it is called out, so it has no payout beat of its own.)
+          const missed = ['reveal', 'highlight', ...(choice === 'once' ? ['payout'] : [])].filter(stage => !played.includes(stage))
           if (player.viewport === 'mobile') {
             // The 2D table has no WebGL work competing with the timeline: every beat must render.
             expect(missed, `${player.name} stages: ${stages.join(' > ')}`).toEqual([])
