@@ -123,6 +123,9 @@ export interface TableDeck {
   taken: Taken[]
   strays: Stray[]
   shuffleAt: number
+  /** How long the shuffle takes (the hero's own is longer), and whether the hero does it. */
+  shuffleSeconds: number
+  heroShuffles: boolean
   layers: number
   /** Width of its cards (table units): nearer true to the board's in front of the hero, the players' own size elsewhere. */
   size: number
@@ -145,6 +148,8 @@ export function createTableDeck(): TableDeck {
     taken: [],
     strays: [],
     shuffleAt: Number.NEGATIVE_INFINITY,
+    shuffleSeconds: SHUFFLE_SECONDS,
+    heroShuffles: false,
     layers: DECK_LAYERS,
     size: HOLE_CARD_WIDTH,
   }
@@ -216,6 +221,8 @@ export interface DeckFrame {
   /** Cards out of the deck: everything lying on the table. */
   out: number
   camera: THREE.Object3D
+  /** The deck is in the hero's own hands now: they draw it (firstPersonShuffle.ts), not the table. */
+  inHands?: boolean
 }
 
 /** Starts taking the cards in: everything on the table now slides home. `heroCards` are drawn on the camera. */
@@ -223,6 +230,8 @@ export function startGather(deck: TableDeck, hand: number, time: number, seats: 
   deck.hand = hand
   deck.startedAt = time
   deck.shuffleAt = time + GATHER_SECONDS + 0.04
+  deck.shuffleSeconds = SHUFFLE_SECONDS
+  deck.heroShuffles = false
   deck.taken.length = 0
   const first = nextDealer?.visualSeat ?? 0
   const take = (card: CardMesh, delay: number, own: boolean) => {
@@ -320,6 +329,11 @@ export function updateTableDeck(deck: TableDeck, frame: DeckFrame) {
   if (owner) {
     getDeckSpot(owner, gathering ? 'front' : frame.dealing ? 'dealing' : 'aside', spot)
     yaw = seatYaw(owner)
+    // (The hero's hands take it by its ends.)
+    if (gathering && deck.heroShuffles) {
+      spot.x -= 0.1
+      yaw += Math.PI / 2
+    }
   } else {
     spot.copy(DEAL_DECK_POINT).setY(FELT_TOP_Y)
   }
@@ -352,21 +366,26 @@ export function updateTableDeck(deck: TableDeck, frame: DeckFrame) {
   deck.layers = wanted
   // (Only in somebody's hands: in front of the hero it just comes together.)
   const shuffle = gathering && !reducedMotion && !owner?.isHero ? time - deck.shuffleAt : -1
-  // (Lying squared, only the top few backs can be seen.)
-  if (!(shuffle > 0 && shuffle < SHUFFLE_SECONDS)) loose.backFrom = wanted - 3
-  flatten.setFromAxisAngle(UP, deck.yaw)
-  for (let index = 0; index < wanted; index += 1) {
-    getDeckLayer(index, wanted, shuffle, layerPose)
-    point.set(layerPose.x * scale, layerPose.y * scale + 0.006, layerPose.z * scale).applyQuaternion(flatten).add(deck.position)
-    euler.set(0, deck.yaw + layerPose.yaw, Math.PI + layerPose.roll, 'YXZ')
-    loose.matrices[loose.count]!.compose(point, worldQuaternion.setFromEuler(euler), scaleVector.setScalar(scale))
-    loose.count += 1
+  if (frame.inHands) {
+    // (The strays below still come home to where it lay.)
+    loose.shadowOpacity = 0
+  } else {
+    // (Lying squared, only the top few backs can be seen.)
+    if (!(shuffle > 0 && shuffle < SHUFFLE_SECONDS)) loose.backFrom = wanted - 3
+    flatten.setFromAxisAngle(UP, deck.yaw)
+    for (let index = 0; index < wanted; index += 1) {
+      getDeckLayer(index, wanted, shuffle, layerPose)
+      point.set(layerPose.x * scale, layerPose.y * scale + 0.006, layerPose.z * scale).applyQuaternion(flatten).add(deck.position)
+      euler.set(0, deck.yaw + layerPose.yaw, Math.PI + layerPose.roll, 'YXZ')
+      loose.matrices[loose.count]!.compose(point, worldQuaternion.setFromEuler(euler), scaleVector.setScalar(scale))
+      loose.count += 1
+    }
+    // Its soft shadow on the felt, wider while it is cut in two, gone when it is up in the hand.
+    const lift = deck.position.y - FELT_TOP_Y
+    const spread = shuffle > 0 && shuffle < SHUFFLE_SECONDS ? 1.7 : 1.12
+    loose.shadowOpacity = 0.75 * (1 - smooth(lift / 0.22))
+    loose.shadow.compose(point.set(deck.position.x, FELT_TOP_Y + 0.003, deck.position.z), flatten, scaleVector.set(scale * spread, 1, scale * 1.1))
   }
-  // Its soft shadow on the felt, wider while it is cut in two, gone when it is up in the hand.
-  const lift = deck.position.y - FELT_TOP_Y
-  const spread = shuffle > 0 && shuffle < SHUFFLE_SECONDS ? 1.7 : 1.12
-  loose.shadowOpacity = 0.75 * (1 - smooth(lift / 0.22))
-  loose.shadow.compose(point.set(deck.position.x, FELT_TOP_Y + 0.003, deck.position.z), flatten, scaleVector.set(scale * spread, 1, scale * 1.1))
   // Stragglers from a hand that was over too fast.
   for (let index = deck.strays.length - 1; index >= 0; index -= 1) {
     const stray = deck.strays[index]!
@@ -394,7 +413,7 @@ export function holdNextCard(deck: TableDeck, at: THREE.Vector3, yaw: number, sc
 
 /** The deck is on the move (cards coming in, being shuffled): the table is not still. */
 export function isDeckBusy(deck: TableDeck, time: number) {
-  return deck.strays.length > 0 || (deck.hand !== null && time < deck.shuffleAt + SHUFFLE_SECONDS + 0.3)
+  return deck.strays.length > 0 || (deck.hand !== null && time < deck.shuffleAt + deck.shuffleSeconds + 0.3)
 }
 
 const UP = new THREE.Vector3(0, 1, 0)

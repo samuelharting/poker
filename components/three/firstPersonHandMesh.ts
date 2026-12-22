@@ -492,6 +492,10 @@ export interface HandMorphSlots {
   chip?: number
   card?: number
   rake?: number
+  /** The shuffle's three grips on the deck (a realistic hand only; unset: none). */
+  deck?: number
+  riffle?: number
+  bridge?: number
 }
 
 const NO_SLOTS: HandMorphSlots = { hold: -1, flipHalf: -1, flip: -1, smoke: -1, lighter: -1 }

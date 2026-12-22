@@ -132,16 +132,19 @@ import {
   type FirstPersonDrink,
 } from './firstPersonDrink'
 import {
+  canHeroShuffle,
   createFirstPersonHands,
   disposeFirstPersonHands,
   getHeroDealTipWorld,
   updateHeroHands,
+  startHeroShuffle,
   type FirstPersonHands,
   getHeroActionStyle,
   getHeroReachDelay,
   isWagerCarried,
   RAKE_HEAP_RADIUS,
 } from './firstPersonHands'
+import { HERO_SHUFFLE, HERO_SHUFFLE_MIN_SECONDS, HERO_SHUFFLE_SECONDS } from './firstPersonShuffle'
 import { FOLD_RELEASE_AT as HERO_FOLD_RELEASE_AT, getHeroFoldTempo, getHeroPileHeight, getHeroPushStyle, getHeroRakeGather, getHeroRakePull, getPilePush, HERO_CHIP_TRICK_SECONDS, HERO_RAKE, WAGER_DEPART_SECONDS } from './firstPersonHandPose'
 import { CHILL_BLOOM_SCALE, applySceneMode, type SceneMode } from './sceneMode'
 import { createRoomTv } from './roomTv'
@@ -2382,21 +2385,29 @@ function animateTableDeck(
     deck.earliestAt = time + GATHER_EARLIEST_SECONDS
   }
   runtime.deckPhase = view.phase
-  // The next dealer takes the cards in; when that is the hero (whose drawn hands do not shuffle) the last
-  // dealer does it, and the deck comes over with the button.
+  // The next dealer takes the cards in; when that is the hero and their hands are not free to shuffle, the
+  // last dealer does it, and the deck comes over with the button.
   const coming = over ? runtime.seats.get(getNextDealer(view.players) ?? '') ?? dealer : dealer
-  const next = coming?.isHero && dealer && !dealer.isHero ? dealer : coming
+  const hands = runtime.firstPersonHands
+  const taking = over && deck.hand === view.handNumber
+  const heroShuffles = Boolean(coming?.isHero) && !reducedMotion && (taking ? deck.heroShuffles : canHeroShuffle(hands) && deck.dueAt - Math.max(time, deck.earliestAt) > GATHER_SECONDS + HERO_SHUFFLE_MIN_SECONDS + 0.1)
+  const next = coming?.isHero && dealer && !dealer.isHero && !heroShuffles ? dealer : coming
+  const lead = heroShuffles ? GATHER_SECONDS + HERO_SHUFFLE_SECONDS + 0.15 : GATHER_LEAD_SECONDS
   if (over && !view.runItTwice && deck.hand !== view.handNumber && view.handNumber !== undefined && !reducedMotion &&
-    time >= deck.dueAt - GATHER_LEAD_SECONDS && time >= deck.earliestAt && time < deck.dueAt &&
+    time >= deck.dueAt - lead && time >= deck.earliestAt && time < deck.dueAt &&
     !view.communityCards.some(card => card.rabbit)) {
     startGather(deck, view.handNumber, time, runtime.seats.values(), next, runtime.firstPersonHands.root.visible ? runtime.firstPersonHands.cards : [])
     syncBoardFromView(runtime, view, highlighted)
     if (next && !next.isHero && next.avatar && !next.passedOut && !view.players.find(player => player.id === next.playerId)?.awayLabel) {
       runtime.dealer = createShuffle(next, time, GATHER_SECONDS, SHUFFLE_SECONDS)
     }
+    if (heroShuffles && startHeroShuffle(hands, deck.shuffleAt, deck.dueAt - deck.shuffleAt - 0.1)) {
+      deck.heroShuffles = true
+      deck.shuffleSeconds = HERO_SHUFFLE_SECONDS / hands.shuffle.rate
+    }
     emitTableSound('card_slide', 0.05, 0.6, BOARD_Z)
     emitTableSound('card_flip', 0.62, BOARD_XS[0] ?? 0, BOARD_Z)
-    emitTableSound('card_slide', GATHER_SECONDS + 0.35, deck.position.x, deck.position.z)
+    for (const at of deck.heroShuffles ? [HERO_SHUFFLE.riffle[0], HERO_SHUFFLE.riffle[0] + 0.3, HERO_SHUFFLE.fall[0]] : [0.31]) emitTableSound('card_slide', GATHER_SECONDS + 0.04 + at / (deck.heroShuffles ? hands.shuffle.rate : 1), deck.position.x, deck.position.z)
   }
   const live = runtime.dealer
   const dealing = live !== null && live.kind !== 'shuffle' && live.seatId === dealerId
@@ -2407,7 +2418,9 @@ function animateTableDeck(
   }
   for (const slot of runtime.board.slots) if (slot.card.group.visible && time >= slot.dealtAt) out += 1
   for (const burn of runtime.board.burns) if (burn.card.group.visible && time >= burn.launchAt) out += 1
-  updateTableDeck(deck, { time, delta, reducedMotion, handNumber: view.handNumber, dealer, nextDealer: next, dealing, out, camera: runtime.camera })
+  updateTableDeck(deck, { time, delta, reducedMotion, handNumber: view.handNumber, dealer, nextDealer: next, dealing, out, camera: runtime.camera, inHands: hands.shuffle.held })
+  hands.shuffle.spot.copy(deck.position)
+  hands.shuffle.size = deck.size
   // The board and the burns come from the deck and go back to it.
   const board = runtime.board
   board.sweepTo.position.copy(deck.position)
