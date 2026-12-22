@@ -280,6 +280,10 @@ export interface HeroHandsAnchors {
   dealRightY: number
   dealLeftX: number
   dealLeftY: number
+  /** The top of the deck where it lies on the felt (NDC), when the hero deals from it: the hand works on it. */
+  deckOn?: boolean
+  deckX?: number
+  deckY?: number
   /**
    * The pot readout (a DOM label over the felt, NDC): centre x, half width and
    * bottom edge. A reaching hand stays below it instead of disappearing under it
@@ -1742,6 +1746,26 @@ function poseDeal(deal: HeroDealInput, out: HeroHandsPose, anchors: HeroHandsAnc
   const w = clamp01(deal.weight) * scale
   const right = out.right
   const left = out.left
+  if (anchors.deckOn) {
+    // The deck lies on the felt: the right hand is over it, its fingertips on the top card, and pushes
+    // them off one after another with a flick of the wrist. The left stays where it rests.
+    const deckX = anchors.deckX ?? 0
+    const deckY = anchors.deckY ?? -0.3
+    right.x = lerp(right.x, deckX + 0.115 + 0.01 * deal.cock - 0.02 * deal.snap, w)
+    right.y = lerp(right.y, Math.min(MAX_REACH_Y, deckY - 0.2) - 0.012 * deal.cock + 0.02 * deal.snap, w)
+    right.pitch = lerp(right.pitch, REST_PITCH - 0.02 - 0.1 * deal.cock + 0.16 * deal.snap, w)
+    right.yaw = lerp(right.yaw, 0.42, w)
+    right.roll = lerp(right.roll, 0.12, w)
+    right.air = w
+    right.direct = 0.4 * w
+    right.chip = 0.35 * w * (1 - deal.snap)
+    right.open = 0.35 * deal.snap * w
+    right.touch = w
+    right.touchAt = HandTouch.Tips
+    right.touchX = deckX + 0.012 - 0.035 * deal.snap
+    right.touchY = deckY + 0.012 + 0.03 * deal.snap
+    return
+  }
   right.x = lerp(right.x, anchors.dealRightX - 0.03 * deal.cock + 0.02 * deal.snap, w)
   right.y = lerp(right.y, anchors.dealRightY - 0.05 * deal.cock + 0.07 * deal.snap, w)
   right.pitch = lerp(right.pitch, REST_PITCH + 0.12 - 0.28 * deal.cock + 0.35 * deal.snap, w)

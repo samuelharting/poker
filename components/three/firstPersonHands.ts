@@ -215,7 +215,7 @@ export const PEEK_STYLE_SPECS: Record<PeekStyle3D, PeekStyleSpec> = {
   corner: {
     side: -1,
     cards: { curl: 0.3, angle: 2.0, arc: 0.4, twist: 0, shift: 1.0, skew: 0.04, under: 0.92, depth: 0.66, corner: 0.62, top: 1, rise: 0, tilt: 0, fan: 0, pull: 0, slant: 1.75, turn: Math.PI / 2, stagger: 0.25 },
-    grip: { at: [0.067, 0.0085, -0.0041], turn: [0.1604, 0.7077, -0.181], lift: 0.04, swing: 0.45 },
+    grip: { at: [0.066, 0.005, 0.0035], turn: [0.1604, 0.7077, -0.181], lift: 0.04, swing: 0.45 },
     guard: { right: -0.09, forward: 0.09, up: 0.05, turn: 0.9, lean: 0.45, dip: 0, fist: 0.5, lift: 0.05 },
     timing: { up: 1.05, down: 0.6, reach: [0, 0.4], slide: [0.3, 0.68], bend: [0.62, 1], guard: [0.55, 1] },
   },
@@ -1165,11 +1165,12 @@ export function getRailClearance(mesh: THREE.Mesh, origin: THREE.Vector3, up: TH
  */
 /** How much each hand (right, left) lies on the rail this frame, 0..1. */
 const lying = [0, 0]
-function seatOnRail(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1) {
+/** `away`: 0..1, the hand is really somewhere else (on the cards or the deck: its pose still says rest). */
+function seatOnRail(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, away: number) {
   if (!mesh.visible) return
   const near = (value: number, soft: number, hard: number) => 1 - smoothstep01((Math.abs(value) - soft) / (hard - soft))
   const w = getGrounded(pose) * near(pose.y - getRestY(side), 0.03, 0.1) * near(pose.depth - REST_DEPTH, 0.03, 0.1) * (1 - clamp(pose.air, 0, 1)) * (1 - clamp(pose.flip, 0, 1)) * (1 - clamp(pose.hold, 0, 1))
-  lying[side === 1 ? 0 : 1] = w
+  lying[side === 1 ? 0 : 1] = w * (1 - away)
   if (w <= 0.001 || !SEAT.on) return
   const gap = getRailClearance(mesh, restSpot, railUp, railForward) - SEAT.lift
   if (!Number.isFinite(gap)) return
@@ -1675,8 +1676,8 @@ function mixJoints(hands: FirstPersonHands, side: 1 | -1, dt: number, snap: bool
   if (idle?.kind === HeroIdle.Tap) {
     for (const finger of [0, 1]) {
       const lift = getIdleTapLift(idle.seconds, finger)
-      rig.extra[ANGLE.curl + finger * 3]! -= 0.36 * lift
-      rig.extra[ANGLE.curl + finger * 3 + 1]! += 0.14 * lift
+      rig.extra[ANGLE.curl + finger * 3]! -= 0.24 * lift
+      rig.extra[ANGLE.curl + finger * 3 + 1]! += 0.09 * lift
     }
   }
   mixHandAngles(rig, dt, snap || (side === 1 && hands.target.punch.side === 1))
@@ -2797,6 +2798,13 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     deal.snap = dealPose.snap
     deal.holdLeft = dealPose.holdL
     input.deal = deal
+    // (The room keeps the shuffle's spot on the deck: it is the one they are dealt from.)
+    anchors.deckOn = hands.shuffle.spot.y > 0
+    if (anchors.deckOn) {
+      projectToNdc(scratchPile.copy(hands.shuffle.spot).setY(hands.shuffle.spot.y + 0.26 * hands.shuffle.size), camera, ndc)
+      anchors.deckX = ndc.x
+      anchors.deckY = ndc.y
+    }
   }
   input.profile = profile
   input.time = frame.time
@@ -2982,8 +2990,8 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   shapeShuffle(hands)
   mixJoints(hands, 1, dt, snap)
   mixJoints(hands, -1, dt, snap)
-  seatOnRail(hands.right, shown.right, 1)
-  seatOnRail(hands.left, shown.left, -1)
+  seatOnRail(hands.right, shown.right, 1, Math.max(peekSpec.side === 1 ? peek.reach : peek.guard, hands.shuffle.weight))
+  seatOnRail(hands.left, shown.left, -1, Math.max(peekSpec.side === 1 ? peek.guard : peek.reach, hands.shuffle.weight))
   applyTouch(hands, 1, tanHalf, aspect, dt, snap)
   applyTouch(hands, -1, tanHalf, aspect, dt, snap)
   applyGrip(hands, frame.time)
