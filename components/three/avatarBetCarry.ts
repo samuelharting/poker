@@ -96,13 +96,13 @@ export function sampleBetCarry(plan: BetCarryPlan, e: number, out: Vec3): Vec3 {
     return out
   }
   // Let go still moving: it slides on at the speed the hand gave it, and the felt stops it. Chips
-  // that go on top of a bet already out are tossed the last of the way instead.
+  // that go on top of a bet already out skip up onto it.
   const y = (u - BET_CARRY_SHARE) / (1 - BET_CARRY_SHARE)
   const slide = 1 - Math.pow(1 - y, 1.75)
   out[0] = end[0] + (to[0] - end[0]) * slide
   out[2] = end[2] + (to[2] - end[2]) * slide
   const rise = to[1] - plan.floor
-  out[1] = rise > 0.01 ? plan.floor + rise * smooth(y / 0.8) + (0.1 + 0.5 * rise) * 4 * y * (1 - y) : to[1]
+  out[1] = rise > 0.01 ? plan.floor + rise * smooth(y / 0.5) + 0.03 * Math.sin(Math.PI * y) : to[1]
   return out
 }
 

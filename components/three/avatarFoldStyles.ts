@@ -130,8 +130,8 @@ export function getFoldPushHand(style: number, t: number): number {
 }
 
 const FOLD_PUSH: Record<number, { distance: number; from: number; to: number }> = {
-  [FOLD_SLAP]: { distance: 0.36, from: 0.23, to: 0.78 },
-  [FOLD_SLIDE]: { distance: 0.26, from: 0.27, to: 0.86 },
+  [FOLD_SLAP]: { distance: 0.5, from: 0.23, to: 0.78 },
+  [FOLD_SLIDE]: { distance: 0.46, from: 0.27, to: 0.86 },
 }
 
 export interface FoldStyleTossSample {

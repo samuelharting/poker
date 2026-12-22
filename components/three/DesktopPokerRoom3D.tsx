@@ -4708,7 +4708,7 @@ function animateSeat(
     forced = (globalThis as { __seatForce?: Record<number, SeatForce> }).__seatForce?.[seat.visualSeat] ?? null
     if (forced?.cue) {
       if (forced.elapsedMs === undefined && forced.startedAt === undefined) forced.startedAt = time
-      const elapsedMs = forced.elapsedMs ?? (time - (forced.startedAt ?? time)) * 1000
+      const elapsedMs = forced.elapsedMs ?? (time - (forced.startedAt ?? time)) * 1000 / getActionPace(seat.playerId, forced.cue)
       playback = { cue: forced.cue, elapsedMs, isActive: elapsedMs < ACTION_ANIMATION_DURATION_MS }
     }
   }

@@ -2296,7 +2296,7 @@ export function computeAvatarTargetPose(
     bones.Head[1] -= bones.Head[1] * reach
     // Realistic heads (no hat brim) really duck to look: the top of the head shows from across the table.
     bones.Neck[0] += ((input.realistic ? 0.2 : 0.1) - bones.Neck[0]) * reach
-    bones.Head[0] += ((input.realistic ? 0.34 : 0.26) + 0.05 * lift - bones.Head[0]) * reach
+    bones.Head[0] += ((input.realistic ? 0.3 + 0.12 * lift : 0.26 + 0.05 * lift) - bones.Head[0]) * reach
     // A clear sideways head cock (a fixed side per seat, blended in absolutely so
     // the idle sway can't cancel it) over a slow drift.
     const cock = (seed < 0.5 ? 1 : -1) * 0.18 + 0.04 * Math.sin(time * 0.9 + seed)
@@ -4935,7 +4935,7 @@ export function computeAvatarTargetPose(
     // and head stack (peeks, drunk lolling, leaning in). Past ~0.42 rad a hat
     // brim hides the face, so the head lifts to cancel the excess.
     const spinePitch = bones.Torso[0] + bones.Chest[0] + bones.Neck[0] + bones.Head[0]
-    const excess = spinePitch - (MAX_FACE_PITCH + (input.realistic ? 0.3 * livePeek.reach : 0))
+    const excess = spinePitch - (MAX_FACE_PITCH + (input.realistic ? 0.42 * livePeek.reach : 0))
     if (excess > 0) {
       const fromHead = Math.min(excess, bones.Head[0] + 0.3)
       bones.Head[0] -= Math.max(0, fromHead)

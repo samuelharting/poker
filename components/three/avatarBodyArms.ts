@@ -375,7 +375,10 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
   // head is meant to be down on the rail.)
   if (rig.head && pose.bones.Chest[0] < 0.55) {
     const spine = pose.bones.Torso[0] + pose.bones.Chest[0] + pose.bones.Neck[0] + pose.bones.Head[0] + leanNet
-    const over = spine - HEAD_PITCH_CAP
+    // (People round: except to look at the own cards. The cap undid the duck of a peek, and they held
+    // their cards up and stared straight across the table over them.)
+    const down = clamp(Math.max(pose.cardLift, 0.7 * Math.abs(pose.cardCorner), 0.8 * pose.cardHold), 0, 1)
+    const over = spine - HEAD_PITCH_CAP - 0.4 * down
     if (over > 0) {
       ctx.applyOffset(rig.head, -(over * over) / (over + HEAD_PITCH_KNEE), 0, 0)
       updateWorldOf(rig.head, rig.head.parent!)
