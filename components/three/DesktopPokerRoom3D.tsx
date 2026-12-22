@@ -7048,6 +7048,8 @@ function* createSceneRuntime(
   })
   runtime.retheme = apply => funFx.retheme(apply)
   let lastTripFx = ''
+  /** The finished hand's cards are back in the deck (told to the page, which then drops the hand's name). */
+  let cardsTakenIn: boolean | null = null
   /** Theme whose render profile (env map, exposure, grade) is live; see applyRenderProfile. */
   let profileTheme: string | null = null
 
@@ -7630,6 +7632,12 @@ function* createSceneRuntime(
     }
     animateDealerPuck(runtime, viewRef.current, time, reducedMotion)
     animateTableDeck(runtime, viewRef.current, highlightRef.current, time, delta, reducedMotion)
+    const takenIn = isGathered(runtime.deck, viewRef.current.handNumber)
+    if (takenIn !== cardsTakenIn) {
+      cardsTakenIn = takenIn
+      const page = host.closest<HTMLElement>('.table-scene')
+      if (page) page.dataset.cardsTakenIn = String(takenIn)
+    }
     projectSeatOverlays(runtime, host, viewportWidth, viewportHeight)
     updateRunItTwice3D(runtime.rit, runtime.board, time, performance.now(), reducedMotion, camera, host, viewportWidth, viewportHeight, viewRef.current.players)
     updateChipInstances(runtime.chipInstancer, scene)
