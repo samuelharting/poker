@@ -706,7 +706,7 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
         hands.material = material
         hands.right.material = material
         hands.left.material = material
-        setActiveRealisticHand({ person, source, relaxed: getHandShapePoses()[0]!, occlusion: geometry.userData.occlusion as Float32Array | undefined })
+        setActiveRealisticHand({ person, source, relaxed: getHandShapePoses()[0]!, occlusion: geometry.userData.occlusion as Float32Array | undefined, geometry, shape, material })
         hands.realisticReady = true
         // Dev: re-pose the hand shapes in place (tune REAL_HOLD from the console, then call this).
         if (DEV_HOOKS && hands.dev) hands.dev.rebuild = () => {

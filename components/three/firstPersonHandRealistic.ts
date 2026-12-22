@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { applyAvatarSurfaceLook, setAvatarSurfaceRole } from './avatarStyle'
+import type { HandRigShape } from './firstPersonHandRig'
 import type { HandPoseSpec } from './firstPersonHandMesh'
 import { bakeHandOcclusion, weldByPosition } from './handOcclusion'
 import { bakeHandOcclusionInWorker } from './themeTextureWorkerClient'
@@ -1398,6 +1399,10 @@ export interface ActiveRealisticHand {
   relaxed: HandPoseSpec
   /** The resting hands' baked occlusion (per vertex of the arm): the glass grip reuses it instead of baking again mid-game. */
   occlusion?: Float32Array
+  /** The hands as drawn: their jointed geometry, what their rigs share, and their material. A punch's fist is one more hand on them, so it costs nothing to make. */
+  geometry: THREE.BufferGeometry
+  shape: HandRigShape
+  material: THREE.MeshStandardMaterial
 }
 
 let activeHand: ActiveRealisticHand | null = null

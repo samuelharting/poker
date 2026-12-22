@@ -15,14 +15,10 @@ import {
   type HandHullMaterial,
 } from './firstPersonHandMesh'
 import {
-  buildRealisticHandGeometry,
-  createRealisticHandMaterial,
   getActiveRealisticHand,
   realisticHandShapes,
-  realisticShapeReference,
 } from './firstPersonHandRealistic'
-import { ROCKETBOX_BODY_SKIN_TONE, type RocketboxAvatarModelId } from './avatarModelCatalog'
-import { setAvatarSkinTone } from './avatarStyle'
+import { createDirectSkeleton, createHandRig, flattenHandSpec, poseHandRig } from './firstPersonHandRig'
 import { FELT_TOP_Y } from './tableArt'
 import {
   CHIP_BONK_REACT_SECONDS,
@@ -558,6 +554,8 @@ interface PunchFist {
   hull: HandHullMaterial
   colors: HandColors
   scale: number
+  /** Its geometry and material are the hero's hands' (not its own to dispose of). */
+  shared: boolean
 }
 
 export interface FirstPersonPunch {
@@ -588,25 +586,25 @@ function createPunchFist(skin: THREE.ColorRepresentation, sleeve: THREE.ColorRep
   const realistic = getActiveRealisticHand()
   let geometry: THREE.BufferGeometry
   let material: THREE.MeshStandardMaterial
+  let mesh: THREE.Mesh
   if (realistic) {
-    const shapes = getHandShapePoses()
-    const realShapes = realisticHandShapes(shapes)
-    geometry = buildRealisticHandGeometry(
-      realistic.source,
-      [realShapes[0]!, { ...realShapes[1]!, thumb: PUNCH_FIST_THUMB }],
-      realisticShapeReference(shapes),
-      realistic.occlusion
-    )
-    material = createRealisticHandMaterial(realistic.source)
-    if (realistic.person in ROCKETBOX_BODY_SKIN_TONE) {
-      setAvatarSkinTone(material, ROCKETBOX_BODY_SKIN_TONE[realistic.person as RocketboxAvatarModelId])
-    }
+    // One more of the hero's own jointed hand, closed: the same geometry, material and shader as the
+    // hands on the rail. (It used to be a mesh of its own, twice, about 80 ms early in a game.)
+    ;({ geometry, material } = realistic)
+    const rig = createHandRig(realistic.shape)
+    rig.angles.set(flattenHandSpec({ ...realisticHandShapes(getHandShapePoses())[1]!, thumb: PUNCH_FIST_THUMB }))
+    const skeleton = createDirectSkeleton()
+    poseHandRig(rig, skeleton)
+    const jointed = new THREE.SkinnedMesh(geometry, material)
+    jointed.bindMode = THREE.DetachedBindMode
+    jointed.bind(skeleton, new THREE.Matrix4())
+    mesh = jointed
   } else {
     geometry = buildHandGeometry()
     material = createHandMaterial(colors)
+    mesh = new THREE.Mesh(geometry, material)
   }
   const hull = createHandHullMaterial()
-  const mesh = new THREE.Mesh(geometry, material)
   mesh.name = 'first-person-punch-fist'
   const ink = new THREE.Mesh(geometry, hull.material)
   ink.name = 'first-person-punch-fist-ink'
@@ -632,14 +630,18 @@ function createPunchFist(skin: THREE.ColorRepresentation, sleeve: THREE.ColorRep
   group.add(mesh)
   group.quaternion.copy(FP_PUNCH_FRAME)
   group.scale.setScalar(FP_PUNCH_HAND_SCALE)
-  return { group, mesh, ink, geometry, material, hull, colors, scale: FP_PUNCH_HAND_SCALE }
+  return { group, mesh, ink, geometry, material, hull, colors, scale: FP_PUNCH_HAND_SCALE, shared: realistic !== null }
 }
 
 function disposePunchFist(fist: PunchFist | null) {
   if (!fist) return
   fist.group.removeFromParent()
-  fist.geometry.dispose()
-  fist.material.dispose()
+  // (A realistic fist is drawn with the hero's own hands' geometry and material: only its joints are its own.)
+  if (fist.shared) (fist.mesh as THREE.SkinnedMesh).skeleton.dispose()
+  else {
+    fist.geometry.dispose()
+    fist.material.dispose()
+  }
   fist.hull.material.dispose()
 }
 
