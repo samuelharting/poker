@@ -1049,7 +1049,9 @@ function getContactVertices(geometry: THREE.BufferGeometry) {
   const position = geometry.getAttribute('position')
   const picked: number[] = []
   const step = geometry.getAttribute('handRest') ? 4 : 2
-  for (let index = 0; index < position.count; index += step) if (position.getZ(index) < 0.03) picked.push(index)
+  // (Not the sleeve's extra ones: they are nowhere near the padding, and this runs for every one of them every frame.)
+  const count = Math.min(position.count, (geometry.userData.plainCount as number | undefined) ?? position.count)
+  for (let index = 0; index < count; index += step) if (position.getZ(index) < 0.03) picked.push(index)
   list = Uint32Array.from(picked)
   contactVertices.set(geometry, list)
   return list
@@ -1238,6 +1240,20 @@ function setRailFrame(camera: THREE.Camera, anchors: HeroHandsAnchors, tanHalf: 
 export function getRailFrame(hands: FirstPersonHands, camera: THREE.PerspectiveCamera) {
   setRailFrame(camera, hands.anchors, Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), camera.aspect)
   return { origin: restSpot.clone(), up: railUp.clone(), forward: railForward.clone() }
+}
+
+const placeOnRailBasis = new THREE.Matrix4()
+/**
+ * A place on the padded rail in the hands' own space (camera space, m; as of the last updateHeroHands):
+ * `right` and `forward` from where the hole cards lie, and which way up something lying there is.
+ */
+export function placeOnHeroRail(right: number, forward: number, up: number, position: THREE.Vector3, quaternion: THREE.Quaternion) {
+  position.copy(restSpot).addScaledVector(railRight, right).addScaledVector(railForward, forward).addScaledVector(railUp, getRailTop(forward) + up)
+  // (Leaning back with the near slope of the padding, as the hands' ground does.)
+  gripFingers.copy(railUp).addScaledVector(railForward, -clamp((getRailTop(forward + 0.02) - getRailTop(forward - 0.02)) / 0.04, -0.5, 0.5)).normalize()
+  gripSide.crossVectors(gripFingers, gripPalm.copy(railForward).negate()).normalize()
+  gripPalm.crossVectors(gripSide, gripFingers)
+  quaternion.setFromRotationMatrix(placeOnRailBasis.makeBasis(gripSide, gripFingers, gripPalm))
 }
 
 /** The fold line's distance from the middle of a hole card (metres; 0 for a look with no fold across the card). */
@@ -1518,6 +1534,7 @@ function mixJoints(hands: FirstPersonHands, side: 1 | -1, dt: number, snap: bool
  */
 export const ELBOW = { x: 0.36, y: -0.6, z: -0.24 }
 const elbowAt = new THREE.Vector3()
+const elbowHeld = new THREE.Vector3()
 const elbowQuat = new THREE.Quaternion()
 function aimArm(hands: FirstPersonHands, side: 1 | -1) {
   const mesh = side === 1 ? hands.right : hands.left
@@ -1527,7 +1544,10 @@ function aimArm(hands: FirstPersonHands, side: 1 | -1) {
   // (The punch and the raised finger turn hand and forearm as one: they are built that way.)
   const weight = (1 - smoothstep01(clamp(shown.punch, 0, 1))) * (1 - smoothstep01(clamp(shown.flip, 0, 1)))
   // (A hand out over the table lifts its elbow: the sleeve passes over the rail and the cards, not through them.)
-  elbowAt.set(ELBOW.x * side, ELBOW.y + 0.22 * clamp(shown.air, 0, 1), ELBOW.z).sub(mesh.position).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
+  elbowAt.set(ELBOW.x * side, ELBOW.y + 0.22 * clamp(shown.air, 0, 1), ELBOW.z)
+  const held = side === 1 ? hands.override.right : hands.override.left
+  if (held?.elbow) elbowAt.lerp(elbowHeld.fromArray(held.elbow), clamp(held.weight, 0, 1))
+  elbowAt.sub(mesh.position).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
   elbowAt.x *= side
   aimForearm(rig, elbowAt, weight)
   poseHandRig(rig, mesh.skeleton)
@@ -2708,7 +2728,8 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
     ? setReceived(frame.time - hands.hole.landedAt, shownCount)
     : null)
   input.cardsUp = revealed
-  input.leftAway = scene.firstPersonDrink.root.visible || scene.pranks.firstPerson.root.visible
+  // (A cigarette in it, too: the cards are looked at with the right hand alone.)
+  input.leftAway = scene.firstPersonDrink.root.visible || scene.pranks.firstPerson.root.visible || (hands.override.left?.weight ?? 0) > 0.05
   input.hitSeconds = forced?.hitSeconds ?? getHeroHitSeconds(scene, frame.time)
   input.flipOff = forced?.flipOff ? setFlipInput(forced.flipOff.seconds, forced.flipOff.x, forced.flipOff.y) : getHeroFlipOff(scene, heroSeat, frame.time, camera)
   // (Dev: `hands.dev.standInPunch = true` hands the punch back to the old stand-in fist, for before/after captures.)
@@ -3017,12 +3038,16 @@ export interface HandOverride {
   pose: Partial<HandPose>
   /** A held prop's own finger shape (a realistic hand only). */
   shape?: 'smoke' | 'lighter'
+  /** Where its elbow is held (the lens's space, m) instead of out by the ribs: an arm reaching across keeps it tucked in. */
+  elbow?: readonly [number, number, number]
 }
 
 /** Eases the drawn pose toward an override's fields by its weight (and calms the spring, so letting go glides home). */
 function applyOverride(shown: HandPose, velocity: HandVelocity, override: HandOverride | null) {
   const weight = override ? clamp(override.weight, 0, 1) : 0
   if (!override || weight <= 0) return
+  // (It is not on the chips or the cards either, whatever the game's own gesture is reaching for.)
+  shown.touch *= 1 - weight
   for (const key of Object.keys(override.pose) as Array<keyof HandPose>) {
     const value = override.pose[key]
     if (typeof value !== 'number' || !Number.isFinite(value)) continue

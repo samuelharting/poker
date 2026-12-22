@@ -89,8 +89,8 @@ export const SMOKE_TUNE = {
   /** The flame's glow on the face: opacity and size. */
   flameGlow: [0.13, 0.5],
   emberSize: 1,
-  wispAlpha: 0.2,
-  puffAlpha: 0.2,
+  wispAlpha: 0.19,
+  puffAlpha: 0.13,
 }
 
 export type SmokeMode =
@@ -780,6 +780,7 @@ const PAPER = new THREE.Color('#ece7dc')
 const FILTER = new THREE.Color('#c58a45')
 const FILTER_BAND = new THREE.Color('#b9a26a')
 const ASH = new THREE.Color('#77726c')
+const SCORCH = new THREE.Color('#5a4030')
 const STEEL = new THREE.Color('#aab0b6')
 const STEEL_DARK = new THREE.Color('#4a4e53')
 const TRAY_GLASS = new THREE.Color('#5a3518')
@@ -830,7 +831,8 @@ function softTexture(size: number, paint: (u: number, v: number) => [number, num
   return texture
 }
 
-const PUFF_COUNT = 56
+/** Three burning tips' threads (about two hundred specks each) and two exhales at once. All one draw. */
+const PUFF_COUNT = 700
 
 interface Puff {
   age: number
@@ -850,6 +852,17 @@ interface Puff {
   rise: number
   /** Billboard roll (radians), as SpriteMaterial.rotation was. */
   roll: number
+  /** Longer than it is wide by this much: smoke is never a ball. */
+  stretch: number
+  /** How far it is eaten away by the time it is gone (0 not at all .. 1). */
+  tear: number
+  /**
+   * A speck of the thin line off a burning tip (0: a loose puff): the size of its world, for how far up
+   * it has come. All of a line's specks follow the same slow currents, so it curls as one thread and
+   * comes apart higher up, where each one's own drift takes over.
+   */
+  thread: number
+  from0: number
 }
 
 /**
@@ -862,9 +875,10 @@ interface Puff {
  */
 const PUFF_VERTEX = /* glsl */ `
   attribute vec4 puffAt;
-  attribute vec2 puffLook;
+  attribute vec4 puffLook;
   varying vec2 vPuffUv;
   varying float vPuffAlpha;
+  varying float vPuffTear;
   #include <common>
   #include <fog_pars_vertex>
   #include <logdepthbuf_pars_vertex>
@@ -872,9 +886,10 @@ const PUFF_VERTEX = /* glsl */ `
   void main() {
     vPuffUv = uv;
     vPuffAlpha = puffLook.y;
+    vPuffTear = puffLook.z;
     vec4 mvPosition = modelViewMatrix * vec4(puffAt.xyz, 1.0);
     vec2 scale = vec2(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz)) * puffAt.w;
-    vec2 alignedPosition = position.xy * scale;
+    vec2 alignedPosition = position.xy * scale * vec2(puffLook.w, 1.0);
     vec2 rotatedPosition;
     rotatedPosition.x = cos(puffLook.x) * alignedPosition.x - sin(puffLook.x) * alignedPosition.y;
     rotatedPosition.y = sin(puffLook.x) * alignedPosition.x + cos(puffLook.x) * alignedPosition.y;
@@ -891,6 +906,7 @@ const PUFF_FRAGMENT = /* glsl */ `
   uniform sampler2D map;
   varying vec2 vPuffUv;
   varying float vPuffAlpha;
+  varying float vPuffTear;
   #include <common>
   #include <fog_pars_fragment>
   #include <logdepthbuf_pars_fragment>
@@ -900,7 +916,9 @@ const PUFF_FRAGMENT = /* glsl */ `
     #include <clipping_planes_fragment>
     vec3 outgoingLight = vec3(0.0);
     #include <logdepthbuf_fragment>
-    diffuseColor *= texture2D(map, vPuffUv);
+    // (Red: the smoke's own grain. Alpha: how it thins to its edge. It wears through where the grain is thin.)
+    vec4 puffTexel = texture2D(map, vPuffUv);
+    diffuseColor.a *= puffTexel.a * smoothstep(vPuffTear - 0.3, vPuffTear + 0.28, puffTexel.r);
     outgoingLight = diffuseColor.rgb;
     #include <opaque_fragment>
     #include <tonemapping_fragment>
@@ -914,7 +932,7 @@ export interface PuffBatch {
   mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
   /** Per instance: x, y, z (group space) and size. */
   at: THREE.InstancedBufferAttribute
-  /** Per instance: roll and opacity. */
+  /** Per instance: roll, opacity, how far it is worn through, how much longer than wide. */
   look: THREE.InstancedBufferAttribute
 }
 
@@ -925,7 +943,7 @@ function createPuffBatch(map: THREE.Texture, color: THREE.ColorRepresentation, c
   geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3))
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2))
   const at = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(THREE.DynamicDrawUsage)
-  const look = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(THREE.DynamicDrawUsage)
+  const look = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(THREE.DynamicDrawUsage)
   geometry.setAttribute('puffAt', at)
   geometry.setAttribute('puffLook', look)
   geometry.instanceCount = 0
@@ -964,6 +982,8 @@ export interface SmokeTable {
   puffBatch: PuffBatch
   puffs: Puff[]
   cursor: number
+  /** Seconds of smoke so far: the currents every thread curls in. */
+  clock: number
   random: () => number
   paper: THREE.MeshStandardMaterial
   metal: THREE.MeshStandardMaterial
@@ -1097,9 +1117,24 @@ export function createSmokeTable(): SmokeTable {
     tint(new THREE.CylinderGeometry(r * 1.02, r * 1.02, 0.006, 10, 1, true).translate(0, T.filterLength - 0.003, 0), FILTER_BAND),
   ]))
   // The paper is one unit long from the filter's end: scaled in Y as it burns down.
-  const paperGeometry = keep(tint(new THREE.CylinderGeometry(r * 0.97, r * 0.97, 1, 10, 1, true).translate(0, 0.5, 0), PAPER))
-  const ashGeometry = keep(tint(new THREE.CylinderGeometry(r * 0.78, r * 0.95, 0.016, 8, 1, false).translate(0, 0.008, 0), ASH))
-  const emberGeometry = keep(new THREE.CylinderGeometry(r * 0.99, r * 0.99, 0.007, 10, 1, false).translate(0, 0.0035, 0))
+  // (Its last bit is scorched brown where the coal is.)
+  const paperGeometry = keep(merged([
+    tint(new THREE.CylinderGeometry(r * 0.97, r * 0.97, 0.93, 12, 1, true).translate(0, 0.465, 0), PAPER),
+    tint(new THREE.CylinderGeometry(r * 0.955, r * 0.97, 0.07, 12, 1, true).translate(0, 0.965, 0), SCORCH),
+  ]))
+  // The ash is one unit long too, and a little crooked: it grows on the tip until it is tapped off.
+  const ashShape = new THREE.CylinderGeometry(r * 0.6, r * 0.93, 1, 9, 3, false).translate(0, 0.5, 0)
+  {
+    const at = ashShape.getAttribute('position')
+    for (let vertex = 0; vertex < at.count; vertex += 1) {
+      const y = at.getY(vertex)
+      const lump = 1 + 0.12 * Math.sin(vertex * 12.9)
+      at.setXYZ(vertex, at.getX(vertex) * lump + r * 0.35 * y * y, y, at.getZ(vertex) * lump)
+    }
+  }
+  const ashGeometry = keep(merged([tint(ashShape, ASH)]))
+  // The coal between paper and ash: a narrow uneven ring.
+  const emberGeometry = keep(new THREE.CylinderGeometry(r * 0.96, r * 1.0, 0.012, 12, 1, false).translate(0, 0.006, 0))
 
   // Zippo-style lighter: origin at the middle of the bottom, +Y up, lid hinged on the -X edge.
   const lighterBody = keep(merged([
@@ -1150,15 +1185,25 @@ export function createSmokeTable(): SmokeTable {
     tint(new THREE.CylinderGeometry(r * 0.8, r * 0.97, 0.03, 8, 1, false).translate(0, T.filterLength + 0.015, 0), ASH),
   ]))
 
-  // Wispy puff: a soft disc broken up by slow noise so overlapping sprites read as smoke, not balls.
-  const puff = keep(softTexture(64, (u, v) => {
-    const dx = u - 0.5
-    const dy = v - 0.5
-    const d = Math.sqrt(dx * dx + dy * dy) * 2
+  // A piece of smoke: drawn-out wisps of grain (red) inside a soft, uneven edge (alpha).
+  const puff = keep(softTexture(96, (u, v) => {
+    const warp = 0.09 * Math.sin(v * 9 + 1.7 * Math.sin(u * 5)) + 0.05 * Math.sin(u * 17 + v * 11)
+    const dx = u - 0.5 + warp * 0.6
+    const dy = v - 0.5 + 0.06 * Math.sin(u * 8 + 2)
+    const d = Math.sqrt(dx * dx + dy * dy) * 2.15
     const fall = Math.max(0, 1 - d * d)
-    const noise = 0.62 + 0.2 * Math.sin(u * 13 + 1.3 * Math.sin(v * 9)) + 0.18 * Math.sin(v * 17 + 2 * Math.sin(u * 7 + 1))
-    return [1, 1, 1, fall * fall * noise]
+    // (Stretched one way, bent the other: strands, not dots.)
+    let grain = 0
+    let size = 1
+    for (let octave = 0; octave < 4; octave += 1) {
+      const f = 2 ** octave
+      grain += size * Math.sin((u * 5 + warp * 9) * f + 2.1 * Math.sin(v * 3 * f + octave * 1.9)) * Math.cos((v * 2.6 + warp * 6) * f + octave * 2.3)
+      size *= 0.58
+    }
+    return [0.5 + 0.34 * grain, 1, 1, fall * fall * (3 - 2 * fall)]
   }))
+  // (Numbers, not a picture.)
+  puff.colorSpace = THREE.NoColorSpace
   const flame = keep(softTexture(64, (u, v) => {
     // Teardrop: wide low down, a point at the top (v = 1). Blue at the wick, yellow-white body.
     const h = v
@@ -1180,7 +1225,7 @@ export function createSmokeTable(): SmokeTable {
   group.name = 'smoke-puffs'
   const puffs: Puff[] = []
   for (let index = 0; index < PUFF_COUNT; index += 1) {
-    puffs.push({ age: 1, life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, from: 0, to: 0, alpha: 0, spin: 0, phase: 0, sway: 0, rise: 0, roll: 0 })
+    puffs.push({ age: 1, life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, from: 0, to: 0, alpha: 0, spin: 0, phase: 0, sway: 0, rise: 0, roll: 0, stretch: 1, tear: 0, thread: 0, from0: 0 })
   }
   const puffBatch = createPuffBatch(puff, '#a9a49b', PUFF_COUNT)
   keep(puffBatch.mesh.geometry)
@@ -1205,6 +1250,7 @@ export function createSmokeTable(): SmokeTable {
     puffBatch,
     puffs,
     cursor: 0,
+    clock: 0,
     random: mulberry(90210),
     paper,
     metal,
@@ -1246,6 +1292,77 @@ function emitPuff(
   puff.sway = sway
   puff.rise = Math.max(vy, to * 0.9)
   puff.roll = table.random() * Math.PI * 2
+  puff.stretch = 1.15 + 0.75 * table.random()
+  puff.tear = 0.45 + 0.3 * table.random()
+  puff.thread = 0
+  puff.from0 = y
+  return puff
+}
+
+/** Where a burning tip's thread has got to: what is owed since the last frame, and where the tip was then. */
+export interface SmokeThread { owed: number; x: number; y: number; z: number; on: boolean }
+export function createSmokeThread(): SmokeThread {
+  return { owed: 0, x: 0, y: 0, z: 0, on: false }
+}
+/** One speck of the thread every so many seconds: close enough that they run together into a line. */
+const THREAD_EVERY = 0.012
+
+/**
+ * The thin line of smoke off a burning tip at (x, y, z) (world; `scale`: world units per seat unit).
+ * Specks are laid along the way the tip moved since the last frame, so the line trails unbroken
+ * behind a moving hand. `strength` 0..1.
+ */
+export function emitSmokeThread(table: SmokeTable, thread: SmokeThread, x: number, y: number, z: number, scale: number, delta: number, strength: number) {
+  const dt = Math.min(0.1, Math.max(0, delta))
+  if (!thread.on || strength <= 0) {
+    thread.on = strength > 0
+    thread.owed = 0
+  } else {
+    thread.owed += dt
+    const rnd = table.random
+    // (A hand on the move leaves its line further apart: more specks then, each fainter.)
+    const moved = Math.hypot(x - thread.x, y - thread.y, z - thread.z)
+    const every = Math.max(0.004, Math.min(THREAD_EVERY, dt * 0.008 * scale / Math.max(1e-6, moved)))
+    const share = 0.62 + 0.38 * (every / THREAD_EVERY)
+    for (let k = 0; thread.owed >= every && k < 9; k += 1) {
+      thread.owed -= every
+      const back = dt > 0 ? Math.min(1, thread.owed / dt) : 0
+      const puff = emitPuff(
+        table, x + (thread.x - x) * back, y + (thread.y - y) * back + 0.3 * scale * thread.owed, z + (thread.z - z) * back,
+        (rnd() - 0.5) * 0.05 * scale, (0.3 + 0.03 * rnd()) * scale, (rnd() - 0.5) * 0.05 * scale,
+        0.016 * scale, (0.08 + 0.05 * rnd()) * scale, 1.9 + 0.5 * rnd(), SMOKE_TUNE.wispAlpha * strength * share, 0
+      )
+      puff.rise = (0.23 + 0.03 * rnd()) * scale
+      puff.thread = scale
+      puff.stretch = 1.3
+      puff.tear = 0.35
+      puff.age = Math.min(puff.life * 0.2, thread.owed)
+    }
+    thread.owed = Math.min(thread.owed, THREAD_EVERY)
+  }
+  thread.x = x
+  thread.y = y
+  thread.z = z
+}
+
+/**
+ * One breath out, `u` (0..1) of the way through it, from the lips at (x, y, z) along the unit direction
+ * (dx, dy, dz): a narrow stream that slows, opens out and lifts. `big`: a long, satisfied one.
+ */
+export function emitSmokeExhale(table: SmokeTable, x: number, y: number, z: number, dx: number, dy: number, dz: number, u: number, big: boolean, scale: number, alpha = SMOKE_TUNE.puffAlpha) {
+  const rnd = table.random
+  // Dense and fast at first, thinning to nothing: a breath, not a tap turned on and off.
+  const push = Math.sin(Math.PI * Math.min(1, 0.18 + 0.82 * u)) ** 0.7
+  const speed = (big ? 1.35 : 1.05) * (0.35 + 0.65 * push) * (0.75 + 0.5 * rnd()) * scale
+  const wide = 0.13 + 0.12 * u
+  const puff = emitPuff(
+    table, x, y, z,
+    (dx + (rnd() - 0.5) * wide * 2) * speed, (dy + (rnd() - 0.5) * wide * 1.5) * speed, (dz + (rnd() - 0.5) * wide * 2) * speed,
+    0.045 * scale, (big ? 0.62 : 0.48) * scale * (0.65 + 0.7 * rnd()), 2 + 1.2 * rnd(),
+    alpha * (0.35 + 0.65 * push), 0.035 * scale
+  )
+  puff.stretch = 1.25 + 0.9 * rnd()
+  puff.tear = 0.55 + 0.35 * rnd()
 }
 
 /** One soft puff into the shared pool (world space; sizes and speeds in world units). */
@@ -1264,6 +1381,8 @@ export const SMOKE_LIGHTER_WICK: readonly [number, number, number] = [-LIGHTER_W
 export function updateSmokeTable(table: SmokeTable, delta: number, reducedMotion: boolean) {
   syncSmokeProps(table)
   const dt = Math.min(0.1, Math.max(0, delta))
+  table.clock += dt
+  const clock = table.clock
   const batch = table.puffBatch
   const at = batch.at.array as Float32Array
   const look = batch.look.array as Float32Array
@@ -1286,19 +1405,32 @@ export function updateSmokeTable(table: SmokeTable, delta: number, reducedMotion
     puff.vz *= drag
     // Settles to a slow rise.
     puff.vy = puff.vy * drag + puff.rise * (1 - drag)
-    const curl = puff.sway * Math.sin(puff.phase + puff.age * 2.6)
-    puff.x += (puff.vx + curl) * dt
-    puff.y += puff.vy * dt
-    puff.z += (puff.vz + puff.sway * Math.cos(puff.phase * 1.7 + puff.age * 2.1)) * dt
-    const size = mix(puff.from, puff.to, 1 - (1 - u) * (1 - u))
+    if (puff.thread > 0) {
+      // Up a little way as a straight line, then wound about by the room's slow air, wider the higher
+      // it gets; near the end every speck goes its own way and the line frays.
+      const h = (puff.y - puff.from0) / puff.thread
+      const wind = 0.2 * puff.thread * Math.min(1, h * h * 9)
+      const fray = 0.09 * puff.thread * u * u
+      puff.x += (puff.vx * 0.4 + wind * (Math.sin(h * 13 - clock * 2.3) + 0.5 * Math.sin(h * 27 + clock * 1.1)) + fray * Math.sin(puff.phase * 5)) * dt
+      puff.y += puff.vy * dt
+      puff.z += (puff.vz * 0.4 + 0.7 * wind * Math.cos(h * 11 - clock * 1.9) + fray * Math.cos(puff.phase * 3)) * dt
+    } else {
+      const curl = puff.sway * Math.sin(puff.phase + puff.age * 2.6)
+      puff.x += (puff.vx + curl) * dt
+      puff.y += puff.vy * dt
+      puff.z += (puff.vz + puff.sway * Math.cos(puff.phase * 1.7 + puff.age * 2.1)) * dt
+    }
+    const size = mix(puff.from, puff.to, puff.thread > 0 ? u * u : 1 - (1 - u) * (1 - u))
     puff.roll += puff.spin * dt
     const fadeIn = Math.min(1, u / 0.1)
     at[live * 4] = puff.x
     at[live * 4 + 1] = puff.y
     at[live * 4 + 2] = puff.z
     at[live * 4 + 3] = size
-    look[live * 2] = puff.roll
-    look[live * 2 + 1] = puff.alpha * fadeIn * (1 - u) * (1 - u * 0.4)
+    look[live * 4] = puff.roll
+    look[live * 4 + 1] = puff.alpha * fadeIn * (1 - u) * (1 - u * 0.4)
+    look[live * 4 + 2] = puff.tear * u
+    look[live * 4 + 3] = puff.stretch
     cx += puff.x
     cy += puff.y
     cz += puff.z
@@ -1314,7 +1446,7 @@ export function updateSmokeTable(table: SmokeTable, delta: number, reducedMotion
     batch.at.addUpdateRange(0, live * 4)
     batch.at.needsUpdate = true
     batch.look.clearUpdateRanges()
-    batch.look.addUpdateRange(0, live * 2)
+    batch.look.addUpdateRange(0, live * 4)
     batch.look.needsUpdate = true
   }
 }
@@ -1338,8 +1470,40 @@ export interface SeatSmokeRig {
   butts: THREE.Mesh[]
   buttCursor: number
   materials: THREE.Material[]
+  /** The smoke off this cigarette's tip, and how much ash is on it (seat units long). */
+  thread: SmokeThread
+  ashLength: number
   /** Set when the table's instanced meshes draw this rig's props. */
   table?: SmokeTable
+}
+
+/** The ash on a cigarette just lit or just tapped, and the most that holds on (seat units). */
+const ASH_MIN = 0.006
+const ASH_MAX = 0.042
+
+/** How long a cigarette is, filter included, burnt this far down (0..1). */
+export function getCigaretteLength(burn: number): number {
+  return SMOKE_TUNE.filterLength + Math.max(0.02, (SMOKE_TUNE.cigLength - SMOKE_TUNE.filterLength) * (1 - 0.82 * clamp01(burn)))
+}
+
+/** The burning end of a cigarette as it is now: how short, how much ash, how hot. For every hand that holds one. */
+export function dressCigarette(rig: SeatSmokeRig, burn: number, lit: boolean, glow: number, time: number, seed: number, delta: number, tapped: boolean, still = false) {
+  const length = getCigaretteLength(burn)
+  const paper = length - SMOKE_TUNE.filterLength
+  if (burn < 0.004 && !lit) rig.ashLength = ASH_MIN
+  if (tapped) rig.ashLength += (ASH_MIN - rig.ashLength) * (1 - Math.exp(-delta * 30))
+  else if (lit) rig.ashLength = Math.min(ASH_MAX, rig.ashLength + delta * (0.0022 + 0.011 * clamp01(glow)))
+  rig.paper.scale.y = paper
+  rig.ember.position.y = length - 0.009
+  rig.ash.position.y = length + 0.001
+  rig.ash.scale.set(1, rig.ashLength, 1)
+  rig.emberGlow.position.y = length
+  // A dull red coal under its ash that opens up orange on a drag and dies back slowly after it.
+  const flicker = still ? 0 : 0.05 * Math.sin(time * 9.1 + seed * 50) + 0.04 * Math.sin(time * 23.7 + seed * 9)
+  const heat = lit ? 0.42 + 1.15 * clamp01(glow) + flicker * (0.4 + glow) : 0
+  rig.emberMaterial.color.setRGB(heat, 0.2 * heat * heat + 0.035 * heat, 0.03 * heat * heat)
+  rig.ember.visible = lit
+  rig.ash.visible = lit || burn > 0.02
 }
 
 export function createSeatSmokeRig(table: SmokeTable, options: { instanced?: boolean } = {}): SeatSmokeRig {
@@ -1404,6 +1568,7 @@ export function createSeatSmokeRig(table: SmokeTable, options: { instanced?: boo
   }
   const rig: SeatSmokeRig = {
     group, tray, pack, cig, paper, ash, ember, emberMaterial, emberGlow, lighter, lighterBody, lid, flame, flameGlow, butts, buttCursor: 0,
+    thread: createSmokeThread(), ashLength: ASH_MIN,
     materials: [emberMaterial, emberGlowMaterial, flameMaterial, flameGlowMaterial],
   }
   if (options.instanced !== false) {
@@ -1714,18 +1879,9 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
   rig.cig.quaternion.copy(socketQuat)
   // Hidden while it is all the way in the pack (the pack is drawn closed over it).
   rig.cig.visible = v.sPack < 0.985
-  rig.paper.scale.y = paperLength
-  rig.ash.position.y = cigLength
-  rig.ember.position.y = cigLength - 0.008
-  rig.emberGlow.position.y = cigLength
-
-  // Ember: a dull coal that flares on every drag.
+  // Ash and coal (knocked off over the tray, or as it is laid down in it).
   const lit = state.lit ? 1 : 0
-  const flicker = ctx.reducedMotion ? 0 : 0.06 * Math.sin(ctx.time * 9.1 + state.seed * 50) + 0.04 * Math.sin(ctx.time * 23.7 + state.seed * 9)
-  const heat = lit * (0.34 + 0.66 * clamp01(v.glow) + flicker * (0.4 + v.glow))
-  rig.emberMaterial.color.setRGB(1.0 * heat, 0.3 * heat * heat + 0.04 * heat, 0.02 * heat)
-  rig.ember.visible = lit > 0
-  rig.ash.visible = lit === 0 ? burn > 0.02 : heat < 0.6
+  dressCigarette(rig, burn, state.lit, v.glow, ctx.time, state.seed, ctx.delta, v.dab > 0.45 || v.sTray > 0.9, ctx.reducedMotion)
   const glowOpacity = lit * (0.06 + 0.5 * clamp01(v.glow)) * T.emberSize
   rig.emberGlow.visible = glowOpacity > 0.01
   rig.emberGlow.material.opacity = Math.min(1, glowOpacity)
@@ -1796,48 +1952,25 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
   }
 
   if (ctx.reducedMotion) return
-  // Smoke: a thin curl off the tip while it burns...
-  if (state.lit && rig.cig.visible) {
-    state.wispOwed += ctx.delta
-    const every = 0.13
-    if (state.wispOwed >= every) {
-      state.wispOwed = Math.min(every, state.wispOwed - every)
-      worldScratch.copy(tipLocal).applyMatrix4(root.matrixWorld)
-      const rnd = table.random
-      emitPuff(
-        table, worldScratch.x, worldScratch.y, worldScratch.z,
-        (rnd() - 0.5) * 0.02 * scale, (0.16 + 0.05 * rnd()) * scale, (rnd() - 0.5) * 0.02 * scale,
-        0.022 * scale, (0.1 + 0.04 * rnd()) * scale, 1.5 + 0.5 * rnd(), T.wispAlpha, 0.035 * scale
-      )
-    }
-  }
+  // Smoke: a thin line off the tip while it burns (nothing is let go while it is drawn on)...
+  worldScratch.copy(tipLocal).applyMatrix4(root.matrixWorld)
+  emitSmokeThread(table, rig.thread, worldScratch.x, worldScratch.y, worldScratch.z, scale, ctx.delta, state.lit && rig.cig.visible ? 1 - 0.7 * clamp01(v.glow) : 0)
   // ...and the exhale: a soft stream from the lips that slows, spreads and lifts.
   const since = ctx.time - state.exhaleAt
   if (since >= 0 && since < state.exhaleFor && haveLips) {
     state.emitOwed += ctx.delta
-    const every = state.exhaleBig ? 0.055 : 0.06
+    const every = 0.034
     while (state.emitOwed >= every) {
       state.emitOwed -= every
-      const rnd = table.random
-      const u = since / state.exhaleFor
       // Out of the mouth, the way the face points, a touch upward (more on a long satisfied one).
       vA.copy(mouthLocal).sub(headLocal)
       vA.y = 0
       vA.normalize()
-      vA.y = state.exhaleBig ? 0.42 : 0.16
-      vA.x += (rnd() - 0.5) * 0.34
-      vA.y += (rnd() - 0.5) * 0.26
-      vA.z += (rnd() - 0.5) * 0.2
+      vA.y = state.exhaleBig ? 0.36 : 0.12
       vA.normalize()
-      const speed = (state.exhaleBig ? 1.25 : 0.95) * (1 - 0.45 * u) * (0.7 + 0.6 * rnd()) * scale
       worldScratch.copy(mouthLocal).addScaledVector(vA, 0.03).applyMatrix4(root.matrixWorld)
       vA.transformDirection(root.matrixWorld)
-      emitPuff(
-        table, worldScratch.x, worldScratch.y, worldScratch.z,
-        vA.x * speed, vA.y * speed, vA.z * speed,
-        0.07 * scale, (state.exhaleBig ? 0.6 : 0.46) * scale * (0.7 + 0.6 * rnd()), 1.9 + 0.9 * rnd(),
-        T.puffAlpha * (1 - 0.35 * u), 0.03 * scale
-      )
+      emitSmokeExhale(table, worldScratch.x, worldScratch.y, worldScratch.z, vA.x, vA.y, vA.z, since / state.exhaleFor, state.exhaleBig, scale)
     }
   } else {
     state.emitOwed = 0
