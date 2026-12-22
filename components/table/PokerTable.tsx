@@ -39,6 +39,7 @@ import { CountUpAmount, TickingAmount } from './CountUpAmount'
 import { usePresence } from '@/hooks/usePresence'
 import { MOTION_MS } from '@/lib/motion'
 import { ChipStack } from '@/components/ui/ChipStack'
+import { ChipPile } from './ChipPile'
 import { PlayingCard } from '@/components/ui/PlayingCard'
 import { EmojiGlyph } from '@/components/ui/EmojiGlyph'
 import { GifPopLayer, type TableGifEvent } from './TableGifs'
@@ -540,10 +541,12 @@ function HeroTableBet({ amount }: { amount: number }) {
 
 function MobileBetIndicator({
   amount,
+  buyIn,
   ownerLabel,
   className,
 }: {
   amount: number
+  buyIn: number
   ownerLabel: string
   className: string
 }) {
@@ -560,7 +563,7 @@ function MobileBetIndicator({
         role="status"
         aria-label={`${ownerLabel} bet ${formattedAmount}`}
       >
-        <span className="mobile-bet-token" aria-hidden="true" />
+        <ChipPile amount={amount} buyIn={buyIn} levels={9} />
         <strong>{formattedAmount}</strong>
       </div>
     </div>
@@ -646,6 +649,7 @@ const MobileEdgeSeat = memo(function MobileEdgeSeat({
   player,
   visualSeat,
   displayStack,
+  buyIn,
   isActing,
   turnClock,
   isWinner = false,
@@ -662,6 +666,8 @@ const MobileEdgeSeat = memo(function MobileEdgeSeat({
   player: OpponentSeat
   visualSeat: number
   displayStack: number
+  /** One starting stack: what the chip piles are measured against. */
+  buyIn: number
   isActing: boolean
   /** The acting seat only: its ring and low-time look follow the turn clock. */
   turnClock?: TurnClock
@@ -857,11 +863,14 @@ const MobileEdgeSeat = memo(function MobileEdgeSeat({
           <MobileBetIndicator
             key={`${player.id}-${player.bet}`}
             amount={player.bet}
+            buyIn={buyIn}
             ownerLabel={mobileSeatName}
             className="mobile-edge-bet-anchor"
           />
         )}
       </div>
+
+      <ChipPile amount={displayStack} buyIn={buyIn} columns={2} levels={14} className="seat-pile" />
 
       {cardRevealControl && (
         <div className="mobile-card-reveal-control">{cardRevealControl}</div>
@@ -873,6 +882,7 @@ const MobileEdgeSeat = memo(function MobileEdgeSeat({
 function MobileHeroSeat({
   player,
   displayStack,
+  buyIn,
   isActing,
   isWinner,
   status,
@@ -884,6 +894,7 @@ function MobileHeroSeat({
 }: {
   player: SeatPlayer
   displayStack: number
+  buyIn: number
   isActing: boolean
   isWinner: boolean
   status: string
@@ -943,10 +954,12 @@ function MobileHeroSeat({
           {status}
         </div>
       </div>
+      <ChipPile amount={displayStack} buyIn={buyIn} columns={2} levels={14} className="seat-pile" />
       {isHandLive && player.bet > 0 && (
         <MobileBetIndicator
           key={`${player.id}-${player.bet}`}
           amount={player.bet}
+          buyIn={buyIn}
           ownerLabel="Your"
           className="mobile-hero-bet-anchor"
         />
@@ -2250,6 +2263,10 @@ function PokerTableView({
   const presentedPot = hasHandResult
     ? isPayoutPending ? [...pendingWinnings.values()].reduce((sum, amount) => sum + amount, 0) : 0
     : state.totalPot
+  // What lies in the middle right now, for the 2D pot pile: the pot without this street's bets.
+  const potPileAmount = hasHandResult
+    ? presentedPot
+    : Math.max(0, presentedPot - state.players.reduce((sum, player) => sum + player.bet, 0))
   const getDisplayStack = (player: Pick<SeatPlayer, 'id' | 'stack'>) => (
     isPayoutPending ? Math.max(0, player.stack - (pendingWinnings.get(player.id) ?? 0)) : player.stack
   )
@@ -2962,6 +2979,7 @@ function PokerTableView({
                       player={player}
                       visualSeat={player.visualSeat}
                       displayStack={getDisplayStack(player)}
+                      buyIn={state.startingStack}
                       isActing={isActingSeat}
                       turnClock={isActingSeat ? turnClock : undefined}
                       isWinner={betweenHands && showWinnerBadges && winnerAmounts.has(player.id)}
@@ -3036,6 +3054,8 @@ function PokerTableView({
                   </div>
                 ) : acceptedRunItTwice && betweenHands && (!isPayoutPending || presentedPot <= 0) ? null : (
                   <div className="mobile-pot-wrap">
+                    {/* The chips already in the middle: this street's bets still lie in front of the players. */}
+                    <ChipPile amount={potPileAmount} buyIn={state.startingStack} columns={5} levels={9} className="pot-pile" />
                     <PotDisplay
                       totalPot={presentedPot}
                       pots={presentedPot > 0 && !hasHandResult ? state.pots : NO_POTS}
@@ -3085,6 +3105,7 @@ function PokerTableView({
                 <MobileHeroSeat
                   player={visibleOwnPlayer}
                   displayStack={getDisplayStack(visibleOwnPlayer)}
+                  buyIn={state.startingStack}
                   isActing={isMyTurn}
                   isWinner={betweenHands && showWinnerBadges && myWinnerAmount > 0}
                   status={heroSeatShowsHand && ownHandDescription ? ownHandDescription : mobileHeroStatus}
@@ -3123,8 +3144,9 @@ function PokerTableView({
               winnerIds={acceptedRunItTwice && betweenHands && showdownPresentation.runItTwice
                 // Run it twice: chips fly to each run's winner as that run is called out.
                 ? getRunItTwicePayingWinnerIds(acceptedRunItTwice, showdownPresentation.runItTwice)
-                : betweenHands && showWinnerHighlights ? winnerIds : NO_WINNER_IDS}
-              big={isBigWin}
+                // Everything else: the pot leaves the middle the moment the stacks take it in.
+                : betweenHands && hasHandResult && !isPayoutPending ? winnerIds : NO_WINNER_IDS}
+              potAmount={presentedPot}
               dealKey={isInHand ? state.handNumber : null}
             />
             </div>
