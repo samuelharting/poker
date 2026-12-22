@@ -856,7 +856,8 @@ const MobileEdgeSeat = memo(function MobileEdgeSeat({
 
       <ChipPile amount={displayStack} buyIn={buyIn} columns={2} levels={14} className="seat-pile" />
 
-      {cardRevealControl && (
+      {/* Once they show, the answer is the cards themselves. */}
+      {cardRevealControl && !hasVisibleHoleCards && (
         <div className="mobile-card-reveal-control">{cardRevealControl}</div>
       )}
     </div>
@@ -1626,13 +1627,14 @@ function PokerTableView({
   const ownHandCards = visibleOwnPlayer?.holeCards ?? NO_CARDS
   // Desktop 3D: the hero's own seat is hidden in the room, so the bottom tray
   // stands in for it and holds its cards back until they would have landed in
-  // the deal (see ownHandDeal.ts). Computed once per deal.
+  // the deal (see ownHandDeal.ts). Computed once per deal. Coming in mid-hand
+  // (a refresh) the cards are already yours: both show at once.
   const heroDealKey = threeTableView && visibleOwnPlayer
     ? `${state.handNumber}:${ownHandCards.map(card => `${card.rank}${card.suit}`).join('-')}`
     : ''
-  const heroDealRef = useRef<{ key: string; landsAt: [number, number] | null }>({ key: '', landsAt: null })
+  const heroDealRef = useRef<{ key: string | null; landsAt: [number, number] | null }>({ key: null, landsAt: null })
   if (heroDealRef.current.key !== heroDealKey) {
-    const landings = heroDealKey && threeTableView ? getHeroHoleCardLandings(threeTableView.players) : null
+    const landings = heroDealKey && threeTableView && heroDealRef.current.key !== null ? getHeroHoleCardLandings(threeTableView.players) : null
     const dealtAt = Date.now()
     heroDealRef.current = {
       key: heroDealKey,
