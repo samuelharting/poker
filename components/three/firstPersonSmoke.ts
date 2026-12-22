@@ -48,7 +48,7 @@ export const FP_SMOKE_TUNE = {
   /** Below the view: where a hand picks up and puts away its prop. */
   downL: { x: -0.44, y: -1.7, depth: 0.58, pitch: 0.35, yaw: 0.32, roll: -0.35, tilt: 0.08 },
   /** Cigarette held up to be lit: forearm from bottom-left, cigarette tip angled up-right toward the lighter. */
-  lightL: { x: -0.52, y: -0.76, depth: 0.58, pitch: 0.4, yaw: 0.62, roll: -0.3, tilt: 0.2 },
+  lightL: { x: -0.49, y: -0.76, depth: 0.58, pitch: 0.4, yaw: 0.62, roll: -0.3, tilt: 0.2 },
   /** At the mouth: wrist turns palm-toward-mouth (filter toward lips, lit tip outward), forearm from bottom-left. */
   mouthL: { x: -0.42, y: -1.13, depth: 0.43, pitch: 0.72, yaw: 0.5, roll: -1.9, tilt: 0.12 },
   /** Held away casually after the drag, relaxed to the left. */
