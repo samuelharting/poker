@@ -566,6 +566,12 @@ export class FunFx {
     if (!Number.isFinite(this.tripLevel)) this.tripLevel = 0
   }
 
+  /** The trip's full-screen shaders, to link ahead of the first trip. */
+  get passMaterials(): THREE.Material[] {
+    const { compFsMaterial, copyFsMaterial } = (this.afterimage ?? {}) as { compFsMaterial?: THREE.Material; copyFsMaterial?: THREE.Material }
+    return [this.tripPass?.material, compFsMaterial, copyFsMaterial].filter((material): material is THREE.Material => Boolean(material))
+  }
+
   /** Post-processing uniforms. Call just before the composer renders. */
   /** Lowest quality tier: the trip's shader passes stay off (a CSS wash stands in). */
   suspendPost() {
