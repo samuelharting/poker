@@ -19,7 +19,7 @@ function modelVersions() {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name)
       if (entry.isDirectory()) walk(file)
-      else if (/\.(glb|jpe?g)$/i.test(entry.name)) {
+      else if (/\.(glb|jpe?g|webp)$/i.test(entry.name)) {
         versions[`/${path.relative(root, file).split(path.sep).join('/')}`] = createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 10)
       }
     }

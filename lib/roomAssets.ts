@@ -12,8 +12,8 @@ import { versionedAssetUrl } from './assetVersion'
  */
 const FIRST_FRAME_ASSETS: ReadonlyArray<{ href: string; as: 'fetch' | 'image' }> = [
   { href: '/models/room/poker-table.glb', as: 'fetch' },
-  { href: '/models/room/poker-table-ao.jpg', as: 'image' },
-  { href: '/models/room/poker-table-floor.jpg', as: 'image' },
+  { href: '/models/room/poker-table-ao.webp', as: 'image' },
+  { href: '/models/room/poker-table-floor.webp', as: 'image' },
 ]
 
 /** Asks the browser to fetch the table's first-frame files now (a <link rel=preload> each; harmless to repeat). */
