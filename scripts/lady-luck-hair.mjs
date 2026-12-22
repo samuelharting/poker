@@ -1,12 +1,12 @@
 // Lady Luck's hair (owner, 2026-12-21): shoulder-length honey blonde, centre part, loose waves.
 //
 // usage: node scripts/lady-luck-hair.mjs [--in assets-src/avatars/rocketbox/lady-luck.glb] [--out same] [--keep <dir>]
-//          [--blender <exe>] [--python <exe>]
+//          [--reference scripts/assets/evelyn-hair.jpg] [--python <exe>]
 // Runs after scripts/lady-luck-body-shape.mjs, then `npm run assets:models`. Safe to run again: it always
 // replaces the whole Hair mesh.
 //
-// Everything is made here: the strand texture (scripts/blender/lady-luck-hair-texture.py) and the cap and locks
-// (scripts/blender/lady-luck-hair.py). The old curls go: their mesh, their texture, and the painted curl shell
+// scripts/blender/lady-luck-hair.py (system python: numpy, scipy, Pillow) sculpts one volume from the reference's
+// outline and projects its three views onto it. The old curls go: their mesh, their texture, and the painted curl shell
 // that was part of the old Head mesh (with the texels only it used).
 // The loose hair is weighted to Bip01 MTongue, a bone nothing else uses since her face is one fixed smile;
 // companionRig.ts swings it (HAIR_BONE).
@@ -25,7 +25,8 @@ const args = process.argv.slice(2)
 const flag = (name, fallback) => { const at = args.indexOf(`--${name}`); return at >= 0 ? args[at + 1] : fallback }
 const input = path.resolve(repo, flag('in', 'assets-src/avatars/rocketbox/lady-luck.glb'))
 const output = path.resolve(repo, flag('out', input))
-const blender = flag('blender', 'C:/Program Files/Blender Foundation/Blender 5.3/blender.exe')
+// (Private, gitignored: the owner's picture of the hair, three views on one sheet.)
+const reference = path.resolve(repo, flag('reference', 'scripts/assets/evelyn-hair.jpg'))
 const HAIR_BONE = 'Bip01 MTongue'
 
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS)
@@ -96,8 +97,7 @@ for (const [name, mesh] of [['body', 'Body'], ['face', 'Face'], ['head', 'Head']
   dump(`${name}-p.f32`, primitive(mesh).getAttribute('POSITION').getArray(), Float32Array)
   dump(`${name}-t.i32`, primitive(mesh).getIndices().getArray(), Int32Array)
 }
-if (!args.includes('--same-texture')) log(execFileSync(flag('python', 'python'), [path.join(repo, 'scripts/blender/lady-luck-hair-texture.py'), path.join(work, 'hair.png')], { stdio: ['ignore', 'pipe', 'inherit'] }))
-log(execFileSync(blender, ['-b', '-noaudio', '-P', path.join(repo, 'scripts/blender/lady-luck-hair.py'), '--', work], { stdio: ['ignore', 'pipe', 'inherit'] }))
+log(execFileSync(flag('python', 'python'), [path.join(repo, 'scripts/blender/lady-luck-hair.py'), work, reference], { stdio: ['ignore', 'pipe', 'inherit'] }))
 
 // The top edge of her forehead, tucked under the hair (only the first time: the hair hides it for good).
 if (!root.getAsset().extras?.hair) for (const [name, mesh] of [['face', 'Face'], ['head', 'Head']]) primitive(mesh).getAttribute('POSITION').setArray(load(`${name}-out.f32`, Float32Array))
@@ -118,8 +118,10 @@ hair
   .setAttribute('WEIGHTS_0', accessor('VEC4', Float32Array.from({ length: swing.length * 4 }, (_, at) => [1 - swing[at >> 2], swing[at >> 2], 0, 0][at % 4])))
   .setIndices(accessor('SCALAR', Uint16Array.from(load('hair-t.i32', Int32Array))))
 const material = hair.getMaterial()
+material.setNormalTexture(document.createTexture('hair_normal').setMimeType('image/webp')
+  .setImage(await sharp(path.join(work, 'hair-normal.png')).webp({ quality: 70 }).toBuffer()))
 material.setBaseColorTexture(document.createTexture('hair_opacity_color').setMimeType('image/webp')
-  .setImage(await sharp(path.join(work, 'hair.png')).webp({ quality: 93, alphaQuality: 95, smartSubsample: true }).toBuffer()))
+  .setImage(await sharp(path.join(work, 'hair.png')).webp({ quality: 84, alphaQuality: 90, smartSubsample: true }).toBuffer()))
 root.getAsset().extras = { ...root.getAsset().extras, hair: 1 }
 await document.transform(prune({ keepAttributes: true, keepLeaves: true }))
 await io.write(output, document)

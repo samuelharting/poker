@@ -260,7 +260,7 @@ export const EXIT_SECONDS = 3.0
 export const HURRIED_EXIT_SECONDS = 1.7
 export const CALM_EXIT_SECONDS = 0.6
 /** Dip of the pelvis that keeps her knees soft (metres). */
-const SOFT_KNEES = 0.016
+const SOFT_KNEES = 0.010
 
 const euler = new THREE.Euler()
 const spare = new THREE.Vector3()

@@ -194,6 +194,9 @@ export function loadCompanionBodyTemplate(url: string = COMPANION_BODY_MODELS.pr
 }
 
 /** Validates a parsed GLB scene and prunes its morph targets to COMPANION_MORPHS. Exported for tests. */
+/** Her height in the file (m), crown of her head to the floor; her hair may rise a little above it. */
+const COMPANION_BIND_HEIGHT = 1.7531
+
 export function prepareCompanionBodyTemplate(scene: THREE.Group, url = 'inline'): CompanionBodyTemplate {
   const names = new Set<string>()
   scene.traverse(object => { if ((object as THREE.Bone).isBone) names.add(object.name) })
@@ -211,7 +214,8 @@ export function prepareCompanionBodyTemplate(scene: THREE.Group, url = 'inline')
     pruneMorphTargets(mesh)
   })
   if (meshes === 0 || !(sourceHeight > 0.5 && sourceHeight < 3)) throw new Error('Lady Luck body has no usable meshes')
-  return { url, scene, sourceHeight }
+  // Her size goes by her own height: hair that stands a little higher must not make her smaller.
+  return { url, scene, sourceHeight: Math.min(sourceHeight, COMPANION_BIND_HEIGHT) }
 }
 
 /** Test hook: drop cached templates. */
