@@ -20,6 +20,7 @@ import {
   type HandOverride,
 } from './firstPersonHands'
 import type { HandPose } from './firstPersonHandPose'
+import { RAIL_PEAK_Y } from './tableArt'
 
 /**
  * The local player's own win smoke, seen first-person.
@@ -47,18 +48,20 @@ export const FP_SMOKE_TUNE = {
   /** Below the view: where a hand picks up and puts away its prop. */
   downL: { x: -0.44, y: -1.7, depth: 0.58, pitch: 0.35, yaw: 0.32, roll: -0.35, tilt: 0.08 },
   /** Cigarette held up to be lit: forearm from bottom-left, cigarette tip angled up-right toward the lighter. */
-  lightL: { x: -0.4, y: -0.76, depth: 0.58, pitch: 0.4, yaw: 0.62, roll: -0.3, tilt: 0.2 },
+  lightL: { x: -0.52, y: -0.76, depth: 0.58, pitch: 0.4, yaw: 0.62, roll: -0.3, tilt: 0.2 },
   /** At the mouth: wrist turns palm-toward-mouth (filter toward lips, lit tip outward), forearm from bottom-left. */
-  mouthL: { x: -0.33, y: -1.12, depth: 0.43, pitch: 0.72, yaw: 0.5, roll: -1.9, tilt: 0.12 },
+  mouthL: { x: -0.42, y: -1.13, depth: 0.43, pitch: 0.72, yaw: 0.5, roll: -1.9, tilt: 0.12 },
   /** Held away casually after the drag, relaxed to the left. */
   awayL: { x: -0.44, y: -0.68, depth: 0.62, pitch: 0.5, yaw: 0.3, roll: -1.0, tilt: 0.06 },
   /** Over the ashtray, the lit end turned down into it (the last centimetres are measured: see `fixL`). */
   trayL: { x: -0.5, y: -0.6, depth: 0.7, pitch: 0.62, yaw: 0.3, roll: -1.95, tilt: 0.1 },
   /** The ashtray: where on the rail (m right of the hole cards, m forward). */
   tray: { right: -0.36, forward: 0.055 },
-  downR: { x: 0.46, y: -1.7, depth: 0.56, pitch: 0.35, yaw: 0.28, roll: -1.15, tilt: 0.06 },
+  downR: { x: 0.2, y: -1.75, depth: 0.56, pitch: 0.35, yaw: 0.28, roll: -1.15, tilt: 0.06 },
   /** Lighter in a natural thumb-up fist from bottom-right, clear of the left hand (fine-aligned by `fix`). */
-  flameR: { x: 0.1, y: -0.76, depth: 0.6, pitch: 0.32, yaw: 0.5, roll: -1.28, tilt: 0.12 },
+  flameR: { x: -0.1, y: -0.8, depth: 0.6, pitch: 0.32, yaw: 0.5, roll: -1.28, tilt: 0.12 },
+  /** The lighter's elbow, tucked in to the player's middle (the lens's space, m): the sleeve passes left of the hole cards, not over them. */
+  flameElbow: [-0.02, -0.62, -0.2] as [number, number, number],
   /** Cigarette: which way along the 'between' frame's Y the lit end points, and how far the filter tip is from the fingers (in cigarette lengths). */
   cigFlip: 1,
   /** Slight natural lean of the cigarette between the fingers. */
@@ -255,7 +258,7 @@ export function createFirstPersonSmoke(table: SmokeTable, hands: FirstPersonHand
     seenWin: -1,
     frame: firstPersonSmokeFrame(-1, Number.POSITIVE_INFINITY, {} as FirstPersonSmokeFrame),
     left: { weight: 0, pose: {}, shape: 'smoke' },
-    right: { weight: 0, pose: {}, shape: 'lighter' },
+    right: { weight: 0, pose: {}, shape: 'lighter', elbow: FP_SMOKE_TUNE.flameElbow },
     poseL: zeroKey(),
     poseR: zeroKey(),
     fix: [0, 0, 0],
@@ -409,7 +412,13 @@ export function updateFirstPersonSmoke(smoke: FirstPersonSmoke, hands: FirstPers
   // The ashtray, standing on the rail.
   placeOnHeroRail(T.tray.right, T.tray.forward, 0.001, vTray, qA)
   rig.tray.visible = smoke.scale > 0
-  rig.tray.position.copy(vTray).multiplyScalar(1 / scale)
+  // (The hands are drawn small and near, over everything. A thing left standing on the rail has to be out
+  // where the rail really is, so whoever stands in front of it hides it: the same picture, further off.)
+  vB.copy(vTray).applyMatrix4(root.matrixWorld)
+  vC.setFromMatrixPosition(root.matrixWorld)
+  const out = 0.985 * THREE.MathUtils.clamp((vC.y - RAIL_PEAK_Y) / Math.max(0.05, vC.y - vB.y), 1, 8)
+  rig.tray.position.copy(vTray).multiplyScalar(out / scale)
+  rig.tray.scale.setScalar(out)
   rig.tray.quaternion.copy(qA)
   vTray.addScaledVector(vB.set(0, 1, 0).applyQuaternion(qA), 0.03 * scale)
   if (!running) {
@@ -440,7 +449,8 @@ export function updateFirstPersonSmoke(smoke: FirstPersonSmoke, hands: FirstPers
     smoke.buttAt = input.time
     const butt = rig.butts[rig.buttCursor]!
     rig.buttCursor = (rig.buttCursor + 1) % rig.butts.length
-    butt.position.copy(rig.cig.position)
+    butt.position.copy(rig.cig.position).multiplyScalar(out)
+    butt.scale.setScalar(out)
     butt.quaternion.copy(rig.cig.quaternion)
     butt.visible = true
   }

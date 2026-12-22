@@ -1532,6 +1532,7 @@ function mixJoints(hands: FirstPersonHands, side: 1 | -1, dt: number, snap: bool
  */
 export const ELBOW = { x: 0.36, y: -0.6, z: -0.24 }
 const elbowAt = new THREE.Vector3()
+const elbowHeld = new THREE.Vector3()
 const elbowQuat = new THREE.Quaternion()
 function aimArm(hands: FirstPersonHands, side: 1 | -1) {
   const mesh = side === 1 ? hands.right : hands.left
@@ -1541,7 +1542,10 @@ function aimArm(hands: FirstPersonHands, side: 1 | -1) {
   // (The punch and the raised finger turn hand and forearm as one: they are built that way.)
   const weight = (1 - smoothstep01(clamp(shown.punch, 0, 1))) * (1 - smoothstep01(clamp(shown.flip, 0, 1)))
   // (A hand out over the table lifts its elbow: the sleeve passes over the rail and the cards, not through them.)
-  elbowAt.set(ELBOW.x * side, ELBOW.y + 0.22 * clamp(shown.air, 0, 1), ELBOW.z).sub(mesh.position).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
+  elbowAt.set(ELBOW.x * side, ELBOW.y + 0.22 * clamp(shown.air, 0, 1), ELBOW.z)
+  const held = side === 1 ? hands.override.right : hands.override.left
+  if (held?.elbow) elbowAt.lerp(elbowHeld.fromArray(held.elbow), clamp(held.weight, 0, 1))
+  elbowAt.sub(mesh.position).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
   elbowAt.x *= side
   aimForearm(rig, elbowAt, weight)
   poseHandRig(rig, mesh.skeleton)
@@ -3032,12 +3036,16 @@ export interface HandOverride {
   pose: Partial<HandPose>
   /** A held prop's own finger shape (a realistic hand only). */
   shape?: 'smoke' | 'lighter'
+  /** Where its elbow is held (the lens's space, m) instead of out by the ribs: an arm reaching across keeps it tucked in. */
+  elbow?: readonly [number, number, number]
 }
 
 /** Eases the drawn pose toward an override's fields by its weight (and calms the spring, so letting go glides home). */
 function applyOverride(shown: HandPose, velocity: HandVelocity, override: HandOverride | null) {
   const weight = override ? clamp(override.weight, 0, 1) : 0
   if (!override || weight <= 0) return
+  // (It is not on the chips or the cards either, whatever the game's own gesture is reaching for.)
+  shown.touch *= 1 - weight
   for (const key of Object.keys(override.pose) as Array<keyof HandPose>) {
     const value = override.pose[key]
     if (typeof value !== 'number' || !Number.isFinite(value)) continue
