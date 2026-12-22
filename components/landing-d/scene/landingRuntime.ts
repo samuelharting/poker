@@ -12,15 +12,16 @@
  * looks for. The landing drops the theme's bare bulb (it hung in front of the
  * title) and its old off-centre sign.
  *
- * Load: the reflections bake once the scene is built (before the room's own
- * links, so the bake never waits behind them), every program then starts
- * linking, and the frame loop waits (without blocking) for paints, links and
- * uploads before the first draw.
+ * Load: built in short steps behind the still picture, each one waiting for a
+ * quiet moment (../quiet.ts); the sign is lit from the first frame, as it is in
+ * the still the room fades in over. The reflections bake first (before the room's
+ * own links, so the bake never waits behind them), then every program starts
+ * linking, and the frame loop waits (without blocking) for
+ * paints, links and uploads before the first draw.
  *
  * Motion: a slow, damped camera parallax toward the pointer (a few centimetres,
- * fixed look-at, never roll or shake), a very slow idle drift, the neon's
- * power-on, the TV, and a gentle peek on hovered hole cards. Reduced motion
- * freezes all of it and draws only when something must be redrawn.
+ * fixed look-at, never roll or shake), a very slow idle drift, the TV, and a gentle
+ * peek on hovered hole cards. Reduced motion freezes all of it and draws only when something must be redrawn.
  */
 import * as THREE from 'three'
 import {
@@ -46,8 +47,9 @@ import { disposeChipTextures } from '@/components/three/tableChipGeometry'
 import { disposeCardTextures } from '@/components/three/cardMeshes'
 import { createChipStacks, createHeroCards } from './landingProps'
 import { createBackRoom, RESERVED, ROOM, SIGN_BOARD_FRONT } from '../environment'
-import { createNeonSign } from '../props'
+import { createNeonSign, prepareChipMaps } from '../props'
 import { createLandingTv } from './landingTv'
+import { getShot, type Shot } from './landingShot'
 import { createRoomLeaderboardBoard } from '@/components/three/roomLeaderboardBoard'
 import { AdaptiveFrameBudget } from '@/components/three/adaptiveFrameBudget'
 import { getDeviceTier, getStartRung, gpuName } from '@/components/three/deviceTier'
@@ -65,6 +67,15 @@ export interface LandingRuntimeOptions {
   onSeatClick?: (seat: number) => void
   /** Player names, indexed like `seats`; a small tag shows over each taken seat that has one. */
   seatNames?: readonly (string | null)[]
+  /**
+   * Waits for a quiet moment. The build awaits it between its steps, so no step
+   * holds up typing or a tap.
+   */
+  pause: () => Promise<void>
+  /** Asked for by hand (?scene=3d): build it even on a slow machine. */
+  evenIfSlow?: boolean
+  /** The page went away: the build stops at the next step. */
+  signal: AbortSignal
 }
 
 export interface LandingRuntime {
@@ -73,103 +84,6 @@ export interface LandingRuntime {
   setOnSeatClick: (handler: ((seat: number) => void) | undefined) => void
   setSeatNames: (names: readonly (string | null)[] | undefined) => void
   dispose: () => void
-}
-
-// ---------------------------------------------------------------------------
-// Framing
-
-interface Shot {
-  position: THREE.Vector3
-  lookAt: THREE.Vector3
-  /** Vertical lens of the full (taller) virtual image; the screen is a window into it (setViewOffset). */
-  fov: number
-  fullHeight: number
-  offsetY: number
-}
-
-/**
- * Points the frame must hold: every chair (top of the back and the seat, a
- * little outside its seat position) and the title sign. Wide screens also hold
- * the TV on the left wall.
- */
-const FRAME_POINTS: readonly THREE.Vector3[] = (() => {
-  const points: THREE.Vector3[] = []
-  for (let seat = 1; seat <= 7; seat += 1) {
-    const [x, , z] = TABLE_SEAT_POSITIONS[seat as 1 | 2 | 3 | 4 | 5 | 6 | 7]
-    const out = 1 + 1.1 / Math.hypot(x, z)
-    points.push(new THREE.Vector3(x * out, 1.55, z * out), new THREE.Vector3(x * out, -0.7, z * out))
-  }
-  const { x, y, w, h } = RESERVED.neon
-  points.push(new THREE.Vector3(x - w / 2, y + h / 2 + 0.25, ROOM.backZ), new THREE.Vector3(x + w / 2, y + h / 2 + 0.25, ROOM.backZ))
-  return points
-})()
-/** The hero's cards: kept above the page's bottom pill (CARDS_CLEAR_PX). */
-const CARD_POINT = new THREE.Vector3(0.68, FELT_TOP_Y, 2.62)
-const CARDS_CLEAR_PX = 150
-const TV_POINTS: readonly THREE.Vector3[] = [
-  new THREE.Vector3(RESERVED.tv.x - 2.0, RESERVED.tv.y + 1.2, ROOM.backZ),
-  new THREE.Vector3(RESERVED.tv.x - 2.0, RESERVED.tv.y - 1.2, ROOM.backZ),
-]
-
-const DESK_POSITION = new THREE.Vector3(0, 3.1, 8.6)
-const DESK_LOOK = new THREE.Vector3(0, 1.0, -1.0)
-/** Portrait phones: higher and further back, looking down over the near rail. */
-const PHONE_POSITION = new THREE.Vector3(0, 7.15, 8.6)
-const PHONE_LOOK = new THREE.Vector3(0, -0.6, -1.6)
-
-const fitMatrix = new THREE.Matrix4()
-const fitPoint = new THREE.Vector3()
-
-/**
- * The whole table, centred, full width, with the title sign above: the pose
- * eases from a seat behind the near rail (landscape) to a higher view
- * (portrait). The frustum is fitted to the frame points (asymmetric
- * vertically, through a view offset), so every chair stays in frame and
- * clickable and the hole cards sit clear of the bottom pill.
- */
-function getShot(width: number, height: number, out: Shot): Shot {
-  const aspect = width / Math.max(1, height)
-  const t = THREE.MathUtils.clamp((1.35 - aspect) / 0.85, 0, 1)
-  const eased = t * t * (3 - 2 * t)
-  out.position.lerpVectors(DESK_POSITION, PHONE_POSITION, eased)
-  out.lookAt.lerpVectors(DESK_LOOK, PHONE_LOOK, eased)
-  fitMatrix.lookAt(out.position, out.lookAt, THREE.Object3D.DEFAULT_UP).setPosition(out.position).invert()
-  let maxX = 0
-  let top = -Infinity
-  let bottom = Infinity
-  const tangent = (point: THREE.Vector3) => {
-    fitPoint.copy(point).applyMatrix4(fitMatrix)
-    const depth = Math.max(0.5, -fitPoint.z)
-    return { x: fitPoint.x / depth, y: fitPoint.y / depth }
-  }
-  const visit = (point: THREE.Vector3) => {
-    const { x, y } = tangent(point)
-    maxX = Math.max(maxX, Math.abs(x) * 1.04)
-    top = Math.max(top, y)
-    bottom = Math.min(bottom, y)
-  }
-  FRAME_POINTS.forEach(visit)
-  if (aspect > 1.2) TV_POINTS.forEach(visit)
-  top += 0.02
-  bottom -= 0.02
-  // The cards must sit CARDS_CLEAR_PX above the bottom edge.
-  const card = tangent(CARD_POINT).y
-  const margin = Math.min(0.3, CARDS_CLEAR_PX / Math.max(1, height))
-  bottom = Math.min(bottom, (card - margin * top) / (1 - margin))
-  // Wide enough for every chair: grow the span evenly when the width needs it.
-  const needed = (2 * maxX) / aspect
-  if (top - bottom < needed) {
-    // Tall screens: the extra goes mostly below the table (floor), keeping the sign near the top.
-    const grow = needed - (top - bottom)
-    top += grow * 0.4
-    bottom -= grow * 0.6
-  }
-  const half = Math.max(Math.abs(top), Math.abs(bottom))
-  const span = top - bottom
-  out.fov = THREE.MathUtils.clamp(2 * THREE.MathUtils.radToDeg(Math.atan(half)), 20, 110)
-  out.fullHeight = Math.max(height, Math.round((height * 2 * half) / span))
-  out.offsetY = Math.round(((half - top) / (2 * half)) * out.fullHeight)
-  return out
 }
 
 /** Parallax reach (world units) at full pointer deflection. Small on purpose: the owner gets motion sick. */
@@ -200,6 +114,19 @@ function guessStartTier(renderer: THREE.WebGLRenderer): RenderQuality {
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8
   if (coarse || memory <= 4 || renderer.capabilities.maxTextureSize < 8192) return 1
   return 0
+}
+
+/** Resolves once the GPU has done everything it was given, without ever blocking on it. */
+async function gpuCaughtUp(renderer: THREE.WebGLRenderer, pause: () => Promise<void>) {
+  const gl = renderer.getContext() as WebGL2RenderingContext
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+  if (!fence) return
+  gl.flush()
+  for (let tries = 0; tries < 60; tries += 1) {
+    await pause()
+    if (gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED || gl.isContextLost()) break
+  }
+  gl.deleteSync(fence)
 }
 
 function disposeObject(root: THREE.Object3D) {
@@ -355,9 +282,22 @@ function createSeatTag(host: HTMLElement) {
 
 // ---------------------------------------------------------------------------
 
-export function createLandingRuntime(host: HTMLDivElement, options: LandingRuntimeOptions): LandingRuntime {
+/** One slice of the chip maps takes a desktop about 25 ms; three times that is a weak machine. */
+const SLOW_SLICE_MS = 70
+
+/** Builds the room in short steps. Resolves to null when the page went away first. */
+export async function createLandingRuntime(host: HTMLDivElement, options: LandingRuntimeOptions): Promise<LandingRuntime | null> {
   let reducedMotion = options.reducedMotion
   let disposed = false
+
+  // First, a step with no graphics in it. On a processor this slow the rest
+  // would hold up the page for seconds at a time: it keeps the still.
+  const chipMaps = await prepareChipMaps(options.pause)
+  if (options.signal.aborted || (!options.evenIfSlow && chipMaps.sliceMs > SLOW_SLICE_MS)) {
+    chipMaps.release()
+    if (options.signal.aborted) return null
+    throw new Error(`This processor is too slow for the live room (${Math.round(chipMaps.sliceMs)} ms a slice).`)
+  }
 
   const canvas = document.createElement('canvas')
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;outline:none'
@@ -378,14 +318,62 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
 
   // Texture bakes go off the main thread (workers) or into small queued jobs,
   // so building the scene never freezes the page.
-  markLoad('renderer')
-  const deferLinks = renderer.extensions.has('KHR_parallel_shader_compile')
   beginDeferredTexturePaint()
   setPbrWorkerBaker(bakePbrInWorker)
   setScenePixelBaker(bakeScenePixelsInWorker)
   // Usually already running (LandingScene starts them as its chunk loads).
   prebakeScenePixels()
   prebakeBasementPbr()
+
+  /** Lets the page breathe between two steps. True: the page went away, and what was built so far is gone. */
+  const stopped = async () => {
+    await options.pause()
+    if (!options.signal.aborted) return false
+    chipMaps.release()
+    setPbrWorkerBaker(null)
+    setScenePixelBaker(null)
+    disposeSceneTextures()
+    disposeChipTextures()
+    disposeCardTextures()
+    endDeferredTexturePaint()
+    renderer.dispose()
+    renderer.forceContextLoss()
+    canvas.remove()
+    return true
+  }
+  if (await stopped()) return null
+
+  // Every question asked of the GPU waits until it has caught up, so they are
+  // asked here, once it has, and never again while it is busy with shaders.
+  await gpuCaughtUp(renderer, options.pause)
+  if (await stopped()) return null
+  const deferLinks = renderer.extensions.has('KHR_parallel_shader_compile')
+  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy()
+  const readView = (): QualityView => ({
+    width: Math.max(1, Math.round(host.clientWidth || window.innerWidth)),
+    height: Math.max(1, Math.round(host.clientHeight || window.innerHeight)),
+    dpr: window.devicePixelRatio,
+  })
+  // The same controller as the table's room, remembering its own rung (this scene costs less).
+  const guessedTier = guessStartTier(renderer)
+  const frameBudget = new AdaptiveFrameBudget(0, {
+    startLevel: guessedTier,
+    startFine: guessedTier === 0 ? getStartRung(renderer.getContext()).fine : 0,
+    view: readView(),
+    device: gpuName(renderer.getContext()),
+    storageKey: 'poker-night:landing-render-step',
+  })
+  const gpuTimer = new GpuFrameTimer(renderer.getContext())
+  const startTier = frameBudget.level
+  /** Sizes the canvas, only when that changes it: every call makes the browser build a new one, even at the same size. */
+  const sizeCanvas = (w: number, h: number, pixelRatio: number) => {
+    if (renderer.getPixelRatio() === pixelRatio && canvas.width === Math.floor(w * pixelRatio) && canvas.height === Math.floor(h * pixelRatio)) return
+    renderer.setPixelRatio(pixelRatio)
+    renderer.setSize(w, h, false)
+  }
+  // Now, while the GPU is idle.
+  sizeCanvas(readView().width, readView().height, rungPixelRatio(frameBudget.rung, readView()))
+  markLoad('renderer')
 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#0b0705')
@@ -399,30 +387,37 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   camera.position.copy(shot.position)
   camera.lookAt(shot.lookAt)
 
-  // Reflections: the game's basement environment, baked just before the links
-  // start (see below). Until then a stand-in with the same cube-UV shape keeps
-  // the theme's own compiles on the same programs.
-  const envStandIn = new THREE.Texture()
-  envStandIn.mapping = THREE.CubeUVReflectionMapping
-  envStandIn.image = { width: 768, height: 1024 }
-  scene.environment = envStandIn
+  // Reflections first: the game's basement environment. Its few programs link in
+  // the background while nothing else is, then the bake is only drawing. Baked
+  // after the room's own links had started, it waited for all of them (0.8 s).
   let environment: EnvironmentLibrary | null = null
+  try {
+    environment = applyEnvironmentLighting(renderer, scene, 'basement', true)
+    while (!environment.poll(performance.now(), !deferLinks) && !options.signal.aborted) await options.pause()
+  } catch (error) {
+    console.warn('Landing reflections unavailable.', error)
+  }
+  markLoad('environment')
+  if (await stopped()) return null
   const lights = createStageLights(scene)
   createShell(scene)
   const table = createStylizedTable()
   scene.add(table.group)
+  if (await stopped()) return null
   // Dressing over the game's basement: sconces, faint haze and the board for
   // the title sign. No back bar, posters or pennants (owner: the walls keep
   // only the TV, the neon, the dartboard, the fridge and the chalkboard).
   const dressing = createBackRoom({
     shell: false, couch: false, chairs: false, stools: false,
     bar: false, sconces: true, art: false, haze: true, signBoard: true,
-    anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+    anisotropy: Math.min(8, maxAnisotropy),
   })
   scene.add(dressing.group)
+  if (await stopped()) return null
   const seatChairs = createChairs(scene)
   const chairs = seatChairs.group
 
+  if (await stopped()) return null
   // The title: HOME GAME in real neon tubes, centred high on the back wall on
   // its own board (the game's smaller off-centre sign is hidden behind it).
   const sign = createNeonSign({ text: 'HOME GAME', color: '#ff8a3c', letterHeight: 1, tubeRadius: 0.07, intensity: 1.55, halo: 0.22, light: false })
@@ -431,19 +426,23 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   sign.object.position.set(RESERVED.neon.x, RESERVED.neon.y, ROOM.backZ + SIGN_BOARD_FRONT)
   // Not 'neon-sign': the theme layer hides lounge decor by that name.
   sign.object.name = 'landing-title-neon'
+  sign.setLevel(1)
   sign.object.traverse(object => {
     object.castShadow = false
     object.receiveShadow = false
   })
   scene.add(sign.object)
 
+  if (await stopped()) return null
   // The game's TV, on and flipping channels, off to the far left of the title.
   const roomTv = createLandingTv(new THREE.Vector3(RESERVED.tv.x, RESERVED.tv.y, ROOM.backZ))
   scene.add(roomTv.group)
   // The all-time leaderboard chalkboard, right of the game's dartboard (x 7).
-  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(9.2, 5.2, ROOM.backZ), width: 2.3, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
+  const leaderboardBoard = createRoomLeaderboardBoard({ center: new THREE.Vector3(9.2, 5.2, ROOM.backZ), width: 2.3, anisotropy: Math.min(8, maxAnisotropy) })
   scene.add(leaderboardBoard.mesh)
+  if (await stopped()) return null
   const chips = createChipStacks()
+  chipMaps.release()
   scene.add(chips.group)
   const heroCards = createHeroCards()
   scene.add(heroCards.group)
@@ -474,6 +473,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   // The theme host needs a cone; the landing never shows it (the game parks it on an unused layer).
   cone.mesh.traverse(object => object.layers.set(31))
 
+  if (await stopped()) return null
   let postFx: PostFx | null = null
   try {
     postFx = createPostFx(renderer, scene, camera)
@@ -483,27 +483,10 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   // Size every target before any shader warm-up touches them, at the size and
   // with the buffers the first frame will use: a composer target first bound
   // at another size keeps a stale depth attachment (incomplete framebuffer, black frame).
-  const readView = (): QualityView => ({
-    width: Math.max(1, Math.round(host.clientWidth || window.innerWidth)),
-    height: Math.max(1, Math.round(host.clientHeight || window.innerHeight)),
-    dpr: window.devicePixelRatio,
-  })
-  // The same controller as the table's room, remembering its own rung (this scene costs less).
-  const guessedTier = guessStartTier(renderer)
-  const frameBudget = new AdaptiveFrameBudget(0, {
-    startLevel: guessedTier,
-    startFine: guessedTier === 0 ? getStartRung(renderer.getContext()).fine : 0,
-    view: readView(),
-    device: gpuName(renderer.getContext()),
-    storageKey: 'poker-night:landing-render-step',
-  })
-  const gpuTimer = new GpuFrameTimer(renderer.getContext())
-  const startTier = frameBudget.level
   {
     const { width: w, height: h } = readView()
     const pr = rungPixelRatio(frameBudget.rung, readView())
-    renderer.setPixelRatio(pr)
-    renderer.setSize(w, h, false)
+    sizeCanvas(w, h, pr)
     postFx?.setMultisample(frameBudget.rung.msaa)
     postFx?.setAmbientOcclusionDetail(frameBudget.rung.ao)
     postFx?.setReducedBloom(startTier >= 1)
@@ -512,6 +495,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     postFx?.setSize(w, h, pr)
   }
 
+  if (await stopped()) return null
   const programGate = new ProgramGate(renderer)
   const themeHost: ThemeHost = {
     scene,
@@ -537,10 +521,13 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     },
   }
   applyTableTheme(themeHost, 'basement', { chill: false })
+  if (await stopped()) return null
   // Landing grade: a moodier, more photographic room than the game's (which
   // keeps faces readable): a hotter pool on the felt, darker walls and edges.
   // Applied with the render profile once the environment is baked (warmUp).
   const applyLandingLook = () => {
+    // The theme sets the game's own, much stronger reflections; the landing stays dim.
+    scene.environmentIntensity = 0.3
     renderer.toneMappingExposure = 1.22
     lights.fill.intensity = 0.3
     lights.rimLeft.intensity = 48
@@ -570,24 +557,16 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   })
   bulbParts.forEach(object => object.removeFromParent())
 
-  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy()
   if (table.feltMaterial.map) {
     table.feltMaterial.map.anisotropy = Math.min(16, maxAnisotropy)
     table.feltMaterial.map.needsUpdate = true
   }
 
-  // Reflections first: the bake links its own few programs synchronously, so
-  // it must not queue behind the room's links (baked a frame later, it waited
-  // for all of them: a second-long freeze on a cold visit).
-  try {
-    environment = applyEnvironmentLighting(renderer, scene, 'basement')
-    applyRenderProfile('basement', renderer, environment, postFx, lights)
-  } catch (error) {
-    console.warn('Landing reflections unavailable.', error)
-  }
+  if (await stopped()) return null
+  if (environment) applyRenderProfile('basement', renderer, environment, postFx, lights)
   applyLandingLook()
-  markLoad('environment')
 
+  if (await stopped()) return null
   // Start every shader link now; the first frame waits (without blocking) until they finish.
   try {
     if (postFx) postFx.startCompile(scene)
@@ -597,6 +576,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
   }
   markLoad('precompile')
 
+  if (await stopped()) return null
   // ---------------------------------------------------------------------------
   // Quality
 
@@ -613,8 +593,7 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     frameBudget.setView(view)
     const step = QUALITY_LADDER[findRung(quality, fine)]!
     const pixelRatio = rungPixelRatio(step, view)
-    renderer.setPixelRatio(pixelRatio)
-    renderer.setSize(w, h, false)
+    sizeCanvas(w, h, pixelRatio)
     // Every buffer switch first, then one setSize, so all attachments come out the same size.
     postFx?.setMultisample(step.msaa)
     postFx?.setAmbientOcclusionDetail(step.ao)
@@ -857,33 +836,6 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     return true
   }
 
-  /** Power-on: two quick catches, then full. Played once after the first frame; never under reduced motion. */
-  const SIGN_KEYS: ReadonlyArray<readonly [number, number]> = [[0, 0], [0.35, 0], [0.4, 0.65], [0.47, 0.06], [0.62, 0.85], [0.68, 0.25], [0.9, 1]]
-  let signStartedAt: number | null = null
-  let signLevel = -1
-  const updateSignLevel = (time: number) => {
-    let level = 1
-    if (!reducedMotion) {
-      if (!readyCalled) level = 0
-      else {
-        signStartedAt ??= time
-        const t = time - signStartedAt
-        for (let index = 1; index < SIGN_KEYS.length; index += 1) {
-          const [t1, v1] = SIGN_KEYS[index]!
-          const [t0, v0] = SIGN_KEYS[index - 1]!
-          if (t < t1) {
-            level = v0 + (v1 - v0) * ((t - t0) / (t1 - t0))
-            break
-          }
-        }
-      }
-    }
-    if (level !== signLevel) {
-      signLevel = level
-      sign.setLevel(level)
-    }
-  }
-
   const renderFrame = (time: number, delta: number) => {
     // Camera: damped pointer parallax plus a barely-there idle drift. Fixed look-at, no roll.
     if (reducedMotion) {
@@ -900,7 +852,6 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
     camera.lookAt(lookTarget)
     camera.updateMatrixWorld()
 
-    updateSignLevel(time)
     updateNameTags()
     if (roomTv.update(time, reducedMotion) && reducedMotion) dirty = true
     if (leaderboardBoard.takeChanged() && reducedMotion) dirty = true
@@ -962,6 +913,8 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
       if (readyFrames >= 2) {
         readyCalled = true
         host.dataset.sceneReady = 'true'
+        // One more frame with everything still: the name tags only show from here on.
+        dirty = true
         frameBudget.settle(time, 2)
         try {
           options.onReady()
@@ -1077,7 +1030,6 @@ export function createLandingRuntime(host: HTMLDivElement, options: LandingRunti
       bulbParts.forEach(object => disposeObject(object))
       postFx?.dispose()
       environment?.dispose()
-      envStandIn.dispose()
       disposeTableTheme(themeHost)
       disposeObject(scene)
       disposeSceneTextures()

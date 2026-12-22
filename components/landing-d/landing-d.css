@@ -59,180 +59,55 @@
   overflow: hidden;
 }
 
-.ld-poster,
 .ld-scene {
   position: absolute;
   inset: 0;
 }
 
 /*
- * The drawn room. It is the first paint, the stand-in while the 3D loads, and
- * the view on weak devices, so it is laid out like the 3D shot: panelled wall,
- * a pendant lamp over the table, the rail and felt across the lower half.
+ * The still: the first paint, and the whole room on phones and weak machines.
+ * On wide screens the page's first script sizes and shifts it to where the live
+ * room draws the same things (stillPlacement.ts). It stays under the live room,
+ * so the fade never dips to dark. The chairs' tap spots share its box.
  */
-.ld-poster {
-  overflow: hidden;
-  /* A still of the 3D room: shows at once and stays until the live scene has faded in over it. */
-  background: #120b07 url('/landing/home-poster-sm.webp') center top / cover no-repeat;
-  background-image: image-set(url('/landing/home-poster-sm.webp') 1x, url('/landing/home-poster.webp') 2x);
-  /* Hidden only after the scene has fully faded in over it: no dark dip. */
-  transition: visibility 0s linear 0s;
+.ld-still,
+.ld-spots {
+  position: absolute;
+  top: var(--ld-still-y, 0);
+  left: var(--ld-still-x, 0);
+  width: var(--ld-still-w, 200vh);
+  max-width: none;
+  height: auto;
+  aspect-ratio: 2;
 }
 
-/* Phones: their own still. The wide one, cropped to a phone, showed a giant
-   "HOME GAME" behind the live room while it faded in. */
+/* On a slow link, its blur (stills/placeholder.css) shows first. */
+.ld-still {
+  user-select: none;
+  background-size: 100% 100%;
+}
+
+/* Tall screens: the still shot for phones, covering the page from the top. */
 @media (max-aspect-ratio: 3 / 4) {
-  .ld-poster {
-    background-image: url('/landing/home-poster-tall.webp');
+  .ld-still,
+  .ld-spots {
+    top: 0;
+    left: 50%;
+    width: max(100vw, calc(100vh * 390 / 844));
+    aspect-ratio: 390 / 844;
+    transform: translateX(-50%);
   }
-}
-
-.ld-poster > * {
-  position: absolute;
-  pointer-events: none;
-}
-
-.ld-poster-wall {
-  inset: 0 0 40% 0;
-  background:
-    repeating-linear-gradient(90deg,
-      rgba(0, 0, 0, 0) 0, rgba(0, 0, 0, 0) 84px,
-      rgba(0, 0, 0, 0.32) 84px, rgba(0, 0, 0, 0.32) 86px,
-      rgba(255, 210, 160, 0.04) 86px, rgba(255, 210, 160, 0.04) 87px),
-    radial-gradient(60% 80% at 50% 30%, rgba(150, 86, 44, 0.55), rgba(150, 86, 44, 0) 70%),
-    linear-gradient(180deg, #160d08 0%, #3a2314 45%, #2a180d 80%, #140b06 100%);
-}
-
-/* A dark band where the wall meets the table, like the back of the room. */
-.ld-poster-wall::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 30%;
-  background: linear-gradient(180deg, rgba(10, 6, 4, 0), rgba(10, 6, 4, 0.75));
-}
-
-.ld-poster-lamp {
-  top: 0;
-  left: 50%;
-  width: 0;
-  height: 100%;
-}
-
-.ld-poster-shade {
-  position: absolute;
-  top: 5%;
-  left: -64px;
-  width: 128px;
-  height: 40px;
-  background: linear-gradient(180deg, #2a2420, #0e0b09);
-  clip-path: polygon(30% 0, 70% 0, 100% 100%, 0 100%);
-}
-
-/* Cord, then the warm bulb glow under the shade. */
-.ld-poster-shade::before {
-  content: '';
-  position: absolute;
-  bottom: 100%;
-  left: 50%;
-  width: 2px;
-  height: 100px;
-  margin-left: -1px;
-  background: #0b0806;
-}
-
-.ld-poster-shade::after {
-  content: '';
-  position: absolute;
-  inset: auto 8% -4px;
-  height: 8px;
-  border-radius: 50%;
-  background: #ffe2a8;
-  box-shadow: 0 0 24px 8px rgba(255, 200, 120, 0.7), 0 0 90px 30px rgba(255, 170, 80, 0.3);
-}
-
-.ld-poster-cone {
-  position: absolute;
-  top: calc(5% + 40px);
-  left: -34vw;
-  width: 68vw;
-  height: 62vh;
-  background: radial-gradient(50% 100% at 50% 0%, rgba(255, 198, 120, 0.24), rgba(255, 170, 90, 0.08) 55%, rgba(255, 170, 90, 0) 100%);
-  clip-path: polygon(45% 0, 55% 0, 100% 100%, 0 100%);
-  transform-origin: 50% 0;
-  animation: ld-lamp 5.5s ease-in-out infinite;
-}
-
-.ld-poster-table {
-  left: 50%;
-  top: 50%;
-  width: 150vw;
-  height: 92vh;
-  margin-left: -75vw;
-  overflow: hidden;
-  border-radius: 50%;
-  background:
-    radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0) 92%, rgba(255, 214, 170, 0.22) 96%, rgba(0, 0, 0, 0) 99%),
-    radial-gradient(50% 50% at 50% 46%, #6b3e22 80%, #3d2313 92%, #1b0f08 100%);
-  box-shadow: 0 -10px 60px rgba(0, 0, 0, 0.6);
-}
-
-.ld-poster-felt {
-  position: absolute;
-  inset: 5.5vh 4.5vw;
-  border-radius: 50%;
-  background:
-    radial-gradient(34% 26% at 50% 20%, rgba(120, 220, 150, 0.35), rgba(120, 220, 150, 0) 100%),
-    radial-gradient(60% 55% at 50% 30%, #2b8a52 0%, #1b6a3d 45%, #12482a 80%, #0b311c 100%);
-  box-shadow: inset 0 10px 40px rgba(0, 0, 0, 0.55);
-}
-
-/* The printed racetrack line on the felt. */
-.ld-poster-felt::after {
-  content: '';
-  position: absolute;
-  inset: 9% 13%;
-  border: 2px solid rgba(240, 220, 170, 0.16);
-  border-radius: 50%;
-}
-
-/* A slow sheen across the felt while the live room loads. Transform only. */
-.ld-poster-gleam {
-  position: absolute;
-  inset: 0;
-  width: 40%;
-  background: linear-gradient(100deg, rgba(255, 240, 210, 0) 0%, rgba(255, 240, 210, 0.07) 50%, rgba(255, 240, 210, 0) 100%);
-  transform: translateX(-100%);
-  animation: ld-gleam 3.2s var(--ld-ease) infinite;
-}
-
-.ld-poster-grain {
-  inset: 0;
-  background: radial-gradient(120% 100% at 45% 40%, rgba(0, 0, 0, 0) 50%, rgba(0, 0, 0, 0.55) 100%);
-}
-
-.ld[data-scene='still'] .ld-poster-gleam {
-  display: none;
 }
 
 .ld-scene {
   opacity: 0;
-  transform: scale(1.035);
-  transition: opacity 1100ms var(--ld-ease), transform 1600ms var(--ld-ease);
+  pointer-events: none;
+  transition: opacity 1100ms var(--ld-ease);
 }
 
 .ld[data-scene='ready'] .ld-scene {
   opacity: 1;
-  transform: none;
-}
-
-.ld[data-scene='ready'] .ld-poster {
-  visibility: hidden;
-  transition-delay: 1200ms;
-}
-
-.ld[data-scene='ready'] .ld-poster * {
-  animation: none;
+  pointer-events: auto;
 }
 
 /* A soft vignette only: there is no text over the room to protect. */
@@ -257,6 +132,115 @@
   border: 0;
 }
 
+/* ---- The still's chairs ----------------------------------------------------- */
+
+.ld-spots {
+  z-index: 1;
+  pointer-events: none;
+}
+
+/*
+ * Centre and size of each chair (the part over the rail), and where a name goes,
+ * as measured in the live room that shot the stills. By game seat; 0 is the near one.
+ */
+.ld-spot[data-place='0'] { --x: 49.8%; --y: 67.3%; --w: 23.4%; --h: 12.4%; --nx: 55.1%; --ny: 63.3%; }
+.ld-spot[data-place='1'] { --x: 21.4%; --y: 49.5%; --w: 13.8%; --h: 13.1%; --nx: 22.7%; --ny: 44.1%; }
+.ld-spot[data-place='2'] { --x: 30.5%; --y: 46.2%; --w: 12.8%; --h: 10.7%; --nx: 31.4%; --ny: 42.0%; }
+.ld-spot[data-place='3'] { --x: 39.8%; --y: 44.7%; --w: 9.8%; --h: 9.7%; --nx: 40.6%; --ny: 40.8%; }
+.ld-spot[data-place='4'] { --x: 50.0%; --y: 44.2%; --w: 6.4%; --h: 9.0%; --nx: 50.0%; --ny: 40.5%; }
+.ld-spot[data-place='5'] { --x: 60.2%; --y: 44.7%; --w: 9.9%; --h: 9.7%; --nx: 59.4%; --ny: 40.8%; }
+.ld-spot[data-place='6'] { --x: 69.5%; --y: 46.2%; --w: 12.8%; --h: 10.7%; --nx: 68.6%; --ny: 42.0%; }
+.ld-spot[data-place='7'] { --x: 78.6%; --y: 49.4%; --w: 14.3%; --h: 13.1%; --nx: 77.3%; --ny: 44.1%; }
+
+@media (max-aspect-ratio: 3 / 4) {
+  .ld-spot[data-place='0'] { --x: 49.7%; --y: 57.5%; --w: 29.5%; --h: 4.6%; --nx: 56.7%; --ny: 56.5%; }
+  .ld-spot[data-place='1'] { --x: 7.8%; --y: 47.6%; --w: 22.3%; --h: 7.2%; --nx: 7.9%; --ny: 45.4%; }
+  .ld-spot[data-place='2'] { --x: 20.0%; --y: 44.5%; --w: 21.0%; --h: 6.2%; --nx: 20.3%; --ny: 43.0%; }
+  .ld-spot[data-place='3'] { --x: 33.8%; --y: 43.1%; --w: 16.2%; --h: 5.9%; --nx: 34.6%; --ny: 41.6%; }
+  .ld-spot[data-place='4'] { --x: 49.9%; --y: 42.7%; --w: 10.5%; --h: 5.5%; --nx: 50.0%; --ny: 41.1%; }
+  .ld-spot[data-place='5'] { --x: 66.2%; --y: 43.1%; --w: 16.3%; --h: 5.9%; --nx: 65.4%; --ny: 41.6%; }
+  .ld-spot[data-place='6'] { --x: 80.1%; --y: 44.5%; --w: 21.0%; --h: 6.2%; --nx: 79.7%; --ny: 43.0%; }
+  .ld-spot[data-place='7'] { --x: 92.2%; --y: 47.6%; --w: 23.1%; --h: 7.3%; --nx: 92.1%; --ny: 45.4%; }
+}
+
+.ld-spot {
+  display: contents;
+}
+
+/* At least a fingertip, however small the chair is drawn. */
+.ld-spot-hit {
+  position: absolute;
+  top: var(--y);
+  left: var(--x);
+  width: max(var(--w), 44px);
+  height: max(var(--h), 48px);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  cursor: pointer;
+  -webkit-touch-callout: none;
+}
+
+/* The warm glow a chair takes in the live room, and its tag. */
+.ld-spot-hit::before {
+  content: '';
+  position: absolute;
+  inset: -4%;
+  background: radial-gradient(50% 50% at 50% 50%, rgba(255, 154, 74, 0.34), rgba(255, 154, 74, 0) 100%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.ld-spot-tag,
+.ld-spot-name {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+
+.ld-spot-tag {
+  top: 0;
+  left: 50%;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 214, 160, 0.38);
+  border-radius: 999px;
+  background: rgba(24, 16, 10, 0.58);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  color: #fff7ea;
+  font: 600 13px/1 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.ld-spot-name {
+  top: var(--ny);
+  left: var(--nx);
+  max-width: 120px;
+  padding: 3px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid rgba(255, 214, 160, 0.18);
+  border-radius: 6px;
+  background: rgba(14, 10, 8, 0.62);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  color: #f3e6d0;
+  font: 600 11px/1.2 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+@media (hover: hover) {
+  .ld-spot-hit:hover::before,
+  .ld-spot-hit:hover .ld-spot-tag {
+    opacity: 1;
+  }
+}
+
+.ld-spot-hit:active::before {
+  opacity: 1;
+}
+
 /* ---- "Pick a chair": a faint line low in the room, once ------------------- */
 
 .ld-hint {
@@ -279,7 +263,7 @@
   pointer-events: none;
   opacity: 0;
   transform: translate(-50%, 6px);
-  transition: opacity 600ms var(--ld-ease), transform 600ms var(--ld-ease);
+  transition: opacity 350ms var(--ld-ease), transform 350ms var(--ld-ease);
 }
 
 .ld-hint[data-shown='true'] {
@@ -630,47 +614,6 @@
   to { transform: rotate(360deg); }
 }
 
-@keyframes ld-lamp {
-  0%, 100% { opacity: 0.85; }
-  50% { opacity: 1; }
-}
-
-@keyframes ld-gleam {
-  0% { transform: translateX(-100%); }
-  70%, 100% { transform: translateX(260%); }
-}
-
-/* ---- Portrait screens: the drawn room re-framed for a tall view ------------ */
-
-@media (orientation: portrait) {
-  .ld-poster-lamp,
-  .ld-poster-table {
-    left: 50%;
-  }
-
-  .ld-poster-shade {
-    top: 16%;
-  }
-
-  .ld-poster-cone {
-    top: calc(16% + 40px);
-    left: -60vw;
-    width: 120vw;
-    height: 48vh;
-  }
-
-  .ld-poster-table {
-    top: 56%;
-    width: 240vw;
-    height: 70vh;
-    margin-left: -120vw;
-  }
-
-  .ld-poster-felt {
-    inset: 4vh 8vw;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .ld-prompt,
   .ld-card,
@@ -684,19 +627,6 @@
   }
 
   .ld-scene {
-    transform: none;
     transition: opacity 250ms linear;
-  }
-
-  .ld[data-scene='ready'] .ld-poster {
-    transition-delay: 300ms;
-  }
-
-  .ld-poster-gleam {
-    display: none;
-  }
-
-  .ld-poster-cone {
-    animation: none !important;
   }
 }

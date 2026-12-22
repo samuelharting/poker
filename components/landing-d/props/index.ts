@@ -36,7 +36,7 @@
  * Chip stacks, cards, rail and lamp cast shadows; felt and rail receive them.
  * Scale the whole table group if you want the game's chunkier proportions.
  */
-export { createChipStack, CHIP_RADIUS, CHIP_HEIGHT, CHIP_PALETTES, resolveChipPalette } from './chipStack'
+export { createChipStack, prepareChipMaps, CHIP_RADIUS, CHIP_HEIGHT, CHIP_PALETTES, resolveChipPalette } from './chipStack'
 export type { ChipStackOptions, ChipStackProp, ChipColorName, ChipPalette } from './chipStack'
 export { createCard, CARD_WIDTH, CARD_ASPECT } from './card'
 export type { CardOptions, CardProp, CardRankInput, CardSuitInput } from './card'

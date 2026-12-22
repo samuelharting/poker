@@ -1,7 +1,11 @@
 import { TWO_D_LAYOUT_QUERY } from '@/lib/layoutMode'
 import { readStoredTableTheme } from '@/components/three/tableThemes'
 import { prebakeBasementPbr, prebakeScenePixels } from '@/components/three/themeTextureWorkerClient'
+import { versionedAssetUrl } from '@/lib/assetVersion'
 import { preloadRoomFirstFrameAssets } from '@/lib/roomAssets'
+
+/** Mirrors DOG_MODEL_URL (components/three/roomDogModel.ts), without pulling three.js in. */
+const ROOM_DOG_MODEL = '/models/dog/dog.glb'
 
 /**
  * The desktop 3D room (three.js plus the room code) is by far the biggest
@@ -87,4 +91,32 @@ export function preloadDesktopRoom3D(): void {
   } catch {
     // The room starts them itself.
   }
+}
+
+/** Puts a file in the browser's cache, behind anything the page itself wants. */
+async function cacheQuietly(url: string, signal: AbortSignal): Promise<void> {
+  const response = await fetch(url, { priority: 'low', signal } as RequestInit)
+  await response.arrayBuffer()
+}
+
+/**
+ * The landing page's warm-up for the next click, once that page is quiet: the
+ * table's stylesheets (Next only prefetches its code), and on a
+ * computer the 3D room's code and the models its first moments always need.
+ * One small file after another, so it never crowds the line. Every one of them
+ * is an immutable URL, so the room takes it from the cache. The texture bakes
+ * are left to the room (their pixels are kept from the landing's own 3D).
+ */
+export async function warmRoom(path: string, { tableLoaded, signal }: { tableLoaded: boolean; signal: AbortSignal }): Promise<void> {
+  const page = await (await fetch(path, { priority: 'low', signal } as RequestInit)).text()
+  const files = new Set(page.match(/\/_next\/static\/css\/[\w-]+\.css/g) ?? [])
+  const desktop = wantsDesktopRoom3D()
+  if (desktop) {
+    void loadDesktopRoom3D().catch(() => {})
+    // The landing's own 3D room already fetched these.
+    if (!tableLoaded) preloadRoomFirstFrameAssets()
+  }
+  const here = new Set([...document.styleSheets].map(sheet => sheet.href?.replace(window.location.origin, '')))
+  for (const file of files) if (!here.has(file)) await cacheQuietly(file, signal)
+  if (desktop) await cacheQuietly(versionedAssetUrl(ROOM_DOG_MODEL), signal)
 }

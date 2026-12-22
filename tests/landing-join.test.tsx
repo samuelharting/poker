@@ -31,7 +31,7 @@ describe('landing page and join gate', () => {
 
   it('home is the 3D room: one hidden heading and no canvas in the server markup', () => {
     vi.stubGlobal('React', React)
-    const markup = renderToStaticMarkup(<LandingD initialStatus={null} />)
+    const markup = renderToStaticMarkup(<LandingD />)
     expect(markup.match(/<h1/g)).toHaveLength(1)
     expect(markup).toMatch(/>Poker Night<\/h1>/)
     // The 3D is client only.

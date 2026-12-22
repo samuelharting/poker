@@ -82,6 +82,7 @@ for (const [name, target] of [['face', facePrimitive], ['oldhead', head]]) {
   dump(`${name}-nrm.f32`, target.getAttribute('NORMAL').getArray(), Float32Array)
 }
 writeFileSync(path.join(work, 'face_color.webp'), texture('face_color').getImage())
+writeFileSync(path.join(work, 'face_normal.webp'), texture('face_normal').getImage())
 execFileSync(flag('python', 'python'), [path.join(repo, 'scripts/blender/lady-luck-face-finish.py'), work], { stdio: ['ignore', 'pipe', 'inherit'] })
   .toString().split('\n').filter(Boolean).forEach(line => console.log(line.trim()))
 for (const [name, target] of [['face', facePrimitive], ['oldhead', head]]) {
@@ -89,6 +90,7 @@ for (const [name, target] of [['face', facePrimitive], ['oldhead', head]]) {
   target.getAttribute('NORMAL').setArray(load(`${name}-nrm-out.f32`, Float32Array))
 }
 texture('face_color').setImage(await sharp(path.join(work, 'face_color.png')).webp({ quality: 90, smartSubsample: true }).toBuffer())
+texture('face_normal').setImage(await sharp(path.join(work, 'face_normal.png')).webp({ quality: 92 }).toBuffer()).setMimeType('image/webp')
 
 // The bills: one small mesh, one tiny texture of made-up play money (no real note's design).
 const bill = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="80">

@@ -7,11 +7,15 @@ import './poker-polish.css'
 // The table's own stylesheets load with the room (app/table-styles.ts), not here:
 // the landing page only needs the base layers above.
 
+// Not preloaded: a preload here is on every page, and the landing's first view is
+// a picture. Each page's own CSS asks for the ones it draws, and the landing
+// warms the table's before you go in.
 const jakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],
   weight: ['400', '500', '600', '700', '800'],
   variable: '--font-jakarta',
   display: 'swap',
+  preload: false,
 })
 
 const unbounded = Unbounded({
@@ -19,6 +23,7 @@ const unbounded = Unbounded({
   weight: ['500', '600', '700', '800'],
   variable: '--font-unbounded',
   display: 'swap',
+  preload: false,
 })
 
 // Card indices: a heavy slab serif, drawn slightly condensed (cards-real.css), like a printed deck.
@@ -27,6 +32,7 @@ const cardIndex = Bitter({
   weight: ['800'],
   variable: '--font-card',
   display: 'swap',
+  preload: false,
 })
 
 export const metadata: Metadata = {
@@ -50,7 +56,7 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${unbounded.variable} ${cardIndex.variable}`}>
+    <html lang="en" suppressHydrationWarning className={`${jakarta.variable} ${unbounded.variable} ${cardIndex.variable}`}>
       <body>{children}</body>
     </html>
   )

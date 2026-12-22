@@ -113,6 +113,8 @@ const BONE = {
   spine: ['Bip01_Spine', 'Bip01_Spine1', 'Bip01_Spine2'] as const,
   neck: 'Bip01_Neck',
   head: 'Bip01_Head',
+  /** Her loose hair hangs on this one (scripts/lady-luck-hair.mjs): the old tongue bone, free since her face is one fixed smile. */
+  hair: 'Bip01_MTongue',
   eyes: ['Bip01_LEye', 'Bip01_REye'] as const,
 }
 const SIDES = ['L', 'R'] as const
@@ -122,7 +124,7 @@ const FINGERS = ['Finger0', 'Finger1', 'Finger2', 'Finger3', 'Finger4'] as const
 const PHALANX = [1, 1.1, 0.8] as const
 
 export function getCompanionRequiredBones(): string[] {
-  const names: string[] = [BONE.root, BONE.pelvis, ...BONE.spine, BONE.neck, BONE.head, ...BONE.eyes]
+  const names: string[] = [BONE.root, BONE.pelvis, ...BONE.spine, BONE.neck, BONE.head, BONE.hair, ...BONE.eyes]
   for (const side of SIDES) {
     for (const part of ['Clavicle', 'UpperArm', 'Forearm', 'Hand', 'Thigh', 'Calf', 'Foot', 'Toe0']) names.push(limbBone(side, part))
     for (const finger of FINGERS) for (const suffix of ['', '1', '2']) names.push(limbBone(side, `${finger}${suffix}`))
@@ -192,6 +194,9 @@ export function loadCompanionBodyTemplate(url: string = COMPANION_BODY_MODELS.pr
 }
 
 /** Validates a parsed GLB scene and prunes its morph targets to COMPANION_MORPHS. Exported for tests. */
+/** Her height in the file (m), crown of her head to the floor; her hair may rise a little above it. */
+const COMPANION_BIND_HEIGHT = 1.7531
+
 export function prepareCompanionBodyTemplate(scene: THREE.Group, url = 'inline'): CompanionBodyTemplate {
   const names = new Set<string>()
   scene.traverse(object => { if ((object as THREE.Bone).isBone) names.add(object.name) })
@@ -209,7 +214,8 @@ export function prepareCompanionBodyTemplate(scene: THREE.Group, url = 'inline')
     pruneMorphTargets(mesh)
   })
   if (meshes === 0 || !(sourceHeight > 0.5 && sourceHeight < 3)) throw new Error('Lady Luck body has no usable meshes')
-  return { url, scene, sourceHeight }
+  // Her size goes by her own height: hair that stands a little higher must not make her smaller.
+  return { url, scene, sourceHeight: Math.min(sourceHeight, COMPANION_BIND_HEIGHT) }
 }
 
 /** Test hook: drop cached templates. */
@@ -322,6 +328,8 @@ export interface CompanionBody {
     presence: number
     /** Follow-through springs: where each soft part's anchor was, its speed, and the offset and its speed (metres, body frame). */
     soft: [SoftPart, SoftPart]
+    /** Her hair behind her head: turn, nod and tilt off it (rad), their speeds, and her head last frame. */
+    hair: { angle: THREE.Vector3; speed: THREE.Vector3; head: THREE.Quaternion; at: THREE.Vector3; drift: THREE.Vector3 }
     /** frame.time of the last drive: after a gap (she was hidden) her arms start fresh. */
     lastTime: number
     /** Diagnostics, last frame: ankle miss (metres), hand target out of reach (metres), wrist bend and forearm turn (rad). */
@@ -393,7 +401,6 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
   const fringes: THREE.SkinnedMesh[] = []
   let generatedFace = false
   let crown = new THREE.Vector3(0, template.sourceHeight, 0)
-  let hairGeometry: THREE.BufferGeometry | null = null
   scene.traverse(object => {
     const mesh = object as THREE.SkinnedMesh
     if (!mesh.isMesh || Array.isArray(mesh.material)) return
@@ -413,7 +420,6 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
     materials.push(material)
     if (role === 'hair') {
       crown = topVertex(mesh.geometry) ?? crown
-      hairGeometry = mesh.geometry
       if (mesh.isSkinnedMesh) {
         const fringeMaterial = createSurfaceMaterial(source, 'fringe', fade, sway)
         faded.push({ material: fringeMaterial, kind: 'fringe' })
@@ -463,13 +469,11 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
     eye: BONE.eyes.map(name => toLocal(name, rest.get(bone(name))!.modelPosition.clone().add(new THREE.Vector3(0, 0, 0.012)))) as [THREE.Vector3, THREE.Vector3],
   }
 
-  // Gold accents on bones (real metal; the room's environment reflects in them):
-  // a bangle on her right wrist and a barrette in her hair above her left temple.
+  // A gold bangle on her right wrist (real metal; the room's environment reflects in it).
   const gold = new THREE.MeshStandardMaterial({ name: 'lady-luck-gold', color: '#e8b84e', metalness: 1, roughness: 0.24 })
   materials.push(gold)
   const accessoryGeometries: THREE.BufferGeometry[] = []
   let bangle: THREE.Mesh
-  let barrette: THREE.Mesh
   const accessory = (geometry: THREE.BufferGeometry, boneName: string, modelPoint: THREE.Vector3, modelRotation: THREE.Euler) => {
     accessoryGeometries.push(geometry)
     const mesh = new THREE.Mesh(geometry, gold)
@@ -492,24 +496,6 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
     // Torus axis (+Z) onto the forearm axis, in the forearm's frame.
     const local = axis.clone().applyQuaternion(rest.get(bone(limbBone('R', 'Forearm')))!.modelQuaternion.clone().invert())
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), local)
-    // Barrette: a slim gold bar lying front-to-back in her curls above the left temple.
-    const clip = new THREE.CapsuleGeometry(0.0045, 0.05, 4, 10)
-    clip.rotateX(Math.PI / 2)
-    // Sits on the outside of her curls: the outermost hair vertex at that height.
-    const clipY = crown.y - 0.075
-    const clipZ = 0
-    let clipX = 0.085
-    // (assigned inside the traverse callback above, which TS cannot see)
-    const hair = hairGeometry as THREE.BufferGeometry | null
-    if (hair) {
-      const position = hair.getAttribute('position')
-      for (let index = 0; index < position.count; index += 1) {
-        if (Math.abs(position.getY(index) - clipY) < 0.012 && Math.abs(position.getZ(index) - clipZ) < 0.025) {
-          clipX = Math.max(clipX, position.getX(index))
-        }
-      }
-    }
-    barrette = accessory(clip, BONE.head, new THREE.Vector3(clipX + 0.001, clipY, clipZ), new THREE.Euler(-0.25, 0.08, 0.35))
   }
 
   const modelScale = COMPANION_BODY_TUNING.height / template.sourceHeight
@@ -548,13 +534,14 @@ export function createCompanionBody(template: CompanionBodyTemplate): CompanionB
     bills,
     faded,
     casters,
-    gold: [bangle, barrette],
+    gold: [bangle],
     state: {
       curls: [[0.2, 0.25, 0.3, 0.35, 0.4], [0.2, 0.25, 0.3, 0.35, 0.4]],
       morph: {},
       elbow: [new THREE.Vector3(), new THREE.Vector3()],
       presence: 1,
       soft: [makeSoftPart(), makeSoftPart()],
+      hair: { angle: new THREE.Vector3(), speed: new THREE.Vector3(), head: new THREE.Quaternion(), at: new THREE.Vector3(), drift: new THREE.Vector3() },
       lastTime: -Infinity,
       footGap: [0, 0],
       armGap: [0, 0],
@@ -1164,6 +1151,7 @@ export function driveCompanionBody(body: CompanionBody, frame: CompanionBodyFram
   })
 
   followThrough(body, frame.dt, worldScale, fresh)
+  swingHair(body, frame, sceneQuaternion, worldScale, fresh)
   poseFingers(body, frame, fresh)
   body.root.updateMatrixWorld(true)
   driveFace(body, frame)
@@ -1184,6 +1172,77 @@ function angleDelta(a: number, b: number) {
 /** The slap lands: a small ripple through her seat (it rings out in a third of a second). */
 export function rippleSeat(body: CompanionBody) {
   body.state.soft[1].velocity.add(softPush.set(0, 0.07, 0.24))
+}
+
+/** The point the hair turns about, inside her skull (bind pose). */
+const HAIR_PIVOT = new THREE.Vector3(0, 1.62, -0.06)
+/** Spring of the loose hair, how far it may trail (rad: nod, turn, tilt), and how much of her head's own lean gravity takes back. */
+const HAIR = { stiffness: 58, damping: 8.5, most: [0.22, 0.42, 0.2] as const, hang: 0.45, sway: 0.028 }
+const hairTurn = new THREE.Quaternion()
+const hairLag = new THREE.Quaternion()
+const hairPush = new THREE.Vector3()
+const hairAt = new THREE.Vector3()
+const hairJolt = new THREE.Vector3()
+const hairWhole = new THREE.Quaternion()
+
+/**
+ * Her loose hair trails her head and settles after it: as the head turns it stays behind, as she moves
+ * off or lands it swings, and when she tips her head it hangs rather than sticking to it.
+ */
+function swingHair(body: CompanionBody, frame: CompanionBodyFrame, sceneQuaternion: THREE.Quaternion, worldScale: number, fresh: boolean) {
+  const head = body.bones.get(BONE.head)!
+  const bone = body.bones.get(BONE.hair)!
+  const rest = body.rest.get(bone)!
+  const { hair } = body.state
+  const { dt } = frame
+  // Her head's turn in the world, from its bind pose.
+  carryTurn(body, head, hairTurn)
+  carryPoint(body, head, HAIR_PIVOT, hairAt).multiplyScalar(1 / worldScale)
+  if (fresh || dt <= 0) {
+    hair.angle.set(0, 0, 0)
+    hair.speed.set(0, 0, 0)
+    hair.drift.set(0, 0, 0)
+  } else {
+    // How far the head turned this frame, in its own axes: the hair is left behind by that much.
+    hairLag.copy(hairTurn).invert().multiply(hair.head)
+    if (hairLag.w < 0) hairLag.set(-hairLag.x, -hairLag.y, -hairLag.z, -hairLag.w)
+    hair.angle.x += hairLag.x * 2
+    hair.angle.y += hairLag.y * 2
+    hair.angle.z += hairLag.z * 2
+    // Setting off, stopping, landing: the ends swing the other way.
+    hairPush.subVectors(hairAt, hair.at).multiplyScalar(1 / dt)
+    const jolt = hairJolt.subVectors(hairPush, hair.drift).multiplyScalar(1 / dt).clampLength(0, 14).applyQuaternion(hairLag.copy(hairTurn).invert())
+    hair.drift.lerp(hairPush, Math.min(1, dt * 20))
+    // Hanging straight: what is left of her head's nod and tilt against her shoulders is let go of.
+    hairLag.copy(sceneQuaternion).invert().multiply(hairTurn)
+    const nod = 2 * hairLag.x * hairLag.w
+    const tilt = 2 * hairLag.z * hairLag.w
+    const goal = [-nod * HAIR.hang + jolt.z * HAIR.sway, 0, -tilt * HAIR.hang - jolt.x * HAIR.sway] as const
+    const steps = Math.max(1, Math.ceil(dt * 120))
+    for (let step = 0; step < steps; step += 1) {
+      for (let axis = 0 as 0 | 1 | 2; axis < 3; axis += 1) {
+        const key = (['x', 'y', 'z'] as const)[axis]!
+        hair.speed[key] += ((goal[axis]! - hair.angle[key]) * HAIR.stiffness * dt) / steps
+        hair.speed[key] *= Math.exp((-HAIR.damping * dt) / steps)
+        hair.angle[key] += (hair.speed[key] * dt) / steps
+      }
+    }
+    hair.angle.set(
+      THREE.MathUtils.clamp(hair.angle.x, -HAIR.most[0], HAIR.most[0]),
+      THREE.MathUtils.clamp(hair.angle.y, -HAIR.most[1], HAIR.most[1]),
+      THREE.MathUtils.clamp(hair.angle.z, -HAIR.most[2], HAIR.most[2]),
+    )
+  }
+  hair.head.copy(hairTurn)
+  hair.at.copy(hairAt)
+  // On her shoulders hair gives way less than her head turns: a part of the turn stays with her chest.
+  const against = 2 * Math.atan2(frame.pose.head.y, frame.pose.head.w)
+  const lag = hairLag.setFromEuler(_euler.set(hair.angle.x, THREE.MathUtils.clamp(hair.angle.y - against * 0.16, -0.5, 0.5), hair.angle.z, 'YXZ'))
+  const whole = hairWhole.copy(hairTurn).multiply(lag)
+  // Turned about the middle of her head, wherever the bone itself sits.
+  const from = hairPush.copy(rest.modelPosition).sub(HAIR_PIVOT).applyQuaternion(whole).multiplyScalar(worldScale)
+  setWorldPosition(bone, from.add(hairAt.multiplyScalar(worldScale)))
+  setWorldQuaternion(bone, whole.multiply(rest.modelQuaternion))
 }
 
 const makeSoftPart = (): SoftPart => ({ last: new THREE.Vector3(), speed: new THREE.Vector3(), offset: new THREE.Vector3(), velocity: new THREE.Vector3() })

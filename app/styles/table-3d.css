@@ -343,6 +343,24 @@
   height: 100%;
 }
 
+/* Until the room has drawn: a picture of the same room from the same seat, so walking in never
+   shows a black screen. The live room fades in over it. (Retake it when the room changes.) */
+.table-scene[data-desktop-three='true'],
+.table-scene[data-desktop-three='true'] .desktop-3d-stage:not([data-webgl-status='error']) {
+  background: #0b0705 url('/landing/room-seat.webp') center / cover no-repeat;
+}
+
+/* The picture says it all: only a slow start gets words. */
+.three-webgl-status.is-warmup {
+  animation: warmupNote 300ms ease-out 5s backwards;
+}
+
+@keyframes warmupNote {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Ease the room in once it has actually rendered a few frames (after shader
    compiles), instead of popping in at full brightness. */
 .desktop-3d-stage .desktop-3d-canvas {

@@ -218,11 +218,64 @@ function chipFaceHeight(x: number, y: number) {
   return height
 }
 
-function createFaceNormalTexture() {
-  const size = 768
+const FACE_NORMAL_SIZE = 768
+const FACE_NORMAL_SLICE = 128
+
+/** Face relief to normals, in slices: `yield` marks where the work may pause. */
+function* faceNormalSteps(): Generator<void, THREE.DataTexture> {
+  const size = FACE_NORMAL_SIZE
   const field = new Float32Array(size * size)
-  for (let j = 0; j < size; j += 1) for (let i = 0; i < size; i += 1) field[j * size + i] = chipFaceHeight(((i + 0.5) / size) * 2 - 1, ((j + 0.5) / size) * 2 - 1)
-  return makeDataTexture(heightToNormalData(field, size, size, 1.6, false, false), size, size, { anisotropy: 8 })
+  for (let j = 0; j < size; j += 1) {
+    for (let i = 0; i < size; i += 1) field[j * size + i] = chipFaceHeight(((i + 0.5) / size) * 2 - 1, ((j + 0.5) / size) * 2 - 1)
+    if (j % FACE_NORMAL_SLICE === FACE_NORMAL_SLICE - 1) yield
+  }
+  const out = new Uint8Array(size * size * 4)
+  for (let from = 0; from < size; from += FACE_NORMAL_SLICE * 2) {
+    heightToNormalData(field, size, size, 1.6, false, false, { out, from, to: Math.min(size, from + FACE_NORMAL_SLICE * 2) })
+    yield
+  }
+  return makeDataTexture(out, size, size, { anisotropy: 8 })
+}
+
+function createFaceNormalTexture() {
+  const steps = faceNormalSteps()
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+/**
+ * Makes the chips' shared maps ahead of the first stack, pausing between slices.
+ * Call `release` once the stacks exist (they hold the maps from then on).
+ * `sliceMs` is the quickest of the equal slices: the same sums on every
+ * machine, so it says how fast this one's processor is.
+ */
+export async function prepareChipMaps(pause: () => Promise<void>): Promise<{ release: () => void; sliceMs: number }> {
+  const disposer = new Disposer()
+  const steps = faceNormalSteps()
+  let sliceMs = Infinity
+  let slices = 0
+  let step: IteratorResult<void, THREE.DataTexture>
+  for (;;) {
+    const start = performance.now()
+    step = steps.next()
+    if (slices < FACE_NORMAL_SIZE / FACE_NORMAL_SLICE) sliceMs = Math.min(sliceMs, performance.now() - start)
+    slices += 1
+    if (step.done) break
+    await pause()
+  }
+  const texture = step.value
+  let used = false
+  disposer.shared('chip-face-normal', () => {
+    used = true
+    return texture
+  })
+  if (!used) texture.dispose()
+  await pause()
+  disposer.shared('chip-face-roughness', createFaceRoughnessTexture)
+  await pause()
+  disposer.shared('chip-edge-normal', createEdgeNormalTexture)
+  return { release: disposer.dispose, sliceMs }
 }
 
 /** Roughness (G): glossy clay, slightly duller mould pattern, a smooth laminated inlay. */

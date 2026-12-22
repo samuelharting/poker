@@ -169,15 +169,17 @@ export function heightToNormalData(
   height: number,
   strength: number,
   wrapU = true,
-  wrapV = true
+  wrapV = true,
+  /** Fill only these rows of an array from an earlier call (a big map in short tasks). */
+  part?: { out: Uint8Array<ArrayBuffer>; from: number; to: number }
 ) {
-  const out = new Uint8Array(width * height * 4)
+  const out = part?.out ?? new Uint8Array(width * height * 4)
   const at = (i: number, j: number) => {
     const ci = wrapU ? (i + width) % width : Math.min(width - 1, Math.max(0, i))
     const cj = wrapV ? (j + height) % height : Math.min(height - 1, Math.max(0, j))
     return field[cj * width + ci]!
   }
-  for (let j = 0; j < height; j += 1) {
+  for (let j = part?.from ?? 0; j < (part?.to ?? height); j += 1) {
     for (let i = 0; i < width; i += 1) {
       // Sobel slopes.
       const dx = (at(i + 1, j - 1) + 2 * at(i + 1, j) + at(i + 1, j + 1) - at(i - 1, j - 1) - 2 * at(i - 1, j) - at(i - 1, j + 1)) * strength
