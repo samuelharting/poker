@@ -7,6 +7,7 @@ import type { SevenTwoBountyMode, TableState } from '@/lib/poker/types'
 import type { PresenceState } from '@/hooks/usePresence'
 import { normalizeSceneMode, type SceneMode } from '@/components/three/sceneMode'
 import { clearThreeFallback, useThreeFallback } from '@/components/three/threeFallback'
+import { useLadyLuckLook } from '@/lib/ladyLuckLook'
 import { TWO_D_LAYOUT_QUERY, useMediaQuery } from '@/lib/layoutMode'
 import { PEEK_STYLES_3D, PEEK_STYLE_3D_LABELS, usePeekStyle3D } from '@/lib/peekStyle'
 import { BLIND_SCHEDULES, type BlindScheduleId } from '@/lib/poker/blindSchedule'
@@ -148,6 +149,7 @@ function YourSettings({
   const smallScreen = useMediaQuery(TWO_D_LAYOUT_QUERY)
   const fallback = useThreeFallback()
   const [peekStyle, setPeekStyle] = usePeekStyle3D()
+  const [ladyLuckLook, setLadyLuckLook] = useLadyLuckLook()
   const [showGifs, setShowGifs] = useShowGifs()
   const rebuy = getRebuyStatus(state, yourId)
   const rebuyCash = formatRebuyCash(rebuy.amount, state.ledger?.settings.chipValue ?? 1)
@@ -197,6 +199,16 @@ function YourSettings({
             value={peekStyle}
             options={PEEK_STYLES_3D.map(style => ({ value: style, label: PEEK_STYLE_3D_LABELS[style].name, title: PEEK_STYLE_3D_LABELS[style].blurb }))}
             onChange={setPeekStyle}
+          />
+        </SettingRow>
+      )}
+      {showThreePeekStyle && (
+        <SettingRow label="Lady Luck's look" help="Only you see it. Back to New every game.">
+          <SettingChoice
+            label="Lady Luck's look"
+            value={ladyLuckLook}
+            options={[{ value: 'new', label: 'New' }, { value: 'old', label: 'Old' }]}
+            onChange={setLadyLuckLook}
           />
         </SettingRow>
       )}

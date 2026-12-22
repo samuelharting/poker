@@ -1,3 +1,4 @@
+import { readLadyLuckLook, setLadyLuckLook } from '@/lib/ladyLuckLook'
 import React, { act } from 'react'
 import { create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -286,6 +287,21 @@ describe('SettingsModal', () => {
     expect(nodeText(view.root)).not.toContain('look at your cards')
     act(() => { view.update(<SettingsModal {...props} showThreePeekStyle />) })
     for (const style of ['Thumb lift', 'Sideways', 'Pick up', 'Quick glance', 'Cupped hands']) findButton(view.root, style)
+  })
+
+  it("Lady Luck's look: New or Old, at the 3D table only", () => {
+    setLadyLuckLook('new')
+    const props = makeProps({ isHost: false })
+    const view = renderModal(props)
+    expect(nodeText(view.root)).not.toContain("Lady Luck's look")
+    act(() => { view.update(<SettingsModal {...props} showThreePeekStyle />) })
+    expect(nodeText(view.root)).toContain("Lady Luck's look")
+    expect(findButton(view.root, 'New').props['aria-pressed']).toBe(true)
+    act(() => findButton(view.root, 'Old').props.onClick())
+    expect(readLadyLuckLook()).toBe('old')
+    expect(findButton(view.root, 'Old').props['aria-pressed']).toBe(true)
+    act(() => setLadyLuckLook('new'))
+    expect(findButton(view.root, 'New').props['aria-pressed']).toBe(true)
   })
 
   it('sound: a switch, and a volume slider only while it is on', () => {

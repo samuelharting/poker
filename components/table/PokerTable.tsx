@@ -3,6 +3,7 @@
 import type { SceneMode } from '@/components/three/sceneMode'
 import dynamic from 'next/dynamic'
 import React, { type CSSProperties, memo, useState, useMemo, useCallback, useEffect, useRef } from 'react'
+import { noteLadyLuckGame } from '@/lib/ladyLuckLook'
 import type { Card, CardRevealRequest, HandHistoryEntry, TableState, SeatPlayer, LobbyPlayer, ShowCardsMode, PlayerStats } from '@/lib/poker/types'
 import {
   isAllowedEmote,
@@ -1530,6 +1531,8 @@ function PokerTableView({
   // once and swallows any repeat until the server moves the turn on, so a
   // double-click or click + key can never send two actions. If the server
   // rejects it, the lock lifts after a moment and the toast explains why.
+  // A new game starts with Lady Luck's new look, whatever was picked in the last one.
+  useEffect(() => noteLadyLuckGame(state.roomCode, state.handNumber), [state.roomCode, state.handNumber])
   const turnKey = `${state.handNumber}:${state.round ?? ''}:${state.actingPlayerId ?? ''}:${state.currentBet}:${me?.bet ?? 0}:${me?.status ?? ''}`
   const turnKeyRef = useRef(turnKey)
   turnKeyRef.current = turnKey
