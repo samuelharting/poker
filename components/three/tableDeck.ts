@@ -294,7 +294,7 @@ function placeTaken(deck: TableDeck, taken: Taken, t: number, deckScale: number,
   euler.set(0, yaw, taken.faceUp ? flip : Math.PI, 'YXZ')
   worldQuaternion.setFromEuler(euler)
   // Whatever small tilt it lay with goes in the first moment.
-  if (t < 0.1) worldQuaternion.slerpQuaternions(taken.quaternion, worldQuaternion, smooth(t / 0.1))
+  if (t < 0.1) worldQuaternion.slerp(taken.quaternion, 1 - smooth(t / 0.1))
   world.compose(point, worldQuaternion, scaleVector.setScalar(scale))
   const group = card.group
   if (group.parent) {

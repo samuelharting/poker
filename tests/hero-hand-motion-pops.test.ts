@@ -4,11 +4,8 @@ import {
   createHeroHandsAnchors,
   createHeroHandsPose,
   evaluateHeroHands,
+  HeroIdle,
   followHandPose,
-  getIdleSquareSeconds,
-  getIdleTap,
-  IDLE_SQUARE_EVERY,
-  IDLE_TAP_EVERY,
   LOSE_SECONDS,
   TURN_TAP_EVERY,
   type HeroHandsInput,
@@ -158,31 +155,17 @@ describe('hero hands: living idle', () => {
     expect(worst.d, JSON.stringify(worst)).toBeLessThan(0.16)
   })
 
-  it('squares the cards now and then, never while they are looked at, and out of step with the taps', () => {
-    const at = (time: number, extra: Partial<HeroHandsInput> = {}) => {
-      const anchors = createHeroHandsAnchors()
+  it('squares the cards only when there are some, not while they are looked at, on your turn or with reduced motion', () => {
+    const at = (extra: Partial<HeroHandsInput> = {}) => {
       const base: HeroHandsInput = {
         cue: 'ready', elapsedMs: 99999, profile: getPokerActionMotionProfile('ready', { variant: 0, wagerIntensity: 0.5 }),
-        peeking: false, winnerSeconds: -1, flickSeconds: -1, deal: null, time, drunkLevel: 0, reducedMotion: false, anchors, hasCards: true, ...extra,
+        peeking: false, winnerSeconds: -1, flickSeconds: -1, deal: null, time: 20, drunkLevel: 0, reducedMotion: false, anchors: createHeroHandsAnchors(), hasCards: true, ...extra,
       }
       return evaluateHeroHands(base, createHeroHandsPose()).left.x
     }
-    // Find a squaring and check the hand reaches toward the cards in it, and not with no cards or while looking.
-    let start = 0
-    while (getIdleSquareSeconds(start) < 0) start += 0.05
-    const mid = start + 0.35
-    // In a squaring the left hand moves only because there are cards to square; out of one, cards make no difference.
-    expect(Math.abs(at(mid) - at(mid, { hasCards: false }))).toBeGreaterThan(0.005)
-    expect(at(mid + 5)).toBeCloseTo(at(mid + 5, { hasCards: false }), 6)
-    expect(getIdleSquareSeconds(start - 1)).toBe(-1)
-    // Off with reduced motion: the pose is the plain rest.
-    expect(at(mid, { reducedMotion: true })).toBeCloseTo(at(mid + 3, { reducedMotion: true }), 6)
-    // Periods share no small common multiple with each other or the turn drum (never fall into step).
-    for (const [a, b] of [[IDLE_SQUARE_EVERY, IDLE_TAP_EVERY], [IDLE_SQUARE_EVERY, TURN_TAP_EVERY], [IDLE_TAP_EVERY, TURN_TAP_EVERY]]) {
-      const ratio = a! / b!
-      for (let n = 1; n <= 6; n += 1) expect(Math.abs(ratio * n - Math.round(ratio * n))).toBeGreaterThan(0.02)
-    }
-    expect(getIdleTap(0)).toBeGreaterThanOrEqual(0)
+    const idle = { kind: HeroIdle.Square, seconds: 0.35 }
+    expect(Math.abs(at({ idle }) - at())).toBeGreaterThan(0.005)
+    for (const still of [{ hasCards: false }, { peeking: true }, { turn: true }, { reducedMotion: true }]) expect(at({ idle, ...still })).toBeCloseTo(at(still), 6)
   })
 })
 

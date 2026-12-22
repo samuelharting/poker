@@ -145,7 +145,7 @@ import {
   RAKE_HEAP_RADIUS,
 } from './firstPersonHands'
 import { HERO_SHUFFLE, HERO_SHUFFLE_MIN_SECONDS, HERO_SHUFFLE_SECONDS } from './firstPersonShuffle'
-import { FOLD_RELEASE_AT as HERO_FOLD_RELEASE_AT, getHeroFoldTempo, getHeroPileHeight, getHeroPushStyle, getHeroRakeGather, getHeroRakePull, getPilePush, HERO_CHIP_TRICK_SECONDS, HERO_RAKE, WAGER_DEPART_SECONDS } from './firstPersonHandPose'
+import { FOLD_RELEASE_AT as HERO_FOLD_RELEASE_AT, getHeroFoldTempo, getHeroPileHeight, getHeroPushStyle, getHeroRakeGather, getHeroRakePull, getPilePush, HERO_RAKE, WAGER_DEPART_SECONDS } from './firstPersonHandPose'
 import { CHILL_BLOOM_SCALE, applySceneMode, type SceneMode } from './sceneMode'
 import { createRoomTv } from './roomTv'
 import { createRoomLeaderboardBoard } from './roomLeaderboardBoard'
@@ -2715,29 +2715,6 @@ function takeChipTrickSources(seat: SeatRuntime, rig: ChipTrickRig, near: THREE.
   }
 }
 
-/** The hero's trick column: the one nearest a point a little left of the lens (stack-group space). */
-function getHeroTrickNear(seat: SeatRuntime, camera: THREE.Camera, out: THREE.Vector3) {
-  camera.updateMatrixWorld()
-  camera.getWorldPosition(out)
-  trickAxis.setFromMatrixColumn(camera.matrixWorld, 0)
-  out.addScaledVector(trickAxis, -0.6)
-  return seat.stack.group.worldToLocal(out)
-}
-
-/** Tells the first-person hand where the trick column's top chip is on screen (NDC), lifted by `lift`. */
-function reportHeroTrickGrip(runtime: SceneRuntime, seat: SeatRuntime, rig: ChipTrickRig, lift: number) {
-  const trick = runtime.firstPersonHands.chipTrick
-  const from = rig.from[0]
-  if (!from) return
-  trickA.copy(from)
-  trickA.y += CHIP_HEIGHT / 2 + lift
-  seat.stack.group.localToWorld(trickA)
-  trickA.project(runtime.camera)
-  trick.gripX = THREE.MathUtils.clamp(trickA.x, -1, 1)
-  trick.gripY = THREE.MathUtils.clamp(trickA.y, -1, 1)
-  trick.gripOk = true
-}
-
 function boneLocal(seat: SeatRuntime, name: string, out: THREE.Vector3) {
   const bone = seat.avatar?.bones.get(name)
   if (!bone) return null
@@ -2746,14 +2723,10 @@ function boneLocal(seat: SeatRuntime, name: string, out: THREE.Vector3) {
 }
 
 function animateChipTricks(runtime: SceneRuntime, time: number, delta: number) {
-  // The hero's own trick runs on the first-person hands' clock (firstPersonHands chipTrick).
-  const heroTrick = runtime.firstPersonHands.chipTrick
-  heroTrick.enabled = chipTricksEnabled
   for (const seat of runtime.seats.values()) {
     const state = seat.animator
-    const hero = seat.isHero ? heroTrick : null
-    const trickAt = hero ? hero.at : state.chipTrickAt
-    const active = Number.isFinite(trickAt) && (hero ? seat.stack.group.visible : seat.root.visible && !seat.isHero && Boolean(seat.avatar))
+    const trickAt = state.chipTrickAt
+    const active = Number.isFinite(trickAt) && seat.root.visible && !seat.isHero && Boolean(seat.avatar)
     let rig = chipTrickRigs.get(seat)
     if (!active && (!rig || rig.carry <= 0.001)) continue
     if (!rig) {
@@ -2766,18 +2739,17 @@ function animateChipTricks(runtime: SceneRuntime, time: number, delta: number) {
       // A new trick: the column nearest the hand.
       releaseChipTrickSources(rig, true)
       rig.startedAt = trickAt
-      rig.kind = hero ? hero.kind : state.chipTrickKind
+      rig.kind = state.chipTrickKind
       rig.count = seat.stackFx.count
       rig.abort = undefined
       const side = seat.anchors.stack[0] < seat.anchors.cards[0] ? 'L' : 'R'
-      // (The hero's right hand comes in from the left of the stack: the front-left column.)
-      const hand = hero ? getHeroTrickNear(seat, runtime.camera, trickA) : boneLocal(seat, `Wrist${side}`, trickA) ?? trickA.set(0, 0, 0)
+      const hand = boneLocal(seat, `Wrist${side}`, trickA) ?? trickA.set(0, 0, 0)
       takeChipTrickSources(seat, rig, hand, CHIP_TRICK_CHIPS)
       rig.chips.forEach((chip, index) => {
         const source = rig!.sources[index]
         chip.userData.denomination = source ? Number(source.userData.denomination ?? 0) : 0
       })
-      if (rig.sources.length > 0 && !hero) {
+      if (rig.sources.length > 0) {
         // The animator puts the finger pads on the column's top chip (seat space).
         trickA.copy(rig.from[0]!)
         trickA.y += CHIP_HEIGHT / 2
@@ -2793,18 +2765,14 @@ function animateChipTricks(runtime: SceneRuntime, time: number, delta: number) {
       releaseChipTrickSources(rig, false)
       rig.carry = 0
       for (const chip of rig.chips) chip.visible = false
-      if (active && hero) {
-        hero.at = Number.NEGATIVE_INFINITY
-        hero.gripOk = false
-        hero.next = time + 20
-      } else if (active) {
+      if (active) {
         // (No column to take from, or the stack moved: not again for a while, not every frame.)
         state.chipTrickAt = Number.NEGATIVE_INFINITY
         state.nextChipTrickAt = time + 20
       }
       continue
     }
-    const duration = hero ? HERO_CHIP_TRICK_SECONDS[rig.kind] ?? 4.6 : CHIP_TRICK_SECONDS[rig.kind] ?? 6
+    const duration = CHIP_TRICK_SECONDS[rig.kind] ?? 6
     const target = active ? getChipTrickCarry(elapsed, duration) : 0
     // Eased toward the timeline; an interrupted trick sets its chips down in a few tenths.
     rig.carry += (target - rig.carry) * (1 - Math.exp(-delta * 16))
@@ -2813,7 +2781,6 @@ function animateChipTricks(runtime: SceneRuntime, time: number, delta: number) {
     // The proxies lie exactly over the real chips until they lift: the swap shows nothing.
     const held = carry > 0.01
     for (const source of rig.sources) source.visible = !held
-    if (hero && active) reportHeroTrickGrip(runtime, seat, rig, held ? (CHIP_TRICK_LIFT[rig.kind] ?? 0.07) * carry * getChipTrickLift(rig.kind, elapsed - CHIP_TRICK_HOLD_AT, 0, rig.sources.length) : 0)
     if (!held) {
       for (const chip of rig.chips) chip.visible = false
       // (Not while the trick runs: its first second, the reach, has the chips still on the stack.)
