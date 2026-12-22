@@ -2408,7 +2408,7 @@ function animateTableDeck(
     !view.communityCards.some(card => card.rabbit)) {
     startGather(deck, view.handNumber, time, runtime.seats.values(), next, runtime.firstPersonHands.root.visible ? runtime.firstPersonHands.cards : [])
     syncBoardFromView(runtime, view, highlighted)
-    if (next && !next.isHero && next.avatar && !next.passedOut && !view.players.find(player => player.id === next.playerId)?.awayLabel) {
+    if (next && !next.isHero && next.avatar && !next.move && !next.passedOut && !view.players.find(player => player.id === next.playerId)?.awayLabel) {
       runtime.dealer = createShuffle(next, time, GATHER_SECONDS, SHUFFLE_SECONDS)
     }
     if (heroShuffles && startHeroShuffle(hands, deck.shuffleAt, deck.dueAt - deck.shuffleAt - 0.1)) {
