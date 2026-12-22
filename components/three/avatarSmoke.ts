@@ -644,6 +644,8 @@ export function stepSeatSmoke(state: SeatSmokeState, roster: SmokeRoster, input:
   if (state.lit) state.burn = Math.min(1, state.burn + input.delta * (0.007 + 0.03 * state.value.glow))
 }
 
+const TRAY_ELBOW_IN = 0.7
+
 /** Springs every channel toward its goal (critically damped, closed form: stable at any frame time). */
 export function stepSmokeSprings(state: SeatSmokeState, delta: number, snap = false) {
   const dt = Math.min(0.1, Math.max(0, delta))
@@ -771,6 +773,8 @@ export function applySmokePose(state: SeatSmokeState, pose: AvatarPose, anchors:
     pose.elbowOut *= 1 - own
     pose.elbowUp *= 1 - own
     pose.headFollow *= 1 - own
+    // Over to the ashtray the elbow stays down by the chair's arm, not out like a wing.
+    pose.hangL = Math.max(pose.hangL, TRAY_ELBOW_IN * own * (tr + pk))
   }
 
   if (ownR >= 0.001) {

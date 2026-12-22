@@ -103,6 +103,20 @@ describe('opponents\' arms', { timeout: 120_000 }, () => {
     }
   })
 
+  it('a hand drawn slowly up to the face and past its middle never jumps to the other side', () => {
+    clearDev()
+    const sim = new ArmSeat('male-adult-18', 5)
+    let t = 0
+    sim.overlay = pose => {
+      const head = sim.at('Head')
+      pose.handL = [head.x + 0.1, head.y + 0.13, head.z - 0.42 + 0.3 * (0.5 - 0.5 * Math.cos(t * 1.4))]
+    }
+    for (let i = 0; i < 90; i += 1) sim.step()
+    const record = new ArmRecorder(sim)
+    for (; t < 9; t += DT) { sim.step(); record.add(t, ['L']) }
+    expect(record.report.speed, record.report.when.speed).toBeLessThan(1.6)
+  })
+
   it('folded, the forearms stay on the rail and out of the body', () => {
     clearDev()
     const sim = new ArmSeat('male-adult-04', 3)

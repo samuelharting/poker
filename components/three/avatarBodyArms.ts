@@ -512,7 +512,9 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
       const across = guardRadius * guardRadius - faceGuardOffset.y * faceGuardOffset.y - faceGuardOffset.z * faceGuardOffset.z
       if (across > 0) {
         const clearX = Math.sqrt(across)
-        if (faceGuardOffset.x * out < clearX) ikTarget.x = faceGuardCenter.x + out * clearX
+        // (Faded in over the sphere's edge. A hand at the lips with its target past the middle of the face
+        // was thrown to the other side of the mouth, elbow and all, the moment a lean carried it out of the guard.)
+        if (faceGuardOffset.x * out < clearX) ikTarget.x += (faceGuardCenter.x + out * clearX - ikTarget.x) * smoothstep(0, 0.4 * guardRadius * guardRadius, across)
       }
     }
     ikTarget.applyMatrix4(root.matrixWorld)
