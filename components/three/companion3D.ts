@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { ThreeActionCue, ThreeTableViewModel } from './tableViewModel'
 import { FELT_TOP_Y, RAIL_WIDTH } from './tableArt'
 import { TABLE_FELT_SEMI_AXIS_X, TABLE_FELT_SEMI_AXIS_Z } from './tableWagerLayout'
+import { applyCompanionLook, getCompanionLookTextures, loadCompanionLook, type CompanionLook } from './companionLook'
 import {
   getLadyLuckMoodContext,
   hashLadyLuckSeed,
@@ -119,6 +120,17 @@ export interface CompanionOptions {
   deferBody?: boolean
 }
 
+/** Where the picked look comes from (lib/ladyLuckLook.ts). */
+export interface CompanionLookSource {
+  read: () => 'new' | 'old'
+  subscribe: (listener: () => void) => () => void
+  /** The other look could not be loaded: she keeps the one she has. */
+  failed: () => void
+  /** Gets the look's pictures onto the GPU a bit per frame, then calls `ready`. Left out: they go up on first draw. */
+  prepare?: (textures: THREE.Texture[], ready: () => void) => void
+  load?: () => Promise<CompanionLook>
+}
+
 interface CompanionBodySlot {
   status: 'off' | 'loading' | 'live' | 'failed'
   body: CompanionBody | null
@@ -134,6 +146,8 @@ interface CompanionBodySlot {
    * (it shows the body); without a hook the body attaches at once.
    */
   linkBeforeAttach?: ((root: THREE.Object3D, attach: () => void) => void) | null
+  /** The look the player picked, and the other look once it is loaded and ready to show. */
+  look?: { source: CompanionLookSource; stop: () => void; old: CompanionLook | null; loading: boolean }
 }
 
 /** Longest a summon waits off screen for the deferred body before she enters as the toon. */
@@ -1870,7 +1884,56 @@ export function requestCompanionBody(runtime: CompanionRuntime): void {
   startRealisticBody(runtime, url)
 }
 
+/** She wears the picked look from now on, and changes on the spot when the pick changes. */
+export function followCompanionLook(runtime: CompanionRuntime, source: CompanionLookSource): void {
+  runtime.body.look?.stop()
+  runtime.body.look = { source, stop: source.subscribe(() => syncCompanionLook(runtime)), old: null, loading: false }
+  syncCompanionLook(runtime)
+}
+
+function syncCompanionLook(runtime: CompanionRuntime) {
+  const slot = runtime.body
+  const { look } = slot
+  if (!look || slot.disposed) return
+  const fail = (error: unknown) => {
+    console.warn('Lady Luck: the other look is unavailable, she keeps this one.', error)
+    if (slot.body) applyCompanionLook(slot.body, null)
+    look.source.failed()
+  }
+  if (look.source.read() === 'new') {
+    if (slot.body) applyCompanionLook(slot.body, null)
+    return
+  }
+  if (look.old) {
+    if (!slot.body) return
+    try {
+      applyCompanionLook(slot.body, look.old)
+    } catch (error) {
+      fail(error)
+    }
+    return
+  }
+  if (look.loading) return
+  look.loading = true
+  // She stays as she is until all of it is here and on the GPU.
+  ;(look.source.load ?? loadCompanionLook)()
+    .then(old => new Promise<CompanionLook>(resolve => {
+      if (look.source.prepare) look.source.prepare(getCompanionLookTextures(old), () => resolve(old))
+      else resolve(old)
+    }))
+    .then(old => {
+      look.old = old
+      look.loading = false
+      if (slot.look === look) syncCompanionLook(runtime)
+    })
+    .catch(error => {
+      look.loading = false
+      if (!slot.disposed && slot.look === look) fail(error)
+    })
+}
+
 export function disposeCompanion(runtime: CompanionRuntime): void {
+  runtime.body.look?.stop()
   // The GLB body first (its geometry and textures stay with the loader's cache).
   runtime.body.disposed = true
   detachRealisticBody(runtime)
@@ -1961,6 +2024,7 @@ function attachRealisticBody(runtime: CompanionRuntime, body: CompanionBody) {
   try {
     group.add(body.root)
     slot.body = body
+    syncCompanionLook(runtime)
     slot.hidden = rig.model.children.filter(child => child.visible)
     slot.hidden.forEach(child => { child.visible = false })
     slot.status = 'live'

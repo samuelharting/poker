@@ -86,6 +86,8 @@ const TEXTURE_RULES = [
   [/^lady-luck$/, /^body_color$/, { quality: 92 }],
   [/^lady-luck$/, /^(body|head)_roughness$/, { data: true }],
   [/^lady-luck$/, /./, null],
+  // Her old look (scripts/lady-luck-old-look.mjs) writes its maps at the size it ships.
+  [/^lady-luck-old-look$/, /./, null],
   // The four players (male-*, business-*): roughness in steps of 8/255 and the
   // body colour re-encoded at q90 (it was stored at a higher lossy quality).
   // Checked same-camera, one change at a time, against the previous build (face

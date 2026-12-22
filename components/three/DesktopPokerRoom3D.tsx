@@ -191,6 +191,7 @@ import { RoomLife, exposeRoomLifeDev } from './roomLife'
 import {
   createCompanion,
   requestCompanionBody,
+  followCompanionLook,
   setCompanionBodyLinker,
   disposeCompanion,
   getCompanionBubbleAnchor,
@@ -218,6 +219,7 @@ import { PUNCH_FOLLOW_END, PUNCH_STAND_END, PUNCH_TARGET_DAZED_END, PUNCH_TARGET
 import type { DrinkEvent } from '@/lib/drinks'
 import { isConstrainedDevice } from '@/lib/roomAssets'
 import { applySlapPose } from './avatarSlap'
+import { readLadyLuckLook, setLadyLuckLook, subscribeLadyLuckLook } from '@/lib/ladyLuckLook'
 import { applyHeroSlap } from './firstPersonSlap'
 import { isSlapFree, type SlapCue } from './companionSlap'
 import { groupDigits } from '@/lib/formatChips'
@@ -6334,6 +6336,23 @@ function* createSceneRuntime(
         primeSkinnedBounds(root)
         attach()
       })
+    })
+  }
+  if (companion) {
+    followCompanionLook(companion, {
+      read: readLadyLuckLook,
+      subscribe: subscribeLadyLuckLook,
+      failed: () => setLadyLuckLook('new'),
+      // One picture a frame: changing looks never holds the table up.
+      prepare: (textures, ready) => {
+        const pending = [...textures]
+        const step = () => {
+          if (runtime.disposed) return
+          if (uploadTextures(renderer, pending, 0) > 0) window.requestAnimationFrame(step)
+          else ready()
+        }
+        window.requestAnimationFrame(step)
+      },
     })
   }
   /**

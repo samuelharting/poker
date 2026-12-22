@@ -12,26 +12,9 @@ import sys
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter
+from lady_luck_face_tools import curve, low, smooth, to_lab, to_rgb
 
 work = sys.argv[1]
-
-
-def smooth(x, a, b):
-    t = np.clip((x - a) / (b - a), 0, 1)
-    return t * t * (3 - 2 * t)
-
-
-def curve(x, keys):
-    """Smooth monotone-ish curve through (x, value) keys (cubic Hermite, flat at both ends)."""
-    kx, ky = np.array(keys, dtype=float).T
-    slope = np.zeros(len(kx))
-    d = np.diff(ky) / np.diff(kx)
-    slope[1:-1] = np.where(d[:-1] * d[1:] > 0, 2 * d[:-1] * d[1:] / np.where(d[:-1] + d[1:] == 0, 1, d[:-1] + d[1:]), 0)
-    i = np.clip(np.searchsorted(kx, x) - 1, 0, len(kx) - 2)
-    h = kx[i + 1] - kx[i]
-    t = np.clip((x - kx[i]) / h, 0, 1)
-    return (ky[i] * (2 * t ** 3 - 3 * t ** 2 + 1) + slope[i] * h * (t ** 3 - 2 * t ** 2 + t)
-            + ky[i + 1] * (-2 * t ** 3 + 3 * t ** 2) + slope[i + 1] * h * (t ** 3 - t ** 2))
 
 
 # Heights (metres): nose base 1.566, upper lip 1.5545, teeth 1.5465 to 1.538, lower lip 1.526, chin 1.497.
@@ -68,26 +51,6 @@ warp_mesh('face')
 warp_mesh('oldhead')
 
 # --- colour ------------------------------------------------------------------------------------------------
-M = np.array([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]])
-WHITE = np.array([0.95047, 1.0, 1.08883])
-
-
-def to_lab(rgb):
-    c = rgb / 255
-    c = np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92)
-    t = (c @ M.T) / WHITE
-    f = np.where(t > 0.008856, np.cbrt(t), 7.787 * t + 16 / 116)
-    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
-
-
-def to_rgb(lab):
-    fy = (lab[..., 0] + 16) / 116
-    f = np.stack([fy + lab[..., 1] / 500, fy, fy - lab[..., 2] / 200], -1)
-    t = np.where(f ** 3 > 0.008856, f ** 3, (f - 16 / 116) / 7.787) * WHITE
-    c = np.clip(t @ np.linalg.inv(M).T, 0, None)
-    return np.clip(np.where(c > 0.0031308, 1.055 * np.power(c, 1 / 2.4) - 0.055, c * 12.92), 0, 1) * 255
-
-
 image = np.asarray(Image.open(f'{work}/face_color.webp').convert('RGB')).astype(np.float64)
 size = image.shape[0]
 a, b = np.meshgrid((np.arange(size) + 0.5) / size * 103 - 51.5, 47.5 - (np.arange(size) + 0.5) / size * 106)
@@ -103,10 +66,6 @@ opening = smooth(topInner - b, -0.25, 0.15) * smooth(b - lowInner, -0.25, 0.15) 
 lips = inMouth * (1 - opening)
 band = np.exp(-0.5 * ((b - 12.2) / 2.6) ** 2) * smooth(aa, 3.5, 6) * (1 - smooth(aa, 25, 29))
 skin = (1 - eye) * (1 - inMouth)
-
-
-def low(values, mask, sigma):
-    return gaussian_filter(values * mask, sigma) / np.maximum(gaussian_filter(mask, sigma), 1e-3)
 
 
 face = skin * (aa < 40) * (b > -40) * (b < 34)
