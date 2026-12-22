@@ -170,7 +170,6 @@
 .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-panel {
   border-color: rgba(116, 232, 189, 0.7);
   box-shadow: var(--shadow-2), 0 0 0 3px rgba(116, 232, 189, 0.16), 0 0 26px rgba(116, 232, 189, 0.3);
-  animation: seat-acting-pulse 1.4s var(--ease-out) infinite;
 }
 
 .desktop-3d-stage .cinematic-seat.is-acting .cinematic-seat-meta small {
@@ -205,16 +204,6 @@
 .desktop-3d-stage .cinematic-seat.is-selected .cinematic-seat-panel {
   border-color: var(--c-brass-400);
   box-shadow: var(--shadow-2), var(--glow-brass);
-}
-
-@keyframes seat-acting-pulse {
-  0%,
-  100% {
-    box-shadow: var(--shadow-2), 0 0 0 3px rgba(116, 232, 189, 0.16), 0 0 22px rgba(116, 232, 189, 0.24);
-  }
-  50% {
-    box-shadow: var(--shadow-2), 0 0 0 5px rgba(116, 232, 189, 0.08), 0 0 34px rgba(116, 232, 189, 0.42);
-  }
 }
 
 /* Revealed opponent cards sit above the plate; face-down backs are shown on
@@ -270,42 +259,6 @@
 .desktop-3d-stage .cinematic-seat .cinematic-hole-cards i small {
   font-size: 16px;
   line-height: 1;
-}
-
-/* Bet label anchored to the chips on the felt ------------------------------ */
-
-.desktop-3d-stage .cinematic-seat .cinematic-seat-bet {
-  /* Follows the 3D chips every frame via transform (no relayout). */
-  position: absolute;
-  left: 50%;
-  top: 100%;
-  right: auto;
-  bottom: auto;
-  padding: 3px 9px;
-  border: 1px solid rgba(242, 199, 102, 0.55);
-  border-radius: var(--r-pill);
-  background: rgba(10, 17, 18, 0.88);
-  color: var(--c-brass-200);
-  font-family: var(--font-display);
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, -50%);
-  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.4);
-  pointer-events: none;
-  animation: seat-bet-in 360ms var(--ease-pop) both;
-}
-
-@keyframes seat-bet-in {
-  from {
-    opacity: 0;
-    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, -30%) scale(0.8);
-  }
-  to {
-    opacity: 1;
-    transform: translate(var(--bet-x, 0px), var(--bet-y, 40px)) translate(-50%, -50%);
-  }
 }
 
 /* Chat / reaction bubble above the plate */
@@ -718,10 +671,6 @@
   z-index: 2;
 }
 
-.desktop-3d-stage .cinematic-seat.is-edge-pinned .cinematic-seat-bet {
-  display: none;
-}
-
 /* Drawn plate icons (shot glass, beer mug): SVG from popIcons.ts, never emoji. */
 .desktop-3d-stage .cinematic-seat .plate-icon {
   display: block;
@@ -896,39 +845,6 @@
   border-bottom: 2px solid var(--bet-edge);
   background: var(--bet-bg);
   transform: translateX(-50%) rotate(45deg);
-}
-
-.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-kind='blind'] {
-  --bet-bg: rgba(9, 13, 15, 0.86);
-  --bet-edge: rgba(255, 255, 255, 0.4);
-  --bet-ink: #eef2f3;
-  --bet-tag: rgba(255, 255, 255, 0.6);
-  font-size: clamp(13px, 0.92vw, 17px);
-}
-
-.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-kind='call'] {
-  --bet-edge: #9fd8ff;
-  --bet-tag: #9fd8ff;
-  --bet-glow: rgba(120, 200, 255, 0.55);
-}
-
-.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-kind='bet'],
-.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-kind='raise'] {
-  --bet-bg: #f6c548;
-  --bet-ink: #1b1204;
-  --bet-edge: #fff3c9;
-  --bet-tag: rgba(45, 28, 0, 0.78);
-  --bet-glow: rgba(255, 205, 80, 0.75);
-  background: linear-gradient(180deg, #ffd977, #eeb22e);
-}
-
-.table-scene[data-desktop-three='true'] .desktop-3d-stage .cinematic-seat .cinematic-seat-bet[data-kind='allin'] {
-  --bet-bg: #d8232f;
-  --bet-ink: #ffffff;
-  --bet-edge: #ffd9dc;
-  --bet-glow: rgba(255, 70, 80, 0.8);
-  background: linear-gradient(180deg, #ff4f59, #c41a26);
-  font-size: clamp(16px, 1.2vw, 23px);
 }
 
 /* A bet or raise lands: the label pops and flashes once (about 0.8 s). */

@@ -317,7 +317,6 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 
   /* Run it twice: small cards, winners beside their run, no second summary. */
   .room-shell .mobile-arena > .mobile-board-zone[data-board-count='twice'] {
-    top: 62px;
     height: auto;
   }
 

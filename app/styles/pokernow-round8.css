@@ -31,15 +31,8 @@
   z-index: 5;
   top: auto;
   right: 7px;
-  bottom: -8px;
   left: auto;
-  padding: 1px 6px 0;
-  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 999px;
-  background: #16181b;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
-  font-size: 9px;
-  line-height: 13px;
   white-space: nowrap;
 }
 
@@ -48,17 +41,10 @@
   left: 7px;
 }
 
-/* Top seat: its bet hangs under the middle of the box, so the tag tucks
-   up a little higher on the corner (its cards and the eye are on top). */
-.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat='4'] .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
-  bottom: -4px;
-}
-
 /* "Ask / see their cards" eye: it sat on the seat disc. It now rides on the
    seat's own card backs (the thing it asks to see), and the peeking eye
    steps up above it so the table still sees a peek. */
 .room-shell[data-skin='pn'] .table-scene .mobile-arena [data-vseat] .mobile-edge-seat > .mobile-card-reveal-control {
-  top: -19px;
   right: auto;
   bottom: auto;
   left: var(--pn-cards-x, 50%);
@@ -182,7 +168,6 @@
   width: max-content;
   max-width: 92%;
   min-height: 0;
-  padding: 6px 18px 7px;
   border: 2px solid #ff6b4a;
   border-radius: 10px;
   background:

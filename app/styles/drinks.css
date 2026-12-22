@@ -494,8 +494,7 @@
 /* Card faces never get a ghosted second rank/suit: a doubled "J" reads as
    an extra jack. Blur and sway are fine; a copied face is not. */
 :root[data-drunk-tier] :is(
-  .card, .card-container, .cinematic-hole-cards, .run-it-twice-board-cards,
-  .table-rabbit-tag, .mobile-rabbit-tag, .trip-board-strip, .player-held-cards
+  .card, .card-container, .cinematic-hole-cards, .trip-board-strip, .player-held-cards
 ) {
   text-shadow: none;
 }
@@ -554,11 +553,6 @@
 
 .drunk-vision[data-tier='buzzed'] .drunk-vignette {
   opacity: calc(0.35 + var(--drunk-phase) * 0.25);
-}
-
-/* Hiccups (level 6+) */
-:root[data-drunk-hiccup] .room-shell {
-  animation: drunk-hiccup 540ms var(--ease-out);
 }
 
 /* Wobbly action buttons (level 6+). Still clickable, just unsteady. */
@@ -630,15 +624,6 @@
   }
 }
 
-@keyframes drunk-hiccup {
-  0% { translate: 0 0; scale: 1; }
-  14% { translate: 0 -10px; scale: 1.012; }
-  30% { translate: 4px 5px; scale: 0.996; }
-  46% { translate: -4px -3px; }
-  64% { translate: 2px 1px; }
-  100% { translate: 0 0; scale: 1; }
-}
-
 @keyframes drunk-button-wobble {
   0%, 100% { rotate: 0deg; translate: 0 0; }
   30% { rotate: -1.6deg; translate: -2px 1px; }
@@ -694,7 +679,6 @@
   }
 
   :root[data-drunk-tier] :is(.desktop-3d-stage, .mobile-poker-field > :not(.mobile-hero-lane), .mobile-hero-lane, .own-hand-area),
-  :root[data-drunk-hiccup] .room-shell,
   :root[data-drunk-wobble] :is(.mobile-main-action, .bet-action-row .btn-action),
   .mobile-edge-seat-position:has(.seat-drink-badge[data-wobble]) .mobile-seat-puck,
   .seat-position:has(.seat-drink-badge[data-wobble]) > :first-child {

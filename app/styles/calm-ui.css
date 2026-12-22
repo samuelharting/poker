@@ -216,8 +216,7 @@
   .table-waiting-banner,
   .own-hand-peek-hint,
   .showdown-table-sequence-copy,
-  .mobile-between-hands-dock,
-  .rabbit-hunt-dock {
+  .mobile-between-hands-dock {
     animation: none !important;
     transition-duration: 0.01ms !important;
   }

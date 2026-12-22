@@ -247,11 +247,6 @@
   transform: translateY(-8px) scale(1.045);
 }
 
-[data-layout='2d'] .mobile-hero-lane .own-hand-peek-hint {
-  bottom: -4px;
-  font-size: 10px;
-}
-
 /* Folded mid-hand: still peekable, but the lane dims as before. */
 [data-layout='2d'] .mobile-hero-lane .own-hand-area.is-folded .own-card-row.is-peeking .own-card-slot {
   opacity: 0.8;

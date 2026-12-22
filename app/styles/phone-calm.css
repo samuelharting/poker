@@ -269,7 +269,6 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
   font: 800 var(--calm-fs-l) / 1 var(--font-ui);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
-  animation: pnBetIn 140ms ease-out both;
 }
 
 .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-bet-indicator::before {

@@ -371,7 +371,6 @@
 }
 
 .table-scene .betting-tray.action-area .btn-action.action-slot:active:not(:disabled) {
-  transform: none;
   filter: brightness(1.12);
 }
 
@@ -522,7 +521,6 @@
 /* Prompts that come and go (show-cards consent, run it twice, rabbit hunt)
    float at the top of the table, under the top bar: they never push the
    table, and never sit on the action band, the board or your cards. */
-.room-shell .table-scene[data-layout='2d'] > .rabbit-hunt-dock,
 .room-shell .table-scene[data-layout='2d'] > .run-it-twice-prompt,
 .room-shell .table-scene[data-layout='2d'] > .card-reveal-consent {
   position: absolute;
@@ -764,17 +762,12 @@
   font-size: 10px;
 }
 
-.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot:active:not(:disabled) {
-  transform: none;
-}
-
 /* Chill on a wide screen: the same band, centred and narrower. */
 
 @media (prefers-reduced-motion: reduce) {
   .table-scene .action-area,
   .table-scene .action-area *,
   .table-scene .action-area-tip,
-  .room-shell .table-scene[data-layout='2d'] > .rabbit-hunt-dock,
   .room-shell .table-scene[data-layout='2d'] > .run-it-twice-prompt,
   .room-shell .table-scene[data-layout='2d'] > .card-reveal-consent {
     animation: none !important;
@@ -851,9 +844,6 @@
    card row as the anchor there too (pot / result above it and the showdown
    caption below hang off it), so those changing size never move the cards. */
 @container arena (min-height: 340px) and (max-height: 479.98px) {
-  .mobile-arena > .mobile-board-zone {
-    translate: 0 calc(-50% + 16px);
-  }
 
   .mobile-arena > .mobile-board-zone > .mobile-board-header,
   .mobile-arena > .mobile-board-zone > .mobile-board-footer {
@@ -903,8 +893,7 @@
    own row above it in that column (in flow there, so nothing overlaps). */
 @media (max-width: 1023px) and (orientation: landscape), (hover: none) and (pointer: coarse) and (orientation: landscape) {
   .room-shell .table-scene[data-layout='2d'] > .run-it-twice-prompt,
-  .room-shell .table-scene[data-layout='2d'] > .card-reveal-consent,
-  .room-shell .table-scene[data-layout='2d'] > .rabbit-hunt-dock {
+  .room-shell .table-scene[data-layout='2d'] > .card-reveal-consent {
     position: relative;
     inset: auto;
     grid-column: 2;
@@ -926,15 +915,10 @@
 
 /* Chill on a wide screen: sizing on the left, the three slots on the right,
    one fixed-height band. */
-.room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] {
-  --action-band-h: 122px;
-}
 
 .room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] > .mobile-betting-panel.action-area {
-  width: min(100%, 760px);
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   grid-template-rows: 30px 70px;
-  column-gap: 12px;
 }
 
 .room-shell .table-scene[data-layout='2d'][data-chill-wide='true'] > .mobile-betting-panel.action-area > .action-area-head {
