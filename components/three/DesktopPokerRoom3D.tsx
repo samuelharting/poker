@@ -5471,6 +5471,8 @@ function animateSeat(
       // Turned over, the stock bows after the edge it is lifted by and never cuts the felt.
       const bend = turning && showdownFlip ? showdownFlipSample.bend : 0
       const bendLift = turning ? getTurnedCardLift(flip, bend) : 0
+      // The two are turned clear of each other, then lie overlapped again.
+      const apart = turning && showdownFlip ? HOLE_CARD_SPREAD * 0.75 * Math.sin(Math.PI * Math.pow(flipT, 0.7)) : 0
       const holeCard = seat.holeCards[index]
       const travel = 1 - cardEase
       // (It was in the dealer's fingers, or on top of the deck, the frame before: it leaves full size.)
@@ -5499,7 +5501,7 @@ function animateSeat(
       }
       const side = index === 0 ? -1 : 1
       card.position.set(
-        baseX * cardEase + fromX * travel + side * foldSpread * FOLD_CARD_DRIFT,
+        baseX * cardEase + fromX * travel + side * (foldSpread * FOLD_CARD_DRIFT + apart),
         index * HOLE_CARD_STACK_GAP + flipArc + fromY * dealt.height + dealt.lift + HOLE_CARD_WIDTH * bendLift,
         fromZ * travel + Number(card.userData.baseZ ?? 0) * (1 - square) * cardEase
       )

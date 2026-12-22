@@ -15,7 +15,7 @@ import { FELT_TOP_Y } from './tableArt'
 
 /** Layers the deck is drawn with (each stands for two cards of the 52). */
 export const DECK_LAYERS = 26
-const LAYER_GAP = 0.0135
+const LAYER_GAP = 0.0102
 /** From the first card swept in to the deck lying whole, and the riffle after it. */
 export const GATHER_SECONDS = 1.15
 export const SHUFFLE_SECONDS = 0.95
@@ -47,8 +47,8 @@ export interface DeckLayerPose { x: number; y: number; z: number; yaw: number; r
  */
 export function getDeckLayer(index: number, count: number, shuffle: number, out: DeckLayerPose): DeckLayerPose {
   // Never perfectly square: each card has its own hair of slop.
-  const slopX = (((index * 7919) % 13) / 12 - 0.5) * 0.035
-  const slopZ = (((index * 104729) % 11) / 10 - 0.5) * 0.035
+  const slopX = (((index * 7919) % 13) / 12 - 0.5) * 0.024
+  const slopZ = (((index * 104729) % 11) / 10 - 0.5) * 0.024
   out.x = slopX
   out.y = index * LAYER_GAP
   out.z = slopZ
