@@ -12,6 +12,7 @@ import sys
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter
+from scipy.spatial import cKDTree
 from lady_luck_face_tools import curve, low, smooth, to_lab, to_rgb
 
 work = sys.argv[1]
@@ -50,6 +51,119 @@ def warp_mesh(name):
 warp_mesh('face')
 warp_mesh('oldhead')
 
+
+# --- a grown woman ---------------------------------------------------------------------------------------------
+# (Owner, 2026-12-21: she must read as 25 to 28, nobody may guess under 23.) The same person, a few years on from a
+# girl's round face: slimmer cheeks, cheekbones and a jaw to see, a slightly longer face, a calmer smile. Measured on
+# the face map, where the edges of her lips are known. The rim stays put, so head, neck and hair fit as before.
+def grow_up():
+    p = np.fromfile(f'{work}/face-pos-out.f32', np.float32).reshape(-1, 3).astype(np.float64)
+    n = np.fromfile(f'{work}/face-nrm-out.f32', np.float32).reshape(-1, 3).astype(np.float64)
+    uv = np.fromfile(f'{work}/face-uv.f32', np.float32).reshape(-1, 2).astype(np.float64)
+    t = np.fromfile(f'{work}/face-index.i32', np.int32).reshape(-1, 3)
+    aa, b = np.abs(uv[:, 0] * 103 - 51.5), 47.5 - uv[:, 1] * 106
+    _, same = np.unique(np.round(p, 6), axis=0, return_inverse=True)
+    same = same.ravel()
+    count = same.max() + 1
+    pairs = np.sort(np.vstack([same[t[:, [0, 1]]], same[t[:, [1, 2]]], same[t[:, [2, 0]]]]), axis=1)
+    pairs, uses = np.unique(pairs, axis=0, return_counts=True)
+    # The teeth and the lining of the mouth are a sheet of their own behind the lips: they stay.
+    group = np.arange(count)
+
+    def find(k):
+        while group[k] != k:
+            group[k] = group[group[k]]
+            k = group[k]
+        return k
+    for one, two in pairs:
+        group[find(two)] = find(one)
+    owner = np.array([find(k) for k in same])
+    skin = owner == np.bincount(owner).argmax()
+    x, y, z = p.T
+    ax, side = np.abs(x), np.sign(x)
+    front = smooth(z, -0.045, 0.018) * skin
+    q = p.copy()
+    # The smile comes about half way back to rest: less teeth, the corners still up.
+    top = np.interp(aa, [0, 2, 4, 6, 8, 10, 12, 13.2, 14.2], [-20.15, -20.30, -20.62, -21.12, -21.70, -22.32, -22.90, -23.30, -23.65])
+    low_ = np.interp(aa, [0, 4, 8, 10, 12, 13.2, 14.2], [-24.38, -24.44, -24.58, -24.58, -24.42, -24.12, -23.65])
+    r = np.clip(aa / 14.3, 0, 1)
+    lip_top, lip_low = -17.7 - 5.7 * r ** 1.9, -28.7 + 5.3 * r ** 2.6
+    shut = (top - low_) * 0.00297 * CALMER * (1 - smooth(aa, 13.5, 22))
+    middle = (top + low_) / 2
+    down = np.where(b > middle, 1 - 0.3 * smooth(b, top, lip_top) - 0.7 * smooth(b, lip_top, -13.8), 0)
+    up = np.where(b <= middle, 1 - 0.15 * smooth(-b, -low_, -lip_low) - 0.85 * smooth(-b, -lip_low, 36), 0)
+    q[:, 1] += front * shut * (0.72 * up - 0.28 * down)
+    mouth = np.exp(-0.5 * ((b + 22.6) / 4.6) ** 2) * front
+    q[:, 0] *= 1 - 0.045 * mouth * (1 - smooth(ax, 0.026, 0.050))
+    # (Behind them the lining draws back from the skin that moved over it; the teeth you see stay where they are.)
+    away = np.maximum(smooth(ax, 0.0180, 0.0255), smooth(np.abs(y - 1.5445), 0.0052, 0.0095)) * ~skin
+    q[:, 2] -= 0.0100 * away
+    q[:, 0] *= 1 - 0.16 * away
+    q[:, 1] += (1.5465 - q[:, 1]) * 0.34 * away
+    # A chin with a little more to it (the calmer mouth already lengthens her face).
+    chin = smooth(-b, 28, 37) * (1 - smooth(aa, 16, 40)) * front
+    q[:, 1] += 0.0003 * chin
+    # (Finer from the mouth down: a woman's jaw, not a heavy one.)
+    q[:, 0] *= 1 - 0.060 * np.exp(-0.5 * ((y - 1.516) / 0.018) ** 2) * front
+    # The smile reaches her cheeks, and her eyes are open and awake.
+    q[:, 1] += 0.0007 * np.exp(-0.5 * ((aa - 14.5) / 5.0) ** 2 - 0.5 * ((b + 21.0) / 5.5) ** 2) * front
+    for sd in (1, -1):
+        dx, dy = x - sd * 0.0305, y - 1.6160
+        pull = np.exp(-0.5 * ((dx / 0.0150) ** 2 + (dy / 0.0105) ** 2)) * front
+        q[:, 0] += dx * pull * 0.020
+        q[:, 1] += dy * pull * 0.060
+    q[:, 2] += 0.0012 * chin * (1 - smooth(aa, 4, 13))
+    # The round of the cheek goes down and in; the bone above it and the line of the jaw below it come out.
+    bump = lambda cx, cy, wx, wy: np.exp(-0.5 * ((ax - cx) / wx) ** 2 - 0.5 * ((y - cy) / wy) ** 2) * front
+    cheek, below, bone = bump(0.039, 1.572, 0.012, 0.012), bump(0.050, 1.549, 0.012, 0.016), bump(0.047, 1.5925, 0.010, 0.0075)
+    q[:, 2] += -0.0056 * cheek - 0.0016 * below + 0.0026 * bone
+    q[:, 0] += side * (-0.0020 * cheek - 0.0062 * below + 0.0012 * bone)
+    # The smile folds beside her mouth are eased (not gone: she smiles), the nose tip sits a touch closer.
+    at_lips = smooth(aa, 13.5, 17) + smooth(b, -16.4, -14.2) + smooth(-b, 29, 31.5)
+    ease = smooth(b, -40, -35) * (1 - smooth(b, -6, -2)) * (1 - smooth(aa, 33, 40)) * np.clip(at_lips, 0, 1)
+    under = smooth(aa, 6, 9) * (1 - smooth(aa, 24, 29)) * smooth(b, -9, -5) * (1 - smooth(b, 0.6, 1.9)) * skin
+    ease = ease * np.clip(smooth(aa, 9, 12) + smooth(-b, 14, 16.5), 0, 1) * skin
+    ease = np.maximum(ease, under)
+    weld, hold = np.zeros((count, 3)), np.zeros(count)
+    weld[same], hold[same] = q, ease
+    links = pairs[pairs[:, 0] != pairs[:, 1]]
+    many = np.maximum(np.bincount(links.ravel(), minlength=count), 1)[:, None]
+    for _ in range(26):
+        total = np.stack([np.bincount(links[:, 0], weld[links[:, 1], k], count) + np.bincount(links[:, 1], weld[links[:, 0], k], count) for k in range(3)], 1)
+        weld += (total / many - weld) * (0.5 * hold)[:, None]
+    q = np.where(skin[:, None], weld[same], q)
+    tip = np.exp(-0.5 * ((y - 1.5775) / 0.0095) ** 2) * (1 - smooth(ax, 0.004, 0.017)) * front
+    q[:, 2] -= 0.0034 * tip
+    # Rim: the open edge at jaw, neck and temples does not move.
+    ends = np.unique(pairs[uses == 1])
+    place = np.zeros((count, 3))
+    place[same] = p
+    ends = ends[(place[ends, 1] < 1.50) | (np.abs(place[ends, 0]) > 0.045) | (place[ends, 1] > 1.66)]
+    q = p + (q - p) * smooth(cKDTree(place[ends]).query(p)[0], 0.0, 0.013)[:, None]
+
+    def normals(v):
+        c = v[t]
+        flat = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
+        out = np.zeros((count, 3))
+        for k in range(3):
+            np.add.at(out, same[t[:, k]], flat)
+        out = out[same]
+        return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
+    n = n + normals(q) - normals(p)
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    # Under the jaw it does not face the table quite so squarely: the felt drew a green band there.
+    turned = n.copy()
+    turned[:, 1] = np.maximum(turned[:, 1], -0.34)
+    n += (turned - n) * (smooth(-b, 37, 44) * skin)[:, None]
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    q.astype(np.float32).tofile(f'{work}/face-pos-out.f32')
+    n.astype(np.float32).tofile(f'{work}/face-nrm-out.f32')
+    print(f'face: grown up, moved up to {1000 * np.linalg.norm(q - p, axis=1).max():.1f} mm')
+
+
+CALMER = 0.53
+grow_up()
+
 # --- colour ------------------------------------------------------------------------------------------------
 image = np.asarray(Image.open(f'{work}/face_color.webp').convert('RGB')).astype(np.float64)
 size = image.shape[0]
@@ -75,16 +189,35 @@ L0, A0, B0 = (low(lab[..., k], np.maximum(clean, 1e-4 * skin + 1e-7), 34) for k 
 meanA, meanB = (np.average(v, weights=clean) for v in (A0, B0))
 print(f'face: skin tone was L {np.average(L0, weights=clean):.0f} a {meanA:.1f} b {meanB:.1f}')
 # Broad tone: golden peach, the blush kept (a little higher on the cheek, softer at its edge).
-blush = np.exp(-0.5 * ((aa - 19) / 8.5) ** 2 - 0.5 * ((b + 6) / 7) ** 2)
-wantA = 14.2 + 0.35 * (A0 - meanA) + 6.8 * blush + 2.2 * np.exp(-0.5 * (a / 4) ** 2 - 0.5 * ((b + 6) / 4) ** 2)
+blush = np.exp(-0.5 * ((aa - 23) / 8.5) ** 2 - 0.5 * ((b + 4.5 - (aa - 23) * 0.30) / 5.5) ** 2)
+# Cheekbone, the shade under it and along the jaw: a grown face, softly drawn.
+bone = np.exp(-0.5 * ((aa - 25) / 7) ** 2 - 0.5 * ((b - 0.5 + (aa - 25) * 0.10) / 2.8) ** 2)
+hollow = np.exp(-0.5 * ((b + 13.5 - (aa - 30) * 0.45) / 4.4) ** 2) * smooth(aa, 18, 28)
+outer = smooth(aa, 29, 40) * smooth(-b, -6, 4)
+jawline = smooth(aa * 0.55 - b, 44, 57) * smooth(-b, 12, 24)
+wantA = 14.2 + 0.35 * (A0 - meanA) + 2.8 * blush + 2.2 * np.exp(-0.5 * (a / 4) ** 2 - 0.5 * ((b + 6) / 4) ** 2)
 wantB = 22.6 + 0.35 * (B0 - meanB) - 2.4 * blush
 # Shading painted into the skin (sockets, sides of the nose, forehead shine) is eased toward even light.
 wide = low(L0, np.maximum(clean, 1e-7), 150)
-wantL = L0 + (wide - L0) * 0.42 + 4.6
+wantL = L0 + (wide - L0) * 0.42 + 4.6 + 2.4 * bone - 2.6 * hollow - 2.0 * jawline - 2.2 * outer
 reach = skin * (1 - smooth(aa, 38, 48)) * smooth(b, -48, -38) * (1 - smooth(b, 34, 44))
 out = lab.copy()
 for k, was, now in ((0, L0, wantL), (1, A0, wantA), (2, B0, wantB)):
     out[..., k] += (now - was) * reach
+# Under the jaw her tone runs over into the neck's (a grey band used to lie there, like the edge of a mask).
+neck = [np.average(lab[..., k], weights=(aa < 25) * (b < -50.5) * (b > -56) + 1e-9) for k in range(3)]
+seam = smooth(-b, 31, 38) * (1 - smooth(aa, 40, 49)) * smooth(size - 1 - np.arange(size)[:, None], 4, 30)
+over = smooth(-b, 36, 50)
+for k, face_ in enumerate((np.average(wantL, weights=clean), 14.2, 22.6)):
+    out[..., k] += (face_ * (1 - over) + neck[k] * over - gaussian_filter(out[..., k], 16)) * seam * 0.85
+# (And no grey left anywhere along the jaw: never colder or darker than the neck it meets.)
+along_jaw = smooth(-b, 26, 33) * smooth(aa, 27, 35)
+for k, much in enumerate((0.7, 1.0, 1.0)):
+    out[..., k] += np.clip(neck[k] - gaussian_filter(out[..., k], 9), 0, None) * along_jaw * much
+# Under the eyes the painted creases go with the ones in the shape.
+crease = np.exp(-0.5 * ((b - 0.4 + 0.0 * aa) / 1.7) ** 2) * smooth(aa, 6, 9) * (1 - smooth(aa, 22, 27)) * (1 - gaussian_filter(eye, 3)) * 0.65
+for k in range(3):
+    out[..., k] += (low(out[..., k], np.maximum(clean, 1e-7), 30) + (0.8 if k == 0 else 0) - gaussian_filter(out[..., k], 2.0)) * crease
 # Lips: coral, a clean soft edge.
 lipL, lipA, lipB = (np.average(lab[..., k], weights=lips) for k in range(3))
 print(f'face: lips were L {lipL:.0f} a {lipA:.1f} b {lipB:.1f}')
@@ -99,7 +232,7 @@ out[..., 2] += (9 - lab[..., 2]) * 0.4 * teeth
 # Brows: the same hairs, darker and fuller.
 base = low(out[..., 0], np.maximum(clean, 1e-7), 34)
 hair = np.clip((base - gaussian_filter(out[..., 0], 1.2)) / 9, 0, 1.6) * band
-out[..., 0] -= 8.5 * np.clip(gaussian_filter(hair, 1.6), 0, 1)
+out[..., 0] -= 13.0 * np.clip(gaussian_filter(hair, 1.6), 0, 1)
 out[..., 1] += (9.5 - out[..., 1]) * 0.35 * np.clip(hair, 0, 1)
 # Young skin: the smile folds beside her mouth, the creases under her eyes and at their corners are eased.
 def along(points, wide):

@@ -7,7 +7,6 @@ import { createHeroRig, loadHandSource, stubLoaders, type HeroRig } from './supp
 import { getRailClearance, getRailFrame, getRailTop } from '@/components/three/firstPersonHands'
 import { CHECK_RAPS, FOLD_GRIP_AT, FOLD_RELEASE_AT, getHeroGestureSeconds, getHeroPileHeight, getHeroRakePull, getPilePush, getWagerTravelSeconds, HERO_RAKE, WAGER_DEPART_SECONDS } from '@/components/three/firstPersonHandPose'
 import { getPokerActionMotionProfile } from '@/components/three/pokerActionPose'
-import { createJointedFist, PUNCH_FIST_THUMB } from '@/components/three/prankEffects'
 import type { ThreeActionCue } from '@/components/three/tableViewModel'
 
 /**
@@ -349,26 +348,6 @@ describe('hero hands: one action cutting into another', () => {
 })
 
 describe('the jointed hand', () => {
-  it('the fist of a punch is the same one it was as a mesh of its own', async () => {
-    const source = await loadHandSource('male-adult-12')
-    const drawn = getHandShapePoses()
-    const relaxed = realisticShapeReference(drawn)
-    const shapes = realisticHandShapes(drawn)
-    const fist = { ...shapes[1]!, thumb: PUNCH_FIST_THUMB }
-    const shade = new Float32Array(source.position.length / 3).fill(1)
-    const own = buildRealisticHandGeometry(source, [fist], relaxed, shade).getAttribute('position')
-    const jointed = buildRiggedHandGeometry(source, shapes[0]!, relaxed, HAND_JOINTS, shade)
-    const mesh = createJointedFist(jointed, new THREE.MeshStandardMaterial(), createHandRigShape(source, shapes, relaxed))
-    const at = new THREE.Vector3()
-    let worst = 0
-    for (let vertex = 0; vertex < own.count; vertex += 3) {
-      if (own.getZ(vertex) > 0.1) continue
-      skinVertex(jointed, mesh.skeleton.boneMatrices!, vertex, at)
-      worst = Math.max(worst, Math.hypot(at.x - own.getX(vertex), at.y - own.getY(vertex), at.z - own.getZ(vertex)))
-    }
-    expect(worst).toBeLessThan(2e-4)
-  })
-
   it('at a full weight is exactly the shape it was built from (fist, raised finger, card hold: the punch and the flip-off look as they did)', async () => {
     const source = await loadHandSource('male-adult-12')
     const drawn = getHandShapePoses()

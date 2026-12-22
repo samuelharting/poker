@@ -1,6 +1,6 @@
 'use client'
 
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import clsx from 'clsx'
 
 import type { Card } from '@/lib/poker/types'
@@ -30,14 +30,23 @@ export function getVisibleCommunityCardCount(cards: Card[]): number {
   return Math.min(cards.length, 5)
 }
 
-const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
-
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 const NO_CARDS: Card[] = []
+const NO_INDEXES: readonly number[] = []
+
+interface BoardReveal {
+  /** Cards on the board, and how many of them were there before this street. */
+  count: number
+  from: number
+  revealed: number
+  revealing: readonly number[]
+  /** Landed face down, waiting for their turn to flip. */
+  dealt: readonly number[]
+}
 
 export const CommunityCards = memo(function CommunityCards({ cards: playedCards, highlightedCards = [], rabbitCards = NO_CARDS }: CommunityCardsProps) {
   const playedCount = getVisibleCommunityCardCount(playedCards)
@@ -45,59 +54,46 @@ export const CommunityCards = memo(function CommunityCards({ cards: playedCards,
   const cards = rabbitCount > 0 ? [...playedCards.slice(0, playedCount), ...rabbitCards.slice(0, rabbitCount)] : playedCards
   // Played cards plus rabbit cards: both are dealt and turned the same way.
   const visibleCount = playedCount + rabbitCount
-  const [revealedCount, setRevealedCount] = useState(visibleCount)
-  const [revealingIndexes, setRevealingIndexes] = useState<number[]>([])
-  /** Landed face down, waiting for their turn to flip. */
-  const [dealtIndexes, setDealtIndexes] = useState<number[]>([])
-  const isFirstRenderRef = useRef(true)
-  const previousVisibleCountRef = useRef(visibleCount)
+  const [board, setBoard] = useState<BoardReveal>(() => ({ count: visibleCount, from: visibleCount, revealed: visibleCount, revealing: NO_INDEXES, dealt: NO_INDEXES }))
+  let shown = board
+  // Compared while rendering: the new cards are face down in their spots from
+  // the first paint, so no frame shows an empty spot or a face that has not turned yet.
+  if (board.count !== visibleCount) {
+    shown = visibleCount < board.count || prefersReducedMotion()
+      ? { count: visibleCount, from: visibleCount, revealed: visibleCount, revealing: NO_INDEXES, dealt: NO_INDEXES }
+      : {
+        count: visibleCount,
+        from: board.count,
+        // Whatever a quicker street cut short is face up at once: nothing may stay face down for good.
+        revealed: board.count,
+        revealing: board.revealing,
+        dealt: Array.from({ length: visibleCount - board.count }, (_, order) => board.count + order),
+      }
+    setBoard(shown)
+  }
+  const { from, revealed: revealedCount, revealing: revealingIndexes, dealt: dealtIndexes } = shown
 
-  // Layout effect: the new cards are face down in their spots before the first
-  // paint, so no frame shows an empty spot or a face that has not turned yet.
-  useIsomorphicLayoutEffect(() => {
-    if (isFirstRenderRef.current) {
-      isFirstRenderRef.current = false
-      previousVisibleCountRef.current = visibleCount
-      setRevealedCount(visibleCount)
-      return
+  useEffect(() => {
+    if (from >= visibleCount) return
+    const timers: number[] = []
+    let delay = CARD_FLIP_START_MS
+    for (let index = from; index < visibleCount; index += 1) {
+      timers.push(window.setTimeout(() => {
+        setBoard(current => ({
+          ...current,
+          revealed: Math.max(current.revealed, index + 1),
+          revealing: [...current.revealing, index],
+          dealt: current.dealt.filter(item => item !== index),
+        }))
+      }, delay))
+      delay += CARD_REVEAL_STAGGER_MS
     }
-
-    const previousVisibleCount = previousVisibleCountRef.current
-    previousVisibleCountRef.current = visibleCount
-
-    if (visibleCount <= previousVisibleCount || prefersReducedMotion()) {
-      setRevealedCount(visibleCount)
-      setRevealingIndexes([])
-      setDealtIndexes([])
-      return
-    }
-
-    const fresh: number[] = []
-    for (let index = previousVisibleCount; index < visibleCount; index += 1) fresh.push(index)
-    setRevealedCount(previousVisibleCount)
-    setDealtIndexes(fresh)
-
-    const timers = fresh.flatMap((index, order) => {
-      const delay = CARD_FLIP_START_MS + order * CARD_REVEAL_STAGGER_MS
-      return [
-        window.setTimeout(() => {
-          setRevealedCount(current => Math.max(current, index + 1))
-          setRevealingIndexes(current => (current.includes(index) ? current : [...current, index]))
-          setDealtIndexes(current => current.filter(item => item !== index))
-        }, delay),
-        window.setTimeout(() => {
-          setRevealingIndexes(current => current.filter(item => item !== index))
-        }, delay + CARD_REVEAL_SETTLE_MS),
-      ]
-    })
-
-    return () => {
-      timers.forEach(timer => window.clearTimeout(timer))
-      // Cut short (a new street or hand): nothing may stay face down for good.
-      setRevealedCount(current => Math.max(current, Math.min(previousVisibleCountRef.current, 5)))
-      setDealtIndexes([])
-    }
-  }, [visibleCount])
+    // All of them settle together, after the last flip (the flip itself plays once).
+    timers.push(window.setTimeout(() => {
+      setBoard(current => ({ ...current, revealing: NO_INDEXES }))
+    }, delay - CARD_REVEAL_STAGGER_MS + CARD_REVEAL_SETTLE_MS))
+    return () => timers.forEach(timer => window.clearTimeout(timer))
+  }, [from, visibleCount])
 
   return (
     <div

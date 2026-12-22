@@ -781,6 +781,8 @@
   position: absolute;
   z-index: 5;
   left: 50%;
+  /* (The older landscape rule pins its top: a lane stretched over the whole table laid your cards on the board.) */
+  top: auto;
   bottom: 0;
   translate: -50% 0;
   width: max-content;

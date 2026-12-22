@@ -8,7 +8,7 @@ export const SHOT_ARRIVE_AT = 1.15
 /** Glass reaches the lips. */
 export const SHOT_MOUTH_AT = 1.62
 /** Head is all the way back, glass empty. */
-export const SHOT_DOWN_AT = 1.95
+export { SHOT_DOWN_AT } from '@/lib/pranks'
 /** Empty glass slammed upside down on the felt. */
 export const SHOT_SLAM_AT = 2.18
 /** Shudder / face scrunch ends. */

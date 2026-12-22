@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect } from 'react'
-import Link from 'next/link'
 import type { TableState } from '@/lib/poker/types'
 import type { RoomNotice, SessionEnded } from '@/hooks/useRoom'
 import { getRebuyStatus, requestRebuy } from '@/components/table/LedgerPanel'
@@ -98,7 +97,7 @@ export function MembershipLayer({
             <button type="button" className="btn-gold" onClick={() => window.location.reload()}>
               {copy.action}
             </button>
-            <Link href="/" className="membership-ended-home">Back to lobby</Link>
+            <a href="/" className="membership-ended-home">Back to lobby</a>
           </div>
         </div>
       </div>

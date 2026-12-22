@@ -15,10 +15,14 @@ import {
   type HandHullMaterial,
 } from './firstPersonHandMesh'
 import {
+  buildRealisticHandGeometry,
+  createRealisticHandMaterial,
   getActiveRealisticHand,
   realisticHandShapes,
+  realisticShapeReference,
 } from './firstPersonHandRealistic'
-import { createDirectSkeleton, createHandRig, flattenHandSpec, poseHandRig, type HandRigShape } from './firstPersonHandRig'
+import { ROCKETBOX_BODY_SKIN_TONE, type RocketboxAvatarModelId } from './avatarModelCatalog'
+import { setAvatarSkinTone } from './avatarStyle'
 import { FELT_TOP_Y } from './tableArt'
 import {
   CHIP_BONK_REACT_SECONDS,
@@ -550,12 +554,12 @@ interface PunchFist {
   mesh: THREE.Mesh
   ink: THREE.Mesh
   geometry: THREE.BufferGeometry
+  /** Set when the geometry is shared with the other fist. */
+  shared: SharedFistGeometry | null
   material: THREE.MeshStandardMaterial
   hull: HandHullMaterial
   colors: HandColors
   scale: number
-  /** Its geometry and material are the hero's hands' (not its own to dispose of). */
-  shared: boolean
 }
 
 export interface FirstPersonPunch {
@@ -564,6 +568,8 @@ export interface FirstPersonPunch {
   colorKey: string
   /** Built and drawn once (invisibly small) at load, so its shader never compiles mid-punch. */
   warmed: boolean
+  /** Scene time from which it may be built ahead of the first punch. */
+  warmAt: number | null
 }
 
 const FP_PUNCH_DURATION = PUNCH_IMPACT_HOLD_END + 0.75
@@ -575,17 +581,38 @@ const FP_PUNCH_FRAME = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3
  * The punch fist thumb: wrapped across the outside of the index and middle fingers. (The
  * shared realistic fist bends the thumb back, which reads as a thumbs-up when punching.)
  */
-export const PUNCH_FIST_THUMB: { yaw: [number, number, number]; curl: [number, number, number] } = { yaw: [0.15, -0.62, -0.42], curl: [0.34, 0.7, 0.85] }
+const PUNCH_FIST_THUMB: { yaw: [number, number, number]; curl: [number, number, number] } = { yaw: [0.15, -0.62, -0.42], curl: [0.34, 0.7, 0.85] }
 
-/** A hand on the hero's own jointed geometry, closed in the punch's fist for good. */
-export function createJointedFist(geometry: THREE.BufferGeometry, material: THREE.Material, shape: HandRigShape): THREE.SkinnedMesh {
-  const rig = createHandRig(shape)
-  rig.angles.set(flattenHandSpec({ ...realisticHandShapes(getHandShapePoses())[1]!, thumb: PUNCH_FIST_THUMB }))
-  const mesh = new THREE.SkinnedMesh(geometry, material)
-  mesh.bindMode = THREE.DetachedBindMode
-  mesh.bind(createDirectSkeleton(), new THREE.Matrix4())
-  poseHandRig(rig, mesh.skeleton)
-  return mesh
+/**
+ * The fist's shape is worked out from the real hand (about 40 ms on a laptop)
+ * and the two fists (yours, and the one coming at you) are the same shape: one geometry.
+ */
+interface SharedFistGeometry {
+  source: unknown
+  occlusion: unknown
+  geometry: THREE.BufferGeometry
+  users: number
+}
+let sharedFist: SharedFistGeometry | null = null
+
+function takeFistGeometry(realistic: NonNullable<ReturnType<typeof getActiveRealisticHand>>): SharedFistGeometry {
+  if (!sharedFist || sharedFist.source !== realistic.source || sharedFist.occlusion !== realistic.occlusion) {
+    const shapes = getHandShapePoses()
+    const realShapes = realisticHandShapes(shapes)
+    sharedFist = {
+      source: realistic.source,
+      occlusion: realistic.occlusion,
+      geometry: buildRealisticHandGeometry(
+        realistic.source,
+        [realShapes[0]!, { ...realShapes[1]!, thumb: PUNCH_FIST_THUMB }],
+        realisticShapeReference(shapes),
+        realistic.occlusion
+      ),
+      users: 0,
+    }
+  }
+  sharedFist.users += 1
+  return sharedFist
 }
 
 function createPunchFist(skin: THREE.ColorRepresentation, sleeve: THREE.ColorRepresentation): PunchFist {
@@ -597,18 +624,20 @@ function createPunchFist(skin: THREE.ColorRepresentation, sleeve: THREE.ColorRep
   const realistic = getActiveRealisticHand()
   let geometry: THREE.BufferGeometry
   let material: THREE.MeshStandardMaterial
-  let mesh: THREE.Mesh
+  let shared: SharedFistGeometry | null = null
   if (realistic) {
-    // One more of the hero's own jointed hand, closed: the same geometry, material and shader as the
-    // hands on the rail. (It used to be a mesh of its own, twice, about 80 ms early in a game.)
-    ;({ geometry, material } = realistic)
-    mesh = createJointedFist(geometry, material, realistic.shape)
+    shared = takeFistGeometry(realistic)
+    geometry = shared.geometry
+    material = createRealisticHandMaterial(realistic.source)
+    if (realistic.person in ROCKETBOX_BODY_SKIN_TONE) {
+      setAvatarSkinTone(material, ROCKETBOX_BODY_SKIN_TONE[realistic.person as RocketboxAvatarModelId])
+    }
   } else {
     geometry = buildHandGeometry()
     material = createHandMaterial(colors)
-    mesh = new THREE.Mesh(geometry, material)
   }
   const hull = createHandHullMaterial()
+  const mesh = new THREE.Mesh(geometry, material)
   mesh.name = 'first-person-punch-fist'
   const ink = new THREE.Mesh(geometry, hull.material)
   ink.name = 'first-person-punch-fist-ink'
@@ -634,18 +663,22 @@ function createPunchFist(skin: THREE.ColorRepresentation, sleeve: THREE.ColorRep
   group.add(mesh)
   group.quaternion.copy(FP_PUNCH_FRAME)
   group.scale.setScalar(FP_PUNCH_HAND_SCALE)
-  return { group, mesh, ink, geometry, material, hull, colors, scale: FP_PUNCH_HAND_SCALE, shared: realistic !== null }
+  return { group, mesh, ink, geometry, shared, material, hull, colors, scale: FP_PUNCH_HAND_SCALE }
 }
 
 function disposePunchFist(fist: PunchFist | null) {
   if (!fist) return
   fist.group.removeFromParent()
-  // (A realistic fist is drawn with the hero's own hands' geometry and material: only its joints are its own.)
-  if (fist.shared) (fist.mesh as THREE.SkinnedMesh).skeleton.dispose()
-  else {
+  if (fist.shared) {
+    fist.shared.users -= 1
+    if (fist.shared.users === 0) {
+      fist.geometry.dispose()
+      if (sharedFist === fist.shared) sharedFist = null
+    }
+  } else {
     fist.geometry.dispose()
-    fist.material.dispose()
   }
+  fist.material.dispose()
   fist.hull.material.dispose()
 }
 
@@ -655,16 +688,19 @@ function createFirstPersonPunch(camera: THREE.Camera): FirstPersonPunch {
   root.visible = false
   root.renderOrder = 11
   camera.add(root)
-  return { root, fist: null, colorKey: '', warmed: false }
+  return { root, fist: null, colorKey: '', warmed: false, warmAt: null }
 }
 
+/** The first deal is over by then. A punch before that builds its own fist at once. */
+const PUNCH_WARM_DELAY_SECONDS = 3
+
 function buildFirstPersonPunch(fp: FirstPersonPunch, skinColor: string, sleeveColor: string, realisticKey: string) {
-  fp.root.clear()
-  disposePunchFist(fp.fist)
-  fp.fist = null
   fp.colorKey = `${skinColor}|${sleeveColor}|${realisticKey}`
   // Right-hand real clenched fist (HAND_MORPH.fist = 1) in FP_PUNCH_FRAME: knuckles -Z, forearm +Z, thumb +Y.
   const fist = createPunchFist(skinColor, sleeveColor)
+  // The old one goes after the new one is made, so a shared shape is not worked out again.
+  disposePunchFist(fp.fist)
+  fp.root.clear()
   fp.root.add(fist.group)
   fp.root.traverse(object => { object.castShadow = false; object.receiveShadow = false })
   fp.fist = fist
@@ -697,7 +733,9 @@ function updateFirstPersonPunch(runtime: PrankRuntime, frame: PrankFrame, render
   // shader compiled. Build it as soon as the real hand is loaded and draw it once, tiny.
   if (!fp.warmed && !heroPunch) {
     const realisticKey = getActiveRealisticHand()?.person
-    if (realisticKey) {
+    // Not in the frames where the hands themselves arrive and the first deal starts.
+    if (realisticKey) fp.warmAt ??= frame.time + PUNCH_WARM_DELAY_SECONDS
+    if (realisticKey && fp.warmAt !== null && frame.time >= fp.warmAt) {
       buildFirstPersonPunch(fp, frame.heroColors.skin, frame.heroColors.sleeve, realisticKey)
       fp.root.visible = true
       fp.root.scale.setScalar(0.0001)
@@ -870,7 +908,10 @@ function updateIncomingPunch(runtime: PrankRuntime, frame: PrankFrame) {
   let active: PunchPrank | null = null
   if (!fp.warmed) {
     const person = getActiveRealisticHand()?.person
-    if (person) {
+    // A little after the hero's own fist (same shape, already worked out), never in the same frame.
+    const own = runtime.firstPersonPunch
+    if (person && own.warmed) fp.warmAt ??= frame.time + 0.25
+    if (person && fp.warmAt !== null && frame.time >= fp.warmAt) {
       buildFirstPersonPunch(fp, frame.heroColors.skin, frame.heroColors.sleeve, person)
       fp.colorKey = `incoming|${person}`
       fp.warmed = true

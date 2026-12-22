@@ -27,6 +27,10 @@ import {
   getPotFractionRaiseTo,
   parseRaiseDraft,
 } from '@/components/table/PokerTable'
+import { loadDesktopRoomView } from '@/lib/desktopRoomView'
+
+// The room page has this before it shows the table in 3D.
+await loadDesktopRoomView()
 
 function seat(overrides: Partial<SeatPlayer>): SeatPlayer {
   return {

@@ -707,7 +707,7 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
         hands.material = material
         hands.right.material = material
         hands.left.material = material
-        setActiveRealisticHand({ person, source, relaxed: getHandShapePoses()[0]!, occlusion: geometry.userData.occlusion as Float32Array | undefined, geometry, shape, material })
+        setActiveRealisticHand({ person, source, relaxed: getHandShapePoses()[0]!, occlusion: geometry.userData.occlusion as Float32Array | undefined })
         hands.realisticReady = true
         // Dev: re-pose the hand shapes in place (tune REAL_HOLD from the console, then call this).
         if (DEV_HOOKS && hands.dev) hands.dev.rebuild = () => {
@@ -2858,7 +2858,9 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   // painted on the meshes then. Without a DOM row only the server's own word counts.
   const concealable = row ? row.classList.contains('is-concealed') : true
   const peekingNow = row ? concealable && row.classList.contains('is-peeking') : heroSeat.peeking
-  const revealed = row !== null && !concealable && !rowFolded && !tucked
+  // (Not while the hero is folding them: a fold that ends the hand, as every one does heads-up, un-conceals
+  // the row at once, and the cards turned face up in front of him before they went into the muck.)
+  const revealed = row !== null && !concealable && !rowFolded && !tucked && !folding
   const looking = hasCards && peekingNow
   input.peeking = looking
   // (While looking, the faces also wait for the thumb to have actually started lifting the strip: the
@@ -2975,7 +2977,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   if (hole.muckAt >= 0 && frame.hand !== hole.muckHand) hole.muckAt = -1
   // The row's cards stay unpainted while the room draws them, and while they are tucked away
   // after a fold (the row would slide them off face up).
-  setDomCardsHidden(hands, host, holeShow[0] || holeShow[1] || cardsTarget.visible || (hole.muckAt >= 0 && frame.time - hole.muckAt < MUCK_SETTLED) || tucked)
+  setDomCardsHidden(hands, host, holeShow[0] || holeShow[1] || cardsTarget.visible || (hole.muckAt >= 0 && frame.time - hole.muckAt < MUCK_SETTLED) || tucked || (folding && !forced))
 
   const lens = camera
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(lens.fov / 2))
