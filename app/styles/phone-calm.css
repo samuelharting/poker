@@ -313,6 +313,14 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
   transform: translateX(-50%);
 }
 
+/* Heads-up the split button stands there: the chips move beside the figure. */
+.mobile-pot-wrap:has(> .split-pot-dock) > .pot-pile {
+  right: calc(50% + 66px);
+  bottom: 2px;
+  left: auto;
+  transform: none;
+}
+
 .mobile-arena .mobile-pot-wrap {
   position: relative;
 }
@@ -563,14 +571,6 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 
 .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .lady-luck-badge .lady-luck-hearts {
   display: none;
-}
-
-/* Win chips flying to the winner: plain chips, no gold glow. */
-.room-shell[data-skin='pn'] .pn-flight-chip.is-win.is-big {
-  width: 20px;
-  height: 20px;
-  margin: -10px 0 0 -10px;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28);
 }
 
 /* ==========================================================================

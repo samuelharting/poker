@@ -147,9 +147,6 @@ describe('room UI layering', () => {
     expectRule(".table-scene[data-tray-open='true'] .own-hand-turn-chip", [
       'display: none !important;',
     ])
-    expectRule(".table-scene[data-tray-open='true'] .turn-focus-detail", [
-      'display: none;',
-    ])
     expectRule(".table-scene[data-tray-open='true'] .own-hand-area", [
       'bottom: clamp(40px, 6vh, 78px);',
     ])
@@ -239,16 +236,6 @@ describe('room UI layering', () => {
     expect(pokerTableSource).toContain("data-showdown={showdownPresentation.isShowdown ? 'true' : 'false'}")
     expect(desktopThreeSource).toContain('data-phase={view.phase}')
 
-    expectRule(".table-scene[data-showdown='true'] .player-held-cards.is-revealed", [
-      'top: -58px;',
-      'width: 116px;',
-      'z-index: 24;',
-    ], polishCss)
-    expectRule(".table-scene[data-showdown='true'] .player-held-cards.is-revealed.is-winner", [
-      'top: -68px;',
-      'width: 128px;',
-      'z-index: 30;',
-    ], polishCss)
     expectRule(".desktop-3d-stage[data-phase='between_hands'] .cinematic-hole-cards.has-revealed-cards", [
       'top: -72px;',
       'left: 18px;',
@@ -293,13 +280,6 @@ describe('room UI layering', () => {
       'filter: grayscale(0.95) saturate(0.24) brightness(0.62);',
       'transform: translate(-50%, -50%) scale(0.9);',
     ])
-    expectRule('.player-seat.is-folded .player-held-cards', [
-      'opacity: 0.18;',
-      'filter: grayscale(1) blur(0.2px);',
-    ])
-    expectRule('.player-seat.is-folded .player-action-badge', [
-      'background: rgba(15, 15, 14, 0.72);',
-    ])
   })
 
   it('keeps folded hero show-card controls attached to the hero hand', () => {
@@ -335,9 +315,6 @@ describe('room UI layering', () => {
   it('cleans up desktop 3D room overlays', () => {
     expect(css).toContain('Desktop 3D room HUD cleanup')
 
-    expectRule(".table-scene[data-desktop-three='true'] .turn-focus-banner", [
-      'display: none !important;',
-    ])
     expectRule(".table-scene[data-desktop-three='true'] .pot-display", [
       'top: clamp(24px, 4vh, 44px);',
       'transform: translateX(-50%) scale(0.92);',
@@ -383,7 +360,7 @@ describe('room UI layering', () => {
 
   it('keeps drinks off the 2D layout and Lady Luck small', () => {
     expect(table2dCss).toMatch(
-      /@media \(max-width: 1023px\), \(hover: none\) and \(pointer: coarse\) \{\s*\.drink-controls,\s*\.seat-drink-badge,\s*\.drink-toasts,\s*\.drunk-vision \{\s*display: none !important;/
+      /@media \(max-width: 1023px\), \(hover: none\) and \(pointer: coarse\) \{\s*\.drink-controls,\s*\.drink-toasts,\s*\.drunk-vision \{\s*display: none !important;/
     )
     expectRule(".table-scene[data-layout='2d'] .lady-luck-badge", [
       '--ll-size: 22px;',

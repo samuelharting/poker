@@ -513,23 +513,6 @@
   overflow: hidden;
 }
 
-.pn-flight-chip {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 18px;
-  height: 18px;
-  margin: -9px 0 0 -9px;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 50% 50%, #f7d867 0 34%, #fff7d6 35% 40%, transparent 41%),
-    repeating-conic-gradient(from 8deg, #fffaf0 0 16deg, #d8a21f 16deg 45deg);
-  box-shadow:
-    inset 0 0 0 1px rgba(0, 0, 0, 0.28),
-    0 2px 3px rgba(0, 0, 0, 0.45);
-  will-change: transform, opacity;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card {
     animation: none;
@@ -1167,18 +1150,6 @@
    held a little longer before it fades */
 
 /* Pot-to-winner chips: gold ones, a touch bigger */
-.pn-flight-chip.is-win {
-  width: 20px;
-  height: 20px;
-  margin: -10px 0 0 -10px;
-}
-
-.pn-flight-chip.is-win.is-big {
-  width: 24px;
-  height: 24px;
-  margin: -12px 0 0 -12px;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28), 0 0 10px rgba(255, 210, 80, 0.7);
-}
 
 @media (prefers-reduced-motion: reduce) {
 
@@ -1794,13 +1765,6 @@
 }
 
 /* ---- Pot: the new total settles with a small bump as the chips land ---- */
-
-/* Flight chips: a little bigger and with an edge, so the slide reads */
-.room-shell[data-skin='pn'] .pn-flight-chip {
-  width: 20px;
-  height: 20px;
-  margin: -10px 0 0 -10px;
-}
 
 /* ---- Lady Luck on your own box: just outside its left end, her mute button
    beside her, so neither covers "You" and the box keeps its size

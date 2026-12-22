@@ -866,13 +866,6 @@
   }
 }
 
-@media (min-width: 1024px) and (max-width: 1180px) {
-  /* Narrower pre-action dock so it clears the hero plate. */
-  .table-scene[data-desktop-three='true'] > .check-fold-pre-action-dock {
-    width: 340px;
-  }
-}
-
 @media (min-width: 1024px) {
   /* Still holding live cards while sitting out: a slim pill above the drinks
      row instead of a card over your hand (and your own turn). */

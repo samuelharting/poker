@@ -396,14 +396,6 @@
   text-transform: none;
 }
 
-.mobile-bet-token {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--c-brass-400);
-  box-shadow: inset 0 0 0 2px var(--c-brass-700);
-}
-
 /* Turn: a thin countdown ring around the avatar and a sky outline on the chip */
 .mobile-seat-ring {
   --ring: var(--c-sky-400);
@@ -1083,19 +1075,6 @@
   transform: scale(0.96);
 }
 
-/* Pre-action chips: a slim bar where the action tray will appear */
-[data-layout='2d'] .check-fold-pre-action-dock {
-  position: relative;
-  inset: auto;
-  order: 10;
-  flex: 0 0 auto;
-  z-index: var(--room-layer-show-cards);
-  width: calc(min(100%, 860px) - 16px);
-  margin: 0 auto calc(8px + env(safe-area-inset-bottom));
-  transform: none;
-  animation: traySlideUp 320ms var(--ease-pop) both;
-}
-
 /* ============================================================
    Action tray: Call > Raise > Fold, quick bets, slider
    ============================================================ */
@@ -1585,7 +1564,6 @@
 
 @media (max-width: 1023px), (hover: none) and (pointer: coarse) {
   .drink-controls,
-  .seat-drink-badge,
   .drink-toasts,
   .drunk-vision {
     display: none !important;
@@ -1795,15 +1773,6 @@
     justify-self: center;
     margin: 6px 0 0;
   }
-
-
-  [data-layout='2d'] .check-fold-pre-action-dock {
-    grid-column: 2;
-    grid-row: 3;
-    align-self: end;
-    width: calc(100% - 10px);
-    margin: 0 10px calc(8px + env(safe-area-inset-bottom)) 0;
-  }
 }
 
 /* Short phones: tighten the tray so the board keeps its space */
@@ -1946,15 +1915,6 @@
    Turn clarity (2D): the prompt heads the action tray with its timer, the
    call/check button leads, and pre-action chips sit where the tray appears.
    ========================================================================== */
-
-[data-layout='2d'] .check-fold-pre-action-dock {
-  display: grid;
-  justify-items: stretch;
-  align-content: end;
-  gap: 6px;
-  /* Same footprint as the action tray (measured), so nothing above reflows */
-  min-height: calc(var(--mobile-tray-h, 0px) - 8px - env(safe-area-inset-bottom));
-}
 
 [data-layout='2d'] .pre-action-bar {
   gap: 6px;

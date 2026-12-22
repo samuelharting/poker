@@ -24,7 +24,6 @@ import {
   type PrankEvent,
   type SessionEndedReason,
   type SocialSnapshot,
-  type S2CMessage,
   type TableChatEntry,
 } from '@/shared/protocol'
 import { takeSeatRequest } from '@/lib/tableStatus'

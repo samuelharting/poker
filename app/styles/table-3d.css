@@ -329,7 +329,8 @@
 /* Pot readout sits right above the community board cards ------------------- */
 
 .table-scene[data-desktop-three='true'] .table-surface .pot-display {
-  /* Positioned by the 3D loop every frame: transform only, so it never relayouts. */
+  /* Positioned by the 3D loop every frame: transform only, so it never relayouts.
+     Until the room draws it stands over the board of the still picture. */
   position: fixed;
   left: 0;
   top: 0;
@@ -337,7 +338,7 @@
   bottom: auto;
   z-index: 4;
   margin: 0;
-  transform: translate3d(var(--pot-x, 50vw), var(--pot-y, 18vh), 0) translate(-50%, -100%);
+  transform: translate3d(var(--pot-x, 50vw), var(--pot-y, 50vh), 0) translate(-50%, -100%);
   pointer-events: none;
 }
 

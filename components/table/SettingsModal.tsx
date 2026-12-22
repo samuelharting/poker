@@ -309,8 +309,10 @@ function GameSettings({
         More
         <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
       </button>
+      {queued && <p className="tm-note" role="status">Changes start next hand.</p>}
+    </section>
       {moreOpen && (
-        <>
+        <section className="tm-section tm-more-rows" aria-label="More game settings">
           <SettingRow label="7-2 bounty" help="Win with 7-2 and everyone pays you">
             {bounty === 'percent' && (
               <SettingNumber label="Bounty percent" value={queued?.sevenTwoBountyPercent ?? state.sevenTwoBountyPercent} min={0} max={100} step={0.5}
@@ -334,7 +336,7 @@ function GameSettings({
             <SettingSwitch label="Rabbit hunting" checked={queued?.rabbitHuntingEnabled ?? state.rabbitHuntingEnabled} disabled={!isConnected}
               onChange={rabbitHuntingEnabled => onUpdateSettings({ rabbitHuntingEnabled })} />
           </SettingRow>
-          <SettingRow label="Pause between hands (seconds)">
+          <SettingRow label="Pause between hands (seconds)" help="Shorter when everyone folds">
             <SettingNumber label="Pause between hands" value={pauseSeconds} min={1} max={30} disabled={!isConnected}
               onCommit={next => onUpdateSettings({ autoStartDelay: next * 1000 })} />
           </SettingRow>
@@ -350,10 +352,8 @@ function GameSettings({
               Settle up
             </button>
           </SettingRow>
-        </>
+        </section>
       )}
-      {queued && <p className="tm-note" role="status">Changes start next hand.</p>}
-    </section>
     <section className="tm-section tm-people" aria-labelledby="game-people-title">
       <h3 id="game-people-title">Players</h3>
       <SettingRow label="Bots">

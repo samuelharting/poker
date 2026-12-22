@@ -162,11 +162,6 @@
   to { transform: translate(-50%, 0); }
 }
 
-@keyframes bannerFloat {
-  from { transform: translate(-50%, -50%); }
-  to { transform: translate(-50%, -50%); }
-}
-
 @keyframes act-now-bob {
   to { transform: none; }
 }
@@ -213,7 +208,6 @@
   .drink-toast,
   .membership-notice,
   .turn-edge-glow,
-  .table-waiting-banner,
   .own-hand-peek-hint,
   .showdown-table-sequence-copy,
   .mobile-between-hands-dock {

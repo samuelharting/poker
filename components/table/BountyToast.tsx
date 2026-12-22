@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react'
 import type { BountyMetadata, SeatPlayer } from '@/lib/poker/types'
-import { useBannerLane } from '@/lib/bannerLane'
 import { MOTION_MS } from '@/lib/motion'
 
 function formatAmount(amount: number): string {

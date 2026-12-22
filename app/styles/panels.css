@@ -146,12 +146,6 @@
   color: var(--c-text-2);
 }
 
-.chip-warning {
-  border-color: color-mix(in srgb, var(--c-ember-500) 55%, transparent);
-  background: color-mix(in srgb, var(--c-ember-500) 14%, transparent);
-  color: var(--c-ember-300);
-}
-
 .table-panel {
   position: relative;
   display: grid;
@@ -1211,71 +1205,6 @@
   grid-column: 1 / -1;
 }
 
-.table-waiting-banner {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  z-index: 3;
-  display: grid;
-  justify-items: center;
-  gap: var(--sp-2);
-  width: min(360px, calc(100% - 64px));
-  padding: var(--sp-4) var(--sp-5);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background:
-    radial-gradient(100% 100% at 50% 0%, color-mix(in srgb, var(--c-brass-500) 10%, transparent), transparent 70%),
-    color-mix(in srgb, var(--c-ink-900) 84%, transparent);
-  box-shadow: var(--shadow-2);
-  text-align: center;
-  transform: translate(-50%, -50%);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  animation: bannerFloat 4s ease-in-out infinite alternate;
-}
-
-.table-waiting-title {
-  color: var(--c-brass-200);
-  font: 700 var(--fs-20) / 1.2 var(--font-display);
-}
-
-.table-waiting-copy {
-  max-width: 32ch;
-  color: var(--c-text-1);
-  font-size: var(--fs-14);
-  line-height: 1.45;
-}
-
-.table-waiting-meta {
-  display: flex;
-  gap: 6px;
-  margin-top: var(--sp-1);
-}
-
-.table-waiting-meta span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-pill);
-  background: var(--c-ink-700);
-  color: var(--c-text-1);
-  font: 700 var(--fs-12) / 1 var(--font-ui);
-  font-variant-numeric: tabular-nums;
-}
-
-.table-waiting-meta span:first-child::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--c-felt-300);
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--c-felt-300) 60%, transparent);
-  animation: pingDot 1.8s var(--ease-out) infinite;
-}
-
 /* ============================================================
    Desktop placement (>= 1024px): keep panels off the felt centre
    ============================================================ */
@@ -1293,11 +1222,6 @@
 
   .table-scene[data-layout='desktop'] .social-dock-panel {
     order: -1;
-  }
-
-  /* Sit on the empty felt in front of the far seats, not over their avatars. */
-  .table-scene[data-desktop-three='true'] .table-waiting-banner {
-    top: 62%;
   }
 }
 
@@ -1417,7 +1341,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .table-waiting-banner,
   .all-in-chip,
   .all-in-shockwave {
     animation: none;
@@ -1740,11 +1663,6 @@
 }
 
 /* Pre-action chips ------------------------------------------------------ */
-.check-fold-pre-action-dock {
-  display: grid;
-  justify-items: end;
-  gap: 8px;
-}
 
 .pre-action-bar {
   display: grid;
@@ -1829,11 +1747,6 @@
     line-height: 1.05;
     text-align: center;
     white-space: normal;
-  }
-
-  .table-scene[data-desktop-three='true'] > .check-fold-pre-action-dock {
-    width: min(440px, calc(100vw - 40px));
-    justify-items: stretch;
   }
 }
 

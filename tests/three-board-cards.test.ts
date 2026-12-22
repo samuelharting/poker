@@ -25,8 +25,8 @@ describe('desktop 3D board cards', () => {
     expect(table).toContain('highlightedCards={highlightedWinningCards}')
   })
 
-  it('removes the duplicate turn banner when the desktop 3D layer is active', () => {
-    expect(table).toContain('{isInHand && actingPlayer && !threeTableView && !isMobileViewport && (')
+  it('has no second turn banner on top of the 3D room', () => {
+    expect(table).not.toContain('turn-focus-banner')
   })
 
   it('renders spectator-visible player cards inside the desktop seat layer', () => {
