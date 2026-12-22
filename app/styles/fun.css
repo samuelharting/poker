@@ -138,37 +138,6 @@
   filter: grayscale(0.42) saturate(0.72) brightness(0.95);
 }
 
-.drink-button.is-beer.is-nudge {
-  animation: fun-beer-nudge 1.8s ease-in-out infinite;
-}
-
-.drink-button.is-beer.is-nudge::after {
-  content: '🍺?';
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 8px);
-  translate: -50% 0;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(242, 199, 102, 0.95);
-  color: #2a1a02;
-  font: 800 12px / 1.2 var(--font-ui);
-  white-space: nowrap;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
-  animation: fun-beer-bubble 1.8s ease-in-out infinite;
-  pointer-events: none;
-}
-
-@keyframes fun-beer-nudge {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(242, 199, 102, 0), 0 0 0 1px rgba(242, 199, 102, 0.4); }
-  50% { box-shadow: 0 0 22px 4px rgba(242, 199, 102, 0.55), 0 0 0 2px rgba(242, 199, 102, 0.9); }
-}
-
-@keyframes fun-beer-bubble {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-4px); }
-}
-
 .drink-button.is-beer.is-used {
   opacity: 0.6;
 }
@@ -594,8 +563,6 @@
     opacity: 0.35;
   }
 
-  .drink-button.is-beer.is-nudge,
-  .drink-button.is-beer.is-nudge::after,
   .pill-prompt-hero,
   .trip-board-card,
   :root[data-fun-trip='on'] .desktop-3d-stage .cinematic-seat-panel,

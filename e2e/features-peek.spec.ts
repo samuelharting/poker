@@ -62,6 +62,8 @@ function heroFacesHidden(page: Page) {
       }
       if (style.clipPath !== 'none' && !/^inset\(0px( round [^)]*)?\)$/.test(style.clipPath)) return `cover clipped: ${style.clipPath}`
       const f = face.getBoundingClientRect()
+      // The face stands edge-on until the card is turned over: there is nothing to see.
+      if (f.width < 1) continue
       const c = cover.getBoundingClientRect()
       if (c.left > f.left + 1 || c.top > f.top + 1 || c.right < f.right - 1 || c.bottom < f.bottom - 1) return 'cover smaller than face'
     }

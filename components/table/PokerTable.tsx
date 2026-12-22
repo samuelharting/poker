@@ -11,7 +11,7 @@ import {
   type SocialSnapshot,
   type TableChatEntry,
 } from '@/shared/protocol'
-import { PlayerSeat, formatWinnerPaymentLabel, getVisibleSeatCards } from './PlayerSeat'
+import { formatWinnerPaymentLabel, getVisibleSeatCards } from './seatCards'
 import { CommunityCards } from './CommunityCards'
 import {
   RunItTwiceBoards,
@@ -24,7 +24,6 @@ import { OwnHand, isOwnHandTucked } from './OwnHand'
 import { getHeroHoleCardLandings } from './ownHandDeal'
 import { PotDisplay } from './PotDisplay'
 import { ShowdownCinematic, useShowdownPresentation } from './ShowdownCinematic'
-import { SeatDrinkBadge } from './SeatDrinkBadge'
 import { useDrinks } from './DrinkContext'
 import { PrankControls } from './PrankControls'
 import { StickyNoteChip } from './StickyNoteChip'
@@ -40,6 +39,7 @@ import { CountUpAmount, TickingAmount } from './CountUpAmount'
 import { usePresence } from '@/hooks/usePresence'
 import { MOTION_MS } from '@/lib/motion'
 import { ChipStack } from '@/components/ui/ChipStack'
+import { ChipPile } from './ChipPile'
 import { PlayingCard } from '@/components/ui/PlayingCard'
 import { EmojiGlyph } from '@/components/ui/EmojiGlyph'
 import { GifPopLayer, type TableGifEvent } from './TableGifs'
@@ -181,26 +181,11 @@ interface PokerTableProps {
   onSendLedgerMessage?: (message: LedgerC2SMessage) => void
 }
 
-interface SeatLayout {
-  cssClass: string
-  depthClass: 'seat-depth-near' | 'seat-depth-mid' | 'seat-depth-far' | 'seat-depth-top'
-  opacity: number
-}
 
 interface OpponentSeat extends SeatPlayer {
   visualSeat: number
 }
 
-const SEAT_LAYOUTS: SeatLayout[] = [
-  { cssClass: 'seat-0', depthClass: 'seat-depth-near', opacity: 1.0 },
-  { cssClass: 'seat-1', depthClass: 'seat-depth-near', opacity: 0.97 },
-  { cssClass: 'seat-2', depthClass: 'seat-depth-mid', opacity: 0.94 },
-  { cssClass: 'seat-3', depthClass: 'seat-depth-far', opacity: 0.92 },
-  { cssClass: 'seat-4', depthClass: 'seat-depth-top', opacity: 0.9 },
-  { cssClass: 'seat-5', depthClass: 'seat-depth-far', opacity: 0.92 },
-  { cssClass: 'seat-6', depthClass: 'seat-depth-mid', opacity: 0.94 },
-  { cssClass: 'seat-7', depthClass: 'seat-depth-near', opacity: 0.97 },
-]
 
 /**
  * Winner card heading: "Split pot" only when the winners tied (same hand, same
@@ -541,10 +526,12 @@ function HeroTableBet({ amount }: { amount: number }) {
 
 function MobileBetIndicator({
   amount,
+  buyIn,
   ownerLabel,
   className,
 }: {
   amount: number
+  buyIn: number
   ownerLabel: string
   className: string
 }) {
@@ -561,7 +548,7 @@ function MobileBetIndicator({
         role="status"
         aria-label={`${ownerLabel} bet ${formattedAmount}`}
       >
-        <span className="mobile-bet-token" aria-hidden="true" />
+        <ChipPile amount={amount} buyIn={buyIn} levels={9} />
         <strong>{formattedAmount}</strong>
       </div>
     </div>
@@ -647,6 +634,7 @@ const MobileEdgeSeat = memo(function MobileEdgeSeat({
   player,
   visualSeat,
   displayStack,
+  buyIn,
   isActing,
   turnClock,
   isWinner = false,
@@ -663,6 +651,8 @@ const MobileEdgeSeat = memo(function MobileEdgeSeat({
   player: OpponentSeat
   visualSeat: number
   displayStack: number
+  /** One starting stack: what the chip piles are measured against. */
+  buyIn: number
   isActing: boolean
   /** The acting seat only: its ring and low-time look follow the turn clock. */
   turnClock?: TurnClock
@@ -858,13 +848,17 @@ const MobileEdgeSeat = memo(function MobileEdgeSeat({
           <MobileBetIndicator
             key={`${player.id}-${player.bet}`}
             amount={player.bet}
+            buyIn={buyIn}
             ownerLabel={mobileSeatName}
             className="mobile-edge-bet-anchor"
           />
         )}
       </div>
 
-      {cardRevealControl && (
+      <ChipPile amount={displayStack} buyIn={buyIn} columns={2} levels={14} className="seat-pile" />
+
+      {/* Once they show, the answer is the cards themselves. */}
+      {cardRevealControl && !hasVisibleHoleCards && (
         <div className="mobile-card-reveal-control">{cardRevealControl}</div>
       )}
     </div>
@@ -874,6 +868,7 @@ const MobileEdgeSeat = memo(function MobileEdgeSeat({
 function MobileHeroSeat({
   player,
   displayStack,
+  buyIn,
   isActing,
   isWinner,
   status,
@@ -885,6 +880,7 @@ function MobileHeroSeat({
 }: {
   player: SeatPlayer
   displayStack: number
+  buyIn: number
   isActing: boolean
   isWinner: boolean
   status: string
@@ -944,10 +940,12 @@ function MobileHeroSeat({
           {status}
         </div>
       </div>
+      <ChipPile amount={displayStack} buyIn={buyIn} columns={2} levels={14} className="seat-pile" />
       {isHandLive && player.bet > 0 && (
         <MobileBetIndicator
           key={`${player.id}-${player.bet}`}
           amount={player.bet}
+          buyIn={buyIn}
           ownerLabel="Your"
           className="mobile-hero-bet-anchor"
         />
@@ -1153,9 +1151,6 @@ export function getMobileCheckCallLabel(action?: PokerAction): 'CHECK' | 'CALL' 
   return 'CHECK / CALL'
 }
 
-function formatEquityPercent(value: number): string {
-  return `${value.toFixed(1)}%`
-}
 
 export { getVisibleOwnHandDescription }
 
@@ -1618,10 +1613,6 @@ function PokerTableView({
       isConnected
     ))
   }, [cardRevealRequests, isConnected, requestableCardPlayers, settingsOpen, yourId]))
-  const cardRevealActionByPlayerId = useMemo(
-    () => new Map(cardRevealActions.map(action => [action.playerId, action])),
-    [cardRevealActions]
-  )
   const cardRevealIconByPlayerId = useMemo(
     () => new Map(cardRevealActions.map(action => [
       action.playerId,
@@ -1639,13 +1630,14 @@ function PokerTableView({
   const ownHandCards = visibleOwnPlayer?.holeCards ?? NO_CARDS
   // Desktop 3D: the hero's own seat is hidden in the room, so the bottom tray
   // stands in for it and holds its cards back until they would have landed in
-  // the deal (see ownHandDeal.ts). Computed once per deal.
+  // the deal (see ownHandDeal.ts). Computed once per deal. Coming in mid-hand
+  // (a refresh) the cards are already yours: both show at once.
   const heroDealKey = threeTableView && visibleOwnPlayer
     ? `${state.handNumber}:${ownHandCards.map(card => `${card.rank}${card.suit}`).join('-')}`
     : ''
-  const heroDealRef = useRef<{ key: string; landsAt: [number, number] | null }>({ key: '', landsAt: null })
+  const heroDealRef = useRef<{ key: string | null; landsAt: [number, number] | null }>({ key: null, landsAt: null })
   if (heroDealRef.current.key !== heroDealKey) {
-    const landings = heroDealKey && threeTableView ? getHeroHoleCardLandings(threeTableView.players) : null
+    const landings = heroDealKey && threeTableView && heroDealRef.current.key !== null ? getHeroHoleCardLandings(threeTableView.players) : null
     const dealtAt = Date.now()
     heroDealRef.current = {
       key: heroDealKey,
@@ -1812,26 +1804,7 @@ function PokerTableView({
       .sort((a, b) => a.visualSeat - b.visualSeat)
   }, [canShowRevealedCards, isFoldedViewer, isSpectator, liveCardRevealTargetIds, me, showdownPresentedPlayers])
 
-  const occupiedVisualSeats = useMemo(() => {
-    const occupied = new Set<number>()
 
-    orderedOpponents.forEach(player => occupied.add(player.visualSeat))
-
-    if (me && !isSpectator) {
-      occupied.add(0)
-    }
-
-    return occupied
-  }, [isSpectator, me, orderedOpponents])
-
-  const emptyVisualSeats = useMemo(() => {
-    return SEAT_LAYOUTS
-      .map((layout, visualSeat) => ({
-        ...layout,
-        visualSeat,
-      }))
-      .filter(layout => !occupiedVisualSeats.has(layout.visualSeat))
-  }, [occupiedVisualSeats])
 
   // 2D seat grid: everyone but the hero (once the hero has cards), in table order.
   const mobileEdgeOpponents = useMemo<OpponentSeat[]>(
@@ -2166,10 +2139,6 @@ function PokerTableView({
     () => new Map((state.winners ?? []).map(winner => [winner.playerId, winner.amount])),
     [state.winners]
   )
-  const winnerVenmoUsernames = useMemo(
-    () => new Map((state.winners ?? []).map(winner => [winner.playerId, winner.venmoUsername])),
-    [state.winners]
-  )
   const winnerCardsByPlayer = useMemo(
     () => new Map((state.winners ?? []).map(winner => [winner.playerId, winner.winningCards ?? []])),
     [state.winners]
@@ -2224,7 +2193,6 @@ function PokerTableView({
         return acc
       }, [])
   }, [betweenHands, state.winners, state.players, winnerSeatMap, winnerSeatTargets])
-  const showDesktopWaitingBanner = betweenHands && !isMobileViewport && winnerDisplays.length === 0
   // Auto-deal needs two funded seats. When a hand leaves fewer (e.g. a heads-up
   // bust), keep the lobby controls reachable once the showdown has played out.
   const fundedSeatCount = state.players.filter(player => (
@@ -2253,6 +2221,10 @@ function PokerTableView({
   const presentedPot = hasHandResult
     ? isPayoutPending ? [...pendingWinnings.values()].reduce((sum, amount) => sum + amount, 0) : 0
     : state.totalPot
+  // What lies in the middle right now, for the 2D pot pile: the pot without this street's bets.
+  const potPileAmount = hasHandResult
+    ? presentedPot
+    : Math.max(0, presentedPot - state.players.reduce((sum, player) => sum + player.bet, 0))
   const getDisplayStack = (player: Pick<SeatPlayer, 'id' | 'stack'>) => (
     isPayoutPending ? Math.max(0, player.stack - (pendingWinnings.get(player.id) ?? 0)) : player.stack
   )
@@ -2300,9 +2272,6 @@ function PokerTableView({
   // On the rail (not in a chair): the watching bar / dock is always up.
   const isOnRail = Boolean(lobbyMe?.isSpectator && !me)
 
-  const tableCenterLabel = me
-      ? me.nickname.toUpperCase()
-      : 'TABLE VIEW'
   // One short line: the action bar already shows what a call costs.
   // Run it twice pays per board: what you took across both runs.
   const runItTwiceWon = acceptedRunItTwice?.boards
@@ -2545,24 +2514,6 @@ function PokerTableView({
     actionAreaHeader = { kicker, headline: preActionNote?.text ?? headline, tone: noteTone ?? 'idle', timer: null }
   }
 
-  const tableWaitingCopy = !isConnected
-    ? 'Restoring the room snapshot and reconnecting your seat.'
-    : state.players.length < 2
-      ? 'Fill the open seats to kick off the next hand.'
-      : isHost
-        ? `The table is ready. Press ${state.phase === 'between_hands' ? 'Deal next hand' : 'Start game'} when everyone is set.`
-        : 'The table is ready. Waiting for the game creator to deal.'
-  const desktopWaitingBannerTitle = !isConnected
-    ? 'Reconnecting'
-    : state.players.length < 2
-      ? 'Waiting for players'
-      : 'Ready for the next hand'
-  const desktopWaitingBannerCopy = tableWaitingCopy
-  const turnFocusDetail: React.ReactNode = isMyTurn
-    ? turnPrompt?.headline ?? 'Your decision'
-    : actingPlayer
-      ? <TurnClockSlot clock={turnClock} select={selectSecondsLeft}>{secondsLeft => `${secondsLeft}s left`}</TurnClockSlot>
-      : 'Hand live'
   const withTurnClock = (clock: TurnClockValue | undefined): ActionAreaHeader => {
     const warning = hasActionTray && clock ? getTurnTimeoutWarning(clock.secondsLeft, toCall) : null
     return {
@@ -2713,6 +2664,7 @@ function PokerTableView({
       keepHandOnPayout={isMobileViewport}
     />
   )
+  const showCardRevealConsent = pendingIncomingCardRequest && incomingCardRequester && !settingsOpen && !hasActionTray
   const showMobileWinnerSummary = betweenHands &&
     showWinnerResults &&
     winnerDisplays.length > 0 &&
@@ -2767,6 +2719,12 @@ function PokerTableView({
       data-settings-open={settingsOpen ? 'true' : 'false'}
       data-layout={isMobileViewport ? '2d' : 'desktop'}
       data-chill-wide={isChillWide ? 'true' : undefined}
+      // What is docked under the 2D table. (Plain attributes, not :has() in the CSS: a :has() on
+      // the room or the table made the browser restyle everything on every small change.)
+      data-dock={!isMobileViewport || settingsOpen
+        ? undefined
+        : mobileBetweenHandsDockVisible && !showActionArea ? 'hands' : showCardRevealConsent || runItTwiceVote ? 'prompt' : undefined}
+      data-side-column={isMobileViewport && ((shouldShowOwnHand && visibleOwnPlayer) || showActionArea || (!settingsOpen && (mobileBetweenHandsDockVisible || showCardRevealConsent || runItTwiceVote))) ? 'true' : undefined}
       data-acting-timer={opponentTimerVisible ? (opponentTimerLow ? 'low' : 'live') : 'none'}
     >
       <TurnWarningCue clock={turnClock} active={hasActionTray} toCall={toCall} onSoundCue={onSoundCue} />
@@ -2827,7 +2785,7 @@ function PokerTableView({
         </div>
       )}
       {/* Held back while it is your turn so it never covers the action. */}
-      {pendingIncomingCardRequest && incomingCardRequester && !settingsOpen && !hasActionTray ? (
+      {showCardRevealConsent ? (
         <CardRevealConsentPrompt
           requesterName={incomingCardRequester.nickname}
           isConnected={isConnected}
@@ -2854,21 +2812,6 @@ function PokerTableView({
           onVote={onRunItTwiceVote}
         />
       ) : null}
-      {isInHand && actingPlayer && !threeTableView && !isMobileViewport && (
-        <div
-          className={`turn-focus-banner ${isMyTurn ? 'is-hero-turn' : 'is-opponent-turn'}`}
-          role="status"
-          aria-live={isMyTurn ? 'assertive' : 'polite'}
-        >
-          <span className="turn-focus-kicker">
-            {isMyTurn ? 'Action' : 'Turn'}
-          </span>
-          <span className="turn-focus-name">
-            {isMyTurn ? 'You are up' : `${actingPlayer.nickname} is up`}
-          </span>
-          <span className="turn-focus-detail">{turnFocusDetail}</span>
-        </div>
-      )}
       <div className="table-stage">
         {isMobileViewport ? (
           <div
@@ -2878,7 +2821,11 @@ function PokerTableView({
             data-seat-count={mobileEdgeOpponents.length}
             data-hero-lane={shouldShowOwnHand && visibleOwnPlayer ? 'true' : 'false'}
           >
-            <div className="mobile-arena">
+            <div
+              className="mobile-arena"
+              data-waiting={showFeltWaiting ? 'true' : undefined}
+              data-result={showMobileWinnerSummary ? 'true' : undefined}
+            >
             {/* The flat felt: a tall rounded table on phones, a wide oval on a wide screen. */}
             <div className="pn-felt" aria-hidden="true" data-waiting={showFeltWaiting ? 'true' : undefined}>
               <span className="pn-felt-label">
@@ -2954,6 +2901,7 @@ function PokerTableView({
                       player={player}
                       visualSeat={player.visualSeat}
                       displayStack={getDisplayStack(player)}
+                      buyIn={state.startingStack}
                       isActing={isActingSeat}
                       turnClock={isActingSeat ? turnClock : undefined}
                       isWinner={betweenHands && showWinnerBadges && winnerAmounts.has(player.id)}
@@ -3028,6 +2976,8 @@ function PokerTableView({
                   </div>
                 ) : acceptedRunItTwice && betweenHands && (!isPayoutPending || presentedPot <= 0) ? null : (
                   <div className="mobile-pot-wrap">
+                    {/* The chips already in the middle: this street's bets still lie in front of the players. */}
+                    <ChipPile amount={potPileAmount} buyIn={state.startingStack} columns={5} levels={9} className="pot-pile" />
                     <PotDisplay
                       totalPot={presentedPot}
                       pots={presentedPot > 0 && !hasHandResult ? state.pots : NO_POTS}
@@ -3077,6 +3027,7 @@ function PokerTableView({
                 <MobileHeroSeat
                   player={visibleOwnPlayer}
                   displayStack={getDisplayStack(visibleOwnPlayer)}
+                  buyIn={state.startingStack}
                   isActing={isMyTurn}
                   isWinner={betweenHands && showWinnerBadges && myWinnerAmount > 0}
                   status={heroSeatShowsHand && ownHandDescription ? ownHandDescription : mobileHeroStatus}
@@ -3115,71 +3066,15 @@ function PokerTableView({
               winnerIds={acceptedRunItTwice && betweenHands && showdownPresentation.runItTwice
                 // Run it twice: chips fly to each run's winner as that run is called out.
                 ? getRunItTwicePayingWinnerIds(acceptedRunItTwice, showdownPresentation.runItTwice)
-                : betweenHands && showWinnerHighlights ? winnerIds : NO_WINNER_IDS}
-              big={isBigWin}
+                // Everything else: the pot leaves the middle the moment the stacks take it in.
+                : betweenHands && hasHandResult && !isPayoutPending ? winnerIds : NO_WINNER_IDS}
+              potAmount={presentedPot}
               dealKey={isInHand ? state.handNumber : null}
             />
             </div>
           </div>
         ) : (
         <div className="table-wrapper">
-          <div className="table-seat-ring">
-            {emptyVisualSeats.map(layout => (
-              <div
-                key={`open-seat-${layout.visualSeat}`}
-                className={`seat-position table-seat-placeholder ${layout.cssClass}`}
-              >
-                <div className="table-seat-placeholder-card">
-                  <span className="table-seat-placeholder-kicker">Open seat</span>
-                  <span className="table-seat-placeholder-label">
-                    {state.phase === 'in_hand' ? 'Wait' : 'Sit'}
-                  </span>
-                </div>
-              </div>
-            ))}
-
-            {orderedOpponents.map(player => {
-              if (showHeroBottomSummary && player.id === yourId) {
-                return null
-              }
-
-              const layout = SEAT_LAYOUTS[player.visualSeat] ?? SEAT_LAYOUTS[1]
-              const seatSocial = activeSocialByPlayer.get(player.id) ?? {}
-              return (
-                <div
-                  key={player.id}
-                  className={`seat-position ${layout.cssClass} ${shouldShowOwnHand && !isSpectator && player.id === yourId ? 'hero-seat-position' : ''}`}
-                  data-gif-anchor={player.id}
-                >
-                  <PlayerSeat
-                    player={player}
-                    isActing={state.actingPlayerId === player.id}
-                    isWinner={betweenHands && showWinnerBadges && winnerAmounts.has(player.id)}
-                    winnerAmount={winnerAmounts.get(player.id)}
-                    winnerVenmoUsername={winnerVenmoUsernames.get(player.id) ?? player.venmoUsername}
-                    winnerHandDescription={winnerDescriptions.get(player.id)}
-                    winningCards={winnerCardsByPlayer.get(player.id)}
-                    depthClass={layout.depthClass}
-                    opacityValue={layout.opacity}
-                    socialMessage={seatSocial.message}
-                    socialMessageExpiresAt={seatSocial.messageExpiresAt}
-                    socialEmote={seatSocial.emote}
-                    socialEmoteExpiresAt={seatSocial.emoteExpiresAt}
-                    socialEmoteTargeted={seatSocial.emoteTargeted}
-                    cardRevealControl={cardRevealActionByPlayerId.has(player.id) ? (
-                      <CardRevealSeatButton
-                        action={cardRevealActionByPlayerId.get(player.id)!}
-                        onRequest={onRequestCardReveal}
-                      />
-                    ) : null}
-                    onNameClick={handleSelectEmoteTarget}
-                  />
-                  <SeatDrinkBadge drinks={player.drinks} nickname={player.nickname} />
-                </div>
-              )
-            })}
-          </div>
-
           <div className="table-surface">
             {acceptedRunItTwice ? (
               <RunItTwiceBoards
@@ -3206,7 +3101,7 @@ function PokerTableView({
 
             <HeroTableBet amount={heroTableBetAmount} />
 
-            {hasVisibleRabbitRunout && threeTableView && !showDesktopWaitingBanner && (
+            {hasVisibleRabbitRunout && (
               <span className="table-rabbit-label" role="note" data-rabbit-hunt="true">
                 {rabbitCardCount >= 5
                   ? 'Rabbit cards, not played'
@@ -3214,22 +3109,6 @@ function PokerTableView({
                     ? 'Last card: rabbit, not played'
                     : `Last ${rabbitCardCount} cards: rabbit, not played`}
               </span>
-            )}
-
-            {/* The 3D room keeps its felt clear: the panel on the right says the same. */}
-            {showDesktopWaitingBanner && !threeTableView && !isBustedViewer && !isRailBusted ? (
-              <TableWaitingBanner
-                title={desktopWaitingBannerTitle}
-                playerCount={state.players.length}
-                copy={desktopWaitingBannerCopy}
-              />
-            ) : (
-              <div className="table-surface-center-copy" aria-hidden="true">
-                <span className="table-surface-center-owner">{tableCenterLabel}</span>
-                <span className="table-surface-center-stakes">
-                  NLH - {state.smallBlind} / {state.bigBlind}
-                </span>
-              </div>
             )}
 
             {betweenHands && winnerDisplays.length > 0 && !acceptedRunItTwice && (showWinnerResults || showWinnerPayout) ? (
@@ -3327,27 +3206,6 @@ function PokerTableView({
         </div>
         )}
 
-        {!isMobileViewport && me && !isSpectator && (
-          <div className="hero-inline-status">
-            <span className="table-chip table-chip-soft">{formatAmount(getDisplayStack(me))}</span>
-            {typeof me.equityPercent === 'number' && !handOddsView && (
-              <span className="table-chip table-chip-soft">
-                Eq {formatEquityPercent(me.equityPercent)}
-              </span>
-            )}
-            {betweenHands && showWinnerResults && myWinnerAmount > 0 && (
-              <span className="table-chip winner-chip">
-                Won {formatAmount(myWinnerAmount)}
-                {me?.venmoUsername ? ` ${me.venmoUsername}` : ''}
-              </span>
-            )}
-            {me.isDealer && <span className="table-chip">Dealer</span>}
-            {me.isSB && <span className="table-chip hero-blind-role is-small">Small Blind</span>}
-            {me.isBB && <span className="table-chip hero-blind-role is-big">Big Blind</span>}
-            {isMyTurn && <span className="table-chip table-chip-soft">Your action</span>}
-            {!isConnected && <span className="table-chip chip-warning">Reconnecting</span>}
-          </div>
-        )}
       </div>
 
       {activeAllInAnnouncement && !isMobileViewport ? (
@@ -3643,6 +3501,15 @@ const TableSocialDock = memo(function TableSocialDock({
   useEffect(() => {
     if (!isOpen || !onSendGif) setGifPickerOpen(false)
   }, [isOpen, onSendGif])
+
+  useEffect(() => {
+    if (!isOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isOpen])
   const [message, setMessage] = useState('')
   // Only messages that arrive after the table loads count as unread.
   const [lastSeenAt, setLastSeenAt] = useState(() => latestChatAt(chatLog))
@@ -4593,23 +4460,3 @@ function MobileBetweenHandsDock({
   )
 }
 
-function TableWaitingBanner({
-  title,
-  playerCount,
-  copy,
-}: {
-  title: string
-  playerCount: number
-  copy: string
-}) {
-  return (
-    <div className="table-waiting-banner">
-      <div className="table-waiting-title">{title}</div>
-      <div className="table-waiting-copy">{copy}</div>
-      <div className="table-waiting-meta">
-        <span>{playerCount} seated</span>
-        <span>8 max</span>
-      </div>
-    </div>
-  )
-}

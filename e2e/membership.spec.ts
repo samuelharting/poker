@@ -226,7 +226,7 @@ test('a player who closes the app is sat out after missing two hands and comes b
     await expect(back.locator('.membership-sitout')).toBeVisible({ timeout: 60_000 })
     await snap(back, 'membership-sitting-out-mobile')
     expect(guest.tap.me()?.stack).toBe(chipsBefore)
-    await back.getByRole('button', { name: "I'm back" }).click()
+    await back.locator('.membership-sitout').getByRole('button', { name: "I'm back" }).click()
     await expect(back.locator('.membership-sitout')).toBeHidden({ timeout: 15_000 })
 
     const handAtReturn = host.tap.snapshot.handNumber

@@ -163,7 +163,6 @@ const AVOID_SELECTORS = [
   '.betting-tray',
   '.mobile-betting-panel',
   '.pre-action-dock',
-  '.check-fold-pre-action-dock',
   '.social-dock-panel',
   '.social-dock-toggle',
   '.drink-controls',

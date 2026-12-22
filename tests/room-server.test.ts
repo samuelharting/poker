@@ -1,7 +1,7 @@
 import { enableDrinking } from './helpers/enableDrinking'
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import type { Connection, Room } from 'partykit/server'
-import PokerRoom, { AUTO_FOLD_DELAY, AUTO_FOLD_GRACE_MS, AUTO_START_DELAY, BOT_ACTION_DELAY, BOT_ACTION_VARIATION_MS, BOT_STREET_OPEN_EXTRA_MS, HOST_DISCONNECT_GRACE_MS, PEEK_MAX_DURATION_MS } from '@/partykit/room'
+import PokerRoom, { AUTO_FOLD_DELAY, AUTO_FOLD_GRACE_MS, AUTO_START_DELAY, BOT_ACTION_DELAY, BOT_ACTION_VARIATION_MS, BOT_STREET_OPEN_EXTRA_MS, FOLD_WIN_DELAY_MS, FOLD_WIN_RABBIT_CARD_MS, HOST_DISCONNECT_GRACE_MS, PEEK_MAX_DURATION_MS } from '@/partykit/room'
 import { getShowdownMinimumDurationMs } from '@/lib/poker/showdown'
 import type { C2SMessage, S2CMessage } from '@/shared/protocol'
 
@@ -2100,7 +2100,7 @@ describe('PokerRoom rabbit hunting', () => {
     expect(guestSnapshot?.state.rabbitHuntingEnabled).toBe(false)
   })
 
-  it('deals the rabbit cards for everyone by default after a fold-ended hand, with no request and no extra wait', () => {
+  it('deals the rabbit cards for everyone by default after a fold-ended hand, with no request, and leaves time to read them', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-03-31T12:00:00.000Z'))
 
@@ -2170,8 +2170,8 @@ describe('PokerRoom rabbit hunting', () => {
       }
     }
 
-    // The next hand deals after the usual pause, not later.
-    vi.advanceTimersByTime(AUTO_START_DELAY - 1)
+    // The next hand deals after the short fold pause plus time for the five cards.
+    vi.advanceTimersByTime(FOLD_WIN_DELAY_MS + 5 * FOLD_WIN_RABBIT_CARD_MS - 1)
     expect(lastMessage(alice.connection, 'room_snapshot')?.state.phase).toBe('between_hands')
     vi.advanceTimersByTime(2)
     const next = lastMessage(alice.connection, 'room_snapshot')?.state
@@ -2222,7 +2222,7 @@ describe('PokerRoom rabbit hunting', () => {
     expect(foldedSnapshot?.state.phase).toBe('between_hands')
     expect(foldedSnapshot?.state.communityCards).toEqual([])
 
-    vi.advanceTimersByTime(AUTO_START_DELAY - 1)
+    vi.advanceTimersByTime(FOLD_WIN_DELAY_MS - 1)
     send(server, bob.connection, { type: 'rabbit_hunt' } as C2SMessage)
 
     const result = lastMessage(bob.connection, 'action_result')
@@ -2240,7 +2240,8 @@ describe('PokerRoom rabbit hunting', () => {
     ])
     expect(finalSnapshot?.state.recentActions[0]).toContain('Rabbit hunt:')
 
-    vi.advanceTimersByTime(AUTO_START_DELAY - 1)
+    // The hunt starts the pause again, with time for the five cards.
+    vi.advanceTimersByTime(FOLD_WIN_DELAY_MS + 5 * FOLD_WIN_RABBIT_CARD_MS - 1)
     expect(lastMessage(alice.connection, 'room_snapshot')?.state.phase).toBe('between_hands')
     expect(lastMessage(alice.connection, 'room_snapshot')?.state.rabbitCards).toHaveLength(5)
 

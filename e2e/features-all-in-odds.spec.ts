@@ -99,6 +99,13 @@ test('heads-up all-in: every seat and the rail watch TV odds street by street, e
     await expect(actionButton(caller.page, 'call')).toBeVisible()
     await actionButton(caller.page, 'call').click()
 
+    // The run-it-twice vote is blind: hands and odds wait until it is settled.
+    const recorders = everyone.map(recordSnapshotOdds)
+    const vote = shover.page.getByRole('dialog', { name: 'Run it twice?' })
+    await expect(vote).toBeVisible()
+    expect(caller.tap.player(shover.tap.yourId)?.holeCards).toBeUndefined()
+    await vote.getByRole('button', { name: 'Once' }).click()
+
     // Action closed: both hands are tabled and the odds are up for everyone.
     for (const player of everyone) {
       await waitForSnapshot(player, state => state.handOdds?.mode === 'all_in', 'all-in odds arrive')
@@ -109,12 +116,6 @@ test('heads-up all-in: every seat and the rail watch TV odds street by street, e
     await expect(guest.page.locator('.mobile-hero-odds')).toHaveCount(1)
     await snap(host.page, 'odds-all-in-tabled-desktop')
     await snap(guest.page, 'odds-all-in-tabled-mobile')
-
-    const recorders = everyone.map(recordSnapshotOdds)
-    const vote = shover.page.getByRole('dialog', { name: 'Run it twice?' })
-    if (await vote.isVisible().catch(() => false)) {
-      await vote.getByRole('button', { name: 'Once' }).click()
-    }
 
     await waitForSnapshot(host, state => state.handOdds?.boardCount === 3, 'flop odds', 30_000)
     await snap(host.page, 'odds-flop-desktop')
@@ -137,12 +138,14 @@ test('heads-up all-in: every seat and the rail watch TV odds street by street, e
     // The desktop panel itself walked through every street in order.
     const hostOdds = await recordedOdds(host.page)
     const boardOrder = hostOdds.boards.filter(board => ['0', '3', '4', '5'].includes(board))
-    expect(boardOrder).toEqual(['0', '3', '4', '5'])
-    const river = hostOdds.river.map(Number).sort((a, b) => b - a)
-    expect([[100, 0], [0, 0]]).toContainEqual(river)
+    // The river card and the showdown come together in the 3D room, so the panel may leave before it.
+    expect(boardOrder.slice(0, 3)).toEqual(['0', '3', '4'])
+    if (hostOdds.river.length) {
+      expect([[100, 0], [0, 0]]).toContainEqual(hostOdds.river.map(Number).sort((a, b) => b - a))
+    }
     const guestOdds = await recordedOdds(guest.page)
     expect(guestOdds.pills).toBeGreaterThanOrEqual(2)
-    expect((await recordedOdds(rail.page)).boards).toEqual(expect.arrayContaining(['3', '4', '5']))
+    expect((await recordedOdds(rail.page)).boards).toEqual(expect.arrayContaining(['3', '4']))
 
     // The odds clear once the hand is over.
     await expect(host.page.locator('.hand-odds-panel')).toHaveCount(0)

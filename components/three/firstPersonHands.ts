@@ -28,7 +28,9 @@ import {
   HERO_PUNCH,
   PUNCH_GUARD,
   HERO_PUNCH_SECONDS,
-  HERO_CHIP_TRICK_SECONDS,
+  HERO_IDLE_SECONDS,
+  HeroIdle,
+  getIdleTapLift,
   getHeroPace,
   getHeroPileHeight,
   getPilePush,
@@ -54,6 +56,7 @@ import {
   getHandMorphSlots,
   setHandMorphSlots,
 } from './firstPersonHandMesh'
+import { createShuffleDeck, createShuffleState, HERO_DECK_CARD, HERO_SHUFFLE, HERO_SHUFFLE_HOME, HERO_SHUFFLE_MIN_SECONDS, HERO_SHUFFLE_REACH, HERO_SHUFFLE_SECONDS, sampleHeroShuffle, squashShuffle, writeShuffleDeck, type ShuffleDeck, type ShuffleState } from './firstPersonShuffle'
 import { type ThreeActionPlaybackState } from './actionPlayback'
 import { createHeroActionClock, createHeroActionClockOut, HeroClockState, resetHeroActionClock, stepHeroActionClock, type HeroActionClock, type HeroActionClockOut } from './heroActionClock'
 import { readHeroActionIntent } from '@/lib/heroActionIntent'
@@ -63,6 +66,8 @@ import { setAvatarSkinTone } from './avatarStyle'
 import {
   buildRiggedHandGeometry,
   realisticTouchShapes,
+  realisticHoldShapes,
+  realisticShuffleShapes,
   bakeRestingHandOcclusion,
   createRealisticHandMaterial,
   sleeveDebug,
@@ -72,6 +77,7 @@ import {
   REAL_FLIP,
   REAL_FIST,
   REAL_HOLD,
+  REAL_SHUFFLE,
   REAL_REST,
   realisticFlipShapes,
   realisticPropShapes,
@@ -83,7 +89,6 @@ import {
   type RealisticHandSource,
 } from './firstPersonHandRealistic'
 import { addStillSkin, aimForearm, ANGLE, createDirectSkeleton, createHandRig, createHandRigShape, getRigSite, HAND_JOINTS, mixHandAngles, poseHandRig, resetSkeleton, skinVertex, type HandRig, type HandRigShape } from './firstPersonHandRig'
-import { CHIP_TRICK_HOLD_AT, getChipTrickLift } from './avatarAnimator'
 import { getPokerActionMotionProfile } from './pokerActionPose'
 import { getPunchImpactAt } from './prankTimeline'
 import { WAGER_CHIPS_PER_COLUMN } from './tableWagerLayout'
@@ -148,24 +153,29 @@ export interface PeekCardsSpec {
   slant?: number
   /** The cards turned on the rail as they are looked at (rad; a quarter turn lays them sideways, long edge to the player). */
   turn?: number
-  /** How far the hand that looks turns with them (rad; `turn` if unset). */
-  handTurn?: number
   /** The two cards' offset toward the far side (card widths, the right card's from the left's): a stagger so both near corners show. */
   stagger?: number
 }
 /**
- * The gripping hand on the looked-at cards, set in the pair's own frame (metres from the middle of
- * the fold line: `right` along the rail, `forward` away from the player, `up` off the rail), so
- * the fingers lie on the backs behind the lifted strip and the thumb sits at its near edge
- * whatever the window's size. `turn`: the fingers point across the cards, this much toward the
- * far side (rad); `lean`: the palm rolled toward the player; `dip`: fingertips pressed down;
- * `lift`: how high the hand arcs on its way over to the cards.
+ * Where the hand that looks goes, in the cards' own frame (metres: x to the right, y up, z toward the
+ * player; from the middle of the fold line on the rail, or, picked up, from the middle of the pair with
+ * y up the cards and z out of their faces). `at` is where its working fingers meet (the middle of its
+ * thumb, index and middle fingertips), so every person's hand is seated by its fingertips whatever its
+ * size; `turn` its pitch, yaw and roll there; `lift` how high it arcs on its way over; `swing` how far
+ * it is still turned out when it takes the cards (rad: it turns them as it draws them in). Written for
+ * the right hand (a left-handed look is its mirror image). See REAL_HOLD for its fingers.
  */
-export const GRIP = { right: 0.162, forward: -0.05, up: 0.039, turn: 0.66, lean: 0, dip: 0, lift: 0.045 }
+export interface GripSpec {
+  at: readonly [number, number, number]
+  turn: readonly [number, number, number]
+  lift: number
+  swing?: number
+}
+export const GRIP: GripSpec = { at: [0.0445, 0.0114, -0.0193], turn: [0.088, 0.6984, -0.2487], lift: 0.045 }
 /**
  * The other hand while the hero looks: it stands on its little-finger edge on the rail beyond the
- * cards, fingers cupped round their far side, a clear gap between it and them. Wrist in the same
- * frame as GRIP; `turn`: the fingers point along the rail to the right, this much toward the far
+ * cards, fingers cupped round their far side, a clear gap between it and them. Wrist in the rail's
+ * frame (`right`, `forward`, `up`, m, from the middle of the fold line); `turn`: the fingers point along the rail to the right, this much toward the far
  * side; `lean`: the top of the hand leans over toward the cards; `fist`: how far the fingers cup.
  */
 export const GUARD = { right: -0.108, forward: 0.062, up: 0.022, turn: 0.72, lean: 0.45, dip: 0, fist: 0.9, lift: 0.05 }
@@ -195,7 +205,7 @@ export const PEEK_TIMING = { up: 1, down: 0.6, reach: [0, 0.42], slide: [0.3, 0.
 export interface PeekStyleSpec {
   side: 1 | -1
   cards: PeekCardsSpec
-  grip: typeof GRIP
+  grip: GripSpec
   guard: typeof GUARD | null
   timing: typeof PEEK_TIMING
 }
@@ -203,15 +213,15 @@ export const PEEK_STYLE_SPECS: Record<PeekStyle3D, PeekStyleSpec> = {
   lift: { side: 1, cards: PEEK_CARDS, grip: GRIP, guard: GUARD, timing: PEEK_TIMING },
   corner: {
     side: -1,
-    cards: { curl: 0.3, angle: 2.0, arc: 0.4, twist: 0, shift: 1.0, skew: 0.04, under: 0.92, depth: 0.66, corner: 0.62, top: 1, rise: 0, tilt: 0, fan: 0, pull: 0, slant: 1.75, turn: Math.PI / 2, handTurn: 0.2, stagger: 0.25 },
-    grip: { right: 0.17, forward: 0.04, up: 0.05, turn: 0.6, lean: 0, dip: 0, lift: 0.04 },
+    cards: { curl: 0.3, angle: 2.0, arc: 0.4, twist: 0, shift: 1.0, skew: 0.04, under: 0.92, depth: 0.66, corner: 0.62, top: 1, rise: 0, tilt: 0, fan: 0, pull: 0, slant: 1.75, turn: Math.PI / 2, stagger: 0.25 },
+    grip: { at: [0.067, 0.0085, -0.0041], turn: [0.1604, 0.7077, -0.181], lift: 0.04, swing: 0.45 },
     guard: { right: -0.09, forward: 0.09, up: 0.05, turn: 0.9, lean: 0.45, dip: 0, fist: 0.5, lift: 0.05 },
     timing: { up: 1.05, down: 0.6, reach: [0, 0.4], slide: [0.3, 0.68], bend: [0.62, 1], guard: [0.55, 1] },
   },
   pickup: {
     side: 1,
     cards: { curl: HOLE_PRINT_STRIP, angle: 0, arc: 0.36, twist: 0, shift: 0.75, skew: 0.02, under: 1, depth: 0.7, corner: 0, top: 0, rise: 0, tilt: 1.75, fan: 0.3, pull: 0.17 },
-    grip: { right: 0.1, forward: 0.02, up: 0.075, turn: 0.5, lean: -0.2, dip: 0, lift: 0.035 },
+    grip: { at: [0.0321, -0.0132, 0.0013], turn: [0.1976, 0.6541, -1.6328], lift: 0.035 },
     guard: null,
     timing: { up: 1.05, down: 0.6, reach: [0, 0.4], slide: [0.3, 0.85], bend: [0.55, 1], guard: [0.6, 1] },
   },
@@ -252,10 +262,12 @@ export const CARDS_ON_RAIL = { y: -0.53, depth: 0.78, shift: 0.62, skew: 0.2, re
 /**
  * The muck: where the hero's folded cards land (screen NDC of the spot on the felt, left of the
  * pot readout and in front of the pot), how big they are there (world units: the table's own
- * cards), the times of the flight, the skid, the rest and the fade (s), and how far they skid
- * and slip apart (world units).
+ * cards), the times of the flight and the skid (s), and how far they skid and slip apart (world
+ * units). They lie there, face down like everyone's, until the hand's cards are taken in.
  */
-export const MUCK = { x: -0.24, y: -0.29, width: 0.44, fly: 0.46, skid: 0.42, rest: 1.7, fade: 0.55, slide: 0.42, apart: 0.16, arc: 0.07 }
+export const MUCK = { x: -0.24, y: -0.29, width: 0.44, fly: 0.46, skid: 0.42, slide: 0.42, apart: 0.16, arc: 0.07 }
+/** The folded cards have come to rest, and a moment more (s): the page's own row may show again. */
+const MUCK_SETTLED = 3
 /** A dealing wrist keeps this far (NDC) left of the action tray: half a drawn hand, the cocked swing and a margin. */
 const HAND_CLEAR_OF_TRAY = 0.1 * (HAND_SCALE / 0.66)
 /** Half a drawn hand's width on screen (NDC). */
@@ -312,12 +324,15 @@ export interface FirstPersonHands {
     /** The fold's fingers have the pair: where each card is from the pinch (camera space, m) and how it lies, as they closed on it. */
     carrying: boolean
     carry: Array<{ offset: THREE.Vector3; quaternion: THREE.Quaternion }>
-    /** The folded cards' flight to the muck, their skid and their fade (-1: none). */
+    /** When the folded cards left the hand for the muck (-1: none there), and which hand of the table's that was. */
     muckAt: number
+    muckHand: number | undefined
     muckKey: string
     muckSeed: number
     muckFrom: Array<{ position: THREE.Vector3; quaternion: THREE.Quaternion }>
     muckLand: THREE.Vector3
+    /** The way they were thrown (world: along the felt away from the player). */
+    muckForward: THREE.Vector3
   }
   /** A soft contact shadow under each hand (right, left), lying in the table's plane: the hands sit on the rail instead of floating over it. */
   shadows: THREE.Mesh[]
@@ -355,13 +370,15 @@ export interface FirstPersonHands {
    */
   actionClock: HeroActionClock
   actionClockOut: HeroActionClockOut
+  /** The small idle move under way (see HeroIdle): when it began (scene s; -Infinity: none), which, and when the next may start. */
+  idle: { at: number; kind: HeroIdle; next: number; count: number }
   /**
-   * The idle chip trick (poseChipTrick): when it began (scene s; -Infinity: none), when the next may
-   * start, which kind. `enabled` is the room's (off on the low render tiers); the room moves the
-   * column's chips on this clock and reports where the top one is on screen (`gripX`, `gripY`, NDC;
-   * `gripOk` once it has a column). Any action, look, win or held prop calls it off at once.
+   * The hero's own shuffle (firstPersonShuffle.ts), when the button comes to them: when it starts (scene
+   * s; -Infinity: none), how fast it runs (1: its natural pace), and when it was cut short. The room
+   * starts it (startHeroShuffle) and keeps `spot` on the deck where it lies on the felt; while `held`,
+   * the deck is drawn here, in the hands, and not on the table.
    */
-  chipTrick: { at: number; next: number; kind: number; count: number; enabled: boolean; gripX: number; gripY: number; gripOk: boolean }
+  shuffle: { at: number; rate: number; cutAt: number; held: boolean; weight: number; state: ShuffleState; deck: ShuffleDeck; spot: THREE.Vector3; size: number }
   /**
    * Another module's hold on a hand (the first-person smoke): each given pose field is eased toward
    * by `weight` on the drawn pose, and `shape` takes over the fingers by it. Null or weight 0: the
@@ -527,7 +544,10 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
   cardsShadowGroup.add(cardsShadow)
   root.add(cardsShadowGroup)
   camera.add(root)
+  const shuffleDeck = createShuffleDeck()
+  root.add(shuffleDeck.mesh)
   const hands: FirstPersonHands = {
+    shuffle: { at: Number.NEGATIVE_INFINITY, rate: 1, cutAt: Number.POSITIVE_INFINITY, held: false, weight: 0, state: createShuffleState(), deck: shuffleDeck, spot: new THREE.Vector3(), size: HERO_DECK_CARD },
     shadows,
     shadowMaterial,
     casts,
@@ -552,9 +572,10 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     hole: {
       key: '', landedCount: 0, landedAt: -1, foldedKey: '', foldSeenAt: -1, row: null, rowAt: -1, host: null, up: 0, faces: [], facesOn: false, bend: -1,
       carrying: false, carry: [0, 1].map(() => ({ offset: new THREE.Vector3(), quaternion: new THREE.Quaternion() })),
-      muckAt: -1, muckKey: '', muckSeed: 0,
+      muckAt: -1, muckHand: undefined, muckKey: '', muckSeed: 0,
       muckFrom: [0, 1].map(() => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() })),
       muckLand: new THREE.Vector3(),
+      muckForward: new THREE.Vector3(0, 0, -1),
     },
     shown: createHeroHandsPose(),
     velocity: { right: createHandVelocity(), left: createHandVelocity() },
@@ -581,7 +602,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     turnSince: -1,
     actionClock: createHeroActionClock(),
     actionClockOut: createHeroActionClockOut(),
-    chipTrick: { at: Number.NEGATIVE_INFINITY, next: 20, kind: 0, count: 0, enabled: false, gripX: 0, gripY: 0, gripOk: false },
+    idle: { at: Number.NEGATIVE_INFINITY, kind: HeroIdle.Square, next: 12, count: 0 },
     override: { right: null, left: null },
     busy: { right: true, left: true },
     wins: 0,
@@ -598,10 +619,10 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     disposed: false,
     debugForce: null,
   }
-  if (DEV_HOOKS) hands.dev = { punch: HERO_PUNCH, punchGuard: PUNCH_GUARD, punchKnuckles: PUNCH_KNUCKLES, flipPose: FLIP_POSE, flipShape: REAL_FLIP, peek: PEEK_CARDS, grip: GRIP, guard: GUARD, timing: PEEK_TIMING, styles: PEEK_STYLE_SPECS, pickupFlat: PICKUP_FLAT, shown: CARDS_SHOWN, rail: CARDS_ON_RAIL, shape: REAL_HOLD, rest: REAL_REST, fist: REAL_FIST, muck: MUCK, seat: SEAT, frame: { origin: peekSpot, rest: restSpot, right: railRight, forward: railForward, up: railUp } }
+  if (DEV_HOOKS) hands.dev = { punch: HERO_PUNCH, punchGuard: PUNCH_GUARD, punchKnuckles: PUNCH_KNUCKLES, flipPose: FLIP_POSE, flipShape: REAL_FLIP, peek: PEEK_CARDS, grip: GRIP, guard: GUARD, timing: PEEK_TIMING, styles: PEEK_STYLE_SPECS, shown: CARDS_SHOWN, rail: CARDS_ON_RAIL, shape: REAL_HOLD, rest: REAL_REST, fist: REAL_FIST, muck: MUCK, seat: SEAT, frame: { origin: peekSpot, rest: restSpot, right: railRight, forward: railForward, up: railUp } }
   if (DEV_HOOKS && hands.dev) hands.dev.sleeve = sleeveDebug
-  // Dev: start the idle chip trick now (it still waits for the hands to be free).
-  if (DEV_HOOKS && hands.dev) hands.dev.chipTrickNow = () => { hands.chipTrick.next = 0 }
+  // Dev: start the next idle move now, of a kind if given (it still waits for the hands to be free).
+  if (DEV_HOOKS && hands.dev) hands.dev.idleNow = (kind?: number) => { hands.idle.next = 0; hands.dev!.idleKind = kind }
   // Dev: put the drawn (fallback) hands back, to look at them with every shape.
   if (DEV_HOOKS && hands.dev) hands.dev.useProcedural = () => {
     hands.realisticGeneration += 1
@@ -630,7 +651,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
 export function buildHeroHand(source: RealisticHandSource, person: RocketboxAvatarModelId, occlusion?: Float32Array): { geometry: THREE.BufferGeometry; shape: HandRigShape } {
   const drawn = getHandShapePoses()
   const relaxed = realisticShapeReference(drawn)
-  const shapes = [...realisticHandShapes(drawn, person), realisticHoldShape(drawn), ...realisticFlipShapes(drawn, person), ...realisticPropShapes(drawn, person), ...realisticTouchShapes(drawn, person)]
+  const shapes = [...realisticHandShapes(drawn, person), realisticHoldShape(drawn), ...realisticFlipShapes(drawn, person), ...realisticPropShapes(drawn, person), ...realisticTouchShapes(drawn, person), ...realisticShuffleShapes(drawn, person), ...realisticHoldShapes(drawn)]
   const geometry = buildRiggedHandGeometry(source, shapes[0]!, relaxed, HAND_JOINTS, occlusion)
   setHandMorphSlots(geometry, REALISTIC_SLOTS)
   return { geometry, shape: createHandRigShape(source, shapes, relaxed) }
@@ -719,7 +740,7 @@ function requestRealisticHands(hands: FirstPersonHands, person: RocketboxAvatarM
 }
 
 /** The realistic hand's extra shapes: the card hold after the four of HAND_MORPH, then the raised middle finger (half, up), then the smoke's cigarette and lighter holds. */
-const REALISTIC_SLOTS = { hold: HAND_HOLD_MORPH, flipHalf: HAND_HOLD_MORPH + 1, flip: HAND_HOLD_MORPH + 2, smoke: HAND_HOLD_MORPH + 3, lighter: HAND_HOLD_MORPH + 4, chip: HAND_HOLD_MORPH + 5, card: HAND_HOLD_MORPH + 6, rake: HAND_HOLD_MORPH + 7 }
+const REALISTIC_SLOTS = { hold: HAND_HOLD_MORPH, flipHalf: HAND_HOLD_MORPH + 1, flip: HAND_HOLD_MORPH + 2, smoke: HAND_HOLD_MORPH + 3, lighter: HAND_HOLD_MORPH + 4, chip: HAND_HOLD_MORPH + 5, card: HAND_HOLD_MORPH + 6, rake: HAND_HOLD_MORPH + 7, deck: HAND_HOLD_MORPH + 8, riffle: HAND_HOLD_MORPH + 9, bridge: HAND_HOLD_MORPH + 10, holdSide: HAND_HOLD_MORPH + 11, holdUp: HAND_HOLD_MORPH + 12 }
 
 export interface BendableCard {
   geometries: THREE.BufferGeometry[]
@@ -1146,7 +1167,7 @@ const VIEW_AXIS = new THREE.Vector3(0, 0, 1)
 const tiltQuat = new THREE.Quaternion()
 const clamp = (value: number, min: number, max: number) => (value < min ? min : value > max ? max : value)
 
-function applyHand(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, tanHalf: number, aspect: number, visible: boolean, grip = 0, prop: HandOverride | null = null) {
+function applyHand(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, tanHalf: number, aspect: number, visible: boolean, grip = 0, prop: HandOverride | null = null, look: PeekStyle3D = 'lift', turned = 0) {
   const shown = visible && pose.show > 0.02
   mesh.visible = shown
   if (!shown) return
@@ -1192,7 +1213,16 @@ function applyHand(mesh: THREE.Mesh, pose: HandPose, side: 1 | -1, tanHalf: numb
       influences[HAND_MORPH.fist] = Math.max(influences[HAND_MORPH.fist]!, 0.4 * Math.max(chip, cardPinch, rake) * rest)
       influences[HAND_MORPH.pinch] = Math.max(influences[HAND_MORPH.pinch]!, 0.5 * Math.max(chip, cardPinch) * rest)
     }
-    if (holds) influences[slots.hold] = grip * (1 - half - up) * handled
+    if (holds) {
+      // (Its own fingers for the Sideways look; the Pick up takes the cards as the thumb lift does and closes on them as it brings them up.)
+      // (All of it: the resting left hand's own cup counted against it, and the Sideways grip never closed.)
+      const held = grip * (1 - half - up)
+      const own = look === 'corner' ? slots.holdSide : look === 'pickup' ? slots.holdUp : undefined
+      const share = own === undefined ? 0 : look === 'pickup' ? turned : 1
+      influences[slots.hold] = held * (1 - share)
+      if (slots.holdSide !== undefined) influences[slots.holdSide] = own === slots.holdSide ? held * share : 0
+      if (slots.holdUp !== undefined) influences[slots.holdUp] = own === slots.holdUp ? held * share : 0
+    }
     if (flips) {
       influences[slots.flipHalf] = half
       influences[slots.flip] = up
@@ -1270,86 +1300,55 @@ function applyGrip(hands: FirstPersonHands, time: number) {
   const mesh = side === 1 ? hands.right : hands.left
   const reach = mesh.visible ? hands.peek.reach : 0
   if (reach <= 0.001) return
-  const tune = spec.grip
   const breath = Math.sin(time * 1.15 + 0.9) * hands.peek.bend
-  if (spec.cards.tilt > 0) {
-    applyPickupGrip(hands, mesh, spec, reach, breath)
-    return
-  }
-  // The pair's fold line: under the hand where the cards lie, then at the peek spot.
-  gripOrigin.copy(restSpot).addScaledVector(railForward, -FOLD_FROM_MIDDLE(spec)).lerp(peekSpot, hands.peek.slide)
+  const picked = spec.cards.tilt > 0
+  // Where the cards lie: the pair's fold line under the hand, then at the peek spot. (Picked up, they are
+  // first taken as in the thumb lift: thumb at the near edge, fingers on the backs.)
+  const flat = picked ? GRIP : spec.grip
+  gripOrigin.copy(restSpot).addScaledVector(railForward, -FOLD_FROM_MIDDLE(picked ? PEEK_STYLE_SPECS.lift : spec))
+  if (!picked) gripOrigin.lerp(peekSpot, hands.peek.slide)
   // (A held hand is never dead still: it breathes a hair once it is seated.)
-  gripOffset.set(0, 0, 0)
-    .addScaledVector(railRight, tune.right + 0.0006 * breath)
-    .addScaledVector(railForward, tune.forward)
-    .addScaledVector(railUp, tune.up + tune.lift * Math.sin(Math.PI * reach) + 0.0005 * breath)
-  // Fingers across the cards (toward the left, a little toward the far side, tips pressed down); palm down, rolled toward the player.
-  gripFingers.copy(railRight).multiplyScalar(-Math.cos(tune.turn)).addScaledVector(railForward, Math.sin(tune.turn)).addScaledVector(railUp, -tune.dip).normalize()
-  gripSide.crossVectors(gripFingers, railUp).normalize()
-  gripPalm.crossVectors(gripFingers, gripSide).normalize()
-  // (gripSide: toward the little finger, the far side; gripPalm: out of the palm, down.)
-  gripPalm.applyAxisAngle(gripFingers, -tune.lean)
-  gripSide.crossVectors(gripPalm, gripFingers).normalize()
-  basisX.copy(gripSide)
-  basisY.copy(gripPalm).negate()
-  basisZ.copy(gripFingers).negate()
-  // The hand turns with the pair when the look turns it (see PeekCardsSpec.turn; before the mirror, the other way round).
-  const turn = (spec.cards.handTurn ?? spec.cards.turn ?? 0) * hands.peek.slide * side
-  if (turn !== 0) for (const v of [gripOffset, basisX, basisY, basisZ]) v.applyAxisAngle(railUp, turn)
-  // A left-handed look is the right-handed one seen in a mirror across the rail.
-  setHandFrame(mesh, gripOrigin, side === -1, reach)
-}
-
-/**
- * Pick up: the hand first comes over the cards where they lie as in the thumb lift (fingers across the
- * backs from the right, thumb at the near edge: PICKUP_FLAT, in the rail frame), then carries them up
- * and round with them (see getPickupFrame) into the hold: behind them, palm to their backs, fingers up
- * their backs leaning to the left, the thumb round the right edge on the front card (the grip tune, in
- * the cards' frame: `right` across them, `forward` up them from their middle, `up` behind them).
- */
-function applyPickupGrip(hands: FirstPersonHands, mesh: THREE.Mesh, spec: PeekStyleSpec, reach: number, breath: number) {
-  const tune = spec.grip
-  const flat = PICKUP_FLAT
-  getPickupFrame(hands, spec)
-  const up = smoothstep01(hands.peek.slide)
-  // Flat, over the cards where they lie.
-  gripOffset.set(0, 0, 0)
-    .addScaledVector(railRight, flat.right)
-    .addScaledVector(railForward, flat.forward)
-    .addScaledVector(railUp, flat.up + flat.lift * Math.sin(Math.PI * reach))
-  gripFingers.copy(railRight).multiplyScalar(-Math.cos(flat.turn)).addScaledVector(railForward, Math.sin(flat.turn)).normalize()
-  gripSide.crossVectors(gripFingers, railUp).normalize()
-  gripPalm.crossVectors(gripFingers, gripSide).normalize()
-  basisY.copy(gripPalm).negate()
-  basisZ.copy(gripFingers).negate()
-  basisX.crossVectors(basisY, basisZ).normalize()
-  gripBasis.makeBasis(basisX, basisY, basisZ)
-  flatQuat.setFromRotationMatrix(gripBasis)
-  flatOffset.copy(gripOffset)
-  // Held up: behind the cards (their frame, see getPickupFrame), fingers up their backs.
-  gripOffset.set(0, 0, 0)
-    .addScaledVector(pairX, tune.right + 0.0005 * breath)
-    .addScaledVector(pairU, -tune.forward)
-    .addScaledVector(pairN, -tune.up)
-  gripFingers.copy(pairU).multiplyScalar(-Math.cos(tune.turn)).addScaledVector(pairX, -Math.sin(tune.turn)).normalize()
-  gripPalm.copy(pairN).addScaledVector(gripFingers, -pairN.dot(gripFingers)).normalize()
-  gripPalm.applyAxisAngle(gripFingers, tune.lean)
-  basisY.copy(gripPalm).negate()
-  basisZ.copy(gripFingers).negate()
-  basisX.crossVectors(basisY, basisZ).normalize()
-  gripBasis.makeBasis(basisX, basisY, basisZ)
-  gripQuat.setFromRotationMatrix(gripBasis)
-  gripQuat.slerpQuaternions(flatQuat, gripQuat, up)
-  gripOffset.lerpVectors(flatOffset, gripOffset, up)
-  gripPos.copy(pairPos).add(gripOffset)
+  gripOrigin.addScaledVector(railUp, spec.grip.lift * Math.sin(Math.PI * reach) + 0.0005 * breath)
+  // (Until it bends them the thumb waits at their near edge, low on the rail; it follows the edge up and over as they bend.)
+  const wait = 1 - (picked ? smoothstep01(hands.peek.slide * 1.6) : hands.peek.bend)
+  gripOrigin.addScaledVector(railForward, -THUMB_WAITS * wait).addScaledVector(railUp, 0.002 * wait)
+  gripBasis.makeBasis(railRight, railUp, basisZ.copy(railForward).negate())
+  seatGrip(hands, mesh, side, flat, (flat.swing ?? 0) * (1 - hands.peek.slide), gripPos, gripQuat)
+  if (picked) {
+    // ...then carried up and round with the cards, into the hold.
+    getPickupFrame(hands, spec)
+    const up = smoothstep01(hands.peek.slide)
+    gripOffset.copy(gripPos).sub(restSpot)
+    flatQuat.copy(gripQuat)
+    gripOrigin.copy(pairPos)
+    gripBasis.makeBasis(pairX, basisY.copy(pairU).negate(), pairN)
+    seatGrip(hands, mesh, side, spec.grip, 0, gripPos, gripQuat)
+    // (Not slerpQuaternions into gripQuat: it overwrites its own end first, and the hand never turned with the cards.)
+    gripQuat.copy(flatQuat.slerp(gripQuat, up))
+    gripPos.sub(pairPos).lerpVectors(gripOffset, gripPos, up).add(pairPos)
+  }
   mesh.position.lerp(gripPos, reach)
   mesh.quaternion.slerp(gripQuat, reach)
 }
 
-/** Pick up: the hand over the cards before it lifts them (as GRIP, from the pair's middle). */
-export const PICKUP_FLAT = { right: 0.17, forward: 0.01, up: 0.036, turn: 0.12, lift: 0.04 }
+/** How far the near edge of the flat cards is from where the thumb holds it bent up (m). */
+const THUMB_WAITS = 0.034
+const gripEuler = new THREE.Euler()
+const gripSite = new THREE.Vector3()
+
+/** Where a hand's wrist goes, and how it turns, for its fingertips to be at `grip.at` in the frame (gripOrigin, gripBasis). */
+function seatGrip(hands: FirstPersonHands, mesh: THREE.Mesh, side: 1 | -1, grip: GripSpec, swing: number, position: THREE.Vector3, quaternion: THREE.Quaternion) {
+  const { at, turn } = grip
+  quaternion.setFromRotationMatrix(gripBasis).multiply(gripTurn.setFromEuler(gripEuler.set(turn[0], (turn[1] - swing) * side, turn[2] * side, 'YXZ')))
+  const rig = rigOf(hands, side)
+  if (rig) getRigSite(rig, 'thumbTip', gripSite).add(getRigSite(rig, 'indexTip', touchOther)).add(getRigSite(rig, 'middleTip', touchOther)).multiplyScalar(1 / 3)
+  else gripSite.set(-0.02, -0.03, -0.12)
+  gripSite.x *= side
+  gripSite.multiplyScalar(HAND_SCALE).applyQuaternion(quaternion)
+  position.set(at[0] * side, at[1], at[2]).applyMatrix4(gripBasis).add(gripOrigin).sub(gripSite)
+}
+const gripTurn = new THREE.Quaternion()
 const flatQuat = new THREE.Quaternion()
-const flatOffset = new THREE.Vector3()
 
 const gripOrigin = new THREE.Vector3()
 const gripOffset = new THREE.Vector3()
@@ -1433,6 +1432,140 @@ function shapeGuard(hands: FirstPersonHands, time: number) {
   influences[HAND_MORPH.flutter] = influences[HAND_MORPH.flutter]! * (1 - weight)
 }
 
+/** Whether the hero's hands could shuffle now: drawn, jointed, and with nothing else to do or to hold. */
+export function canHeroShuffle(hands: FirstPersonHands): boolean {
+  const { input } = hands
+  if (DEV_HOOKS && hands.dev?.noShuffle) return false
+  return hands.root.visible && Boolean(hands.rigs) && !input.leftAway && !input.reducedMotion && !input.punch && !input.flipOff && !((input.hitSeconds ?? -1) >= 0)
+    && !((hands.override.right?.weight ?? 0) > 0) && !((hands.override.left?.weight ?? 0) > 0)
+}
+
+/** The deck is all in at `at` (scene s) and has `seconds` until the next hand: the hero shuffles it. False: no time for it. */
+export function startHeroShuffle(hands: FirstPersonHands, at: number, seconds: number): boolean {
+  if (seconds < HERO_SHUFFLE_MIN_SECONDS) return false
+  hands.shuffle.at = at
+  hands.shuffle.rate = Math.max(1, HERO_SHUFFLE_SECONDS / seconds)
+  hands.shuffle.cutAt = Number.POSITIVE_INFINITY
+  return true
+}
+
+function stopHeroShuffle(hands: FirstPersonHands) {
+  const { shuffle } = hands
+  shuffle.at = Number.NEGATIVE_INFINITY
+  shuffle.weight = 0
+  shuffle.held = false
+  shuffle.deck.mesh.visible = false
+}
+
+/** How long a shuffle cut short takes to put the deck back on the felt (s). */
+const SHUFFLE_CUT_SECONDS = 0.24
+
+/** The shuffle's clock this frame: its state, how much the hands are its own, and whether anything has cut it short. */
+function stepHeroShuffle(hands: FirstPersonHands, input: HeroHandsInput, frame: HeroHandsFrame, gestureSeconds: number) {
+  const { shuffle } = hands
+  if (!Number.isFinite(shuffle.at)) return
+  if (frame.reducedMotion) {
+    stopHeroShuffle(hands)
+    return
+  }
+  const since = Math.min(frame.time, shuffle.cutAt)
+  const t = (since - shuffle.at) * shuffle.rate
+  const acting = input.cue !== 'ready' && input.elapsedMs / 1000 < gestureSeconds
+  const giving = t > HERO_SHUFFLE.give[1] - 0.1
+  if (!Number.isFinite(shuffle.cutAt) && (input.leftAway || input.flickSeconds >= 0 || input.punch || input.flipOff || (input.hitSeconds ?? -1) >= 0 || (!giving && t > 0 && (acting || input.deal || input.hasCards)))) shuffle.cutAt = frame.time
+  const cut = Number.isFinite(shuffle.cutAt) ? clamp((frame.time - shuffle.cutAt) / SHUFFLE_CUT_SECONDS, 0, 1) : 0
+  const reach = smoothstep01((t + HERO_SHUFFLE_REACH) / HERO_SHUFFLE_REACH)
+  const home = smoothstep01((t - HERO_SHUFFLE.give[1] + 0.03) / HERO_SHUFFLE_HOME)
+  shuffle.weight = reach * (1 - home) * (1 - smoothstep01(cut))
+  if (cut >= 1 || t > HERO_SHUFFLE.give[1] + HERO_SHUFFLE_HOME) {
+    stopHeroShuffle(hands)
+    return
+  }
+  sampleHeroShuffle(t, shuffle.state)
+  if (cut > 0) squashShuffle(shuffle.state, cut)
+  shuffle.held = t > 0 && t < HERO_SHUFFLE.give[1]
+}
+
+/** The shuffling hands' fingers (REAL_SHUFFLE): written over the pose's shapes before the joints are worked out. */
+function shapeShuffle(hands: FirstPersonHands) {
+  const { weight, state } = hands.shuffle
+  if (weight <= 0) return
+  // (The fingers open on the way over and close on the deck as they come to it.)
+  const on = smoothstep01((weight - 0.25) / 0.75)
+  for (const mesh of [hands.right, hands.left]) {
+    const influences = mesh.morphTargetInfluences
+    if (!influences || !mesh.visible) continue
+    const { deck, riffle, bridge } = getHandMorphSlots(mesh.geometry)
+    for (let index = 0; index < influences.length; index += 1) influences[index] = influences[index]! * (1 - on)
+    if (deck === undefined || riffle === undefined || bridge === undefined) {
+      influences[HAND_MORPH.pinch] = 0.6 * on
+      continue
+    }
+    const over = state.hand.bridge
+    const thumb = state.hand.thumb * (1 - over)
+    influences[deck] = on * (1 - thumb - over)
+    influences[riffle] = on * thumb
+    influences[bridge] = on * over
+    influences[HAND_MORPH.open] = influences[HAND_MORPH.open]! + 0.45 * Math.sin(Math.PI * weight)
+  }
+}
+
+const shuffleInverse = new THREE.Matrix4()
+const shuffleSpot = new THREE.Vector3()
+const shuffleAnchor = new THREE.Vector3()
+const shuffleTip = new THREE.Vector3()
+const shuffleQuat = new THREE.Quaternion()
+const shuffleEuler = new THREE.Euler()
+/** Where the hero shuffles: over the rail where the hole cards lie, a little toward the table (m). */
+const SHUFFLE_SPOT = { up: 0.013, forward: 0.02 }
+
+/**
+ * Puts the deck and both hands in their places for the shuffle. On the felt the deck is seen from the
+ * lens exactly as the table draws it there (brought nearer along the line of sight until it is the size
+ * of the cards in the hands), so taking it up and giving it back show no change; from there it is drawn
+ * in along the felt to the rail. Each hand is seated by its fingertips, so every person's fit.
+ */
+function applyShuffle(hands: FirstPersonHands, camera: THREE.Camera, time: number) {
+  const { shuffle } = hands
+  const { state, weight, deck } = shuffle
+  deck.mesh.visible = shuffle.held
+  if (weight <= 0 && !shuffle.held) return
+  shuffleSpot.copy(shuffle.spot).applyMatrix4(shuffleInverse.copy(camera.matrixWorld).invert()).multiplyScalar(HERO_DECK_CARD / Math.max(0.01, shuffle.size))
+  gripOrigin.copy(restSpot).addScaledVector(railUp, SHUFFLE_SPOT.up).addScaledVector(railForward, SHUFFLE_SPOT.forward)
+  gripOrigin.x = 0
+  gripOrigin.lerpVectors(shuffleSpot, gripOrigin, state.draw)
+  // (Up over the lip of the rail on the way, a touch of life in the hands while they hold it.)
+  gripOrigin.addScaledVector(railUp, 0.018 * Math.sin(Math.PI * state.draw) + 0.0006 * Math.sin(time * 2.1) * state.draw)
+  cardBasis.makeBasis(railRight, railUp, cardZ.copy(railForward).negate())
+  deck.mesh.matrix.copy(cardBasis).setPosition(gripOrigin)
+  deck.mesh.matrixWorldNeedsUpdate = true
+  if (shuffle.held) writeShuffleDeck(deck, state)
+  if (weight <= 0) return
+  railQuat.setFromRotationMatrix(cardBasis)
+  const { hand } = state
+  const over = hand.bridge
+  const thumb = hand.thumb * (1 - over)
+  const plain = 1 - thumb - over
+  const angle = (axis: number) => REAL_SHUFFLE.deck.turn[axis]! * plain + REAL_SHUFFLE.riffle.turn[axis]! * thumb + REAL_SHUFFLE.bridge.turn[axis]! * over
+  for (const side of [1, -1] as const) {
+    const mesh = side === 1 ? hands.right : hands.left
+    if (!mesh.visible) continue
+    shuffleQuat.setFromEuler(shuffleEuler.set(angle(0), (angle(1) + hand.turn) * side, angle(2) * side, 'YXZ')).premultiply(railQuat)
+    // The right hand rides up with the upper half as it comes off the lower one.
+    const lifted = side === 1 ? state.ride + 0.0098 * smoothstep01(-state.inner / 0.014) * (state.dropped > 0 ? 0 : clamp(state.ride / 0.004, 0, 1)) : 0
+    shuffleAnchor.set((hand.x + state.tapX) * side, hand.y + lifted, hand.z).applyMatrix4(deck.mesh.matrix)
+    const rig = rigOf(hands, side)
+    if (rig) {
+      getRigSite(rig, 'thumbTip', shuffleTip).add(getRigSite(rig, 'middleTip', touchOther)).add(getRigSite(rig, 'ringTip', touchOther)).multiplyScalar(HAND_SCALE / 3)
+      shuffleTip.x *= side
+    } else shuffleTip.set(0, -0.04, -0.12).multiplyScalar(HAND_SCALE)
+    // (On the way over the hand arcs up off the rail and comes down onto the deck.)
+    shuffleAnchor.sub(shuffleTip.applyQuaternion(shuffleQuat)).addScaledVector(railUp, 0.05 * Math.sin(Math.PI * weight))
+    mesh.position.lerp(shuffleAnchor, weight)
+    mesh.quaternion.slerp(shuffleQuat, weight)
+  }
+}
+
 /** 0..1, fixed per (n, salt): the idle fingers' dice. */
 const lifeDice = (n: number, salt: number) => {
   const x = Math.sin(n * 127.1 + salt * 311.7) * 43758.5453
@@ -1444,8 +1577,8 @@ const LIFE_SECONDS = 1.5
 
 /**
  * The small life of a hand that is doing nothing: every finger drifts on its own slow clock, and now
- * and then the hand does one small thing (a finger lifts and lays down, a ripple of three taps, the
- * thumb rubs along the index finger, the fingers draw in and ease out), never the same one twice
+ * and then the hand does one small thing (a finger lifts and lays down, the thumb rubs along the index
+ * finger, the fingers draw in and ease out), never the same one twice
  * running and never both hands at once. It fades out of the way of anything the hand is used for; a
  * hand on the cards keeps a little of the drift (a grip is never dead still). Angles added to the
  * joints: no shape is touched, and nothing moves the wrist.
@@ -1471,10 +1604,10 @@ export function writeHandLife(extra: Float32Array, side: 1 | -1, time: number, i
     const salt = side === 1 ? 3 : 7
     const start = lifeDice(slot, salt) * (LIFE_EVERY * 0.5 - LIFE_SECONDS)
     const t = (clock - slot) * LIFE_EVERY - Math.max(0, start)
-    if (t > 0 && t < LIFE_SECONDS && lifeDice(slot, salt + 1) < 0.62) {
+    if (t > 0 && t < LIFE_SECONDS && lifeDice(slot, salt + 1) < 0.4) {
       // (Never the last one's kind: step on from it.)
-      let kind = Math.floor(lifeDice(slot, salt + 2) * 4)
-      if (kind === Math.floor(lifeDice(slot - 1, salt + 2) * 4)) kind = (kind + 1) % 4
+      let kind = Math.floor(lifeDice(slot, salt + 2) * 3)
+      if (kind === Math.floor(lifeDice(slot - 1, salt + 2) * 3)) kind = (kind + 1) % 3
       const bump = (at: number, length: number) => {
         const p = (t - at) / length
         return p <= 0 || p >= 1 ? 0 : Math.sin(p * Math.PI) ** 2
@@ -1484,9 +1617,6 @@ export function writeHandLife(extra: Float32Array, side: 1 | -1, time: number, i
         extra[finger * 3]! -= 0.3 * idle * bump(0.1, 0.55)
         extra[finger * 3 + 1]! += 0.12 * idle * bump(0.1, 0.55)
       } else if (kind === 1) {
-        // Little finger first, rolling in to the index: the way fingers drum.
-        for (let finger = 0; finger < 4; finger += 1) extra[finger * 3]! -= 0.24 * idle * bump(0.06 + 0.085 * (3 - finger), 0.3)
-      } else if (kind === 2) {
         const rub = bump(0, 1.4) * Math.sin(t * 7.5)
         extra[ANGLE.thumbYaw]! -= 0.16 * idle * bump(0, 1.4)
         extra[ANGLE.thumbCurl + 1]! += 0.16 * idle * rub
@@ -1519,10 +1649,18 @@ function mixJoints(hands: FirstPersonHands, side: 1 | -1, dt: number, snap: bool
   if (!rig || !mesh.visible) return
   const shown = side === 1 ? hands.shown.right : hands.shown.left
   const gripping = PEEK_STYLE_SPECS[hands.peek.style].side === side
-  const held = gripping ? hands.peek.reach : hands.peek.guard
+  const held = Math.max(gripping ? hands.peek.reach : hands.peek.guard, hands.shuffle.weight)
   const override = side === 1 ? hands.override.right : hands.override.left
   if (snap) rig.extra.fill(0)
   else writeHandLife(rig.extra, side, hands.lastTime, getIdleness(shown) * (1 - held) * (1 - 0.7 * clamp(override?.weight ?? 0, 0, 1)), held, gripping ? hands.peek.bend : 1)
+  const idle = side === 1 && !snap ? hands.input.idle : null
+  if (idle?.kind === HeroIdle.Tap) {
+    for (const finger of [0, 1]) {
+      const lift = getIdleTapLift(idle.seconds, finger)
+      rig.extra[ANGLE.curl + finger * 3]! -= 0.36 * lift
+      rig.extra[ANGLE.curl + finger * 3 + 1]! += 0.14 * lift
+    }
+  }
   mixHandAngles(rig, dt, snap || (side === 1 && hands.target.punch.side === 1))
   poseHandRig(rig, mesh.skeleton)
 }
@@ -1797,18 +1935,18 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
   const tune = spec.cards
   const width = HOLE_CARD_WIDTH
   const muckT = mucking ? time - hole.muckAt : -1
-  let muckFade = 0
   if (mucking) {
     // Where the muck is, in the hands' own (camera) space, this frame.
     muckLocal.copy(hole.muckLand)
     camera.worldToLocal(muckLocal)
-    muckFade = smoothstep01((muckT - MUCK.fly - MUCK.skid - MUCK.rest) / MUCK.fade)
+    muckAhead.copy(hole.muckForward).applyQuaternion(railQuat.copy(camera.quaternion).invert())
+    muckAcross.crossVectors(muckAhead, railUp).normalize()
   }
   for (let index = 0; index < 2; index += 1) {
     const card = hands.cards[index]
     if (!card) continue
     const dir = index === 0 ? -1 : 1
-    const visible = show[index]! || toss > 0 || (mucking && muckFade < 1)
+    const visible = show[index]! || toss > 0 || mucking
     card.group.visible = visible
     if (!visible) continue
     const group = card.group
@@ -1824,30 +1962,28 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
     })
     if (mucking) {
       // Thrown low and flat, spinning; they touch down, skid on toward the middle of the table
-      // while slipping apart, lie there a moment (face down, like every mucked hand) and fade.
+      // while slipping apart, and lie there (face down, like every mucked hand).
       const from = hole.muckFrom[index]!
       const fly = clamp(muckT / MUCK.fly, 0, 1)
       const k = clamp((muckT - MUCK.fly) / MUCK.skid, 0, 1)
       const slide = 1 - (1 - k) * (1 - k) * (1 - k)
       const turn = (hole.muckSeed < 0.5 ? -1 : 1) * (1.1 + 0.9 * ((hole.muckSeed * 5.17) % 1))
       const spin = turn * (fly * 0.7 + slide * 0.3) + dir * 0.4 * slide + dir * 0.12
-      cardX.copy(railRight).multiplyScalar(Math.cos(spin)).addScaledVector(railForward, Math.sin(spin))
+      cardX.copy(muckAcross).multiplyScalar(Math.cos(spin)).addScaledVector(muckAhead, Math.sin(spin))
       cardZ.crossVectors(cardX, railUp)
       cardBasis.makeBasis(cardY.copy(cardX).negate(), heldScale.copy(railUp).negate(), cardZ)
       tossQuat.setFromRotationMatrix(cardBasis)
       tossPos.copy(muckLocal)
-        .addScaledVector(railForward, MUCK.slide * slide)
-        .addScaledVector(railRight, dir * 0.5 * MUCK.apart * (0.35 + 0.65 * slide) - 0.1 * slide)
+        .addScaledVector(muckAhead, MUCK.slide * slide)
+        .addScaledVector(muckAcross, dir * 0.5 * MUCK.apart * (0.35 + 0.65 * slide) - 0.1 * slide)
         .addScaledVector(railUp, index * 0.012)
       // The flight covers the ground at a steady pace and drops in at the end.
       group.position.lerpVectors(from.position, tossPos, fly)
       group.position.addScaledVector(railUp, Math.sin(fly * Math.PI) * MUCK.arc * (1 + 0.6 * (1 - fly)))
       group.quaternion.slerpQuaternions(from.quaternion, tossQuat, smoothstep01(fly * 1.6))
       group.scale.setScalar(width + (MUCK.width - width) * fly)
-      setCardFade(card, muckFade)
       continue
     }
-    setCardFade(card, 0)
     // On the rail: side by side, overlapped, a little askew; the second card lies on the first.
     downPos.copy(restSpot)
       .addScaledVector(railRight, dir * 0.5 * CARDS_ON_RAIL.shift * width)
@@ -1962,6 +2098,16 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
     group.scale.setScalar(scale)
   }
   hole.carrying = toss > 0.001
+  if (hands.shuffle.held) {
+    // The deck being shuffled lies where they did: it has their soft shadow.
+    const { state, deck } = hands.shuffle
+    hands.cardsShadow.visible = state.draw > 0.02
+    hands.cardsShadow.quaternion.setFromRotationMatrix(deck.mesh.matrix)
+    hands.cardsShadow.position.setFromMatrixPosition(deck.mesh.matrix).addScaledVector(railUp, restLevel + 0.0004 - hands.cardsShadow.position.dot(railUp)).addScaledVector(railForward, -0.01)
+    hands.cardsShadow.scale.set(2 * (state.inner + CARD_ASPECT * width) * 1.35, 1, width * 1.7)
+    ;(hands.cardsShadow.material as THREE.MeshBasicMaterial).opacity = 0.5 * state.draw
+    return
+  }
   // The pair's own soft shadow on the rail leather (it goes with them as they are drawn in; gone as they are thrown or turned over).
   const pairShadow = hands.cardsShadow
   const onRail = show[0] && show[1] && !mucking ? (1 - toss) * (1 - smoothstep01(up * 2)) * (picked ? 1 - smoothstep01(held * 2) : 1) : 0
@@ -1985,24 +2131,8 @@ const CARRY_STILL = new THREE.Quaternion()
 
 const muckLocal = new THREE.Vector3()
 const muckRay = new THREE.Vector3()
-
-/** Fades a hole card out (0 = solid): its two printed sides go transparent, its thin edge just goes. */
-function setCardFade(card: CardMesh, fade: number) {
-  const fading = fade > 0.001
-  if (!fading && !card.group.userData.faded) return
-  card.group.userData.faded = fading
-  for (const material of [card.faceMaterial, card.backMaterial]) {
-    if (material.transparent !== fading) {
-      material.transparent = fading
-      material.depthWrite = !fading
-      material.needsUpdate = true
-    }
-    material.opacity = fading ? 1 - fade : 1
-  }
-  card.group.children.forEach(child => {
-    if (child !== card.faceMesh && child !== card.backMesh && child !== card.shadowMesh) child.visible = !fading
-  })
-}
+const muckAhead = new THREE.Vector3()
+const muckAcross = new THREE.Vector3()
 
 /**
  * The folded cards have left the fingers: from here they fly to the muck on their own clock
@@ -2028,6 +2158,7 @@ function startMuck(hands: FirstPersonHands, camera: THREE.PerspectiveCamera, tim
   camera.updateMatrixWorld()
   muckRay.set(x, y, 0.5).unproject(camera).sub(camera.position)
   const reach = muckRay.y < -1e-4 ? (FELT_TOP_Y + 0.012 - camera.position.y) / muckRay.y : 3
+  hole.muckForward.set(0, 0, -1).applyQuaternion(camera.quaternion).setY(0).normalize()
   hole.muckLand.copy(camera.position).addScaledVector(muckRay, clamp(reach, 0.5, 40))
 }
 
@@ -2163,6 +2294,8 @@ export interface HeroHandsFrame {
   turn?: boolean
   /** The hero's hole cards (empty: none dealt). */
   cards?: ReadonlyArray<CardFace>
+  /** The table's hand number: folded cards lie in the muck until the next one. */
+  hand?: number
   host: HTMLElement | null
 }
 
@@ -2492,6 +2625,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   if (!active || !heroSeat || !frame.hero) {
     hands.root.visible = false
     hands.wasHidden = true
+    stopHeroShuffle(hands)
     hands.winnerSince = -1
     hands.hole.muckAt = -1
     setHoleFaces(hands, false)
@@ -2518,6 +2652,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   if (person && !hands.realisticReady && !hands.realisticFailed && frame.time - hands.realisticRequestedAt < 12) {
     hands.root.visible = false
     hands.wasHidden = true
+    stopHeroShuffle(hands)
     hands.hole.muckAt = -1
     setHoleFaces(hands, false)
     setDomCardsHidden(hands, hands.hole.host, false)
@@ -2748,12 +2883,13 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   }
   const peekSpec = PEEK_STYLE_SPECS[hands.peek.style]
   input.gripHand = peekSpec.side
-  input.chipTrick = stepChipTrick(hands, input, frame, Boolean(forced), gestureSeconds)
+  input.idle = stepHeroIdle(hands, input, frame, Boolean(forced), gestureSeconds)
   evaluateHeroHands(input, hands.target)
   // (A style with no guard: the free hand stays where it rests.)
   if (!peekSpec.guard) (peekSpec.side === 1 ? hands.target.left : hands.target.right).hold = 0
-  hands.busy.right = isHandBusy(hands.target.right, 1, anchors) || hands.peek.t > 0 || hands.target.dealHand === 1
-  hands.busy.left = isHandBusy(hands.target.left, -1, anchors) || hands.peek.guardT > 0 || hands.target.dealHand === -1
+  stepHeroShuffle(hands, input, frame, gestureSeconds)
+  hands.busy.right = hands.shuffle.weight > 0 || isHandBusy(hands.target.right, 1, anchors) || hands.peek.t > 0 || hands.target.dealHand === 1
+  hands.busy.left = hands.shuffle.weight > 0 || isHandBusy(hands.target.left, -1, anchors) || hands.peek.guardT > 0 || hands.target.dealHand === -1
 
   // Drunk hands wander a little.
   const wobble = frame.reducedMotion ? 0 : Math.min(1, heroSeat.drunkLevel / 8)
@@ -2806,11 +2942,11 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   Object.assign(shown.cards, cardsTarget)
   const upTarget = revealed ? 1 : 0
   hole.up = snap ? upTarget : hole.up + (upTarget - hole.up) * (1 - Math.exp(-dt * 9))
-  const mucked = hole.muckAt >= 0 && frame.time - hole.muckAt > MUCK.fly + MUCK.skid + MUCK.rest + MUCK.fade
-  if (mucked) hole.muckAt = -1
+  // (The next hand is on: the last one's cards are in the deck, whatever became of the gather.)
+  if (hole.muckAt >= 0 && frame.hand !== hole.muckHand) hole.muckAt = -1
   // The row's cards stay unpainted while the room draws them, and while they are tucked away
   // after a fold (the row would slide them off face up).
-  setDomCardsHidden(hands, host, holeShow[0] || holeShow[1] || cardsTarget.visible || hole.muckAt >= 0 || tucked)
+  setDomCardsHidden(hands, host, holeShow[0] || holeShow[1] || cardsTarget.visible || (hole.muckAt >= 0 && frame.time - hole.muckAt < MUCK_SETTLED) || tucked)
 
   const lens = camera
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(lens.fov / 2))
@@ -2819,9 +2955,10 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   const renderPx = frame.height * (typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 1.35))
   hands.hull.width.value = getHullWidth(1.5, renderPx, HAND_DEPTH_FOR_INK, tanHalf)
   setRailFrame(camera, anchors, tanHalf, aspect, peekSpec)
-  applyHand(hands.right, shown.right, 1, tanHalf, aspect, true, peekSpec.side === 1 ? peek.reach : 0, hands.override.right)
-  applyHand(hands.left, shown.left, -1, tanHalf, aspect, true, peekSpec.side === -1 ? peek.reach : 0, hands.override.left)
+  applyHand(hands.right, shown.right, 1, tanHalf, aspect, true, peekSpec.side === 1 ? peek.reach : 0, hands.override.right, peek.style, smoothstep01(peek.slide))
+  applyHand(hands.left, shown.left, -1, tanHalf, aspect, true, peekSpec.side === -1 ? peek.reach : 0, hands.override.left, peek.style, smoothstep01(peek.slide))
   shapeGuard(hands, frame.time)
+  shapeShuffle(hands)
   mixJoints(hands, 1, dt, snap)
   mixJoints(hands, -1, dt, snap)
   seatOnRail(hands.right, shown.right, 1)
@@ -2830,6 +2967,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   applyTouch(hands, -1, tanHalf, aspect, dt, snap)
   applyGrip(hands, frame.time)
   applyGuard(hands, frame.time)
+  applyShuffle(hands, camera, frame.time)
   applyFlip(hands, hands.target)
   applyPunch(hands, hands.target, tanHalf, aspect)
   aimArm(hands, 1)
@@ -2846,6 +2984,12 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   // from the hand until the next deal.
   if (cardsTarget.released >= 0 && holeKey && hole.muckKey !== holeKey) {
     startMuck(hands, camera, frame.time, forced ? cardsTarget.released : Math.min(cardsTarget.released, 0.05), holeKey)
+    hole.muckHand = frame.hand
+    hole.foldedKey = holeKey
+  } else if (tucked && holeKey && hole.muckKey !== holeKey && foldedAway && !folding && !frame.reducedMotion) {
+    // Folded without a gesture to be seen (the page was loaded after it): they already lie there.
+    startMuck(hands, camera, frame.time, MUCK_SETTLED, holeKey)
+    hole.muckHand = frame.hand
     hole.foldedKey = holeKey
   } else if (forced && cardsTarget.released >= 0 && hole.muckAt >= 0) {
     // (Dev: a forced fold sits on a fixed clock, and so does its toss.)
@@ -2853,48 +2997,42 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   }
 }
 
-/** Seconds between idle chip tricks (a fresh wait from each one's end, or from anything that calls one off). */
-export const HERO_CHIP_TRICK_GAP = { min: 16, spread: 14, calm: 5 }
-const chipTrickInput = { seconds: 0, kind: 0, x: 0, y: 0, give: 0 }
+/** Seconds between idle moves (from the end of one), and the calm there is first after anything else the hands did. */
+export const HERO_IDLE_GAP = { min: 13, spread: 13, calm: 5 }
+const idleInput: { kind: HeroIdle; seconds: number } = { kind: HeroIdle.Tap, seconds: 0 }
 
 /**
- * Starts, runs and calls off the hero's idle chip trick: only with the hands truly free (off turn, no
- * action under way, no look, no win or loss, no deal, nothing held, no prank) and the room allowing it.
- * Returns the pose input (null: none this frame).
+ * Starts, runs and drops the hero's idle moves: only with the hands truly free (off turn, no action
+ * under way, no look, no win or loss, no deal or shuffle, nothing held, no prank). Never the same one
+ * twice running. Returns the pose input (null: none this frame).
  */
-function stepChipTrick(hands: FirstPersonHands, input: HeroHandsInput, frame: HeroHandsFrame, forced: boolean, gestureSeconds: number) {
-  const trick = hands.chipTrick
-  const time = frame.time
+function stepHeroIdle(hands: FirstPersonHands, input: HeroHandsInput, frame: HeroHandsFrame, forced: boolean, gestureSeconds: number) {
+  const { idle } = hands
+  const { time } = frame
   const acting = input.cue !== 'ready' && input.elapsedMs / 1000 < gestureSeconds + 0.6
-  const free = trick.enabled && !forced && !frame.reducedMotion && !input.turn && !input.peeking && hands.peek.t <= 0 && hands.peek.guardT <= 0
+  const free = !forced && !frame.reducedMotion && !input.turn && !input.peeking && hands.peek.t <= 0 && hands.peek.guardT <= 0
     && !acting && input.winnerSeconds < 0 && !((input.loseSeconds ?? -1) >= 0) && !input.deal && input.flickSeconds < 0
-    && !input.punch && !input.flipOff && !((input.hitSeconds ?? -1) >= 0) && !input.received
-    && !(hands.override.right && hands.override.right.weight > 0) && !hands.actionClockOut.pending
-  const length = HERO_CHIP_TRICK_SECONDS[trick.kind] ?? HERO_CHIP_TRICK_SECONDS[0]
-  if (Number.isFinite(trick.at)) {
-    if (!free || time - trick.at >= length) {
-      trick.at = Number.NEGATIVE_INFINITY
-      trick.gripOk = false
-      trick.next = time + HERO_CHIP_TRICK_GAP.min + HERO_CHIP_TRICK_GAP.spread * motionRandom(trick.count + 0.37)
-    }
-  } else if (!free) {
-    // (Something just happened: a calm moment first.)
-    trick.next = Math.max(trick.next, time + HERO_CHIP_TRICK_GAP.calm)
-  } else if (time >= trick.next) {
-    trick.at = time
-    trick.count += 1
-    trick.kind = motionRandom(trick.count) < 0.55 ? 0 : 1
-    trick.gripOk = false
+    && !input.punch && !input.flipOff && !((input.hitSeconds ?? -1) >= 0) && !input.received && !Number.isFinite(hands.shuffle.at)
+    && !((hands.override.right?.weight ?? 0) > 0) && !((hands.override.left?.weight ?? 0) > 0) && !hands.actionClockOut.pending
+  if (Number.isFinite(idle.at) && (!free || time - idle.at >= HERO_IDLE_SECONDS[idle.kind])) {
+    idle.at = Number.NEGATIVE_INFINITY
+    idle.next = time + HERO_IDLE_GAP.min + HERO_IDLE_GAP.spread * motionRandom(idle.count + 0.37)
   }
-  if (!Number.isFinite(trick.at) || !trick.gripOk) return null
-  chipTrickInput.seconds = time - trick.at
-  chipTrickInput.kind = trick.kind
-  chipTrickInput.x = trick.gripX
-  chipTrickInput.y = trick.gripY
-  // (How far the column's lower chips have fallen away from the top one the fingers keep.)
-  const lifted = chipTrickInput.seconds - CHIP_TRICK_HOLD_AT
-  chipTrickInput.give = getChipTrickLift(trick.kind, lifted, 0, 6) - getChipTrickLift(trick.kind, lifted, 3, 6)
-  return chipTrickInput
+  // (Something is going on: a calm moment first.)
+  if (!free) idle.next = Math.max(idle.next, time + HERO_IDLE_GAP.calm)
+  else if (!Number.isFinite(idle.at) && time >= idle.next) {
+    idle.count += 1
+    let kind = ((idle.kind + 1 + Math.floor(motionRandom(idle.count) * 3)) % 4) as HeroIdle
+    const possible = (which: HeroIdle) => (which === HeroIdle.Square ? input.hasCards !== false && !input.leftAway : which !== HeroIdle.Flat || !input.leftAway)
+    if (!possible(kind)) kind = idle.kind === HeroIdle.Tap ? HeroIdle.Edge : HeroIdle.Tap
+    if (DEV_HOOKS && typeof hands.dev?.idleKind === 'number') kind = hands.dev.idleKind as HeroIdle
+    idle.kind = kind
+    idle.at = time
+  }
+  if (!Number.isFinite(idle.at)) return null
+  idleInput.kind = idle.kind
+  idleInput.seconds = time - idle.at
+  return idleInput
 }
 
 /** 0..1, a fixed scramble of `n` (no Math.random: the trick's rhythm is the same on a replay). */
@@ -3168,6 +3306,7 @@ export function getHeroDealTipWorld(hands: FirstPersonHands, camera: THREE.Persp
 export function disposeFirstPersonHands(hands: FirstPersonHands | null) {
   if (!hands) return
   hands.disposed = true
+  hands.shuffle.deck.dispose()
   setDomCardsHidden(hands, hands.hole.host, false)
   setActiveRealisticHand(null)
   hands.cards.forEach(card => disposeCardMesh(card))

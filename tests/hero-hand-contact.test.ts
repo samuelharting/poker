@@ -5,8 +5,7 @@ import { buildRealisticHandGeometry, buildRiggedHandGeometry, realisticFlipShape
 import { getHandShapePoses } from '@/components/three/firstPersonHandMesh'
 import { createHeroRig, loadHandSource, stubLoaders, type HeroRig } from './support/heroHandsRig'
 import { getRailClearance, getRailFrame } from '@/components/three/firstPersonHands'
-import { CHECK_RAPS, FOLD_GRIP_AT, FOLD_RELEASE_AT, getHeroGestureSeconds, getHeroPileHeight, getHeroRakePull, getPilePush, HERO_CHIP_TRICK_SECONDS, getWagerTravelSeconds, HERO_RAKE, WAGER_DEPART_SECONDS } from '@/components/three/firstPersonHandPose'
-import { CHIP_TRICK_HOLD_AT, CHIP_TRICK_LIFT, getChipTrickCarry, getChipTrickLift } from '@/components/three/avatarAnimator'
+import { CHECK_RAPS, FOLD_GRIP_AT, FOLD_RELEASE_AT, getHeroGestureSeconds, getHeroPileHeight, getHeroRakePull, getPilePush, getWagerTravelSeconds, HERO_RAKE, WAGER_DEPART_SECONDS } from '@/components/three/firstPersonHandPose'
 import { getPokerActionMotionProfile } from '@/components/three/pokerActionPose'
 import type { ThreeActionCue } from '@/components/three/tableViewModel'
 
@@ -169,6 +168,32 @@ describe('hero fold: the cards ride in the fingers', () => {
   })
 })
 
+describe('hero fold: the cards stay in the muck', () => {
+  it('lie still on the felt, face down, until the next hand', async () => {
+    const rig = await createHeroRig()
+    const cards = rig.hands.cards
+    rig.frame.hand = 7
+    for (let e = 0; e < 1.4; e += DT) rig.step(DT, { cue: 'fold' as ThreeActionCue, elapsedMs: e * 1000 })
+    const seat = rig.seat as unknown as { playback: { key: string; cue: string; startedAtMs: number } }
+    seat.playback = { key: 'fold', cue: 'fold', startedAtMs: (rig.time - 1.4) * 1000 }
+    const world = () => cards.map(card => card.group.getWorldPosition(new THREE.Vector3()))
+    for (let frame = 0; frame < 30; frame += 1) rig.step(DT, null)
+    const laid = world()
+    // (Turning the head does not take them along.)
+    rig.camera.rotateY(0.05)
+    for (let frame = 0; frame < 60 * 20; frame += 1) rig.step(DT, null)
+    world().forEach((at, index) => {
+      expect(cards[index]!.group.visible).toBe(true)
+      expect(at.distanceTo(laid[index]!)).toBeLessThan(0.01)
+      expect(cards[index]!.face).toBeNull()
+      expect(new THREE.Vector3(0, 1, 0).applyQuaternion(cards[index]!.group.getWorldQuaternion(new THREE.Quaternion())).y).toBeLessThan(-0.99)
+    })
+    rig.frame.hand = 8
+    rig.step(DT, null)
+    expect(cards.some(card => card.group.visible)).toBe(false)
+  })
+})
+
 describe('hero win: the pot is drawn in by the fingers', () => {
   it('the fingertips are round the heap all the while it is pulled', async () => {
     const rig = await createHeroRig()
@@ -210,25 +235,70 @@ describe('hero look: a hand on the cards while they are bent', () => {
   }
 })
 
-describe('hero chip riffle: the fingers keep the top chip', () => {
-  it('the pinch rides on it as it goes up and down', async () => {
-    const rig = await createHeroRig()
-    const trick = rig.hands.chipTrick
-    let worst = 0
-    let first = true
-    const motion = watch(rig, 330, () => null, e => {
-      const column = screen(rig, rig.wager.start.clone().setY(0.69 + CHIP_TRICK_LIFT[1] * getChipTrickCarry(e, HERO_CHIP_TRICK_SECONDS[1]) * getChipTrickLift(1, e - CHIP_TRICK_HOLD_AT, 0, 6)))
-      trick.enabled = true
-      if (first) { trick.at = rig.time; trick.kind = 1; first = false }
-      trick.gripX = column.x
-      trick.gripY = column.y
-      trick.gripOk = true
-      if (e > 1.05 && e < HERO_CHIP_TRICK_SECONDS[1] - 1.1) worst = Math.max(worst, gap(rig, screen(rig, pinch(rig, 1)), column))
+describe('hero look, every style: the thumb and the fingers are on the cards', () => {
+  for (const style of ['lift', 'corner', 'pickup', 'glance', 'cupped'] as const) for (const person of ['male-adult-12', 'female-party-01'] as const) {
+    it(`${style}, ${person}`, async () => {
+      const rig = await createHeroRig(person as 'male-adult-12')
+      ;(rig.hands.dev as Record<string, unknown>).peekStyle = style
+      const side = style === 'corner' ? -1 : 1
+      const vertex = new THREE.Vector3()
+      let worst = 0
+      const motion = watch(rig, 150, () => null, e => {
+        rig.seat.peeking = e < 1.7
+        if (rig.hands.peek.bend < 1) return
+        for (const site of ['thumbTip', 'indexTip'] as const) {
+          const tip = rig.world(side, site)
+          let near = 1
+          for (const card of rig.hands.cards) for (const mesh of [card.faceMesh, card.backMesh]) {
+            mesh.updateWorldMatrix(true, false)
+            const position = mesh.geometry.getAttribute('position')
+            for (let index = 0; index < position.count; index += 1) near = Math.min(near, vertex.fromBufferAttribute(position as THREE.BufferAttribute, index).applyMatrix4(mesh.matrixWorld).distanceTo(tip))
+          }
+          worst = Math.max(worst, near)
+        }
+      })
+      // (A fingertip's middle is about 8 mm inside its skin.)
+      expect(worst).toBeGreaterThan(0.002)
+      expect(worst).toBeLessThan(0.016)
+      expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.085)
+      expect(motion.kick, JSON.stringify(motion)).toBeLessThan(0.04)
     })
-    expect(worst).toBeLessThan(0.025)
-    expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.05)
-    expect(motion.kick, JSON.stringify(motion)).toBeLessThan(0.03)
+  }
+})
+
+describe('hero idle moves', () => {
+  it('are rare and small, all get their turn, and never the same one twice running', async () => {
+    const rig = await createHeroRig()
+    const { idle } = rig.hands
+    const seen: Array<{ kind: number; at: number }> = []
+    const motion = watch(rig, 60 * 420, () => null, () => {
+      if (Number.isFinite(idle.at) && seen.at(-1)?.at !== idle.at) seen.push({ kind: idle.kind, at: idle.at })
+    })
+    expect(seen.length).toBeGreaterThan(12)
+    expect(new Set(seen.map(move => move.kind)).size).toBe(4)
+    for (let index = 1; index < seen.length; index += 1) {
+      expect(seen[index]!.kind).not.toBe(seen[index - 1]!.kind)
+      expect(seen[index]!.at - seen[index - 1]!.at).toBeGreaterThan(13)
+    }
+    expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.02)
   })
+
+  for (const kind of [0, 1, 2, 3]) {
+    it(`kind ${kind} stops at once when it is your turn`, async () => {
+      const rig = await createHeroRig()
+      const still = await createHeroRig()
+      ;(rig.hands.dev as { idleNow: (kind: number) => void }).idleNow(kind)
+      for (let frame = 0; frame < (kind < 2 ? 14 : 180); frame += 1) { rig.step(DT, null); still.step(DT, null) }
+      expect(Number.isFinite(rig.hands.idle.at)).toBe(true)
+      still.hands.idle.next = Infinity
+      rig.frame.turn = still.frame.turn = true
+      const motion = watch(rig, 18, () => { still.step(DT, null); return null })
+      expect(Number.isFinite(rig.hands.idle.at)).toBe(false)
+      expect(motion.step, JSON.stringify(motion)).toBeLessThan(0.05)
+      // A third of a second on, the hands are where they would have been without it.
+      for (const side of [1, -1] as const) expect(gap(rig, screen(rig, rig.world(side, 'indexTip')), screen(still, still.world(side, 'indexTip')))).toBeLessThan(0.02)
+    })
+  }
 })
 
 describe('hero hands at rest: alive, never still, never jumping', () => {

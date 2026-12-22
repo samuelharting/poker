@@ -82,6 +82,15 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
   display: none;
 }
 
+/* The line under the board ("Straight, Ten-high") hangs off it: the board never
+   moves when the line comes and goes. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena > .mobile-board-zone:not([data-board-count='twice']) > .mobile-board-footer {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+}
+
 /* ---- Action band ---- */
 
 /* Not your turn: no grey slab where the amount goes, and quieter ghosts. */
@@ -186,7 +195,7 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 }
 
 /* Notices: wide and short (they were a tall narrow column). */
-.room-shell[data-skin='pn']:has(.table-scene[data-layout='2d']:not([data-chill-wide='true'])) > .membership-notice {
+.room-shell[data-skin='pn']:not([data-chill-wide='true']) > .table-scene[data-layout='2d'] ~ .membership-notice {
   max-width: min(300px, calc(100vw - 16px));
 }
 
@@ -195,13 +204,13 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 }
 
 /* Sitting out during a hand: "I'm back" is already lit in the top bar, so no banner over the seats. */
-.room-shell[data-skin='pn']:has(.table-scene[data-layout='2d'][data-tray-open='true']:not([data-chill-wide='true'])) > .membership-sitout:not(.is-busted) {
+.room-shell[data-skin='pn']:not([data-chill-wide='true']) > .table-scene[data-layout='2d'][data-tray-open='true'] ~ .membership-sitout:not(.is-busted) {
   display: none;
 }
 
 /* ==========================================================================
    Phones held sideways: the table on the left, the action band on the right.
-   Top to bottom: top seats, pot, board, your bet, your cards.
+   Top to bottom: top seats and their bets, board, pot, your bet, your cards.
    ========================================================================== */
 
 @container arena (min-aspect-ratio: 6 / 5) and (max-height: 440px) {
@@ -219,9 +228,9 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
   .mobile-arena > .mobile-seat-grid > [data-vseat='0'] { --fit-x: 50%; --fit-y: calc(100% - 40px); }
   .mobile-arena > .mobile-seat-grid > [data-vseat='1'] { --fit-x: 60px; --fit-y: calc(100% - 34px); }
   .mobile-arena > .mobile-seat-grid > [data-vseat='2'] { --fit-x: 50px; --fit-y: 52%; }
-  .mobile-arena > .mobile-seat-grid > [data-vseat='3'] { --fit-x: 23%; --fit-y: 40px; }
-  .mobile-arena > .mobile-seat-grid > [data-vseat='4'] { --fit-x: 50%; --fit-y: 40px; }
-  .mobile-arena > .mobile-seat-grid > [data-vseat='5'] { --fit-x: 77%; --fit-y: 40px; }
+  .mobile-arena > .mobile-seat-grid > [data-vseat='3'] { --fit-x: 23%; --fit-y: 52px; }
+  .mobile-arena > .mobile-seat-grid > [data-vseat='4'] { --fit-x: 50%; --fit-y: 52px; }
+  .mobile-arena > .mobile-seat-grid > [data-vseat='5'] { --fit-x: 77%; --fit-y: 52px; }
   .mobile-arena > .mobile-seat-grid > [data-vseat='6'] { --fit-x: calc(100% - 50px); --fit-y: 52%; }
   .mobile-arena > .mobile-seat-grid > [data-vseat='7'] { --fit-x: calc(100% - 60px); --fit-y: calc(100% - 34px); }
 
@@ -234,11 +243,17 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
     translate: -50% 0;
   }
 
+  /* Side seats: the bet sits lower, under the board's end instead of on it. */
+  html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena :is([data-vseat='2'], [data-vseat='6']) .mobile-edge-bet-anchor {
+    top: 100%;
+    translate: 0 -8px;
+  }
+
   /* The board hangs from a fixed line: a taller result card never moves it. */
   html body .room-shell[data-skin='pn'] .table-scene[data-layout='2d']:not([data-chill-wide='true']) .mobile-arena > .mobile-board-zone {
     --board-card-w: 42px;
     --board-gap: 5px;
-    top: 112px;
+    top: 124px;
     right: 100px;
     bottom: auto;
     left: 100px;
@@ -248,16 +263,20 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 
   .mobile-arena > .mobile-board-zone > .mobile-board-header {
     position: absolute;
+    top: calc(100% + 6px);
     right: 0;
-    bottom: calc(100% + 6px);
+    bottom: auto;
     left: 0;
   }
 
-  .mobile-arena > .mobile-board-zone > .mobile-board-footer {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
-    left: 0;
+  .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena > .mobile-board-zone:not([data-board-count='twice']) > .mobile-board-footer {
+    top: calc(100% + 36px);
+  }
+
+  .mobile-pot-wrap > .pot-pile {
+    position: static;
+    margin: 0;
+    transform: none;
   }
 
   /* The pot and Split share one line. */
@@ -317,7 +336,6 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 
   /* Run it twice: small cards, winners beside their run, no second summary. */
   .room-shell .mobile-arena > .mobile-board-zone[data-board-count='twice'] {
-    top: 62px;
     height: auto;
   }
 
