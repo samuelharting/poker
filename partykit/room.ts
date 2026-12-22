@@ -371,6 +371,10 @@ export const SOCIAL_REFILL_MS = 500
 /** Biggest single host chip change (keeps every total an exact whole number). */
 const MAX_CHIP_ADJUSTMENT = 1_000_000_000
 export const AUTO_START_DELAY = DEFAULT_SETTINGS.autoStartDelay
+/** The longest pause after a hand everyone folded: there is no showdown to read. */
+export const FOLD_WIN_DELAY_MS = 4_000
+/** Extra time per rabbit card dealt after a fold, so all of them can be read. */
+export const FOLD_WIN_RABBIT_CARD_MS = 400
 export const HOST_DISCONNECT_GRACE_MS = 20_000
 const BOT_NAMES = ['Maverick', 'River', 'Bluff', 'Ace', 'Nova', 'Dealer Dan', 'Pocket', 'Lucky', 'Tilt', 'Rook']
 
@@ -6008,6 +6012,12 @@ export default class PokerRoom implements PartyServer {
   private getAutoStartDelayMs(): number {
     const configuredDelay = this.data.tableSettings.autoStartDelay
     const state = this.data.gameState
+
+    // Won by folds: deal sooner. A host who picked a shorter pause keeps it.
+    if (state.phase === 'between_hands' && state.round === null && state.winners?.length) {
+      const rabbitMs = (state.rabbitCards?.length ?? 0) * FOLD_WIN_RABBIT_CARD_MS
+      return Math.min(configuredDelay, FOLD_WIN_DELAY_MS + rabbitMs)
+    }
 
     if (!isTrueShowdown(state) || !state.showdownAt) {
       return configuredDelay

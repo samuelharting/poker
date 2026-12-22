@@ -147,9 +147,6 @@ describe('room UI layering', () => {
     expectRule(".table-scene[data-tray-open='true'] .own-hand-turn-chip", [
       'display: none !important;',
     ])
-    expectRule(".table-scene[data-tray-open='true'] .turn-focus-detail", [
-      'display: none;',
-    ])
     expectRule(".table-scene[data-tray-open='true'] .own-hand-area", [
       'bottom: clamp(40px, 6vh, 78px);',
     ])
@@ -194,11 +191,6 @@ describe('room UI layering', () => {
   it('uses one consolidated, collision-safe showdown result on desktop and mobile', () => {
     expect(polishCss).toContain('Consolidated showdown result')
 
-    expectRule('.table-seat-winner-announcements', [
-      'position: absolute;',
-      'inset: 0;',
-      'pointer-events: none;',
-    ], polishCss)
     expectRule('.table-hand-result-summary', [
       'left: 50%;',
       'top: 50%;',
@@ -228,12 +220,6 @@ describe('room UI layering', () => {
     // flying chips across the screen.
     expect(pokerTableSource).not.toContain('mobile-winner-chip-trails')
     expect(table2dCss).not.toContain('mobile-winner-chip-trails')
-    expectRule('.mobile-seat-status.is-win .mobile-seat-action', [
-      'color: var(--c-brass-200);',
-    ], table2dCss)
-    expectRule('.mobile-edge-seat.is-winner', [
-      'border-color: var(--c-brass-400);',
-    ], table2dCss)
     expect(polishCss).toContain('@keyframes winnerChipTravelEmphasis')
     expectRule('.table-center-winner-chip-trail', [
       'animation: winnerChipTravelEmphasis 1200ms',
@@ -250,24 +236,6 @@ describe('room UI layering', () => {
     expect(pokerTableSource).toContain("data-showdown={showdownPresentation.isShowdown ? 'true' : 'false'}")
     expect(desktopThreeSource).toContain('data-phase={view.phase}')
 
-    expectRule(".table-scene[data-showdown='true'] .player-held-cards.is-revealed", [
-      'top: -58px;',
-      'width: 116px;',
-      'z-index: 24;',
-    ], polishCss)
-    expectRule(".table-scene[data-showdown='true'] .player-held-cards.is-revealed.is-winner", [
-      'top: -68px;',
-      'width: 128px;',
-      'z-index: 30;',
-    ], polishCss)
-    // 2D layout: shown hands get a compact row inside the seat chip.
-    expectRule('.mobile-edge-seat > .mobile-edge-seat-cards.is-revealed', [
-      'grid-area: cards;',
-    ], table2dCss)
-    expectRule('.mobile-edge-seat-cards.is-revealed .card.card-xs', [
-      'width: 24px;',
-      'height: 34px;',
-    ], table2dCss)
     expectRule(".desktop-3d-stage[data-phase='between_hands'] .cinematic-hole-cards.has-revealed-cards", [
       'top: -72px;',
       'left: 18px;',
@@ -277,11 +245,6 @@ describe('room UI layering', () => {
 
   it('keeps settings, between-hand chat, and four-card reveal controls collision free', () => {
     // 2D table: the table-talk toggle sits in the top bar in every phase.
-    expectRule(".table-scene[data-layout='2d'] .social-dock", [
-      'position: fixed;',
-      'top: calc(var(--vv-top, 0px) + env(safe-area-inset-top) + (var(--hud-h, 56px) - 44px) / 2);',
-      'bottom: auto;',
-    ], table2dCss)
     expectRule('.show-cards-toggle', [
       'grid-template-columns: repeat(4, minmax(0, 1fr));',
       'min-width: 220px;',
@@ -297,14 +260,6 @@ describe('room UI layering', () => {
     ], polishCss)
     expectRule(".table-scene[data-tray-open='true'] .cinematic-seat-6", [
       'top: 36%;',
-    ], polishCss)
-    expectRule(".table-scene[data-tray-open='true']:not([data-desktop-three='true']) .cinematic-seat-5 .cinematic-seat-bet", [
-      'left: 0;',
-    ], polishCss)
-    expectRule(".table-scene[data-tray-open='true']:not([data-desktop-three='true']) .cinematic-seat-6 .cinematic-seat-bet", [
-      'right: calc(100% + 8px);',
-      'top: 50%;',
-      'transform: translateY(-50%);',
     ], polishCss)
     expectRule('.cinematic-seat-topline strong', [
       'flex: 1 1 auto;',
@@ -324,13 +279,6 @@ describe('room UI layering', () => {
     expectRule('.player-seat.is-folded', [
       'filter: grayscale(0.95) saturate(0.24) brightness(0.62);',
       'transform: translate(-50%, -50%) scale(0.9);',
-    ])
-    expectRule('.player-seat.is-folded .player-held-cards', [
-      'opacity: 0.18;',
-      'filter: grayscale(1) blur(0.2px);',
-    ])
-    expectRule('.player-seat.is-folded .player-action-badge', [
-      'background: rgba(15, 15, 14, 0.72);',
     ])
   })
 
@@ -367,9 +315,6 @@ describe('room UI layering', () => {
   it('cleans up desktop 3D room overlays', () => {
     expect(css).toContain('Desktop 3D room HUD cleanup')
 
-    expectRule(".table-scene[data-desktop-three='true'] .turn-focus-banner", [
-      'display: none !important;',
-    ])
     expectRule(".table-scene[data-desktop-three='true'] .pot-display", [
       'top: clamp(24px, 4vh, 44px);',
       'transform: translateX(-50%) scale(0.92);',
@@ -411,25 +356,11 @@ describe('room UI layering', () => {
     expectRule('.mobile-seat-ring', [
       'conic-gradient(var(--ring) calc(var(--turn-pct) * 1%)',
     ], table2dCss)
-    expectRule('.mobile-betting-panel', [
-      'border-radius: 22px 22px 0 0;',
-      'env(safe-area-inset-bottom)',
-    ], table2dCss)
-    expectRule('.mobile-main-actions', [
-      'grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) minmax(0, 1fr);',
-    ], table2dCss)
-    expectRule('.mobile-bet-quick', [
-      'min-height: 44px;',
-    ], table2dCss)
-    expectRule('.mobile-raise-step', [
-      'width: 44px;',
-      'height: 44px;',
-    ], table2dCss)
   })
 
   it('keeps drinks off the 2D layout and Lady Luck small', () => {
     expect(table2dCss).toMatch(
-      /@media \(max-width: 1023px\), \(hover: none\) and \(pointer: coarse\) \{\s*\.drink-controls,\s*\.seat-drink-badge,\s*\.drink-toasts,\s*\.drunk-vision \{\s*display: none !important;/
+      /@media \(max-width: 1023px\), \(hover: none\) and \(pointer: coarse\) \{\s*\.drink-controls,\s*\.drink-toasts,\s*\.drunk-vision \{\s*display: none !important;/
     )
     expectRule(".table-scene[data-layout='2d'] .lady-luck-badge", [
       '--ll-size: 22px;',

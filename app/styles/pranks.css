@@ -316,16 +316,6 @@
 }
 
 /* Seat badge (desktop fallback ring): shots next to beers */
-.seat-drink-shots {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 4px;
-}
-
-.seat-drink-sip.is-shot {
-  font-size: 30px;
-}
 
 @media (prefers-reduced-motion: reduce) {
   .prank-pop-3d > span {

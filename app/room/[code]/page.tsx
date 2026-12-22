@@ -32,7 +32,7 @@ import {
 } from '@/lib/poker/soundscape'
 import { usePokerSoundscape } from '@/hooks/usePokerSoundscape'
 import { DrinkProvider } from '@/components/table/DrinkContext'
-import { MembershipLayer } from '@/components/ui/MembershipLayer'
+import { getSitOutBar, MembershipLayer } from '@/components/ui/MembershipLayer'
 import { LedgerLayer } from '@/components/ui/LedgerLayer'
 import { LeaderboardLayer } from '@/components/ui/LeaderboardLayer'
 import type { TableSettingsUpdate } from '@/components/table/SettingsModal'
@@ -331,6 +331,7 @@ function GameRoom({ roomCode, profile }: { roomCode: string; profile: PlayerProf
       className="room-shell"
       data-chill-wide={isChillWide ? 'true' : undefined}
       data-skin={isTwoDLayout ? 'pn' : undefined}
+      data-sitout={getSitOutBar(tableState, yourId) ?? undefined}
     >
       {isTwoDLayout ? (
         <TwoDToolbar

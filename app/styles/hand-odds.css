@@ -67,19 +67,11 @@
 
 /* 2D seat chips: a small badge pinned above the chip, clear of the cards. */
 .mobile-seat-odds {
-  position: absolute;
-  top: -10px;
-  left: 50%;
-  z-index: 4;
   min-width: 38px;
   height: 17px;
   padding: 0 5px;
   font-size: 10px;
   transform: translateX(-50%);
-}
-
-.mobile-hero-seat:has(.mobile-hero-odds) {
-  position: relative;
 }
 
 /* Lower-third panel ------------------------------------------------------- */

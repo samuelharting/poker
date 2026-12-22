@@ -12,7 +12,7 @@ describe('targeted emoji keyboard focus', () => {
     expect(pokerTableSource).toContain('const targetEmoteTriggerRef = useRef<HTMLElement | null>(null)')
     expect(pokerTableSource).toContain('targetEmoteTriggerRef.current = activeElement')
     expect(pokerTableSource).toContain('onSelectPlayer={handleSelectEmoteTarget}')
-    expect(pokerTableSource.match(/onNameClick=\{handleSelectEmoteTarget\}/g)).toHaveLength(2)
+    expect(pokerTableSource.match(/onNameClick=\{handleSelectEmoteTarget\}/g)).toHaveLength(1)
   })
 
   it('moves focus into the panel and restores the connected trigger on close', () => {

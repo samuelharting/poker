@@ -46,7 +46,7 @@ test('the pill: a private pick card, a secret spike, then a table-wide reveal an
     await joinTable(guest, roomUrl)
     await joinTable(phone, roomUrl)
     await expect(tableScene(host.page)).toHaveAttribute('data-player-count', '3')
-    await saveTableSettings(host.page, { actionTimerSeconds: 60 })
+    await saveTableSettings(host.page, { actionTimerSeconds: 60, drinking: true })
     await closeSettings(host.page)
     await waitForSnapshot(host, state => state.players.filter((p: { drinkCapable?: boolean }) => p.drinkCapable).length === 2, 'desktop clients report they can drink')
 
@@ -106,7 +106,7 @@ test('a blackout is a quick first-person beat that never folds you or hides your
   try {
     const { roomUrl } = await createTable(host)
     await joinTable(guest, roomUrl)
-    await saveTableSettings(host.page, { actionTimerSeconds: 60 })
+    await saveTableSettings(host.page, { actionTimerSeconds: 60, drinking: true })
     await closeSettings(host.page)
     await clickStartGame(host.page)
     await Promise.all(players.map(player => waitForPhase(player.page, 'in_hand')))
@@ -124,7 +124,7 @@ test('a blackout is a quick first-person beat that never folds you or hides your
     await waitForSnapshot(actor, (_, tap) => tap.me()?.status === 'folded', 'folded by their own choice')
 
     // They come to on their own a few seconds later, hungover.
-    await waitForSnapshot(actor, (_, tap) => tap.me()?.drinks?.passedOut === false, 'came to', 15_000)
+    await waitForSnapshot(actor, (_, tap) => Boolean(tap.me()) && !tap.me()?.drinks?.passedOut, 'came to', 15_000)
     expect(actor.tap.me()?.drinks?.hungover).toBe(true)
     expect(actor.tap.me()?.drinks?.level).toBe(1)
   } finally {

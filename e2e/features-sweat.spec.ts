@@ -62,7 +62,8 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
       await expect(deny.page.getByRole('alertdialog')).toHaveCount(0)
       await prompt.getByRole('button', { name: 'Allow this hand' }).click()
       await expect(prompt).toBeHidden()
-      await expect(visible(folder.page.getByRole('button', { name: `${allow.name}: Shown` })).first()).toBeDisabled()
+      // Phones: the shown cards take the button's place.
+      if (viewport === 'desktop') await expect(visible(folder.page.getByRole('button', { name: `${allow.name}: Shown` })).first()).toBeDisabled()
       await waitForSnapshot(folder, (_, tap) => tap.player(allow.tap.yourId)?.holeCards?.length === 2, 'approved cards delivered to the folder')
       await expect(seatRevealedCards(folder, { id: allow.tap.yourId, name: allow.name })).toHaveCount(2)
       const approvedCards = JSON.stringify(allow.tap.me().holeCards)
@@ -124,7 +125,7 @@ for (const viewport of ['desktop', 'mobile'] as ViewportName[]) {
       const see = visible(folder.page.getByRole('button', { name: `See ${bot.nickname}'s cards` })).first()
       await expect(see).toBeVisible()
       await see.click()
-      await expect(visible(folder.page.getByRole('button', { name: `${bot.nickname}: Shown` })).first()).toBeVisible()
+      if (viewport === 'desktop') await expect(visible(folder.page.getByRole('button', { name: `${bot.nickname}: Shown` })).first()).toBeVisible()
       await waitForSnapshot(folder, (_, tap) => tap.player(bot.id)?.holeCards?.length === 2, 'bot cards visible')
       await expect(seatRevealedCards(folder, { id: bot.id, name: bot.nickname })).toHaveCount(2)
       expect(host.tap.player(bot.id)?.holeCards).toBeUndefined()
