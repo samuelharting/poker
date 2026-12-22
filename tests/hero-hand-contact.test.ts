@@ -169,6 +169,32 @@ describe('hero fold: the cards ride in the fingers', () => {
   })
 })
 
+describe('hero fold: the cards stay in the muck', () => {
+  it('lie still on the felt, face down, until the next hand', async () => {
+    const rig = await createHeroRig()
+    const cards = rig.hands.cards
+    rig.frame.hand = 7
+    for (let e = 0; e < 1.4; e += DT) rig.step(DT, { cue: 'fold' as ThreeActionCue, elapsedMs: e * 1000 })
+    const seat = rig.seat as unknown as { playback: { key: string; cue: string; startedAtMs: number } }
+    seat.playback = { key: 'fold', cue: 'fold', startedAtMs: (rig.time - 1.4) * 1000 }
+    const world = () => cards.map(card => card.group.getWorldPosition(new THREE.Vector3()))
+    for (let frame = 0; frame < 30; frame += 1) rig.step(DT, null)
+    const laid = world()
+    // (Turning the head does not take them along.)
+    rig.camera.rotateY(0.05)
+    for (let frame = 0; frame < 60 * 20; frame += 1) rig.step(DT, null)
+    world().forEach((at, index) => {
+      expect(cards[index]!.group.visible).toBe(true)
+      expect(at.distanceTo(laid[index]!)).toBeLessThan(0.01)
+      expect(cards[index]!.face).toBeNull()
+      expect(new THREE.Vector3(0, 1, 0).applyQuaternion(cards[index]!.group.getWorldQuaternion(new THREE.Quaternion())).y).toBeLessThan(-0.99)
+    })
+    rig.frame.hand = 8
+    rig.step(DT, null)
+    expect(cards.some(card => card.group.visible)).toBe(false)
+  })
+})
+
 describe('hero win: the pot is drawn in by the fingers', () => {
   it('the fingertips are round the heap all the while it is pulled', async () => {
     const rig = await createHeroRig()

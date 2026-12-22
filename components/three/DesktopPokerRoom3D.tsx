@@ -7545,6 +7545,7 @@ function* createSceneRuntime(
       firstPerson: !viewRef.current.players.some(player => player.visualSeat === 0 && !player.isHero),
       turn: viewRef.current.players.some(player => player.isHero && player.isActing),
       cards: viewRef.current.heroCards,
+      hand: viewRef.current.handNumber,
       host,
     })
     applyHeroSlap(runtime.firstPersonHands, getCompanionSlap(runtime.companion), camera)

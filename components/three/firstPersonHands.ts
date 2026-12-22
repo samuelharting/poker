@@ -255,10 +255,12 @@ export const CARDS_ON_RAIL = { y: -0.53, depth: 0.78, shift: 0.62, skew: 0.2, re
 /**
  * The muck: where the hero's folded cards land (screen NDC of the spot on the felt, left of the
  * pot readout and in front of the pot), how big they are there (world units: the table's own
- * cards), the times of the flight, the skid, the rest and the fade (s), and how far they skid
- * and slip apart (world units).
+ * cards), the times of the flight and the skid (s), and how far they skid and slip apart (world
+ * units). They lie there, face down like everyone's, until the hand's cards are taken in.
  */
-export const MUCK = { x: -0.24, y: -0.29, width: 0.44, fly: 0.46, skid: 0.42, rest: 1.7, fade: 0.55, slide: 0.42, apart: 0.16, arc: 0.07 }
+export const MUCK = { x: -0.24, y: -0.29, width: 0.44, fly: 0.46, skid: 0.42, slide: 0.42, apart: 0.16, arc: 0.07 }
+/** The folded cards have come to rest, and a moment more (s): the page's own row may show again. */
+const MUCK_SETTLED = 3
 /** A dealing wrist keeps this far (NDC) left of the action tray: half a drawn hand, the cocked swing and a margin. */
 const HAND_CLEAR_OF_TRAY = 0.1 * (HAND_SCALE / 0.66)
 /** Half a drawn hand's width on screen (NDC). */
@@ -315,12 +317,15 @@ export interface FirstPersonHands {
     /** The fold's fingers have the pair: where each card is from the pinch (camera space, m) and how it lies, as they closed on it. */
     carrying: boolean
     carry: Array<{ offset: THREE.Vector3; quaternion: THREE.Quaternion }>
-    /** The folded cards' flight to the muck, their skid and their fade (-1: none). */
+    /** When the folded cards left the hand for the muck (-1: none there), and which hand of the table's that was. */
     muckAt: number
+    muckHand: number | undefined
     muckKey: string
     muckSeed: number
     muckFrom: Array<{ position: THREE.Vector3; quaternion: THREE.Quaternion }>
     muckLand: THREE.Vector3
+    /** The way they were thrown (world: along the felt away from the player). */
+    muckForward: THREE.Vector3
   }
   /** A soft contact shadow under each hand (right, left), lying in the table's plane: the hands sit on the rail instead of floating over it. */
   shadows: THREE.Mesh[]
@@ -565,9 +570,10 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     hole: {
       key: '', landedCount: 0, landedAt: -1, foldedKey: '', foldSeenAt: -1, row: null, rowAt: -1, host: null, up: 0, faces: [], facesOn: false, bend: -1,
       carrying: false, carry: [0, 1].map(() => ({ offset: new THREE.Vector3(), quaternion: new THREE.Quaternion() })),
-      muckAt: -1, muckKey: '', muckSeed: 0,
+      muckAt: -1, muckHand: undefined, muckKey: '', muckSeed: 0,
       muckFrom: [0, 1].map(() => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() })),
       muckLand: new THREE.Vector3(),
+      muckForward: new THREE.Vector3(0, 0, -1),
     },
     shown: createHeroHandsPose(),
     velocity: { right: createHandVelocity(), left: createHandVelocity() },
@@ -1944,18 +1950,18 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
   const tune = spec.cards
   const width = HOLE_CARD_WIDTH
   const muckT = mucking ? time - hole.muckAt : -1
-  let muckFade = 0
   if (mucking) {
     // Where the muck is, in the hands' own (camera) space, this frame.
     muckLocal.copy(hole.muckLand)
     camera.worldToLocal(muckLocal)
-    muckFade = smoothstep01((muckT - MUCK.fly - MUCK.skid - MUCK.rest) / MUCK.fade)
+    muckAhead.copy(hole.muckForward).applyQuaternion(railQuat.copy(camera.quaternion).invert())
+    muckAcross.crossVectors(muckAhead, railUp).normalize()
   }
   for (let index = 0; index < 2; index += 1) {
     const card = hands.cards[index]
     if (!card) continue
     const dir = index === 0 ? -1 : 1
-    const visible = show[index]! || toss > 0 || (mucking && muckFade < 1)
+    const visible = show[index]! || toss > 0 || mucking
     card.group.visible = visible
     if (!visible) continue
     const group = card.group
@@ -1971,30 +1977,28 @@ function applyCards(hands: FirstPersonHands, camera: THREE.Camera, tanHalf: numb
     })
     if (mucking) {
       // Thrown low and flat, spinning; they touch down, skid on toward the middle of the table
-      // while slipping apart, lie there a moment (face down, like every mucked hand) and fade.
+      // while slipping apart, and lie there (face down, like every mucked hand).
       const from = hole.muckFrom[index]!
       const fly = clamp(muckT / MUCK.fly, 0, 1)
       const k = clamp((muckT - MUCK.fly) / MUCK.skid, 0, 1)
       const slide = 1 - (1 - k) * (1 - k) * (1 - k)
       const turn = (hole.muckSeed < 0.5 ? -1 : 1) * (1.1 + 0.9 * ((hole.muckSeed * 5.17) % 1))
       const spin = turn * (fly * 0.7 + slide * 0.3) + dir * 0.4 * slide + dir * 0.12
-      cardX.copy(railRight).multiplyScalar(Math.cos(spin)).addScaledVector(railForward, Math.sin(spin))
+      cardX.copy(muckAcross).multiplyScalar(Math.cos(spin)).addScaledVector(muckAhead, Math.sin(spin))
       cardZ.crossVectors(cardX, railUp)
       cardBasis.makeBasis(cardY.copy(cardX).negate(), heldScale.copy(railUp).negate(), cardZ)
       tossQuat.setFromRotationMatrix(cardBasis)
       tossPos.copy(muckLocal)
-        .addScaledVector(railForward, MUCK.slide * slide)
-        .addScaledVector(railRight, dir * 0.5 * MUCK.apart * (0.35 + 0.65 * slide) - 0.1 * slide)
+        .addScaledVector(muckAhead, MUCK.slide * slide)
+        .addScaledVector(muckAcross, dir * 0.5 * MUCK.apart * (0.35 + 0.65 * slide) - 0.1 * slide)
         .addScaledVector(railUp, index * 0.012)
       // The flight covers the ground at a steady pace and drops in at the end.
       group.position.lerpVectors(from.position, tossPos, fly)
       group.position.addScaledVector(railUp, Math.sin(fly * Math.PI) * MUCK.arc * (1 + 0.6 * (1 - fly)))
       group.quaternion.slerpQuaternions(from.quaternion, tossQuat, smoothstep01(fly * 1.6))
       group.scale.setScalar(width + (MUCK.width - width) * fly)
-      setCardFade(card, muckFade)
       continue
     }
-    setCardFade(card, 0)
     // On the rail: side by side, overlapped, a little askew; the second card lies on the first.
     downPos.copy(restSpot)
       .addScaledVector(railRight, dir * 0.5 * CARDS_ON_RAIL.shift * width)
@@ -2142,24 +2146,8 @@ const CARRY_STILL = new THREE.Quaternion()
 
 const muckLocal = new THREE.Vector3()
 const muckRay = new THREE.Vector3()
-
-/** Fades a hole card out (0 = solid): its two printed sides go transparent, its thin edge just goes. */
-function setCardFade(card: CardMesh, fade: number) {
-  const fading = fade > 0.001
-  if (!fading && !card.group.userData.faded) return
-  card.group.userData.faded = fading
-  for (const material of [card.faceMaterial, card.backMaterial]) {
-    if (material.transparent !== fading) {
-      material.transparent = fading
-      material.depthWrite = !fading
-      material.needsUpdate = true
-    }
-    material.opacity = fading ? 1 - fade : 1
-  }
-  card.group.children.forEach(child => {
-    if (child !== card.faceMesh && child !== card.backMesh && child !== card.shadowMesh) child.visible = !fading
-  })
-}
+const muckAhead = new THREE.Vector3()
+const muckAcross = new THREE.Vector3()
 
 /**
  * The folded cards have left the fingers: from here they fly to the muck on their own clock
@@ -2185,6 +2173,7 @@ function startMuck(hands: FirstPersonHands, camera: THREE.PerspectiveCamera, tim
   camera.updateMatrixWorld()
   muckRay.set(x, y, 0.5).unproject(camera).sub(camera.position)
   const reach = muckRay.y < -1e-4 ? (FELT_TOP_Y + 0.012 - camera.position.y) / muckRay.y : 3
+  hole.muckForward.set(0, 0, -1).applyQuaternion(camera.quaternion).setY(0).normalize()
   hole.muckLand.copy(camera.position).addScaledVector(muckRay, clamp(reach, 0.5, 40))
 }
 
@@ -2320,6 +2309,8 @@ export interface HeroHandsFrame {
   turn?: boolean
   /** The hero's hole cards (empty: none dealt). */
   cards?: ReadonlyArray<CardFace>
+  /** The table's hand number: folded cards lie in the muck until the next one. */
+  hand?: number
   host: HTMLElement | null
 }
 
@@ -2966,11 +2957,11 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   Object.assign(shown.cards, cardsTarget)
   const upTarget = revealed ? 1 : 0
   hole.up = snap ? upTarget : hole.up + (upTarget - hole.up) * (1 - Math.exp(-dt * 9))
-  const mucked = hole.muckAt >= 0 && frame.time - hole.muckAt > MUCK.fly + MUCK.skid + MUCK.rest + MUCK.fade
-  if (mucked) hole.muckAt = -1
+  // (The next hand is on: the last one's cards are in the deck, whatever became of the gather.)
+  if (hole.muckAt >= 0 && frame.hand !== hole.muckHand) hole.muckAt = -1
   // The row's cards stay unpainted while the room draws them, and while they are tucked away
   // after a fold (the row would slide them off face up).
-  setDomCardsHidden(hands, host, holeShow[0] || holeShow[1] || cardsTarget.visible || hole.muckAt >= 0 || tucked)
+  setDomCardsHidden(hands, host, holeShow[0] || holeShow[1] || cardsTarget.visible || (hole.muckAt >= 0 && frame.time - hole.muckAt < MUCK_SETTLED) || tucked)
 
   const lens = camera
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(lens.fov / 2))
@@ -3008,6 +2999,12 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   // from the hand until the next deal.
   if (cardsTarget.released >= 0 && holeKey && hole.muckKey !== holeKey) {
     startMuck(hands, camera, frame.time, forced ? cardsTarget.released : Math.min(cardsTarget.released, 0.05), holeKey)
+    hole.muckHand = frame.hand
+    hole.foldedKey = holeKey
+  } else if (tucked && holeKey && hole.muckKey !== holeKey && foldedAway && !folding && !frame.reducedMotion) {
+    // Folded without a gesture to be seen (the page was loaded after it): they already lie there.
+    startMuck(hands, camera, frame.time, MUCK_SETTLED, holeKey)
+    hole.muckHand = frame.hand
     hole.foldedKey = holeKey
   } else if (forced && cardsTarget.released >= 0 && hole.muckAt >= 0) {
     // (Dev: a forced fold sits on a fixed clock, and so does its toss.)
