@@ -621,6 +621,7 @@ export function setCardFace(card: CardMesh, face: CardFace | null, mode: SuitCol
   card.printedAs = card.holePrint
   card.face = face
   card.suitMode = mode
+  const printed = card.faceMaterial.map !== null
   card.faceMaterial.map = face
     ? card.boardPrint
       ? getBoardCardFaceTexture(face.rank, face.suit, mode)
@@ -633,7 +634,8 @@ export function setCardFace(card: CardMesh, face: CardFace | null, mode: SuitCol
     faceUniforms.uCardSharp.value = face && !isMultiColourFace(face.rank, face.suit) ? 1 : 0
     if (face) faceUniforms.uCardInk.value.set(getSuitInk(face.suit, mode))
   }
-  card.faceMaterial.needsUpdate = true
+  // (One print for another is only a different texture: the shader stays.)
+  if (!printed) card.faceMaterial.needsUpdate = true
 }
 
 /**

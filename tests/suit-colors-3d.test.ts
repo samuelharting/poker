@@ -114,7 +114,7 @@ describe('suit color wiring', () => {
     const room = read('components', 'three', 'DesktopPokerRoom3D.tsx')
     expect(room).toContain('suitColorMode?: SuitColorMode')
     expect(room).toContain('applySuitColorMode(cards, suitColorMode)')
-    expect(room).toMatch(/\[suitColorMode, sceneGeneration\]/)
+    expect(room).toMatch(/\[suitColorMode, builtScenes\]/)
   })
 
   it('recolors the DOM card chips too and mirrors the setting on <html>', () => {

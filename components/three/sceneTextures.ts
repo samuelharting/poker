@@ -30,6 +30,8 @@ const CARD_TEXTURE_WIDTH = 768
 const CARD_TEXTURE_HEIGHT = Math.round(CARD_TEXTURE_WIDTH * CARD_ASPECT)
 /** The community cards lie on the felt about 100 px wide (200 at 4K) and never come nearer: under half the memory each. */
 const BOARD_CARD_TEXTURE_WIDTH = 512
+/** The other players' cards, turned over across the table: 30 to 50 px wide (100 at 4K). A quarter of the memory each, and of the work of drawing seven hands at a showdown. */
+const SEAT_CARD_TEXTURE_WIDTH = 384
 
 export type { SuitColorMode } from '@/lib/suitColors'
 
@@ -230,7 +232,7 @@ function cardFaceTexture(key: string, rank: string, suit: CardSuit, mode: SuitCo
  * toggling four-color suits just swaps maps.
  */
 export function getCardFaceTexture(rank: string, suit: CardSuit, mode: SuitColorMode = 'two') {
-  return cardFaceTexture(`card-face-${mode}-${rank}-${suit}`, rank, suit, mode, CARD_FACE_LAYOUTS.standard)
+  return cardFaceTexture(`card-face-${mode}-${rank}-${suit}`, rank, suit, mode, CARD_FACE_LAYOUTS.standard, paintCardFace, SEAT_CARD_TEXTURE_WIDTH)
 }
 
 /**
