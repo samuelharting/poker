@@ -2710,6 +2710,7 @@ function PokerTableView({
       keepHandOnPayout={isMobileViewport}
     />
   )
+  const showCardRevealConsent = pendingIncomingCardRequest && incomingCardRequester && !settingsOpen && !hasActionTray
   const showMobileWinnerSummary = betweenHands &&
     showWinnerResults &&
     winnerDisplays.length > 0 &&
@@ -2764,6 +2765,12 @@ function PokerTableView({
       data-settings-open={settingsOpen ? 'true' : 'false'}
       data-layout={isMobileViewport ? '2d' : 'desktop'}
       data-chill-wide={isChillWide ? 'true' : undefined}
+      // What is docked under the 2D table. (Plain attributes, not :has() in the CSS: a :has() on
+      // the room or the table made the browser restyle everything on every small change.)
+      data-dock={!isMobileViewport || settingsOpen
+        ? undefined
+        : mobileBetweenHandsDockVisible && !showActionArea ? 'hands' : showCardRevealConsent || runItTwiceVote ? 'prompt' : undefined}
+      data-side-column={isMobileViewport && ((shouldShowOwnHand && visibleOwnPlayer) || showActionArea || (!settingsOpen && (mobileBetweenHandsDockVisible || showCardRevealConsent || runItTwiceVote))) ? 'true' : undefined}
       data-acting-timer={opponentTimerVisible ? (opponentTimerLow ? 'low' : 'live') : 'none'}
     >
       <TurnWarningCue clock={turnClock} active={hasActionTray} toCall={toCall} onSoundCue={onSoundCue} />
@@ -2824,7 +2831,7 @@ function PokerTableView({
         </div>
       )}
       {/* Held back while it is your turn so it never covers the action. */}
-      {pendingIncomingCardRequest && incomingCardRequester && !settingsOpen && !hasActionTray ? (
+      {showCardRevealConsent ? (
         <CardRevealConsentPrompt
           requesterName={incomingCardRequester.nickname}
           isConnected={isConnected}
@@ -2875,7 +2882,11 @@ function PokerTableView({
             data-seat-count={mobileEdgeOpponents.length}
             data-hero-lane={shouldShowOwnHand && visibleOwnPlayer ? 'true' : 'false'}
           >
-            <div className="mobile-arena">
+            <div
+              className="mobile-arena"
+              data-waiting={showFeltWaiting ? 'true' : undefined}
+              data-result={showMobileWinnerSummary ? 'true' : undefined}
+            >
             {/* The flat felt: a tall rounded table on phones, a wide oval on a wide screen. */}
             <div className="pn-felt" aria-hidden="true" data-waiting={showFeltWaiting ? 'true' : undefined}>
               <span className="pn-felt-label">

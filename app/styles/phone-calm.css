@@ -548,7 +548,7 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 }
 
 /* Chip and seat notices under the bar: plain dark, no gold edge. */
-.room-shell[data-skin='pn']:has(.table-scene[data-layout='2d']:not([data-chill-wide='true'])) > .membership-notice {
+.room-shell[data-skin='pn']:not([data-chill-wide='true']) > .table-scene[data-layout='2d'] ~ .membership-notice {
   border-color: rgba(255, 255, 255, 0.1);
   background: rgba(20, 21, 24, 0.94);
   box-shadow: none;

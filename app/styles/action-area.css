@@ -835,7 +835,7 @@
    bar hides and the top bar's Away / I'm back toggle stays), so the table
    never makes extra room for a second bar. */
 @media (max-width: 1023px), (hover: none) and (pointer: coarse) {
-  .room-shell:has(> .membership-sitout) .table-scene[data-layout='2d'][data-tray-open='true'] .mobile-poker-field {
+  .room-shell[data-sitout] .table-scene[data-layout='2d'][data-tray-open='true'] .mobile-poker-field {
     padding-bottom: 8px !important;
   }
 }
@@ -882,7 +882,7 @@
 /* ...but the sit-out / out-of-chips bar (I'm back, Rebuy) stays reachable:
    it moves under the top bar while the band is up. */
 @media (max-width: 1023px), (hover: none) and (pointer: coarse) {
-  .room-shell:has(.table-scene[data-layout='2d'][data-tray-open='true']) > .membership-sitout {
+  .room-shell > .table-scene[data-layout='2d'][data-tray-open='true'] ~ .membership-sitout {
     display: flex;
     top: calc(var(--hud-h, 56px) + env(safe-area-inset-top) + 6px);
     bottom: auto;

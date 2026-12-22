@@ -109,7 +109,7 @@
 }
 
 [data-tray-open='true'] .mobile-poker-field,
-.table-scene[data-layout='2d']:has(> .mobile-between-hands-dock, > .check-fold-pre-action-dock) .mobile-poker-field {
+.table-scene[data-layout='2d'][data-dock='hands'] .mobile-poker-field {
   padding-bottom: 8px;
 }
 
@@ -120,13 +120,13 @@
    Safari is ~664px) unless many hands are tabled and the seats need the room;
    short ones (iPhone SE) never. */
 @media (orientation: portrait) and (min-height: 760px) {
-  .table-scene[data-layout='2d'][data-hero-seat='true']:not([data-tray-open='true']):not(:has(> .mobile-between-hands-dock, > .rabbit-hunt-dock, > .check-fold-pre-action-dock)) .mobile-poker-field {
+  .table-scene[data-layout='2d'][data-hero-seat='true']:not([data-tray-open='true']):not([data-dock='hands']) .mobile-poker-field {
     padding-bottom: calc(max(8px, var(--mobile-tray-h, 0px)) + env(safe-area-inset-bottom));
   }
 }
 
 @media (orientation: portrait) and (min-height: 640px) and (max-height: 759.98px) {
-  .table-scene[data-layout='2d'][data-hero-seat='true']:not([data-crowded-reveal='true']):not([data-tray-open='true']):not(:has(> .mobile-between-hands-dock, > .rabbit-hunt-dock, > .check-fold-pre-action-dock)) .mobile-poker-field {
+  .table-scene[data-layout='2d'][data-hero-seat='true']:not([data-crowded-reveal='true']):not([data-tray-open='true']):not([data-dock='hands']) .mobile-poker-field {
     padding-bottom: calc(max(8px, var(--mobile-tray-h, 0px)) + env(safe-area-inset-bottom));
   }
 }
@@ -1675,7 +1675,7 @@
     grid-template-rows: minmax(0, 1fr) auto auto;
   }
 
-  .table-scene[data-layout='2d']:has(.mobile-hero-lane, > .mobile-betting-panel, > .mobile-between-hands-dock, > .card-reveal-consent, > .run-it-twice-prompt, > .check-fold-pre-action-dock) {
+  .table-scene[data-layout='2d'][data-side-column] {
     grid-template-columns: minmax(0, 1fr) var(--side-w);
   }
 
@@ -1875,7 +1875,7 @@
 .mobile-arena [data-slot='b'] { left: calc(50% - var(--chip-w) / 2); bottom: 0; }
 
 /* With three across the top, the middle one sits a touch lower so the row reads as an arc */
-.mobile-arena:has([data-slot='tl']) [data-slot='t'] { top: 3%; }
+.mobile-seat-grid:is([data-seat-count='7'], [data-seat-count='8']) [data-slot='t'] { top: 3%; }
 
 /* Board and pot sit in the middle band, between the side seats */
 .mobile-arena > .mobile-board-zone {
@@ -1921,7 +1921,7 @@
    (wrapping) instead of sliding under the seats beside it. */
 @container arena (max-aspect-ratio: 6/5) {
 
-  .mobile-arena:has([data-slot='l2'], [data-slot='r2']) > .mobile-board-zone .mobile-edge-winner-line {
+  .mobile-poker-field:not([data-seat-count='0'], [data-seat-count='1'], [data-seat-count='2']) .mobile-board-zone .mobile-edge-winner-line {
     flex-wrap: wrap;
   }
 }
@@ -2073,7 +2073,7 @@
 
   /* The result card under the seats names the hand in full; the winner's
      tile keeps just the amount so it never grows over its neighbour. */
-  .mobile-arena:has(.mobile-edge-winners) .mobile-seat-status .mobile-seat-hand {
+  .mobile-arena[data-result='true'] .mobile-seat-status .mobile-seat-hand {
     display: none;
   }
 

@@ -1458,10 +1458,6 @@
   white-space: normal;
 }
 
-.room-shell[data-skin='pn'] .mobile-arena:has(.mobile-board-footer > *) .pn-felt-label {
-  visibility: hidden;
-}
-
 .room-shell[data-skin='pn'] .mobile-edge-seat-cards.is-revealed .card.card-highlighted {
   animation: none;
 }
@@ -1551,15 +1547,6 @@
   background: #303336;
   color: var(--pn-text);
   font-size: 10.5px;
-}
-
-/* The raise sheet no longer meets them: keep them showing on phones */
-.room-shell[data-skin='pn']:not([data-chill-wide='true']):has(.mobile-raise-sizing) .pn-log-dock {
-  display: block;
-}
-
-.room-shell[data-skin='pn']:not([data-chill-wide='true']):has(.mobile-raise-sizing) .table-scene[data-layout='2d'] .social-dock:not(.is-open) {
-  display: flex;
 }
 
 /* Lady Luck: the badge sits on the box corner (yours: beside your box);

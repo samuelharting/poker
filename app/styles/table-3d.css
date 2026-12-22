@@ -926,8 +926,8 @@
   transform-origin: 50% 0%;
 }
 
-.room-shell:has(.table-scene[data-desktop-three='true']) .membership-notice,
-.room-shell:has(.table-scene[data-desktop-three='true']) .drink-toasts,
+.room-shell > .table-scene[data-desktop-three='true'] ~ .membership-notice,
+.room-shell > .table-scene[data-desktop-three='true'] ~ .drink-toasts,
 .table-scene[data-desktop-three='true'] .run-it-twice-prompt,
 .table-scene[data-desktop-three='true'] .bounty-toast {
   scale: 0.82;

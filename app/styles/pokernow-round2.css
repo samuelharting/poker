@@ -245,7 +245,7 @@
 /* LOG and CHAT open in the same spot: while the chat is up, the log panel
    steps aside (it comes back when the chat closes), so the two never stack
    and the log's close button never sits over the chat's. */
-.room-shell[data-skin='pn']:has(.social-dock.is-open) .pn-log-panel {
+.room-shell[data-skin='pn'] .social-dock.is-open ~ .pn-log-dock .pn-log-panel {
   display: none;
 }
 
@@ -608,7 +608,7 @@
 }
 
 /* ---- Wide table: bigger oval, deeper rail, a lit room around it ---- */
-.room-shell[data-skin='pn']:has(.table-scene[data-chill-wide='true']) {
+.room-shell[data-skin='pn'][data-chill-wide='true'][data-skin] {
   background:
     radial-gradient(62% 58% at 50% 46%, #33363b 0%, #26282c 52%, #18191b 100%);
 }
@@ -1302,7 +1302,7 @@
   to { opacity: 1; }
 }
 
-.room-shell[data-skin='pn']:has(.table-scene[data-layout='2d']) > .membership-notice {
+.room-shell[data-skin='pn'] > .table-scene[data-layout='2d'] ~ .membership-notice {
   top: calc(env(safe-area-inset-top) + var(--pn-toolbar-h) + 2px);
   left: max(8px, env(safe-area-inset-left));
   right: auto;
@@ -1316,7 +1316,7 @@
   animation: pnR4ToastIn 180ms ease-out both;
 }
 
-.room-shell[data-skin='pn']:has(.table-scene[data-chill-wide='true']) > .membership-notice {
+.room-shell[data-skin='pn'] > .table-scene[data-chill-wide='true'] ~ .membership-notice {
   top: calc(env(safe-area-inset-top) + 170px);
   left: auto;
   right: 12px;
@@ -2238,7 +2238,7 @@
 }
 
 /* The empty card spots would show through the plate. */
-.room-shell[data-skin='pn'] .mobile-arena:has(> .pn-felt[data-waiting='true']) .mobile-board-zone .community-card-slot {
+.room-shell[data-skin='pn'] .mobile-arena[data-waiting='true'][data-waiting] .mobile-board-zone .community-card-slot {
   opacity: 0;
 }
 
@@ -2322,8 +2322,8 @@
    bar sat on the action panel's title in the bottom-left corner. It now
    sits just above CHAT / LOG, in the corner the felt leaves free. ---- */
 @media (min-width: 1024px) and (hover: hover) {
-  .room-shell:has(.table-scene[data-chill-wide='true']) > .membership-sitout,
-  .room-shell:has(.table-scene[data-chill-wide='true']) > .membership-notice ~ .membership-sitout {
+  .room-shell > .table-scene[data-chill-wide='true'] ~ .membership-sitout,
+  .room-shell > .table-scene[data-chill-wide='true'] ~ .membership-notice ~ .membership-sitout {
     top: auto;
     right: auto;
     bottom: calc(214px + env(safe-area-inset-bottom));

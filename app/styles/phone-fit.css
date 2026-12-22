@@ -186,7 +186,7 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 }
 
 /* Notices: wide and short (they were a tall narrow column). */
-.room-shell[data-skin='pn']:has(.table-scene[data-layout='2d']:not([data-chill-wide='true'])) > .membership-notice {
+.room-shell[data-skin='pn']:not([data-chill-wide='true']) > .table-scene[data-layout='2d'] ~ .membership-notice {
   max-width: min(300px, calc(100vw - 16px));
 }
 
@@ -195,7 +195,7 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 }
 
 /* Sitting out during a hand: "I'm back" is already lit in the top bar, so no banner over the seats. */
-.room-shell[data-skin='pn']:has(.table-scene[data-layout='2d'][data-tray-open='true']:not([data-chill-wide='true'])) > .membership-sitout:not(.is-busted) {
+.room-shell[data-skin='pn']:not([data-chill-wide='true']) > .table-scene[data-layout='2d'][data-tray-open='true'] ~ .membership-sitout:not(.is-busted) {
   display: none;
 }
 
