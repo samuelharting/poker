@@ -1,6 +1,6 @@
 'use client'
 
-import { getBetTempo, sampleBetCarry, type BetCarryPlan } from './avatarBetCarry'
+import { getActionPace, getBetTempo, sampleBetCarry, type BetCarryPlan } from './avatarBetCarry'
 import { memo, useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
@@ -4679,7 +4679,7 @@ function isSeatIdle(seat: SeatRuntime, prank: SeatPrankInput | null, dealer: Dea
   if (seat.isHero || seat.acting || seat.winner || seat.loser || seat.peeking || prank || seatHasDevReaction(seat.visualSeat)) return false
   if (dealer && dealer.seatId === seat.playerId) return false
   if (time - seat.drinkStartedAt < DRINK_DURATION + 0.3) return false
-  return !getActionPlaybackSnapshot(seat.playback, time * 1000).isActive
+  return !getSeatPlayback(seat, time * 1000).isActive
 }
 
 /** Skeletons held still for this frame (no bone matrices, no bone texture upload); woken after the draw. */
@@ -4722,6 +4722,16 @@ interface SeatForce {
 /** Lady Luck's slap this frame (companionSlap.ts), for the arm of the player she visits. */
 let slapCue: SlapCue | null = null
 
+/** Where a seat's action is, at this player's own pace (folds and checks: getActionPace). */
+function getSeatPlayback(seat: SeatRuntime, nowMs: number) {
+  const playback = getActionPlaybackSnapshot(seat.playback, nowMs)
+  const pace = seat.isHero ? 1 : getActionPace(seat.playerId, playback.cue)
+  if (pace === 1) return playback
+  const raw = nowMs - seat.playback.startedAtMs
+  const elapsedMs = Number.isFinite(raw) ? Math.max(0, raw) / pace : playback.elapsedMs
+  return { cue: playback.cue, elapsedMs, isActive: elapsedMs < ACTION_ANIMATION_DURATION_MS }
+}
+
 function animateSeat(
   seat: SeatRuntime,
   time: number,
@@ -4741,10 +4751,7 @@ function animateSeat(
   // and reacts to action playback.
   seat.root.position.y = seat.baseY
 
-  let playback = getActionPlaybackSnapshot(
-    seat.playback,
-    reducedMotion ? Number.POSITIVE_INFINITY : time * 1000
-  )
+  let playback = getSeatPlayback(seat, reducedMotion ? Number.POSITIVE_INFINITY : time * 1000)
   // Development-only review switch: window.__seatForce = { [visualSeat]: { peeking, cue, elapsedMs, winner, loser } }.
   // A cue without elapsedMs plays from the moment it is first seen.
   let forced: SeatForce | null = null
@@ -4752,7 +4759,7 @@ function animateSeat(
     forced = (globalThis as { __seatForce?: Record<number, SeatForce> }).__seatForce?.[seat.visualSeat] ?? null
     if (forced?.cue) {
       if (forced.elapsedMs === undefined && forced.startedAt === undefined) forced.startedAt = time
-      const elapsedMs = forced.elapsedMs ?? (time - (forced.startedAt ?? time)) * 1000
+      const elapsedMs = forced.elapsedMs ?? (time - (forced.startedAt ?? time)) * 1000 / getActionPace(seat.playerId, forced.cue)
       playback = { cue: forced.cue, elapsedMs, isActive: elapsedMs < ACTION_ANIMATION_DURATION_MS }
     }
   }
@@ -5101,8 +5108,9 @@ function animateSeat(
       // Heard as this fold is seen: when its own style lets go, for as long as its cards slide.
       seat.cards.userData.foldHeardKey = seat.actionKey
       const timing = getFoldStyleTiming(Math.max(0, seat.animator.foldStyle))
-      const cue = ACTION_ANIMATION_DURATION_MS / 1000
-      emitFoldSound(seat.root.position.x, seat.root.position.z, timing.release * cue - playback.elapsedMs / 1000, (timing.stop - timing.release) * cue)
+      const pace = seat.isHero ? 1 : getActionPace(seat.playerId, 'fold')
+      const cue = (ACTION_ANIMATION_DURATION_MS / 1000) * pace
+      emitFoldSound(seat.root.position.x, seat.root.position.z, timing.release * cue - (playback.elapsedMs / 1000) * pace, (timing.stop - timing.release) * cue)
     }
     if (foldToss) {
       seat.cards.position.set(...foldToss.position)
@@ -6149,7 +6157,7 @@ function updateLadyLuck(
       isPeeking: owner!.isPeeking,
       passedOut: seat!.passedOut,
       handsBusy: time - seat!.drinkStartedAt < DRINK_DURATION || Boolean(seat!.flipOff)
-        || getActionPlaybackSnapshot(seat!.playback, time * 1000).isActive || getSeatPrankInput(runtime.pranks, seat!, time, runtime.seats) !== null,
+        || getSeatPlayback(seat!, time * 1000).isActive || getSeatPrankInput(runtime.pranks, seat!, time, runtime.seats) !== null,
       cardsMoving: runtime.dealer !== null || time - seat!.dealStartedAt < 1.5,
     }),
     table: {

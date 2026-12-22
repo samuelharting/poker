@@ -57,6 +57,16 @@ export function getBetTempo(playerId: string): { depart: number; pace: number } 
   return { depart: 0.36 + 0.14 * slow, pace: 0.9 + 0.2 * slow }
 }
 
+/**
+ * How much longer than the shared action clock (0.98 s) this player takes over a fold or a check. On one
+ * clock for everybody seven players folded like one machine, and a whole fold in a second is a twitch.
+ */
+export function getActionPace(playerId: string, cue: string): number {
+  if (cue !== 'fold' && cue !== 'check') return 1
+  const slow = hash01(`action-pace:${playerId}`)
+  return cue === 'fold' ? 1.25 + 0.4 * slow : 1.05 + 0.3 * slow
+}
+
 /** Where the hand lets go. */
 function letGo(plan: BetCarryPlan, out: Vec3): Vec3 {
   out[0] = Math.max(plan.from[0] - 0.34, plan.to[0])
@@ -86,13 +96,13 @@ export function sampleBetCarry(plan: BetCarryPlan, e: number, out: Vec3): Vec3 {
     return out
   }
   // Let go still moving: it slides on at the speed the hand gave it, and the felt stops it. Chips
-  // that go on top of a bet already out are tossed the last of the way instead.
+  // that go on top of a bet already out skip up onto it.
   const y = (u - BET_CARRY_SHARE) / (1 - BET_CARRY_SHARE)
   const slide = 1 - Math.pow(1 - y, 1.75)
   out[0] = end[0] + (to[0] - end[0]) * slide
   out[2] = end[2] + (to[2] - end[2]) * slide
   const rise = to[1] - plan.floor
-  out[1] = rise > 0.01 ? plan.floor + rise * smooth(y / 0.8) + (0.1 + 0.5 * rise) * 4 * y * (1 - y) : to[1]
+  out[1] = rise > 0.01 ? plan.floor + rise * smooth(y / 0.5) + 0.03 * Math.sin(Math.PI * y) : to[1]
   return out
 }
 
