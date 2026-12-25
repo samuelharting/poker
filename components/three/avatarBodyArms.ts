@@ -90,6 +90,9 @@ interface SideState {
   raiseV: number
   /** How far the hand is held up so that no finger goes through the table (seat units). */
   clear: number
+  /** Which way the elbow pointed off the shoulder-wrist line last frame (unit, seat space). */
+  bend: THREE.Vector3
+  bendValid: boolean
 }
 
 interface ArmState {
@@ -105,7 +108,7 @@ interface ArmState {
 const armStates = new WeakMap<object, ArmState>()
 
 function createSideState(): SideState {
-  return { push: new THREE.Vector3(), lift: 0, liftVel: 0, reach: 0, reachVel: 0, length: 0, lengthScale: 0, twistRaw: 0, twist: 0, twistVel: 0, blendQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], blendValid: [false, false, false, false], limitQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], limitRate: [0, 0, 0], limitValid: false, raiseW: 0, raiseV: 0, clear: 0 }
+  return { push: new THREE.Vector3(), lift: 0, liftVel: 0, reach: 0, reachVel: 0, length: 0, lengthScale: 0, twistRaw: 0, twist: 0, twistVel: 0, blendQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], blendValid: [false, false, false, false], limitQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], limitRate: [0, 0, 0], limitValid: false, raiseW: 0, raiseV: 0, clear: 0, bend: new THREE.Vector3(), bendValid: false }
 }
 
 function buildSideRig(bones: ReadonlyMap<string, THREE.Bone>, side: 'R' | 'L'): SideRig | null {
@@ -580,7 +583,10 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     const poleS = Math.sin(bodyYaw)
     poleLocal.set(shX + out * poleOut * poleC + poleBack * poleS, shY - poleDown, shZ - out * poleOut * poleS + poleBack * poleC)
     // Keep the elbow out of the body, rail and chair: a smoothed push on the pole.
-    ikPole.copy(poleLocal).add(st.push).applyMatrix4(root.matrixWorld)
+    ikPole.copy(poleLocal).add(st.push)
+    const free = pose.instant || pose.stand > 0.01 || flipTarget !== null
+    steadyElbow(chain, st, dt, free)
+    ikPole.applyMatrix4(root.matrixWorld)
     // The idle clip rolls the forearm about its own axis (about 50 degrees,
     // once a second) with the hand held still by the alignment: pure churn
     // that saturates the rotation limiter. The forearm's roll is owned by the
@@ -593,7 +599,8 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     solveArmIK(chain, ikTarget, ikPole, 1, true, extension, soft)
     profileAdd('a.ik', mark)
     mark = profileNow()
-    if (updateElbowClearance(ctx, rig, chain, out, st, dt, pose.stand)) {
+    // (The push is eased, so in motion it is simply picked up on the next frame: no second solve.)
+    if (updateElbowClearance(ctx, rig, chain, out, st, dt, pose.stand) && free) {
       ikPole.copy(poleLocal).add(st.push).applyMatrix4(root.matrixWorld)
       solveArmIK(chain, ikTarget, ikPole, 1, true, extension, soft)
     }
@@ -616,6 +623,41 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
       if (diag) diag[out > 0 ? 'R' : 'L'] = { raise, handHigh, push: st.push.length(), twist: st.twist, twistRaw: st.twistRaw, target: [ikTarget.x, ikTarget.y, ikTarget.z], g: frame[0], rate: st.limitRate.slice() }
     }
   }
+}
+
+/** The fastest an elbow swings round its own arm (rad/s), and how soon it follows (1/s). */
+const ELBOW_SWING_MAX = 2.4
+const ELBOW_SWING_FOLLOW = 16
+const swingShoulder = new THREE.Vector3()
+const swingLine = new THREE.Vector3()
+const swingGoal = new THREE.Vector3()
+const swingCross = new THREE.Vector3()
+
+/**
+ * Turns `ikPole` (seat space) so the elbow carries on from where it pointed last frame. The elbow's
+ * direction is worked out afresh every frame from where the hand is, and as a hand came in from a long reach
+ * it swung a quarter turn round the arm in a few frames: a chicken-wing flick at the end of a shove.
+ */
+function steadyElbow(chain: ArmChain, st: SideState, dt: number, free: boolean) {
+  swingShoulder.setFromMatrixPosition(chain.upper.matrixWorld).applyMatrix4(rootInverse)
+  swingLine.copy(ikTarget).applyMatrix4(rootInverse).sub(swingShoulder)
+  if (swingLine.lengthSq() < 1e-8) return
+  swingLine.normalize()
+  swingGoal.copy(ikPole).sub(swingShoulder)
+  swingGoal.addScaledVector(swingLine, -swingGoal.dot(swingLine))
+  if (swingGoal.lengthSq() < 1e-8) return
+  swingGoal.normalize()
+  const last = st.bend.addScaledVector(swingLine, -st.bend.dot(swingLine))
+  if (free || !st.bendValid || last.lengthSq() < 1e-4) {
+    st.bend.copy(swingGoal)
+    st.bendValid = true
+    return
+  }
+  last.normalize()
+  const angle = Math.atan2(swingCross.crossVectors(last, swingGoal).dot(swingLine), last.dot(swingGoal))
+  const most = ELBOW_SWING_MAX * dt
+  rotateAbout(last, swingLine, clamp(angle * (1 - Math.exp(-dt * ELBOW_SWING_FOLLOW)), -most, most))
+  ikPole.copy(swingShoulder).add(last)
 }
 
 /** The felt lies this far under the card backs, the finger pads this far under the last joint, and the table's cloth starts this far in from the rail's crown line. */
