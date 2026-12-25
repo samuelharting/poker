@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { buildShuffleSchedule, createDealerPose, getDealerPose, type DealerAnchors } from '@/components/three/dealerDeal'
 import { createSeatMoveFrame, getSeatMoveSeconds, sampleSeatMove } from '@/components/three/seatArrival'
-import { createTableDeck, DECK_LAYERS, feltSlide, getDeckLayer, getNextDealer, SHUFFLE_SECONDS, updateTableDeck, type DeckFrame } from '@/components/three/tableDeck'
+import { createTableDeck, DECK_LAYERS, feltSlide, FOLD_WIN_PAUSE_MS, FOLD_WIN_PAUSE_RABBIT_MS, GATHER_LEAD_SECONDS, GATHER_SECONDS, getDeckLayer, getNextDealer, getNextHandPause, planGather, SHUFFLE_SECONDS, updateTableDeck, type DeckFrame } from '@/components/three/tableDeck'
 
 const layer = () => ({ x: 0, y: 0, z: 0, yaw: 0, roll: 0 })
 
@@ -96,5 +96,27 @@ describe('sitting down and getting up', () => {
         }
       }
     }
+  })
+})
+
+describe('the pause before the next hand', () => {
+  it('is the server\'s: short after a win by folds, a little longer per rabbit card, never longer than the host\'s own', async () => {
+    const server = await import('@/partykit/room')
+    expect(FOLD_WIN_PAUSE_MS).toBe(server.FOLD_WIN_DELAY_MS)
+    expect(FOLD_WIN_PAUSE_RABBIT_MS).toBe(server.FOLD_WIN_RABBIT_CARD_MS)
+    expect(getNextHandPause(7000, 0, 0)).toBe(4)
+    expect(getNextHandPause(7000, 0, 2)).toBeCloseTo(4.8)
+    expect(getNextHandPause(3000, 0, 0)).toBe(3)
+    expect(getNextHandPause(7000, 9000, 0)).toBe(9)
+  })
+
+  it('has a shuffle only when all of it fits; the cards are in the deck before the deal either way', () => {
+    for (let pause = 3; pause <= 12; pause += 0.1) {
+      const { earliestAt, shuffles } = planGather(100, 100 + pause)
+      const needs = shuffles ? GATHER_LEAD_SECONDS : GATHER_SECONDS
+      expect(earliestAt + needs, `${pause}`).toBeLessThanOrEqual(100 + pause + 1e-6)
+    }
+    expect(planGather(0, 4).shuffles).toBe(false)
+    expect(planGather(0, 7).shuffles).toBe(true)
   })
 })

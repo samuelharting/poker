@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import {
+  CHECK_RAPS,
   checkRap,
   clearPotLabel,
   createHandPose,
@@ -130,8 +131,8 @@ describe('first-person hands: check', () => {
     const profile = getPokerActionMotionProfile('check', { variant: 2 })
     expect(profile.checkStyle).toBe('knuckle')
     const rest = pose('ready', 99)
-    const reach = pose('check', 0.14, { profile })
-    const strike = pose('check', 0.25, { profile })
+    const reach = pose('check', 0.2, { profile })
+    const strike = pose('check', CHECK_RAPS.first, { profile })
     const end = pose('check', getHeroGestureSeconds('check', profile) + 0.05, { profile })
     // A small lift (a hand held up high read as a wave, not a knock).
     expect(reach.right.y).toBeGreaterThan(rest.right.y + 0.07)
@@ -171,7 +172,7 @@ describe('first-person hands: wagers', () => {
 
   it('grabs the stack, pushes toward the betting spot with the chips, and returns', () => {
     const rest = pose('ready', 99, { anchors })
-    const atStack = pose('raise', 0.22, { anchors, profile })
+    const atStack = pose('raise', WAGER_DEPART_SECONDS - 0.03, { anchors, profile })
     const midPush = pose('raise', WAGER_DEPART_SECONDS + getWagerTravelSeconds(profile) / 2, { anchors, profile })
     const arrive = pose('raise', WAGER_DEPART_SECONDS + getWagerTravelSeconds(profile), { anchors, profile })
     const end = pose('raise', getHeroGestureSeconds('raise', profile) + 0.1, { anchors, profile })

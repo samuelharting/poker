@@ -187,7 +187,7 @@ export const GUARD = { right: -0.108, forward: 0.062, up: 0.022, turn: 0.72, lea
  * does the thumb bend the near end up (`bend`). The other hand stands guard last (`guard`), once
  * the cards have passed the place it stands on. Setting them down is the same in reverse.
  */
-export const PEEK_TIMING = { up: 1, down: 0.6, reach: [0, 0.42], slide: [0.3, 0.7], bend: [0.62, 1], guard: [0.68, 1] }
+export const PEEK_TIMING = { up: 1, down: 0.7, reach: [0, 0.42], slide: [0.3, 0.7], bend: [0.62, 1], guard: [0.68, 1] }
 
 /**
  * The 3D peek styles (the player picks one, see lib/peekStyle.ts). Each says which hand does the
@@ -217,14 +217,14 @@ export const PEEK_STYLE_SPECS: Record<PeekStyle3D, PeekStyleSpec> = {
     cards: { curl: 0.3, angle: 2.0, arc: 0.4, twist: 0, shift: 1.0, skew: 0.04, under: 0.92, depth: 0.66, corner: 0.62, top: 1, rise: 0, tilt: 0, fan: 0, pull: 0, slant: 1.75, turn: Math.PI / 2, stagger: 0.25 },
     grip: { at: [0.066, 0.005, 0.0035], turn: [0.1604, 0.7077, -0.181], lift: 0.04, swing: 0.45 },
     guard: { right: -0.09, forward: 0.09, up: 0.05, turn: 0.9, lean: 0.45, dip: 0, fist: 0.5, lift: 0.05 },
-    timing: { up: 1.05, down: 0.6, reach: [0, 0.4], slide: [0.3, 0.68], bend: [0.62, 1], guard: [0.55, 1] },
+    timing: { up: 1.05, down: 0.7, reach: [0, 0.4], slide: [0.3, 0.68], bend: [0.62, 1], guard: [0.55, 1] },
   },
   pickup: {
     side: 1,
     cards: { curl: HOLE_PRINT_STRIP, angle: 0, arc: 0.36, twist: 0, shift: 0.75, skew: 0.02, under: 1, depth: 0.7, corner: 0, top: 0, rise: 0, tilt: 1.75, fan: 0.3, pull: 0.17 },
     grip: { at: [0.0321, -0.0132, 0.0013], turn: [0.1976, 0.6541, -1.6328], lift: 0.035 },
     guard: null,
-    timing: { up: 1.05, down: 0.6, reach: [0, 0.4], slide: [0.3, 0.85], bend: [0.55, 1], guard: [0.6, 1] },
+    timing: { up: 1.05, down: 0.8, reach: [0, 0.4], slide: [0.3, 0.85], bend: [0.55, 1], guard: [0.6, 1] },
   },
   // Quick glance: the thumb lift done fast and small. The cards are hardly drawn in (they stay near
   // where they lie), the corners come up a little less, and the other hand still guards the far side,
@@ -234,7 +234,7 @@ export const PEEK_STYLE_SPECS: Record<PeekStyle3D, PeekStyleSpec> = {
     cards: { ...PEEK_CARDS, angle: 1.85, depth: 0.71, arc: 0.4 },
     grip: { ...GRIP, lift: 0.03 },
     guard: { ...GUARD, lift: 0.03, forward: 0.07 },
-    timing: { up: 0.5, down: 0.4, reach: [0, 0.5], slide: [0.2, 0.62], bend: [0.48, 1], guard: [0.4, 1] },
+    timing: { up: 0.5, down: 0.48, reach: [0, 0.5], slide: [0.2, 0.62], bend: [0.48, 1], guard: [0.4, 1] },
   },
   // Cupped hands: both hands come in at once and cup round the cards from either side, the left
   // close in at their near-left corner, leaning over them (not standing off beyond them); the right
@@ -244,7 +244,7 @@ export const PEEK_STYLE_SPECS: Record<PeekStyle3D, PeekStyleSpec> = {
     cards: { ...PEEK_CARDS, angle: 1.9, depth: 0.66 },
     grip: GRIP,
     guard: { right: -0.1, forward: 0.03, up: 0.045, turn: 0.75, lean: 0.62, dip: 0, fist: 0.58, lift: 0.04 },
-    timing: { up: 0.95, down: 0.6, reach: [0, 0.42], slide: [0.3, 0.7], bend: [0.62, 1], guard: [0.05, 0.6] },
+    timing: { up: 0.95, down: 0.7, reach: [0, 0.42], slide: [0.3, 0.7], bend: [0.62, 1], guard: [0.05, 0.6] },
   },
 }
 /**
@@ -349,7 +349,7 @@ export interface FirstPersonHands {
   /** Shading laid on the looked-at cards (per card: its face side, its back): the crease of the bend and the shadow of the card lying on it. */
   shades: THREE.Mesh[][]
   /** The look's clock and its staged parts (see PEEK_TIMING), all 0..1. */
-  peek: { t: number; guardT: number; reach: number; slide: number; bend: number; guard: number; style: PeekStyle3D }
+  peek: { t: number; guardT: number; reach: number; slide: number; bend: number; guard: number; guardSpeed: number; style: PeekStyle3D }
   /** Smoothed pose actually drawn. */
   shown: HeroHandsPose
   /** Spring velocities that carry each drawn hand to its target (no sudden starts). */
@@ -555,7 +555,7 @@ export function createFirstPersonHands(camera: THREE.Camera): FirstPersonHands {
     castMaterial,
     cardsShadow,
     shades,
-    peek: { t: 0, guardT: 0, reach: 0, slide: 0, bend: 0, guard: 0, style: DEFAULT_PEEK_STYLE_3D },
+    peek: { t: 0, guardT: 0, reach: 0, slide: 0, bend: 0, guard: 0, guardSpeed: 0, style: DEFAULT_PEEK_STYLE_3D },
     root,
     right,
     left,
@@ -1350,6 +1350,9 @@ function applyGrip(hands: FirstPersonHands, time: number) {
   mesh.quaternion.slerp(gripQuat, reach)
 }
 
+/** Settling time (s) of the guarding hand's spring (peek.guard). */
+const GUARD_SMOOTH = 0.11
+
 /** How far the near edge of the flat cards is from where the thumb holds it bent up (m). */
 const THUMB_WAITS = 0.034
 const gripEuler = new THREE.Euler()
@@ -1695,10 +1698,18 @@ const ELBOW_AT_REST = { x: 0.12, y: -0.04, z: -0.015 }
 const elbowAt = new THREE.Vector3()
 const elbowHeld = new THREE.Vector3()
 const elbowQuat = new THREE.Quaternion()
-function aimArm(hands: FirstPersonHands, side: 1 | -1) {
+const armPull = new THREE.Vector3()
+/** Settling time (s) of the spring each forearm's direction rides on: an arm has weight, the hand leads and the elbow follows. */
+const ARM_SMOOTH = 0.11
+/** Which way each forearm points (the lens's space, unit, wrist to elbow) and how fast that is turning. */
+const armAim = [0, 1].map(() => ({ at: new THREE.Vector3(), speed: new THREE.Vector3(), on: false }))
+function aimArm(hands: FirstPersonHands, side: 1 | -1, dt: number, snap: boolean) {
   const mesh = side === 1 ? hands.right : hands.left
   const rig = rigOf(hands, side)
-  if (!rig || !mesh.visible) return
+  if (!rig || !mesh.visible) {
+    armAim[side === 1 ? 0 : 1]!.on = false
+    return
+  }
   const shown = side === 1 ? hands.shown.right : hands.shown.left
   // (The punch and the raised finger turn hand and forearm as one: they are built that way.)
   const weight = (1 - smoothstep01(clamp(shown.punch, 0, 1))) * (1 - smoothstep01(clamp(shown.flip, 0, 1)))
@@ -1707,7 +1718,22 @@ function aimArm(hands: FirstPersonHands, side: 1 | -1) {
   elbowAt.set((ELBOW.x + ELBOW_AT_REST.x * rest) * side, ELBOW.y + ELBOW_AT_REST.y * rest + 0.22 * clamp(shown.air, 0, 1), ELBOW.z + ELBOW_AT_REST.z * rest)
   const held = side === 1 ? hands.override.right : hands.override.left
   if (held?.elbow) elbowAt.lerp(elbowHeld.fromArray(held.elbow), clamp(held.weight, 0, 1))
-  elbowAt.sub(mesh.position).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
+  elbowAt.sub(mesh.position).normalize()
+  const aim = armAim[side === 1 ? 0 : 1]!
+  if (snap || !aim.on) {
+    aim.at.copy(elbowAt)
+    aim.speed.set(0, 0, 0)
+    aim.on = true
+  } else {
+    const omega = 2 / ARM_SMOOTH
+    const x = omega * dt
+    const damp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x)
+    aim.at.sub(elbowAt)
+    armPull.copy(aim.speed).addScaledVector(aim.at, omega).multiplyScalar(dt)
+    aim.speed.addScaledVector(armPull, -omega).multiplyScalar(damp)
+    aim.at.add(armPull).multiplyScalar(damp).add(elbowAt).normalize()
+  }
+  elbowAt.copy(aim.at).applyQuaternion(elbowQuat.copy(mesh.quaternion).invert())
   elbowAt.x *= side
   aimForearm(rig, elbowAt, weight)
   poseHandRig(rig, mesh.skeleton)
@@ -2908,7 +2934,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   // The peek style is the player's (lib/peekStyle.ts), read when no look is under way: it never
   // changes in the middle of one. A left-handed look waits for the left hand: with the drink in it, the
   // look is the right hand's thumb lift.
-  if (hands.peek.t <= 0 && hands.peek.guardT <= 0) {
+  if (hands.peek.t <= 0 && hands.peek.guardT <= 0 && hands.peek.guard <= 0) {
     const chosen = DEV_HOOKS && hands.dev?.peekStyle ? (hands.dev.peekStyle as PeekStyle3D) : readPeekStyle3D()
     hands.peek.style = PEEK_STYLE_SPECS[chosen]?.side === -1 && input.leftAway ? 'lift' : PEEK_STYLE_SPECS[chosen] ? chosen : 'lift'
   }
@@ -2920,7 +2946,7 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   if (!peekSpec.guard) (peekSpec.side === 1 ? hands.target.left : hands.target.right).hold = 0
   stepHeroShuffle(hands, input, frame, gestureSeconds)
   hands.busy.right = hands.shuffle.weight > 0 || isHandBusy(hands.target.right, 1, anchors) || hands.peek.t > 0 || hands.target.dealHand === 1
-  hands.busy.left = hands.shuffle.weight > 0 || isHandBusy(hands.target.left, -1, anchors) || hands.peek.guardT > 0 || hands.target.dealHand === -1
+  hands.busy.left = hands.shuffle.weight > 0 || isHandBusy(hands.target.left, -1, anchors) || hands.peek.guardT > 0 || hands.peek.guard > 0 || hands.target.dealHand === -1
 
   // Drunk hands wander a little.
   const wobble = frame.reducedMotion ? 0 : Math.min(1, heroSeat.drunkLevel / 8)
@@ -2967,7 +2993,20 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   peek.reach = part(peek.t, timing.reach)
   peek.slide = part(peek.t, timing.slide)
   peek.bend = part(peek.t, timing.bend)
-  peek.guard = part(peek.guardT, timing.guard)
+  // (The guard rides a spring on top of its clock: its share of the look is short, and the bare curve threw the hand home.)
+  const stand = part(peek.guardT, timing.guard)
+  if (snap) {
+    peek.guard = stand
+    peek.guardSpeed = 0
+  } else {
+    const omega = 2 / GUARD_SMOOTH
+    const x = omega * dt
+    const damp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x)
+    const pull = (peek.guardSpeed + omega * (peek.guard - stand)) * dt
+    peek.guardSpeed = (peek.guardSpeed - omega * pull) * damp
+    peek.guard = clamp(stand + (peek.guard - stand + pull) * damp, 0, 1)
+    if (stand === 0 && peek.guard < 0.002) peek.guard = 0
+  }
   liftStrengthPill(hole.host, hands.peek.style === 'pickup' ? peek.bend : 0)
   const cardsTarget = hands.target.cards
   Object.assign(shown.cards, cardsTarget)
@@ -3001,8 +3040,8 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   applyShuffle(hands, camera, frame.time)
   applyFlip(hands, hands.target)
   applyPunch(hands, hands.target, tanHalf, aspect)
-  aimArm(hands, 1)
-  aimArm(hands, -1)
+  aimArm(hands, 1, dt, snap)
+  aimArm(hands, -1, dt, snap)
   // (Each hand's shadows fall on the level it is on: the rail, or the look's as it comes over to the cards.)
   const lookRight = peekSpec.side === 1 ? peek.slide : peek.guard
   const lookLeft = peekSpec.side === 1 ? peek.guard : peek.slide
@@ -3041,7 +3080,7 @@ function stepHeroIdle(hands: FirstPersonHands, input: HeroHandsInput, frame: Her
   const { idle } = hands
   const { time } = frame
   const acting = input.cue !== 'ready' && input.elapsedMs / 1000 < gestureSeconds + 0.6
-  const free = !forced && !frame.reducedMotion && !input.turn && !input.peeking && hands.peek.t <= 0 && hands.peek.guardT <= 0
+  const free = !forced && !frame.reducedMotion && !input.turn && !input.peeking && hands.peek.t <= 0 && hands.peek.guardT <= 0 && hands.peek.guard <= 0
     && !acting && input.winnerSeconds < 0 && !((input.loseSeconds ?? -1) >= 0) && !input.deal && input.flickSeconds < 0
     && !input.punch && !input.flipOff && !((input.hitSeconds ?? -1) >= 0) && !input.received && !Number.isFinite(hands.shuffle.at)
     && !((hands.override.right?.weight ?? 0) > 0) && !((hands.override.left?.weight ?? 0) > 0) && !hands.actionClockOut.pending

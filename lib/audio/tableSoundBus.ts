@@ -287,11 +287,11 @@ export function emitShowdownFlipSound(x: number, z: number, slapIn: number): voi
   emitTableSound('card_flip', Math.max(0, slapIn - FLIP_SNAP_SECONDS), x * 0.78, z * 0.78)
 }
 
-/** A fold (the cards are tossed in) or a check (knuckles on the felt); bets are heard through emitWagerSound. */
-export function emitSeatActionSound(cue: string, x: number, z: number, doubleKnock: boolean): void {
+/** A fold (the cards are tossed in) or a check (knuckles on the felt, at `raps` when the hand has its own times); bets are heard through emitWagerSound. */
+export function emitSeatActionSound(cue: string, x: number, z: number, doubleKnock: boolean, raps?: { first: number; second: number }): void {
   if (listeners.length === 0) return
   if (cue === 'fold') emitTableSound('card_fold', FOLD_RELEASE_SECONDS, x * 0.7, z * 0.7, 0, 0, FOLD_SLIDE_SECONDS)
-  else if (cue === 'check') emitTableSound('check_tap', CHECK_STRIKE_SECONDS, x * 0.82, z * 0.82, doubleKnock ? 2 : 1, 0, CHECK_SECOND_STRIKE_SECONDS)
+  else if (cue === 'check') emitTableSound('check_tap', raps?.first ?? CHECK_STRIKE_SECONDS, x * 0.82, z * 0.82, doubleKnock ? 2 : 1, 0, raps ? raps.second - raps.first : CHECK_SECOND_STRIKE_SECONDS)
 }
 
 /** Someone takes a drink: the glass leaves the table, ice shifts in a water, and it comes back down. */

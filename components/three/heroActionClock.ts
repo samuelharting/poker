@@ -22,8 +22,8 @@ export const HERO_INTENT_TIMEOUT = 1.1
 /**
  * How far into each gesture (its own clock, s) the hand may go on the press alone: everything up to
  * the part the table must agree with. A wager reaches and takes hold of the chips (they leave the
- * stack 0.25 s after the server's action), a check lifts and cocks the hand over the rail (the first
- * rap is at 0.25 s), a fold closes the fingers on the cards (they are let go at FOLD_RELEASE_AT, at
+ * stack WAGER_DEPART_SECONDS after the server's action), a check lifts and cocks the hand over the rail (the
+ * first rap is at CHECK_RAPS.first), a fold closes the fingers on the cards (they are let go at FOLD_RELEASE_AT, at
  * tempo; never before the server agrees: the muck cannot be undone).
  */
 export function getIntentHoldSeconds(cue: ThreeActionCue): number {
@@ -32,9 +32,9 @@ export function getIntentHoldSeconds(cue: ThreeActionCue): number {
     case 'bet':
     case 'raise':
     case 'all_in':
-      return 0.2
+      return 0.3
     case 'check':
-      return 0.17
+      return 0.2
     case 'fold':
       return 0.14
     default:

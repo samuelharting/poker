@@ -144,7 +144,7 @@ import {
   RAKE_HEAP_RADIUS,
 } from './firstPersonHands'
 import { HERO_SHUFFLE, HERO_SHUFFLE_MIN_SECONDS, HERO_SHUFFLE_SECONDS } from './firstPersonShuffle'
-import { FOLD_RELEASE_AT as HERO_FOLD_RELEASE_AT, getHeroFoldTempo, getHeroPileHeight, getHeroPushStyle, getHeroRakeGather, getHeroRakePull, getPilePush, HERO_RAKE, WAGER_DEPART_SECONDS } from './firstPersonHandPose'
+import { CHECK_RAPS, FOLD_RELEASE_AT as HERO_FOLD_RELEASE_AT, getHeroFoldTempo, getHeroPileHeight, getHeroPushStyle, getHeroRakeGather, getHeroRakePull, getPilePush, HERO_RAKE, WAGER_DEPART_SECONDS } from './firstPersonHandPose'
 import { CHILL_BLOOM_SCALE, applySceneMode, type SceneMode } from './sceneMode'
 import { createRoomTv } from './roomTv'
 import { createRoomLeaderboardBoard } from './roomLeaderboardBoard'
@@ -237,8 +237,8 @@ import { applySeatMove, createSeatMoveFrame, getSeatMoveSeconds, sampleSeatMove,
 import {
   createTableDeck,
   feltSlide,
-  GATHER_EARLIEST_SECONDS,
   GATHER_LEAD_SECONDS,
+  GATHER_ONLY_SECONDS,
   GATHER_SECONDS,
   getNextDealer,
   holdNextCard,
@@ -246,6 +246,8 @@ import {
   isGathered,
   leaveStrays,
   SHUFFLE_SECONDS,
+  getNextHandPause,
+  planGather,
   startGather,
   updateTableDeck,
   type TableDeck,
@@ -2058,7 +2060,7 @@ function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal:
       emitFoldSound(seat.root.position.x, seat.root.position.z, HERO_FOLD_RELEASE_AT / tempo, 0.5 / tempo)
     } else if (player.actionCue !== 'fold' || !seat.avatar) {
       // (A rigged seat's fold is heard from animateSeat, once it has picked how it folds.)
-      emitSeatActionSound(player.actionCue, seat.root.position.x, seat.root.position.z, ((player.isHero && heroHands ? getHeroActionStyle(heroHands, 'check')?.check : null) ?? profile.checkStyle) !== 'single' && (player.isHero || profile.checkStyle === 'double'))
+      emitSeatActionSound(player.actionCue, seat.root.position.x, seat.root.position.z, ((player.isHero && heroHands ? getHeroActionStyle(heroHands, 'check')?.check : null) ?? profile.checkStyle) !== 'single' && (player.isHero || profile.checkStyle === 'double'), player.isHero && heroHands ? CHECK_RAPS : undefined)
     }
   }
   seat.actionKey = player.actionKey
@@ -2390,9 +2392,11 @@ function animateTableDeck(
     deck.dueHand = view.handNumber ?? null
     // Same rule as the server's (partykit/room.ts getAutoStartDelayMs). Not when we only just walked in: who knows how long it has been.
     const shown = view.players.filter(player => player.hasCards && player.status !== 'folded').length
-    const pause = Math.max(view.autoStartDelay ?? 7000, shown > 1 ? getShowdownMinimumDurationMs(shown) : 0) / 1000
+    const pause = getNextHandPause(view.autoStartDelay ?? 7000, shown > 1 ? getShowdownMinimumDurationMs(shown) : 0, view.communityCards.filter(card => card.rabbit).length)
     deck.dueAt = runtime.deckPhase === 'in_hand' ? time + pause : Number.POSITIVE_INFINITY
-    deck.earliestAt = time + GATHER_EARLIEST_SECONDS
+    const plan = planGather(time, deck.dueAt)
+    deck.earliestAt = plan.earliestAt
+    deck.shuffles = plan.shuffles
   }
   runtime.deckPhase = view.phase
   // The next dealer takes the cards in; when that is the hero and their hands are not free to shuffle, the
@@ -2400,15 +2404,15 @@ function animateTableDeck(
   const coming = over ? runtime.seats.get(getNextDealer(view.players) ?? '') ?? dealer : dealer
   const hands = runtime.firstPersonHands
   const taking = over && deck.hand === view.handNumber
-  const heroShuffles = Boolean(coming?.isHero) && !reducedMotion && (taking ? deck.heroShuffles : canHeroShuffle(hands) && deck.dueAt - Math.max(time, deck.earliestAt) > GATHER_SECONDS + HERO_SHUFFLE_MIN_SECONDS + 0.1)
-  const next = coming?.isHero && dealer && !dealer.isHero && !heroShuffles ? dealer : coming
-  const lead = heroShuffles ? GATHER_SECONDS + HERO_SHUFFLE_SECONDS + 0.15 : GATHER_LEAD_SECONDS
+  const heroShuffles = Boolean(coming?.isHero) && !reducedMotion && (taking ? deck.heroShuffles : deck.shuffles && canHeroShuffle(hands) && deck.dueAt - Math.max(time, deck.earliestAt) > GATHER_SECONDS + HERO_SHUFFLE_MIN_SECONDS + 0.1)
+  const next = deck.shuffles && coming?.isHero && dealer && !dealer.isHero && !heroShuffles ? dealer : coming
+  const lead = !deck.shuffles ? GATHER_ONLY_SECONDS : heroShuffles ? GATHER_SECONDS + HERO_SHUFFLE_SECONDS + 0.15 : GATHER_LEAD_SECONDS
   if (over && !view.runItTwice && deck.hand !== view.handNumber && view.handNumber !== undefined && !reducedMotion &&
     time >= deck.dueAt - lead && time >= deck.earliestAt && time < deck.dueAt &&
     !view.communityCards.some(card => card.rabbit)) {
     startGather(deck, view.handNumber, time, runtime.seats.values(), next, runtime.firstPersonHands.root.visible ? runtime.firstPersonHands.cards : [])
     syncBoardFromView(runtime, view, highlighted)
-    if (next && !next.isHero && next.avatar && !next.move && !next.passedOut && !view.players.find(player => player.id === next.playerId)?.awayLabel) {
+    if (deck.shuffles && next && !next.isHero && next.avatar && !next.move && !next.passedOut && !view.players.find(player => player.id === next.playerId)?.awayLabel) {
       runtime.dealer = createShuffle(next, time, GATHER_SECONDS, SHUFFLE_SECONDS)
     }
     if (heroShuffles && startHeroShuffle(hands, deck.shuffleAt, deck.dueAt - deck.shuffleAt - 0.1)) {
@@ -2417,7 +2421,7 @@ function animateTableDeck(
     }
     emitTableSound('card_slide', 0.05, 0.6, BOARD_Z)
     emitTableSound('card_flip', 0.62, BOARD_XS[0] ?? 0, BOARD_Z)
-    for (const at of deck.heroShuffles ? [HERO_SHUFFLE.riffle[0], HERO_SHUFFLE.riffle[0] + 0.3, HERO_SHUFFLE.fall[0]] : [0.31]) emitTableSound('card_slide', GATHER_SECONDS + 0.04 + at / (deck.heroShuffles ? hands.shuffle.rate : 1), deck.position.x, deck.position.z)
+    for (const at of deck.heroShuffles ? [HERO_SHUFFLE.riffle[0], HERO_SHUFFLE.riffle[0] + 0.3, HERO_SHUFFLE.fall[0]] : deck.shuffles ? [0.31] : []) emitTableSound('card_slide', GATHER_SECONDS + 0.04 + at / (deck.heroShuffles ? hands.shuffle.rate : 1), deck.position.x, deck.position.z)
   }
   const live = runtime.dealer
   const dealing = live !== null && live.kind !== 'shuffle' && live.seatId === dealerId
