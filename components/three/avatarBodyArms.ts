@@ -93,6 +93,8 @@ interface SideState {
   /** Which way the elbow pointed off the shoulder-wrist line last frame (unit, seat space). */
   bend: THREE.Vector3
   bendValid: boolean
+  /** Last frame's wrist target (seat space), for the body to set off with the hand. */
+  aim: THREE.Vector3
 }
 
 interface ArmState {
@@ -108,7 +110,7 @@ interface ArmState {
 const armStates = new WeakMap<object, ArmState>()
 
 function createSideState(): SideState {
-  return { push: new THREE.Vector3(), lift: 0, liftVel: 0, reach: 0, reachVel: 0, length: 0, lengthScale: 0, twistRaw: 0, twist: 0, twistVel: 0, blendQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], blendValid: [false, false, false, false], limitQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], limitRate: [0, 0, 0], limitValid: false, raiseW: 0, raiseV: 0, clear: 0, bend: new THREE.Vector3(), bendValid: false }
+  return { push: new THREE.Vector3(), lift: 0, liftVel: 0, reach: 0, reachVel: 0, length: 0, lengthScale: 0, twistRaw: 0, twist: 0, twistVel: 0, blendQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], blendValid: [false, false, false, false], limitQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], limitRate: [0, 0, 0], limitValid: false, raiseW: 0, raiseV: 0, clear: 0, bend: new THREE.Vector3(), bendValid: false, aim: new THREE.Vector3() }
 }
 
 function buildSideRig(bones: ReadonlyMap<string, THREE.Bone>, side: 'R' | 'L'): SideRig | null {
@@ -307,8 +309,11 @@ function profileAdd(name: string, since: number) {
 }
 
 /** The reach lean eases in this far (seat units) before the arm runs out, and how quickly the body follows (rad/s). */
-const LEAN_KNEE = 0.12
+const LEAN_KNEE = 0.18
 const LEAN_OMEGA = 13
+/** How far ahead of the hand the lean looks (seconds, and at most this far in seat units). */
+const LEAN_AHEAD = 0.1
+const LEAN_AHEAD_MAX = 0.3
 /** The most a standing puncher's body slides after the fist (seat units). */
 const PUNCH_LUNGE_MAX = 0.4
 const lungeDir = new THREE.Vector3()
@@ -354,7 +359,12 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     const hand = i === 0 ? pose.handR : pose.handL
     if (!sideRig) continue
     measureArmLength(sideRig.chain, st, root.scale.x)
-    ikTarget.set(hand[0], hand[1], hand[2]).applyMatrix4(root.matrixWorld)
+    // (Where the hand will be in a moment: the body follows with weight, so it has to set off in time.)
+    tmpA.set(hand[0], hand[1], hand[2])
+    tmpB.subVectors(tmpA, st.aim).multiplyScalar(state.leanValid && !pose.instant ? LEAN_AHEAD / dt : 0)
+    if (tmpB.lengthSq() > LEAN_AHEAD_MAX * LEAN_AHEAD_MAX) tmpB.setLength(LEAN_AHEAD_MAX)
+    st.aim.copy(tmpA)
+    ikTarget.copy(tmpA).add(tmpB).applyMatrix4(root.matrixWorld)
     shoulderWorld.setFromMatrixPosition(sideRig.chain.upper.matrixWorld)
     // How far past a comfortable reach the target is (soft elbow: 90% extension).
     overshoot = Math.max(overshoot, shoulderWorld.distanceTo(ikTarget) - st.length * ARM_MAX_EXTENSION)
@@ -584,7 +594,8 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     poleLocal.set(shX + out * poleOut * poleC + poleBack * poleS, shY - poleDown, shZ - out * poleOut * poleS + poleBack * poleC)
     // Keep the elbow out of the body, rail and chair: a smoothed push on the pole.
     ikPole.copy(poleLocal).add(st.push)
-    const free = pose.instant || pose.stand > 0.01 || flipTarget !== null
+    // (A hanging arm, swinging on a walk or bringing a cigarette up, already has its own elbow path.)
+    const free = pose.instant || pose.stand > 0.01 || hang > 0.02 || flipTarget !== null
     steadyElbow(chain, st, dt, free)
     ikPole.applyMatrix4(root.matrixWorld)
     // The idle clip rolls the forearm about its own axis (about 50 degrees,
@@ -594,7 +605,7 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     if (!(process.env.NODE_ENV !== 'production' && (globalThis as { __noStrip?: boolean }).__noStrip)) stripTwist(chain.lower, chain.hand)
     // (People round: a punch lands on a long arm, the elbow only a little bent.)
     const extension = ARM_MAX_EXTENSION + (out > 0 ? 0.075 * clamp(pose.lunge, 0, 1) : 0) + 0.065 * hang
-    const soft = 0.05 * (1 - clamp(pose.stand, 0, 1)) * (1 - hang)
+    const soft = 0.025 * (1 - clamp(pose.stand, 0, 1)) * (1 - hang)
     mark = profileNow()
     solveArmIK(chain, ikTarget, ikPole, 1, true, extension, soft)
     profileAdd('a.ik', mark)
