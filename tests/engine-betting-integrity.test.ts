@@ -136,21 +136,36 @@ describe('an all-in for less than a full raise (disputed hands 63 and 73)', () =
 })
 
 describe('chips never vanish', () => {
-  it('returns a leaver\'s uncalled chips when the only player left is all-in for less', () => {
+  /** a raises to 900, b is all-in for 300, then a walks away during the run-it-twice vote. */
+  function leaveDuringVote(bCards: Card[]) {
     let state = table({ a: 1000, b: 300 })
     state.dealerSeatIndex = 1 // next button: a (small blind, first to act heads-up)
     state = startHand(state)
+    rig(state, { a: [c('K', 'hearts'), c('Q', 'diamonds')], b: bCards }, [])
     const before = chips(state)
     state = processAction(state, 'a', 'raise', 900)
     state = processAction(state, 'b', 'all_in') // calls for less: 300
     expect(state.runItTwice?.status).toBe('voting')
-    // a walks away from the table during the vote: folded out of the hand.
     state = foldLeavingPlayer(state, 'a')
     expect(state.phase).toBe('between_hands')
     // Before the fix a's uncalled 600 was in no pot and simply disappeared.
     expect(chips(state)).toBe(before)
     expect(state.winners).toEqual([expect.objectContaining({ playerId: 'b', amount: 600 })])
+    return state
+  }
+
+  it('returns a leaver\'s uncalled chips when the only player left is all-in for less', () => {
+    const state = leaveDuringVote([c('9', 'spades'), c('8', 'clubs')])
+    expect(state.bounty?.active).toBe(false)
     expect(byId(state, 'a').stack).toBe(100 + 600)
+    expect(byId(state, 'b').stack).toBe(600)
+  })
+
+  it('charges the leaver the 7-2 bounty out of those returned chips', () => {
+    const state = leaveDuringVote([c('7', 'spades'), c('2', 'hearts')])
+    expect(state.bounty).toMatchObject({ active: true, amount: 20, contributors: ['a'], recipientPlayerIds: ['b'] })
+    expect(byId(state, 'a').stack).toBe(100 + 600 - 20)
+    expect(byId(state, 'b').stack).toBe(600 + 20)
   })
 })
 
