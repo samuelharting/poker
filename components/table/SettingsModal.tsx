@@ -184,6 +184,17 @@ function YourSettings({
           />
         </SettingRow>
       )}
+      {/* The 3D table only. Anyone may pick; never saved (lib/ladyLuckLook.ts). */}
+      {showThreePeekStyle && (
+        <SettingRow label="Lady Luck's look" help="She stands by a player on a hot streak. Only your screen changes, until the next game.">
+          <SettingChoice
+            label="Lady Luck's look"
+            value={ladyLuckLook}
+            options={[{ value: 'new', label: 'New' }, { value: 'old', label: 'Old' }]}
+            onChange={setLadyLuckLook}
+          />
+        </SettingRow>
+      )}
       <SettingRow label="Suit colors">
         <SettingChoice
           label="Suit colors"
@@ -199,16 +210,6 @@ function YourSettings({
             value={peekStyle}
             options={PEEK_STYLES_3D.map(style => ({ value: style, label: PEEK_STYLE_3D_LABELS[style].name, title: PEEK_STYLE_3D_LABELS[style].blurb }))}
             onChange={setPeekStyle}
-          />
-        </SettingRow>
-      )}
-      {showThreePeekStyle && (
-        <SettingRow label="Lady Luck's look" help="Only you see it. Back to New every game.">
-          <SettingChoice
-            label="Lady Luck's look"
-            value={ladyLuckLook}
-            options={[{ value: 'new', label: 'New' }, { value: 'old', label: 'Old' }]}
-            onChange={setLadyLuckLook}
           />
         </SettingRow>
       )}

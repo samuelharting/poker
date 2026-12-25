@@ -295,7 +295,10 @@ describe('SettingsModal', () => {
     const view = renderModal(props)
     expect(nodeText(view.root)).not.toContain("Lady Luck's look")
     act(() => { view.update(<SettingsModal {...props} showThreePeekStyle />) })
-    expect(nodeText(view.root)).toContain("Lady Luck's look")
+    // Easy to find: right under the 3D / 2D choice.
+    const page = nodeText(view.root)
+    expect(page.indexOf("Lady Luck's look")).toBeGreaterThan(page.indexOf('3D'))
+    expect(page.indexOf("Lady Luck's look")).toBeLessThan(page.indexOf('Suit colors'))
     expect(findButton(view.root, 'New').props['aria-pressed']).toBe(true)
     act(() => findButton(view.root, 'Old').props.onClick())
     expect(readLadyLuckLook()).toBe('old')
