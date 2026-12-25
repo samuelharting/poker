@@ -1662,7 +1662,7 @@
 /* ---- Round 5: a big stack and a status tag share the box's lower line on
    phones. A folded box is already dimmed, so its FOLDED word steps aside
    ("$2,040FOLDED" ran together); SITTING OUT takes two short lines. ---- */
-.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat.is-folded > .mobile-seat-status:not(.is-win) > .mobile-seat-action {
+.room-shell[data-skin='pn'] .table-scene .mobile-edge-seat.is-folded > .mobile-seat-status:not(.is-win) > .mobile-seat-action {
   display: none;
 }
 

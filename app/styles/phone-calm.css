@@ -80,6 +80,16 @@
   opacity: 0.42;
 }
 
+/* Away: the parts dim, not the box. Dimming the box itself lifted its card
+   backs from behind it onto the name. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat.is-disconnected {
+  opacity: 1;
+}
+
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat.is-disconnected :is(.mobile-edge-seat-main, .mobile-edge-seat-cards, .seat-pile) {
+  opacity: 0.55;
+}
+
 /* Whose turn: one still green ring and the timer bar. No halo, no breathing. */
 .room-shell[data-skin='pn'] .table-scene :is(.mobile-edge-seat, .mobile-hero-seat).is-acting {
   border-color: var(--calm-accent);
@@ -124,8 +134,9 @@
 /* The last seconds sit on the name line's end: beside the chips they ran over the amount. */
 .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat > .mobile-edge-seat-timer.is-low {
   position: absolute;
-  top: 2px;
-  right: 4px;
+  /* The whole box, not its lower corner cell, is what it is placed in. */
+  grid-area: 1 / 1 / -1 / -1;
+  inset: 2px 4px auto auto;
   z-index: 2;
   margin: 0;
   padding: 0 0 0 4px;
@@ -252,6 +263,11 @@ html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true'])
 
 html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena [data-vseat='4'] .mobile-edge-seat > .mobile-seat-status:not(.is-win):not(.is-all-in) > .mobile-seat-action {
   bottom: -13px;
+}
+
+/* "AWAY" and "SITTING OUT" in full (the old two-line width cut them to "AW..."). */
+html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat > .mobile-seat-status.is-away > .mobile-seat-action {
+  max-width: none;
 }
 
 html body .room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-arena .mobile-edge-seat > .mobile-seat-status.is-raise > .mobile-seat-action {
@@ -766,6 +782,13 @@ html body .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobi
 .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] :is(.mobile-edge-seat-stack, .mobile-hero-seat-stack) {
   font-size: 17px;
   line-height: 1.1;
+}
+
+/* Small computer screens: the boxes are 100px, so "$125K" ran into BB and CALL. */
+@media (max-width: 1180px) {
+  .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-edge-seat-stack {
+    font-size: 15px;
+  }
 }
 
 /* Your box: one fixed size, a step wider than a seat box (it sits alone). */
