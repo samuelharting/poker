@@ -62,6 +62,25 @@ interface ArmRig {
   chest: THREE.Bone | undefined
   torso: THREE.Bone | undefined
   head: THREE.Bone | undefined
+  /** The bones between the torso and the hands and head, parents first: all a lean has to refresh before the arms are solved. */
+  leaning: THREE.Object3D[]
+}
+
+/** Everything from `torso` down to each of `ends`, parents first (empty when one does not hang off it). */
+function pathsFrom(torso: THREE.Object3D | undefined, ends: ReadonlyArray<THREE.Object3D | undefined>): THREE.Object3D[] {
+  if (!torso) return []
+  const found: THREE.Object3D[] = [torso]
+  for (const end of ends) {
+    const path: THREE.Object3D[] = []
+    let bone: THREE.Object3D | null | undefined = end
+    while (bone && !found.includes(bone)) {
+      path.push(bone)
+      bone = bone.parent
+    }
+    if (!bone) return []
+    found.push(...path.reverse())
+  }
+  return found
 }
 
 interface SideState {
@@ -134,6 +153,7 @@ function getArmState(bones: ReadonlyMap<string, THREE.Bone>): ArmState {
         chest: bones.get('Chest'),
         torso: bones.get('Torso'),
         head: bones.get('Head'),
+        leaning: pathsFrom(bones.get('Torso'), [bones.get('Chest'), bones.get('Head'), bones.get('WristR'), bones.get('WristL')]),
       },
       lean: 0,
       leanVel: 0,
@@ -405,7 +425,7 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     state.lean = scalarOut.v
     state.leanVel = scalarOut.vel
   }
-  if (state.lean > 0.001) {
+  if (state.lean > 0.002) {
     // Lean over the (wide) rail to reach the felt, keeping the eyes up so the
     // face stays readable from across the table.
     const lean = state.lean
@@ -413,7 +433,9 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     ctx.applyOffset(rig.torso, lean * 0.38, 0, 0)
     ctx.applyOffset(rig.head, -lean * 0.65, 0, 0)
     leanNet = lean * 0.35
-    ctx.model.updateMatrixWorld(true)
+    // (Only the bones the arms are solved from: the renderer refreshes the rest of the body.)
+    if (rig.leaning.length > 0) for (const bone of rig.leaning) updateWorldOf(bone, bone.parent!)
+    else ctx.model.updateMatrixWorld(true)
   }
   // Keep the face up: the spine's pitch, summed down to the head (the animator's
   // own leans and their spring overshoot, plus the reach lean above), is capped
