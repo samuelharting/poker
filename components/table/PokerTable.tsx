@@ -1237,7 +1237,7 @@ function getWaitingStatusText(
 }
 
 /** Your own win counts up as your hands bring the pot in and its chips go onto your stack (HERO_RAKE). */
-const WIN_COUNT_MS = 1800
+const WIN_COUNT_MS = 1950
 
 /** The engine's "Won $X" action line, which must wait for the payout stage. */
 function isPayoutLabel(label: string | undefined): boolean {

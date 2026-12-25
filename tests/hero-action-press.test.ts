@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CHECK_RAPS,
   createHandVelocity,
   createHeroHandsAnchors,
   createHeroHandsPose,
   evaluateHeroHands,
+  FOLD_RELEASE_AT,
   followHandPose,
+  getHeroFoldTempo,
+  getHeroPace,
+  WAGER_DEPART_SECONDS,
   getWagerBothHands,
   getRestX,
   type HeroHandsInput,
@@ -13,7 +18,7 @@ import {
 import {
   createHeroActionClock,
   createHeroActionClockOut,
-  getIntentHoldSeconds,
+  getIntentHoldSeconds, getIntentSyncSeconds,
   HERO_INTENT_TIMEOUT,
   isIntentAnswer,
   stepHeroActionClock,
@@ -30,15 +35,24 @@ function intentOf(seq: number, cue: HeroIntentCue, share = 0.2): HeroActionInten
 }
 
 describe('hero action clock: the hand starts on the press', () => {
-  it('runs to the hold point on the press alone, then waits there', () => {
+  it('drifts to the hold point on the press alone, slowing as it nears it, and never past it', () => {
     const clock = createHeroActionClock()
     const out = createHeroActionClockOut()
     const intent = intentOf(1, 'raise')
-    for (let t = 1; t < 1.6; t += DT) {
+    const hold = getIntentHoldSeconds('raise')
+    let last = 0
+    let step = DT
+    for (let t = 1; t < 2; t += DT) {
       stepHeroActionClock(clock, intent, 1, 'k0', 'call', 0, t, out)
       expect(out.cue).toBe('raise')
       expect(out.pending).toBe(true)
-      expect(out.elapsed).toBeCloseTo(Math.min(t - 1, getIntentHoldSeconds('raise')), 6)
+      expect(out.elapsed).toBeLessThan(hold)
+      if (t > 1) {
+        expect(out.elapsed - last).toBeGreaterThan(0)
+        expect(out.elapsed - last).toBeLessThanOrEqual(step + 1e-9)
+        step = out.elapsed - last
+      }
+      last = out.elapsed
     }
   })
 
@@ -56,12 +70,22 @@ describe('hero action clock: the hand starts on the press', () => {
         expect(out.elapsed).toBeGreaterThanOrEqual(last - 1e-9)
         // One frame never jumps the gesture more than a frame's time.
         if (last >= 0) expect(out.elapsed - last).toBeLessThanOrEqual(DT + 1e-6)
+        // A quick answer never stops the hand on its way (it once stood still as long as it had been ahead).
+        if (last >= 0 && latency < 0.1) expect(out.elapsed - last).toBeGreaterThan(DT * 0.4)
         last = out.elapsed
-        // Once the table's own clock has passed where the hand waited, it is exactly that clock.
-        if (answered && t - (press + latency) > getIntentHoldSeconds('check')) expect(out.elapsed).toBeCloseTo(t - (press + latency), 6)
+        // By the first rap it is exactly the table's own clock.
+        if (answered && t - (press + latency) > getIntentSyncSeconds('check')) expect(out.elapsed).toBeCloseTo(t - (press + latency), 6)
       }
     })
   }
+
+  it('is on the table\'s clock before anything the table must agree with', () => {
+    expect(getIntentSyncSeconds('raise')).toBeLessThanOrEqual(WAGER_DEPART_SECONDS)
+    expect(getIntentSyncSeconds('check')).toBeLessThanOrEqual(CHECK_RAPS.first)
+    // (At the quickest a fold runs: a snap, at the quickest pace.)
+    expect(getIntentSyncSeconds('fold')).toBeLessThanOrEqual(FOLD_RELEASE_AT / getHeroFoldTempo({ foldStyle: 'snap', pace: getHeroPace(0, 0) }))
+    for (const cue of ['raise', 'check', 'fold'] as const) expect(getIntentHoldSeconds(cue)).toBeLessThan(getIntentSyncSeconds(cue))
+  })
 
   it('with no latency it is exactly the old (server) clock', () => {
     const clock = createHeroActionClock()

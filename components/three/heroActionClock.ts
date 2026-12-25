@@ -10,7 +10,7 @@ import type { ThreeActionCue } from './tableViewModel'
  * fingers closing on the cards (`getIntentHoldSeconds`). There it waits. When the server's action
  * arrives the same gesture carries on from where the hand is, never restarted, and from then on it
  * keeps the server's own timing (the chips leave the stack, the knock and the card sounds play on
- * it): elapsed = max(where the hand waited, time since the server's action). With no latency that is
+ * it): the hand's lead runs out evenly by getIntentSyncSeconds, so it never stops. With no latency that is
  * exactly the old clock. A press the server never answers (a refused action) lets the hand go back.
  *
  * Pure and allocation-free: the rig keeps one state and one output object.
@@ -40,6 +40,20 @@ export function getIntentHoldSeconds(cue: ThreeActionCue): number {
     default:
       return 0
   }
+}
+
+/** By here (gesture s) the hand is on the table's own clock again: just before the chips leave, the first rap, the cards let go. */
+export function getIntentSyncSeconds(cue: ThreeActionCue): number {
+  return cue === 'check' ? 0.31 : cue === 'fold' ? 0.37 : 0.36
+}
+
+/**
+ * The gesture's clock on the press alone: it sets off at full speed and slows as it nears the hold, so
+ * the hand drifts to where it waits. (It used to run up to the hold, or to the answer, and stop dead.)
+ */
+export function getPendingSeconds(cue: ThreeActionCue, since: number): number {
+  const hold = getIntentHoldSeconds(cue)
+  return hold > 0 ? hold * (1 - Math.exp(-Math.max(0, since) / hold)) : 0
 }
 
 const WAGERS: ReadonlySet<ThreeActionCue> = new Set<ThreeActionCue>(['call', 'bet', 'raise', 'all_in'])
@@ -139,7 +153,7 @@ export function stepHeroActionClock(
         clock.confirmKey = serverKey
         // (The server's action can be stamped a hair before the press on a stepped clock: never before it.)
         clock.confirmAt = Math.max(serverStartedAt, clock.at)
-        clock.held = Math.min(clock.confirmAt - clock.at, getIntentHoldSeconds(clock.cue))
+        clock.held = getPendingSeconds(clock.cue, clock.confirmAt - clock.at)
         // The answer names the action for good (a raise that went all in is an all in).
         clock.cue = serverCue
       } else {
@@ -157,12 +171,14 @@ export function stepHeroActionClock(
   out.serverElapsed = serverElapsed
   if (clock.state === HeroClockState.Pending) {
     out.cue = clock.cue
-    out.elapsed = Math.min(Math.max(0, now - clock.at), getIntentHoldSeconds(clock.cue))
+    out.elapsed = getPendingSeconds(clock.cue, now - clock.at)
     out.local = true
     out.pending = true
   } else if (clock.state === HeroClockState.Confirmed) {
     out.cue = clock.cue
-    out.elapsed = Math.max(clock.held, now - clock.confirmAt)
+    // The hand is `held` ahead of the table: it goes on, a little slower, until the table has caught up.
+    const since = Math.max(0, now - clock.confirmAt)
+    out.elapsed = since + clock.held * Math.max(0, 1 - since / getIntentSyncSeconds(clock.cue))
     out.local = true
     out.pending = false
   } else {

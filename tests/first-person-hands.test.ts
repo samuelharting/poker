@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import {
   CHECK_RAPS,
+  HERO_RAKE,
   checkRap,
   clearPotLabel,
   createHandPose,
@@ -447,8 +448,8 @@ describe('first-person hands: peek, win, flick, deal', () => {
     const anchors = createHeroHandsAnchors()
     const rest = pose('ready', 99)
     const out = pose('ready', 99, { winnerSeconds: 0.3 })
-    const cupped = pose('ready', 99, { winnerSeconds: 0.5 })
-    const drawn = pose('ready', 99, { winnerSeconds: 1.0 })
+    const cupped = pose('ready', 99, { winnerSeconds: HERO_RAKE.meetAt + 0.12 })
+    const drawn = pose('ready', 99, { winnerSeconds: HERO_RAKE.pullFrom + 0.44 })
     // Out over the felt, hands open on the way.
     expect(out.right.y).toBeGreaterThan(rest.right.y + 0.05)
     expect(out.right.open).toBeGreaterThan(0.2)

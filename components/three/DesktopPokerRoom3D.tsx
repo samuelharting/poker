@@ -7486,7 +7486,7 @@ function* createSceneRuntime(
     if (sceneWarm && companionPreload === 0) preloadCompanionBody()
     updateLadyLuck(runtime, viewRef.current, host, time, delta, reducedMotion, viewportWidth, viewportHeight)
     const heroSmoke = runtime.firstPersonSmoke
-    const heroSmokeInput = { time, delta, reducedMotion, force: false, turn: viewRef.current.players.some(player => player.isHero && player.isActing) }
+    const heroSmokeInput = { time, delta, reducedMotion, force: false, turn: viewRef.current.players.some(player => player.isHero && player.isActing), dealing: Math.abs(time - runtime.deck.dueAt) < 2.6 }
     if (heroSmoke) {
       if (process.env.NODE_ENV !== 'production') {
         // Dev review: window.__fpSmokeForce = true starts the hero's win smoke now (used once).

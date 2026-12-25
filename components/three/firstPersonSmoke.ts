@@ -87,7 +87,7 @@ export const FP_SMOKE_TUNE = {
 /** Whole sequence, seconds. */
 export const FP_SMOKE_SECONDS = 14
 /** The hero's win reaction owns the hands this long first. */
-export const FP_SMOKE_AFTER_WIN = 3.9
+export const FP_SMOKE_AFTER_WIN = 4
 const L_LEAVE = 13.2
 const R_LEAVE = 2.05
 /** The two drags (the hand sets off, s), the taps on the ashtray, and the stubbing out. */
@@ -283,6 +283,8 @@ export interface FirstPersonSmokeInput {
   force?: boolean
   /** It is the player's turn to act: no smoking, and one under way goes down at once. */
   turn?: boolean
+  /** The next hand is about to be dealt, or just was: do not light up now (the cards would cut it short). */
+  dealing?: boolean
 }
 
 const keyA = zeroKey()
@@ -309,7 +311,7 @@ export function stepFirstPersonSmoke(smoke: FirstPersonSmoke, hands: FirstPerson
   if (smoke.startedAt < 0) {
     const due = time >= smoke.dueAt
     if (due && time > smoke.dueAt + 40) smoke.dueAt = Number.POSITIVE_INFINITY
-    else if ((due || input.force) && !input.reducedMotion && ((!busy.left && !busy.right && !input.turn) || input.force)) {
+    else if ((due || input.force) && !input.reducedMotion && ((!busy.left && !busy.right && !input.turn && !input.dealing) || input.force)) {
       smoke.startedAt = time
       smoke.abortAt = Number.POSITIVE_INFINITY
       smoke.dueAt = Number.POSITIVE_INFINITY

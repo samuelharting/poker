@@ -313,9 +313,10 @@ function placeTaken(deck: TableDeck, taken: Taken, t: number, deckScale: number,
   const bend = taken.faceUp ? -getTurnBend(turn) : 0
   const scale = taken.scale + (deckScale - taken.scale) * smooth(slide)
   point.lerpVectors(from, deck.position, slide)
-  // Along the felt; it only climbs onto the deck at the very end. (The hero's come down off the rail first.)
-  const drop = taken.own ? smooth(slide / 0.35) : smooth(slide / 0.15)
-  point.y = THREE.MathUtils.lerp(from.y, FELT_TOP_Y + 0.012, drop) + smooth((slide - 0.86) / 0.14) * top
+  // Along the felt; it only climbs onto the deck at the very end. (The hero's start close to the lens, over the rail: straight
+  // to the deck, a little up over the rail's lip. Brought down to the felt first they dived under the rail.)
+  const drop = taken.own ? slide : smooth(slide / 0.15)
+  point.y = THREE.MathUtils.lerp(from.y, FELT_TOP_Y + 0.012, drop) + smooth((slide - 0.86) / 0.14) * top + (taken.own ? 0.16 * Math.sin(Math.PI * slide) : 0)
   if (taken.faceUp) point.y += scale * getTurnedCardLift(flip, bend)
   euler.set(0, yaw, taken.faceUp ? flip : Math.PI, 'YXZ')
   worldQuaternion.setFromEuler(euler)
