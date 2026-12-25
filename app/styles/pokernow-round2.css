@@ -1200,6 +1200,14 @@
   font-size: 15px;
 }
 
+/* 2D on a small computer screen: "Raise to" in full. */
+@media (max-width: 1180px) {
+  .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-betting-panel.action-area .mobile-main-action.action-slot > span:not(.action-slot-box) {
+    font-size: 19px;
+    letter-spacing: 0.02em;
+  }
+}
+
 /* Wide table: pre-action labels a size that always fits on one line */
 .room-shell[data-skin='pn'] .table-scene[data-chill-wide='true'] .mobile-betting-panel.action-area .mobile-main-action.action-slot.is-pre > span:not(.action-slot-box) {
   font-size: 15px;

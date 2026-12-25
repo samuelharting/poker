@@ -512,6 +512,8 @@ export const ActionArea = memo(function ActionArea({
     </div>
   )
 
+  const raiseDigits = raiseEnabled ? Math.min(9, (raise.draft ?? String(raise.amount)).replace(/\D/g, '').length) : undefined
+
   if (isDesktop) {
     return (
       <div
@@ -605,7 +607,11 @@ export const ActionArea = memo(function ActionArea({
               <span aria-hidden="true">›</span>
             </HoldStepButton>
           </div>
-          <label className={`raise-input-wrap ${raise.hint ? `is-${raise.hint}` : ''}`}>
+          {/* data-digits: long amounts step the type down so the whole number shows. */}
+          <label
+            className={`raise-input-wrap ${raise.hint ? `is-${raise.hint}` : ''}`}
+            data-digits={raiseDigits}
+          >
             <input
               ref={raise.inputRef}
               type="text"
@@ -694,7 +700,7 @@ export const ActionArea = memo(function ActionArea({
           >
             −
           </HoldStepButton>
-          <label className={`mobile-bet-amount ${raise.hint ? `is-${raise.hint}` : ''}`}>
+          <label className={`mobile-bet-amount ${raise.hint ? `is-${raise.hint}` : ''}`} data-digits={raiseDigits}>
             <span className="mobile-bet-amount-currency" aria-hidden="true">$</span>
             <input
               type="text"

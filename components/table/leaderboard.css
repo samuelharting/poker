@@ -105,4 +105,19 @@
     display: block;
     margin: 2px 0 0;
   }
+
+  /* "Best / pot" on two lines: the last column fits without a sideways scroll. */
+  .leaderboard-table thead th:last-child {
+    white-space: normal;
+  }
+}
+
+@media (max-width: 380px) {
+  .leaderboard-table .ledger-name {
+    max-width: 84px;
+  }
+
+  .leaderboard-table thead th {
+    letter-spacing: 0;
+  }
 }

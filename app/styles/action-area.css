@@ -689,6 +689,11 @@
   font-size: 16px;
 }
 
+/* Big bets: the whole number matters more than how many blinds it is. */
+.room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-bet-amount:is([data-digits='5'], [data-digits='6'], [data-digits='7'], [data-digits='8'], [data-digits='9']):not(.is-below-min, .is-above-max) .mobile-raise-bb {
+  display: none;
+}
+
 .room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area input[type='range'].mobile-raise-slider {
   width: 100%;
   min-width: 0;
@@ -818,6 +823,27 @@
 .room-shell .table-scene[data-layout='2d'] .mobile-betting-panel.action-area .mobile-main-action.action-slot > span:not(.action-slot-box) {
   font-size: 15px;
   letter-spacing: 0.03em;
+}
+
+/* Small computer screens: the slots are 79px wide, so "Raise to", "on my turn"
+   and "... to act, $20 to call" need a little less type and padding to show in full. */
+@media (min-width: 1024px) and (max-width: 1180px) {
+  .table-scene[data-layout='desktop'] .betting-tray.action-area .btn-action.action-slot {
+    padding-inline: 3px;
+  }
+
+  .table-scene[data-layout='desktop'] .betting-tray.action-area .btn-action.action-slot .btn-action-main {
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+
+  .table-scene[data-layout='desktop'] .betting-tray.action-area .btn-action.action-slot .btn-action-sub {
+    font-size: 10px;
+  }
+
+  .table-scene[data-layout='desktop'] .betting-tray.action-area:not([data-mode='live']) .turn-prompt-headline {
+    font-size: 12.5px;
+  }
 }
 
 /* Pre-action labels ("Check/Fold") are the longest: a size that always fits. */

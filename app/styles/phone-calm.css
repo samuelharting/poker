@@ -121,6 +121,17 @@
   font-size: var(--calm-fs-s);
 }
 
+/* The last seconds sit on the name line's end: beside the chips they ran over the amount. */
+.room-shell[data-skin='pn'] .table-scene:not([data-chill-wide='true']) .mobile-edge-seat > .mobile-edge-seat-timer.is-low {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  z-index: 2;
+  margin: 0;
+  padding: 0 0 0 4px;
+  background: var(--calm-box);
+}
+
 /* Your box on your turn: green, like the ring. */
 .room-shell[data-skin='pn'] .table-scene .mobile-hero-seat.is-acting .mobile-hero-seat-status {
   color: var(--calm-accent);
