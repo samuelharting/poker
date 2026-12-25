@@ -5484,6 +5484,35 @@ function readChannels(values: readonly number[], state: AvatarAnimatorState): Av
 
 const scratchTarget: number[] = new Array(CHANNEL_COUNT).fill(0)
 
+/** Hand speeds (right then left) before this frame's spring step, and the hardest a hand sets off (seat units per second squared). */
+const handTakeoff = [0, 0, 0, 0, 0, 0]
+const HAND_TAKEOFF_MAX = 42
+
+/**
+ * An arm has weight: a spring whose goal jumps is at its hardest in the very first frame, which reads as
+ * a twitch at the start of every move. A hand gathers speed no faster than this; slowing down is left alone,
+ * so it still stops where it should.
+ */
+function easeHandTakeoff(springs: Spring[], values: number[], start: number, from: number, dt: number) {
+  const a = springs[start]!
+  const b = springs[start + 1]!
+  const c = springs[start + 2]!
+  const x = handTakeoff[from]!
+  const y = handTakeoff[from + 1]!
+  const z = handTakeoff[from + 2]!
+  if (Math.hypot(a.velocity, b.velocity, c.velocity) <= Math.hypot(x, y, z)) return
+  const gain = Math.hypot(a.velocity - x, b.velocity - y, c.velocity - z)
+  const most = HAND_TAKEOFF_MAX * dt
+  if (gain <= most) return
+  const keep = most / gain
+  for (const [spring, was, channel] of [[a, x, start], [b, y, start + 1], [c, z, start + 2]] as const) {
+    const lost = (spring.velocity - was) * (1 - keep)
+    spring.velocity -= lost
+    spring.value -= lost * dt
+    values[channel] = spring.value
+  }
+}
+
 /** Caps the speed of the 3 spring channels starting at `start` (seat units per second). */
 function limitHandSpeed(springs: Spring[], values: number[], start: number, max: number, dt: number) {
   const a = springs[start]!
@@ -5633,6 +5662,7 @@ function updateAvatarAnimatorInner(
   const h = dt / steps
   const values = state.smoothed
   const springs = state.springs
+  for (let axis = 0; axis < 6; axis += 1) handTakeoff[axis] = springs[HAND_R_CHANNEL + axis]!.velocity
   for (let index = 0; index < springs.length; index += 1) {
     const spring = springs[index]!
     const goal = scratchTarget[index]!
@@ -5657,6 +5687,10 @@ function updateAvatarAnimatorInner(
   // (a chin rest to the chips is a big move; the arm should swing there, not
   // whip). Gestures that really are quick (flick-off, chip flick, shot) get more.
   const handSpeedMax = input.punch ? 34 : input.flipOff || prankActive ? 9 : input.cueActive || slapping ? 5.5 : 4.2
+  if (!input.punch && !input.flipOff && !prankActive && !bonking) {
+    easeHandTakeoff(springs, values, HAND_R_CHANNEL, 0, dt)
+    easeHandTakeoff(springs, values, HAND_L_CHANNEL, 3, dt)
+  }
   limitHandSpeed(springs, values, HAND_R_CHANNEL, handSpeedMax, dt)
   limitHandSpeed(springs, values, HAND_L_CHANNEL, handSpeedMax, dt)
   // Walking (far-seat punch): the body and hands follow the path tightly, so the legs'

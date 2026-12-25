@@ -139,10 +139,10 @@ export function getArmChain(upper?: THREE.Bone, lower?: THREE.Bone, hand?: THREE
  * `pole`. `weight` blends from the incoming animated pose to the solved pose.
  * Segment lengths are read from the live joints, so rig scale never matters.
  */
-export function solveArmIK(chain: ArmChain, target: THREE.Vector3, pole: THREE.Vector3, weight = 1, fresh = false, extension = ARM_MAX_EXTENSION) {
+export function solveArmIK(chain: ArmChain, target: THREE.Vector3, pole: THREE.Vector3, weight = 1, fresh = false, extension = ARM_MAX_EXTENSION, soft = 0) {
   if (weight <= 0.001) return
   if (fresh) {
-    solveArmIKFresh(chain, target, pole, weight, extension)
+    solveArmIKFresh(chain, target, pole, weight, extension, soft)
     return
   }
   const { upper, lower, hand } = chain
@@ -211,7 +211,7 @@ function aimFresh(bone: THREE.Object3D, childPosition: THREE.Vector3, target: TH
  * current (the room updates the model just before): no parent-chain or subtree
  * refreshes between the two aims, and one subtree update at the end.
  */
-function solveArmIKFresh(chain: ArmChain, target: THREE.Vector3, pole: THREE.Vector3, weight: number, extension: number) {
+function solveArmIKFresh(chain: ArmChain, target: THREE.Vector3, pole: THREE.Vector3, weight: number, extension: number, soft: number) {
   const { upper, lower, hand } = chain
   shoulder.setFromMatrixPosition(upper.matrixWorld)
   elbow.setFromMatrixPosition(lower.matrixWorld)
@@ -221,7 +221,12 @@ function solveArmIKFresh(chain: ArmChain, target: THREE.Vector3, pole: THREE.Vec
   if (a < 1e-5 || b < 1e-5) return
 
   toTarget.subVectors(target, shoulder)
-  const reach = Math.max(Math.abs(a - b) + 1e-3, Math.min(toTarget.length(), (a + b) * extension))
+  const far = (a + b) * extension
+  const give = (a + b) * soft
+  let wanted = toTarget.length()
+  // An arm running out slows to its full length instead of hitting a stop.
+  if (give > 0 && wanted > far - give) wanted = far - give * Math.exp((far - give - wanted) / give)
+  const reach = Math.max(Math.abs(a - b) + 1e-3, Math.min(wanted, far))
   toTarget.normalize()
   clampedTarget.copy(shoulder).addScaledVector(toTarget, reach)
 

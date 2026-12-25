@@ -94,6 +94,10 @@ interface SideState {
 
 interface ArmState {
   rig: ArmRig
+  /** The lean in for a far reach (rad), and how fast it is changing. */
+  lean: number
+  leanVel: number
+  leanValid: boolean
   R: SideState
   L: SideState
 }
@@ -126,6 +130,9 @@ function getArmState(bones: ReadonlyMap<string, THREE.Bone>): ArmState {
         torso: bones.get('Torso'),
         head: bones.get('Head'),
       },
+      lean: 0,
+      leanVel: 0,
+      leanValid: false,
       R: createSideState(),
       L: createSideState(),
     }
@@ -296,6 +303,9 @@ function profileAdd(name: string, since: number) {
   if (profile) profile[name] = (profile[name] ?? 0) + performance.now() - since
 }
 
+/** The reach lean eases in this far (seat units) before the arm runs out, and how quickly the body follows (rad/s). */
+const LEAN_KNEE = 0.12
+const LEAN_OMEGA = 11
 /** The most a standing puncher's body slides after the fist (seat units). */
 const PUNCH_LUNGE_MAX = 0.4
 const lungeDir = new THREE.Vector3()
@@ -333,7 +343,7 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
 
   // Lean in for far reaches (pushing chips, shoving all-in) before solving.
   mark = profileNow()
-  let overshoot = 0
+  let overshoot = -LEAN_KNEE
   let leanNet = 0
   for (let i = 0; i < 2; i += 1) {
     const sideRig = i === 0 ? rig.R : rig.L
@@ -362,14 +372,30 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
       ctx.body.position.x += lungeTo.x - lungeFrom.x
       ctx.body.position.z += lungeTo.z - lungeFrom.z
       ctx.body.updateMatrixWorld(true)
-      overshoot = 0
+      overshoot = -LEAN_KNEE
     }
   }
   const standDamp = 1 - clamp(pose.stand, 0, 1)
-  if (overshoot > 0.001 && standDamp > 0.001) {
+  // (Natural round, measured: the lean used to start and stop dead at full reach, so on every win, fold
+  // and shove the arms went first and then the whole upper body was thrown after them within a tenth of
+  // a second, and back again. It now begins a little before the arm runs out, and has weight.)
+  const reachPast = clamp(overshoot / Math.max(0.2, root.scale.x) + LEAN_KNEE, 0, 2 * LEAN_KNEE)
+  const past = Math.max(overshoot / Math.max(0.2, root.scale.x), 0)
+  const eased = past > LEAN_KNEE ? past : (reachPast * reachPast) / (4 * LEAN_KNEE)
+  const leanGoal = Math.min(0.55, eased * 0.9) * standDamp
+  if (pose.instant || !state.leanValid) {
+    state.lean = leanGoal
+    state.leanVel = 0
+    state.leanValid = true
+  } else {
+    smoothScalar(state.lean, state.leanVel, leanGoal, LEAN_OMEGA, dt)
+    state.lean = scalarOut.v
+    state.leanVel = scalarOut.vel
+  }
+  if (state.lean > 0.001) {
     // Lean over the (wide) rail to reach the felt, keeping the eyes up so the
     // face stays readable from across the table.
-    const lean = Math.min(0.55, (overshoot / Math.max(0.2, root.scale.x)) * 0.9) * standDamp
+    const lean = state.lean
     ctx.applyOffset(rig.chest, lean * 0.62, 0, 0)
     ctx.applyOffset(rig.torso, lean * 0.38, 0, 0)
     ctx.applyOffset(rig.head, -lean * 0.65, 0, 0)
@@ -562,13 +588,14 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     if (!(process.env.NODE_ENV !== 'production' && (globalThis as { __noStrip?: boolean }).__noStrip)) stripTwist(chain.lower, chain.hand)
     // (People round: a punch lands on a long arm, the elbow only a little bent.)
     const extension = ARM_MAX_EXTENSION + (out > 0 ? 0.075 * clamp(pose.lunge, 0, 1) : 0) + 0.065 * hang
+    const soft = 0.07 * (1 - clamp(pose.stand, 0, 1)) * (1 - hang)
     mark = profileNow()
-    solveArmIK(chain, ikTarget, ikPole, 1, true, extension)
+    solveArmIK(chain, ikTarget, ikPole, 1, true, extension, soft)
     profileAdd('a.ik', mark)
     mark = profileNow()
     if (updateElbowClearance(ctx, rig, chain, out, st, dt, pose.stand)) {
       ikPole.copy(poleLocal).add(st.push).applyMatrix4(root.matrixWorld)
-      solveArmIK(chain, ikTarget, ikPole, 1, true, extension)
+      solveArmIK(chain, ikTarget, ikPole, 1, true, extension, soft)
     }
     profileAdd('a.clear', mark)
     // Rotation limits (see limitBoneRotation); quick gestures (flick-off, chip
