@@ -227,3 +227,27 @@ describe('evaluator', () => {
     expect(sixHigh.tiebreakers[0]).toBeGreaterThan(result.tiebreakers[0]!)
   })
 })
+
+describe('a player who leaves out of turn', () => {
+  // Found by tests/engine-simulation.test.ts (seed 13, hand 136).
+  it('does not leave the last player with chips acting alone against an all-in', () => {
+    let state = table({ short: 10, big: 1000, leaver: 1000 })
+    state.dealerSeatIndex = 1 // next button: leaver, so short posts 10 all-in and big posts 20
+    state = startHand(state)
+    rig(state, { short: [c('A', 'spades'), c('A', 'hearts')], big: [c('K', 'spades'), c('K', 'hearts')], leaver: [c('9', 'clubs'), c('8', 'clubs')] }, [
+      c('2', 'clubs'), c('3', 'diamonds'), c('4', 'hearts'), c('J', 'spades'), c('2', 'hearts'), c('J', 'diamonds'), c('2', 'spades'), c('Q', 'clubs'),
+    ])
+    const before = chips(state)
+    state = processAction(state, 'leaver', 'call')
+    expect(state.actingPlayerId).toBe('big')
+    state = foldLeavingPlayer(state, 'leaver')
+    // big's 20 already covers the all-in: no turn (and no clock) for them, straight to the runout vote.
+    expect(state.actingPlayerId).toBeNull()
+    expect(state.runItTwice?.status).toBe('voting')
+    state = resolveRunItTwiceDecision(state, false)
+    // short wins 10 from each; big wins the leaver's other 10.
+    expect(byId(state, 'short').stack).toBe(30)
+    expect(byId(state, 'big').stack).toBe(980 + 20)
+    expect(chips(state)).toBe(before)
+  })
+})

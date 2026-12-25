@@ -933,7 +933,17 @@ export function foldLeavingPlayer(
     return awardLastPlayer(s, playersLeft[0]!.id)
   }
 
-  return s
+  return closeDecidedBetting(s)
+}
+
+/**
+ * Someone other than the player on turn just stopped being able to bet (left,
+ * or has no chips behind). If that leaves the player on turn alone against
+ * all-ins they already cover, there is nothing to ask them: run the board out.
+ */
+export function closeDecidedBetting(state: InternalGameState): InternalGameState {
+  if (state.phase !== 'in_hand' || !state.actingPlayerId || !nobodyLeftToAnswer(state)) return state
+  return advanceRound(state)
 }
 
 /**

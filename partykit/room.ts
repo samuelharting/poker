@@ -18,6 +18,7 @@ import { drawTableLook, sameLook, type TableLook } from '../lib/tableLook'
 import {
   advanceAllInRunout,
   canPlayerRaise,
+  closeDecidedBetting,
   createInitialGameState,
   foldLeavingPlayer,
   isHandTabled,
@@ -376,6 +377,12 @@ export const FOLD_WIN_DELAY_MS = 4_000
 /** Extra time per rabbit card dealt after a fold, so all of them can be read. */
 export const FOLD_WIN_RABBIT_CARD_MS = 400
 export const HOST_DISCONNECT_GRACE_MS = 20_000
+/**
+ * After a restart (deploy, crash) no hand is dealt for this long: every client
+ * reconnects on its own backoff (up to 4 s, see hooks/useRoom), and a showdown
+ * that ended while the server was away would otherwise deal to the first two back.
+ */
+export const RESTART_REJOIN_GRACE_MS = 5_000
 const BOT_NAMES = ['Maverick', 'River', 'Bluff', 'Ace', 'Nova', 'Dealer Dan', 'Pocket', 'Lucky', 'Tilt', 'Rook']
 
 function formatCurrency(amount: number): string {
@@ -472,6 +479,9 @@ export default class PokerRoom implements PartyServer {
   private hostTransferTimeout: ReturnType<typeof setTimeout> | null = null
   private persistTimeout: ReturnType<typeof setTimeout> | null = null
   private revealSettleTimeout: ReturnType<typeof setTimeout> | null = null
+  private revealSettleHand = -1
+  /** Set when a saved table is restored: no automatic deal before this moment. */
+  private rejoinGraceUntil = 0
   private disconnectedHostId: string | null = null
   /** Drink state lives beside, not inside, the game engine. */
   private drinkLedger: Record<string, DrinkLedgerEntry> = {}
@@ -716,6 +726,7 @@ export default class PokerRoom implements PartyServer {
       // The pill is not saved: count its next one from the restored hand, not
       // hand 0 (else a restart drops one on the very next hand).
       this.mushrooms = createMushroomTable(this.mushroomRandom, this.data.gameState.handNumber ?? 0)
+      this.rejoinGraceUntil = Date.now() + RESTART_REJOIN_GRACE_MS
       this.finalizeState()
       this.syncActionTimer()
       // Timers died with the old instance: re-arm a pending run-it-twice vote
@@ -2885,6 +2896,8 @@ export default class PokerRoom implements PartyServer {
             player.status = 'all_in'
             setPlayerLastAction(this.data.gameState, player, 'All-in')
             player.hasActedThisRound = true
+            this.data.gameState = closeDecidedBetting(this.data.gameState)
+            this.recordCompletedHandStats()
           }
         }
       } else {
@@ -4707,11 +4720,14 @@ export default class PokerRoom implements PartyServer {
       Object.keys(this.data.pendingSpectators).length > 0 ||
       this.data.gameState.players.some(player => player.stack <= 0)
     )
-    if (!hasSomethingToSettle || this.revealSettleTimeout) {
+    const handNumber = this.data.gameState.handNumber
+    if (!hasSomethingToSettle || (this.revealSettleTimeout && this.revealSettleHand === handNumber)) {
       return
     }
 
-    const handNumber = this.data.gameState.handNumber
+    // A timer still waiting on an earlier hand would skip this one: replace it.
+    if (this.revealSettleTimeout) clearTimeout(this.revealSettleTimeout)
+    this.revealSettleHand = handNumber
     this.revealSettleTimeout = setTimeout(() => {
       this.revealSettleTimeout = null
       if (this.data.gameState.phase === 'in_hand' || this.data.gameState.handNumber !== handNumber) {
@@ -5788,6 +5804,8 @@ export default class PokerRoom implements PartyServer {
       this.runItTwiceTimeout &&
       this.runItTwiceDeadline === runItTwice.expiresAt
     ) {
+      // Clearing a turn clock (a socket dropped) also clears the shared alarm.
+      void this.room.storage.setAlarm(runItTwice.expiresAt)
       return
     }
 
@@ -5828,6 +5846,8 @@ export default class PokerRoom implements PartyServer {
     }
 
     if (this.allInRunoutTimeout && this.allInRunoutDeadline === runout.nextStreetAt) {
+      // Clearing a turn clock (a socket dropped) also clears the shared alarm.
+      void this.room.storage.setAlarm(runout.nextStreetAt)
       return
     }
 
@@ -6012,7 +6032,7 @@ export default class PokerRoom implements PartyServer {
       } catch {
         this.syncAutoStart()
       }
-    }, this.getAutoStartDelayMs())
+    }, Math.max(this.getAutoStartDelayMs(), this.rejoinGraceUntil - Date.now()))
   }
 
   private getAutoStartDelayMs(): number {
