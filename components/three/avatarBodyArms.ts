@@ -305,7 +305,7 @@ function profileAdd(name: string, since: number) {
 
 /** The reach lean eases in this far (seat units) before the arm runs out, and how quickly the body follows (rad/s). */
 const LEAN_KNEE = 0.12
-const LEAN_OMEGA = 11
+const LEAN_OMEGA = 13
 /** The most a standing puncher's body slides after the fist (seat units). */
 const PUNCH_LUNGE_MAX = 0.4
 const lungeDir = new THREE.Vector3()
@@ -588,7 +588,7 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     if (!(process.env.NODE_ENV !== 'production' && (globalThis as { __noStrip?: boolean }).__noStrip)) stripTwist(chain.lower, chain.hand)
     // (People round: a punch lands on a long arm, the elbow only a little bent.)
     const extension = ARM_MAX_EXTENSION + (out > 0 ? 0.075 * clamp(pose.lunge, 0, 1) : 0) + 0.065 * hang
-    const soft = 0.07 * (1 - clamp(pose.stand, 0, 1)) * (1 - hang)
+    const soft = 0.05 * (1 - clamp(pose.stand, 0, 1)) * (1 - hang)
     mark = profileNow()
     solveArmIK(chain, ikTarget, ikPole, 1, true, extension, soft)
     profileAdd('a.ik', mark)
