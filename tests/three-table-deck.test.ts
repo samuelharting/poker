@@ -118,5 +118,7 @@ describe('the pause before the next hand', () => {
     }
     expect(planGather(0, 4).shuffles).toBe(false)
     expect(planGather(0, 7).shuffles).toBe(true)
+    // (The hero's own shuffle is longer: with 6 s nobody shuffles for him.)
+    expect(planGather(0, 6, 3).shuffles).toBe(false)
   })
 })

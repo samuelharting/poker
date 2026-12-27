@@ -38,11 +38,12 @@ export function getNextHandPause(autoStartDelay: number, showdownMs: number, rab
 /**
  * When the cards are taken in, and whether there is time to shuffle after it: only when the whole
  * shuffle fits before the next deal. With too little time (a hand won by folds) the cards just come
- * together in the deck, a little sooner, and are in it when the deal starts.
+ * together in the deck, a little sooner, and are in it when the deal starts. `needs`: how long the
+ * gather and the next dealer's shuffle take.
  */
-export function planGather(endedAt: number, dueAt: number): { earliestAt: number; shuffles: boolean } {
+export function planGather(endedAt: number, dueAt: number, needs = GATHER_LEAD_SECONDS): { earliestAt: number; shuffles: boolean } {
   const earliest = endedAt + GATHER_EARLIEST_SECONDS
-  if (dueAt - earliest >= GATHER_LEAD_SECONDS) return { earliestAt: earliest, shuffles: true }
+  if (dueAt - earliest >= needs) return { earliestAt: earliest, shuffles: true }
   return { earliestAt: Math.max(endedAt + 1.5, Math.min(earliest, dueAt - GATHER_ONLY_SECONDS)), shuffles: false }
 }
 
@@ -144,6 +145,8 @@ export interface TableDeck {
   dueHand: number | null
   /** Is there time to shuffle before the next hand (planGather)? */
   shuffles: boolean
+  /** Rabbit cards that were on the board when it was taken in (ones asked for later are still dealt). */
+  rabbitsTaken: number
   earliestAt: number
   taken: Taken[]
   strays: Stray[]
@@ -170,6 +173,7 @@ export function createTableDeck(): TableDeck {
     dueAt: Number.POSITIVE_INFINITY,
     dueHand: null,
     shuffles: true,
+    rabbitsTaken: 0,
     earliestAt: Number.POSITIVE_INFINITY,
     taken: [],
     strays: [],

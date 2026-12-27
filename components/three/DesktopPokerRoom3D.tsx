@@ -2392,9 +2392,12 @@ function animateTableDeck(
     deck.dueHand = view.handNumber ?? null
     // Same rule as the server's (partykit/room.ts getAutoStartDelayMs). Not when we only just walked in: who knows how long it has been.
     const shown = view.players.filter(player => player.hasCards && player.status !== 'folded').length
-    const pause = getNextHandPause(view.autoStartDelay ?? 7000, shown > 1 ? getShowdownMinimumDurationMs(shown) : 0, view.communityCards.filter(card => card.rabbit).length)
+    const rabbits = view.communityCards.filter(card => card.rabbit).length
+    const pause = getNextHandPause(view.autoStartDelay ?? 7000, shown > 1 ? getShowdownMinimumDurationMs(shown) : 0, rabbits)
     deck.dueAt = runtime.deckPhase === 'in_hand' ? time + pause : Number.POSITIVE_INFINITY
-    const plan = planGather(time, deck.dueAt)
+    // (Nobody shuffles for the hero because he has no time to; and rabbit cards stay up to be read as long as they can.)
+    const heroNext = runtime.seats.get(getNextDealer(view.players) ?? '')?.isHero
+    const plan = planGather(time, deck.dueAt, rabbits > 0 ? Infinity : heroNext ? GATHER_SECONDS + HERO_SHUFFLE_MIN_SECONDS + 0.15 : undefined)
     deck.earliestAt = plan.earliestAt
     deck.shuffles = plan.shuffles
   }
@@ -2408,8 +2411,8 @@ function animateTableDeck(
   const next = deck.shuffles && coming?.isHero && dealer && !dealer.isHero && !heroShuffles ? dealer : coming
   const lead = !deck.shuffles ? GATHER_ONLY_SECONDS : heroShuffles ? GATHER_SECONDS + HERO_SHUFFLE_SECONDS + 0.15 : GATHER_LEAD_SECONDS
   if (over && !view.runItTwice && deck.hand !== view.handNumber && view.handNumber !== undefined && !reducedMotion &&
-    time >= deck.dueAt - lead && time >= deck.earliestAt && time < deck.dueAt &&
-    !view.communityCards.some(card => card.rabbit)) {
+    time >= deck.dueAt - lead && time >= deck.earliestAt && time < deck.dueAt) {
+    deck.rabbitsTaken = view.communityCards.filter(card => card.rabbit).length
     startGather(deck, view.handNumber, time, runtime.seats.values(), next, runtime.firstPersonHands.root.visible ? runtime.firstPersonHands.cards : [])
     syncBoardFromView(runtime, view, highlighted)
     if (deck.shuffles && next && !next.isHero && next.avatar && !next.move && !next.passedOut && !view.players.find(player => player.id === next.playerId)?.awayLabel) {
@@ -7860,7 +7863,7 @@ function syncBoardFromView(
   // A hand run twice: Run 1 is dealt onto this board on the showdown clock (runItTwice3D.ts).
   syncRunItTwice3D(liveRuntime.rit, view.runItTwice, performance.now())
   // (Once a finished hand's cards have been taken in, the board stays clear until the next one.)
-  const boardCards = isGathered(liveRuntime.deck, view.handNumber) && !view.communityCards.some(card => card.rabbit)
+  const boardCards = isGathered(liveRuntime.deck, view.handNumber) && view.communityCards.filter(card => card.rabbit).length <= liveRuntime.deck.rabbitsTaken
     ? NO_BOARD_CARDS
     : getRunItTwiceMainBoardCards(liveRuntime.rit) ?? view.communityCards
   if (boardCards.length > liveRuntime.board.visibleCount) liveRuntime.boardRevealAt = runtimeNow
