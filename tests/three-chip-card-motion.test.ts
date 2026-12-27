@@ -360,6 +360,17 @@ describe('the way across the felt', () => {
     expect(route[0]! + route[1]!).toBeGreaterThan(0)
   })
 
+  it('keeps a pile on one side of the board when told which', () => {
+    const board = { minX: -1.7, maxX: 0.4, minZ: -0.5, maxZ: 0.4 }
+    const route: number[] = []
+    const side = planFeltRoute(-1.8, -1.2, -0.5, 0.86, board, [], 3.4, route)
+    expect(Math.abs(side)).toBe(1)
+    for (let x = -1; x <= 1; x += 0.1) {
+      const went = planFeltRoute(-1.8, -1.2, x, 0.86, board, [], 3.4, route, 0, side)
+      expect([0, side]).toContain(went)
+    }
+  })
+
   it('asks for no more room beside a thing than it has where it ends, but still never goes through it', () => {
     const route: number[] = []
     planFeltRoute(-3, 0, 3, 0, null, [3, 0.1, 0.5], 2, route)

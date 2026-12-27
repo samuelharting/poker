@@ -3964,6 +3964,7 @@ function animateWagerSweep(wager: WagerRuntime, pot: PotRuntime, elapsed: number
   const sin = Math.sin(wager.yaw)
   const count = Math.min(wager.collectCount, wager.chipMeshes.length)
   const slide = WAGER_COLLECT_SECONDS * (1 - WAGER_SWEEP_TRAIL)
+  let side: number | undefined
   for (let index = 0; index < count; index += 1) {
     const chip = wager.chipMeshes[index]!
     // From wherever it was when the rake reached it (at rest, or still settling).
@@ -3995,7 +3996,12 @@ function animateWagerSweep(wager: WagerRuntime, pot: PotRuntime, elapsed: number
     const route = index * FELT_ROUTE_STRIDE
     if (Number.isNaN(wager.sweepRoute[route])) {
       if (slot === POT_SLOT_RETURNED) wager.sweepRoute.set(STRAIGHT_ROUTE, route)
-      else planFeltRoute(wager.target.x, wager.target.z, worldX, worldZ, getBoardKeepOut(boardCards), NOTHING_IN_THE_WAY, SWEEP_MAX_BOW, wager.sweepRoute, route)
+      else {
+        const board = getBoardKeepOut(boardCards)
+        // (The pile stays together: every chip takes the way round that suits its middle.)
+        side ??= planFeltRoute(wager.target.x, wager.target.z, pot.group.position.x, pot.group.position.z, board, NOTHING_IN_THE_WAY, SWEEP_MAX_BOW, sweepMiddle)
+        planFeltRoute(wager.target.x, wager.target.z, worldX, worldZ, board, NOTHING_IN_THE_WAY, SWEEP_MAX_BOW, wager.sweepRoute, route, side)
+      }
     }
     const bow = getFeltBow(eased)
     const bowX = wager.sweepRoute[route]! * bow
@@ -4026,6 +4032,7 @@ function animateWagerSweep(wager: WagerRuntime, pot: PotRuntime, elapsed: number
   }
   wager.group.visible = true
 }
+const sweepMiddle = [0, 0, 1, 0]
 
 /** How far along the betting line an opponent's pushed pile is: carried by the hand for its reach (to 0.6 of the push), then let go to slide on and slow down. */
 // (Round 12, measured in real play: the pile is carried for the hand's whole push (about 0.52 s)

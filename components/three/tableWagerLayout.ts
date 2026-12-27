@@ -990,33 +990,37 @@ export function getFeltBow(travel: number): number {
  * either side that goes round the board (`rect`) and the round things (`circles`: x, z, radius each).
  * Where no bow of `maxBow` or less does, it goes straight and hops the board. Writes FELT_ROUTE_STRIDE
  * floats at `at`. Planned once, as the thing sets off; following it is getFeltBow and getFeltHopLift.
+ * `onlySide` (-1 or 1, as returned) keeps a pile together: no chip of it goes round the other end.
+ * Returns the side it went round (0: straight, or a hop).
  */
 export function planFeltRoute(
   ax: number, az: number, bx: number, bz: number,
   rect: FeltRect | null, circles: ArrayLike<number>, maxBow: number,
-  out: number[] | Float32Array, at = 0
-): void {
+  out: number[] | Float32Array, at = 0, onlySide = 0
+): number {
   out[at] = 0
   out[at + 1] = 0
   out[at + 2] = 1
   out[at + 3] = 0
   const length = Math.hypot(bx - ax, bz - az)
-  if (length < 1e-4 || !isFeltRouteBlocked(ax, az, bx, bz, 0, 0, rect, circles)) return
+  if (length < 1e-4 || !isFeltRouteBlocked(ax, az, bx, bz, 0, 0, rect, circles)) return 0
   const sideX = -(bz - az) / length
   const sideZ = (bx - ax) / length
   for (let bow = FELT_ROUTE_BOW_STEP; bow <= maxBow + 1e-6; bow += FELT_ROUTE_BOW_STEP) {
     for (let side = -1; side <= 1; side += 2) {
+      if (side === -onlySide) continue
       const x = sideX * bow * side
       const z = sideZ * bow * side
       if (isFeltRouteBlocked(ax, az, bx, bz, x, z, rect, circles)) continue
       out[at] = x
       out[at + 1] = z
-      return
+      return side
     }
   }
-  if (!rect || !getSegmentRectSpan(ax, az, bx, bz, rect, hopSpan)) return
+  if (!rect || !getSegmentRectSpan(ax, az, bx, bz, rect, hopSpan)) return 0
   out[at + 2] = hopSpan[0]
   out[at + 3] = hopSpan[1]
+  return 0
 }
 const hopSpan: [number, number] = [1, 0]
 
