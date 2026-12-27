@@ -645,6 +645,8 @@ export function stepSeatSmoke(state: SeatSmokeState, roster: SmokeRoster, input:
 }
 
 const TRAY_ELBOW_IN = 0.7
+/** How far along to the lips, the ashtray or the pack the hand is before the exact reach begins to take over. */
+const REACH_FROM = 0.5
 
 /** Springs every channel toward its goal (critically damped, closed form: stable at any frame time). */
 export function stepSmokeSprings(state: SeatSmokeState, delta: number, snap = false) {
@@ -1851,7 +1853,9 @@ export function updateSeatSmoke(state: SeatSmokeState, rig: SeatSmokeRig, table:
   // Left arm: re-reach so the cigarette in the fingers lands where it is going.
   let haveFingers = bones && needFingers ? measureFingerSocket(bones, fingerPos, fingerAxis) : false
   const chainL = bones ? getArmChain(bones.get('UpperArmL'), bones.get('LowerArmL'), bones.get('WristL')) : null
-  const reach = own * ease(Math.max(v.mouth, v.tray, v.pack))
+  // (Only as it arrives. On the way the pose's own smooth path carries the hand: half way from the pack to
+  // the lips each goal is only half on, and the exact reach whipped the elbow between the two.)
+  const reach = own * ease((Math.max(v.mouth, v.tray, v.pack) - REACH_FROM) / (1 - REACH_FROM))
   if (bones && haveFingers && chainL && reach > 0.002 && !ctx.reducedMotion) {
     const m = clamp01(v.mouth)
     const tr = clamp01(v.tray)
