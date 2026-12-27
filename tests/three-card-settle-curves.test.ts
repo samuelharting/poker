@@ -306,6 +306,21 @@ describe('split pot cut', () => {
     expect(getSplitPile(3, 0, out)).toEqual({ pile: 0, rank: 3 })
   })
 
+  it('holds every pile in front of the board, still a clear gap apart and in its winners\' order', () => {
+    const out: number[] = []
+    for (const directions of [[-4, -0.9, -0.6, -3.7], [4, -0.9, 0.6, -3.7], [-4, -0.9, 0, -4, 4, -0.9], [0, -4, 0.1, 2]]) {
+      getSplitPileOffsets(directions, out, -0.06)
+      for (let pile = 0; pile < out.length / 2; pile += 1) {
+        expect(out[pile * 2 + 1]).toBeGreaterThanOrEqual(-0.06)
+        for (let other = 0; other < pile; other += 1) {
+          expect(Math.hypot(out[pile * 2]! - out[other * 2]!, out[pile * 2 + 1]! - out[other * 2 + 1]!)).toBeGreaterThan(SPLIT_PILE_GAP - 1e-6)
+        }
+      }
+    }
+    getSplitPileOffsets([-4, -0.9, -0.6, -3.7], out, -0.06)
+    expect(out[0]).toBeLessThan(out[2]!)
+  })
+
   it('lays the piles side by side across the way out, each on its own winner\'s side', () => {
     // Winners up-left and up-right of the pot (z negative is away).
     const out: number[] = []

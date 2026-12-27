@@ -943,6 +943,83 @@ export function getFeltHopLift(travel: number, spanIn: number, spanOut: number, 
   return height * Math.min(up, down)
 }
 
+/** Floats per route in planFeltRoute's `out`: the bow (x, z), then where it hops (in, out; in > out = it never does). */
+export const FELT_ROUTE_STRIDE = 4
+const FELT_ROUTE_SAMPLES = 24
+const FELT_ROUTE_BOW_STEP = 0.2
+
+/** Whether the bowed line a -> b goes through `rect` or one of the round things (x, z, radius each). */
+function isFeltRouteBlocked(
+  ax: number, az: number, bx: number, bz: number, bowX: number, bowZ: number,
+  rect: FeltRect | null, circles: ArrayLike<number>
+): boolean {
+  const reach = Math.max(
+    0.86,
+    Math.hypot(ax / TABLE_FELT_SEMI_AXIS_X, az / TABLE_FELT_SEMI_AXIS_Z),
+    Math.hypot(bx / TABLE_FELT_SEMI_AXIS_X, bz / TABLE_FELT_SEMI_AXIS_Z)
+  )
+  for (let step = 1; step < FELT_ROUTE_SAMPLES; step += 1) {
+    const t = step / FELT_ROUTE_SAMPLES
+    const bow = getFeltBow(t)
+    const x = ax + (bx - ax) * t + bowX * bow
+    const z = az + (bz - az) * t + bowZ * bow
+    // (Never out over the rail: no nearer to it than where it starts or ends.)
+    if ((bowX !== 0 || bowZ !== 0) && Math.hypot(x / TABLE_FELT_SEMI_AXIS_X, z / TABLE_FELT_SEMI_AXIS_Z) > reach) return true
+    if (rect && x > rect.minX && x < rect.maxX && z > rect.minZ && z < rect.maxZ) return true
+    for (let index = 0; index + 2 < circles.length; index += 3) {
+      const cx = circles[index]!
+      const cz = circles[index + 1]!
+      const radius = circles[index + 2]!
+      if (Math.hypot(x - cx, z - cz) >= radius) continue
+      // (What it starts from or ends at is not in its way.)
+      if (Math.hypot(ax - cx, az - cz) < radius || Math.hypot(bx - cx, bz - cz) < radius) continue
+      return true
+    }
+  }
+  return false
+}
+
+/** How much of its bow a route has at `travel` (0 at both ends, a half in the middle). */
+export function getFeltBow(travel: number): number {
+  const s = clamp01(travel)
+  return 2 * s * (1 - s)
+}
+
+/**
+ * The way across the felt from a to b: straight when nothing stands there, else the flattest bow to
+ * either side that goes round the board (`rect`) and the round things (`circles`: x, z, radius each).
+ * Where no bow of `maxBow` or less does, it goes straight and hops the board. Writes FELT_ROUTE_STRIDE
+ * floats at `at`. Planned once, as the thing sets off; following it is getFeltBow and getFeltHopLift.
+ */
+export function planFeltRoute(
+  ax: number, az: number, bx: number, bz: number,
+  rect: FeltRect | null, circles: ArrayLike<number>, maxBow: number,
+  out: number[] | Float32Array, at = 0
+): void {
+  out[at] = 0
+  out[at + 1] = 0
+  out[at + 2] = 1
+  out[at + 3] = 0
+  const length = Math.hypot(bx - ax, bz - az)
+  if (length < 1e-4 || !isFeltRouteBlocked(ax, az, bx, bz, 0, 0, rect, circles)) return
+  const sideX = -(bz - az) / length
+  const sideZ = (bx - ax) / length
+  for (let bow = FELT_ROUTE_BOW_STEP; bow <= maxBow + 1e-6; bow += FELT_ROUTE_BOW_STEP) {
+    for (let side = -1; side <= 1; side += 2) {
+      const x = sideX * bow * side
+      const z = sideZ * bow * side
+      if (isFeltRouteBlocked(ax, az, bx, bz, x, z, rect, circles)) continue
+      out[at] = x
+      out[at + 1] = z
+      return
+    }
+  }
+  if (!rect || !getSegmentRectSpan(ax, az, bx, bz, rect, hopSpan)) return
+  out[at + 2] = hopSpan[0]
+  out[at + 3] = hopSpan[1]
+}
+const hopSpan: [number, number] = [1, 0]
+
 /**
  * How far above the felt a bet's label nib sits: just over the pile's top, so the
  * label never hides the chips it names (an empty pile uses `fallback`).
@@ -973,9 +1050,10 @@ export const SPLIT_PILE_REACH = 0.06
  * Where each winner's pile goes when a pot is cut (offsets from the pot's middle,
  * x/z pairs into `out`), given the direction to each winner (x/z pairs, any length):
  * side by side across the way the chips will go, each on its own winner's side,
- * so no pile has to cross another on its way out.
+ * so no pile has to cross another on its way out. None goes further back than `minZ`
+ * (the board's foot is there): it is held in front of it, and the piles move apart sideways instead.
  */
-export function getSplitPileOffsets(directions: readonly number[], out: number[]) {
+export function getSplitPileOffsets(directions: readonly number[], out: number[], minZ = Number.NEGATIVE_INFINITY) {
   const piles = Math.floor(directions.length / 2)
   out.length = piles * 2
   let meanX = 0
@@ -1010,8 +1088,26 @@ export function getSplitPileOffsets(directions: readonly number[], out: number[]
   order.forEach((pile, place) => {
     const along = (place - (piles - 1) / 2) * SPLIT_PILE_GAP
     out[pile * 2] = acrossX * along + meanX * SPLIT_PILE_REACH
-    out[pile * 2 + 1] = acrossZ * along + meanZ * SPLIT_PILE_REACH
+    out[pile * 2 + 1] = Math.max(minZ, acrossZ * along + meanZ * SPLIT_PILE_REACH)
   })
+  if (minZ === Number.NEGATIVE_INFINITY || piles < 2) return out
+  // Held back piles have come closer: side by side again, SPLIT_PILE_GAP apart, about the same middle.
+  order.sort((a, b) => out[a * 2]! - out[b * 2]! || side(a) - side(b))
+  let x = 0
+  let middle = 0
+  let spreadFrom = 0
+  const middleBefore = order.reduce((sum, pile) => sum + out[pile * 2]!, 0) / piles
+  order.forEach((pile, place) => {
+    if (place > 0) {
+      const before = order[place - 1]!
+      const dz = out[pile * 2 + 1]! - out[before * 2 + 1]!
+      x += Math.max(out[pile * 2]! - spreadFrom, Math.sqrt(Math.max(0, SPLIT_PILE_GAP * SPLIT_PILE_GAP - dz * dz)))
+    }
+    spreadFrom = out[pile * 2]!
+    out[pile * 2] = x
+    middle += x / piles
+  })
+  for (const pile of order) out[pile * 2] = out[pile * 2]! - middle + middleBefore
   return out
 }
 
