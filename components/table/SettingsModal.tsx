@@ -186,7 +186,7 @@ function YourSettings({
       )}
       {/* The 3D table only. Anyone may pick; never saved (lib/ladyLuckLook.ts). */}
       {showThreePeekStyle && (
-        <SettingRow label="Lady Luck's look" help="She stands by a player on a hot streak. Only your screen changes, until the next game.">
+        <SettingRow label="Lady Luck's look" help="Only you see it. Goes back to New next game.">
           <SettingChoice
             label="Lady Luck's look"
             value={ladyLuckLook}
