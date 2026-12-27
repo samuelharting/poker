@@ -2945,8 +2945,11 @@ export function updateHeroHands(scene: HeroHandsSceneLike, frame: HeroHandsFrame
   // (A style with no guard: the free hand stays where it rests.)
   if (!peekSpec.guard) (peekSpec.side === 1 ? hands.target.left : hands.target.right).hold = 0
   stepHeroShuffle(hands, input, frame, gestureSeconds)
-  hands.busy.right = hands.shuffle.weight > 0 || isHandBusy(hands.target.right, 1, anchors) || hands.peek.t > 0 || hands.target.dealHand === 1
-  hands.busy.left = hands.shuffle.weight > 0 || isHandBusy(hands.target.left, -1, anchors) || hands.peek.guardT > 0 || hands.peek.guard > 0 || hands.target.dealHand === -1
+  // (From the press on: a reach that has hardly left the rail is still a hand the game has. A quick answer
+  // ends the turn right then, and a waiting cigarette used to take both hands off a bet in flight.)
+  const acting = isHeroActing(input, gestureSeconds)
+  hands.busy.right = acting || hands.shuffle.weight > 0 || isHandBusy(hands.target.right, 1, anchors) || hands.peek.t > 0 || hands.target.dealHand === 1
+  hands.busy.left = acting || hands.shuffle.weight > 0 || isHandBusy(hands.target.left, -1, anchors) || hands.peek.guardT > 0 || hands.peek.guard > 0 || hands.target.dealHand === -1
 
   // Drunk hands wander a little.
   const wobble = frame.reducedMotion ? 0 : Math.min(1, heroSeat.drunkLevel / 8)
@@ -3260,6 +3263,11 @@ function applyOverride(shown: HandPose, velocity: HandVelocity, override: HandOv
     shown[key] += (value - shown[key]) * weight
     if (key in velocity) (velocity as unknown as Record<string, number>)[key]! *= 1 - weight
   }
+}
+
+/** An action of the player's is being played by the hands, from its first frame to the end of the way home. */
+export function isHeroActing(input: Pick<HeroHandsInput, 'cue' | 'elapsedMs'>, gestureSeconds: number) {
+  return input.cue !== 'ready' && input.elapsedMs >= 0 && input.elapsedMs / 1000 < gestureSeconds
 }
 
 /** The game has this hand doing something (any move off its rest, a look, a gesture), so a prop should wait or be put down. */
