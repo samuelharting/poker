@@ -360,10 +360,13 @@ describe('the way across the felt', () => {
     expect(route[0]! + route[1]!).toBeGreaterThan(0)
   })
 
-  it('leaves alone what it starts from or ends at', () => {
+  it('asks for no more room beside a thing than it has where it ends, but still never goes through it', () => {
     const route: number[] = []
     planFeltRoute(-3, 0, 3, 0, null, [3, 0.1, 0.5], 2, route)
     expect(route).toEqual([0, 0, 1, 0])
+    // From close beside a stack to the far side of it.
+    planFeltRoute(-3.9, -1.3, -2.98, -2.07, null, [-3.5, -1.65, 0.6], 2, route)
+    expect(Math.hypot(route[0]!, route[1]!)).toBeGreaterThan(0.4)
   })
 })
 

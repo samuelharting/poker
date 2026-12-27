@@ -947,6 +947,8 @@ export function getFeltHopLift(travel: number, spanIn: number, spanOut: number, 
 export const FELT_ROUTE_STRIDE = 4
 const FELT_ROUTE_SAMPLES = 24
 const FELT_ROUTE_BOW_STEP = 0.2
+/** The share of its distance to a thing beside it that a route must keep as it sets off or arrives. */
+const FELT_ROUTE_NEAR = 0.8
 
 /** Whether the bowed line a -> b goes through `rect` or one of the round things (x, z, radius each). */
 function isFeltRouteBlocked(
@@ -969,11 +971,9 @@ function isFeltRouteBlocked(
     for (let index = 0; index + 2 < circles.length; index += 3) {
       const cx = circles[index]!
       const cz = circles[index + 1]!
-      const radius = circles[index + 2]!
-      if (Math.hypot(x - cx, z - cz) >= radius) continue
-      // (What it starts from or ends at is not in its way.)
-      if (Math.hypot(ax - cx, az - cz) < radius || Math.hypot(bx - cx, bz - cz) < radius) continue
-      return true
+      // (What it starts or ends close beside asks only for as much room as there is there.)
+      const radius = Math.min(circles[index + 2]!, FELT_ROUTE_NEAR * Math.hypot(ax - cx, az - cz), FELT_ROUTE_NEAR * Math.hypot(bx - cx, bz - cz))
+      if (Math.hypot(x - cx, z - cz) < radius) return true
     }
   }
   return false

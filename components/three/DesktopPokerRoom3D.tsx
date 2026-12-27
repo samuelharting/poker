@@ -3757,7 +3757,7 @@ const WAGER_SWEEP_TRAIL = 0.32
 /** How high swept and paid-out chips hop the propped board where there is no way round it (just over the cards' tops). */
 const BOARD_HOP = 0.47
 /** The widest bow a chip's way round the board may take: from the bets to the pot, and from the pot to a winner. */
-const SWEEP_MAX_BOW = 2.2
+const SWEEP_MAX_BOW = 3.4
 const PAYOUT_MAX_BOW = 2.8
 const NOTHING_IN_THE_WAY: readonly number[] = []
 const STRAIGHT_ROUTE = [0, 0, 1, 0]
@@ -5415,12 +5415,14 @@ function animateSeat(
       : mucked ? seat.muckPose ?? getFoldTossPose(seat, 1, restY) : null
     if (foldToss) seat.muckPose = keepMuckPose(foldToss, folding ? undefined : seat.muckPose)
     if (folding && seat.cards.userData.foldHeardKey !== seat.actionKey) {
-      // Heard as this fold is seen: when its own style lets go, for as long as its cards slide.
+      // Heard as this fold is seen: when its own style lets go, for as long as its cards slide. (Pushed
+      // cards slide on the felt from the moment the hand moves them, well before it lets go.)
       seat.cards.userData.foldHeardKey = seat.actionKey
       const timing = getFoldStyleTiming(Math.max(0, seat.animator.foldStyle))
       const pace = seat.isHero ? 1 : getActionPace(seat.playerId, 'fold')
       const cue = (ACTION_ANIMATION_DURATION_MS / 1000) * pace
-      emitFoldSound(seat.root.position.x, seat.root.position.z, timing.release * cue - (playback.elapsedMs / 1000) * pace, (timing.stop - timing.release) * cue)
+      const from = timing.airborne ? timing.release : timing.contact + PUSHED_FOLD_HEARD_AFTER
+      emitFoldSound(seat.root.position.x, seat.root.position.z, from * cue - (playback.elapsedMs / 1000) * pace, (timing.stop - from) * cue)
     }
     if (foldToss) {
       seat.cards.position.set(...foldToss.position)
@@ -5619,6 +5621,8 @@ const DEFAULT_DEAL_FROM: Vec3 = [0, 0.3, -1.5]
 
 /** (Mucked cards: where they land and stop, per style, are in avatarFoldStyles.ts.) */
 const FOLD_CARD_DRIFT = 0.07
+/** A pushed fold is heard this much of its cue after the hand is on the cards: they start slowly. */
+const PUSHED_FOLD_HEARD_AFTER = 0.06
 const FOLD_CARD_TWIST = 0.4
 
 interface FoldTossPose {
