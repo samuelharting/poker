@@ -1277,7 +1277,7 @@ function reactionHash01(text: string) {
  * it picked from server values, the same on every client.)
  */
 /** How long each realistic win beat lasts (nod, small fist, square the chips, lean back, big pump, smug nod, big rake). */
-const REAL_WIN_BEAT_SECONDS = [2.0, 1.55, 2.4, 3.0, 1.9, 2.6, 2.8] as const
+const REAL_WIN_BEAT_SECONDS = [2.0, 1.55, 2.4, 3.0, 1.5, 2.6, 2.8] as const
 
 function pickRealWinBeat(state: AvatarAnimatorState, input: AvatarAnimatorInput): number {
   // (The old random draws are still taken: the seat's random sequence stays where it was.)
@@ -3392,10 +3392,12 @@ export function computeAvatarTargetPose(
     if (rakeW > 0) {
       const pullR = smoothStep((sinceWin - 0.3) / 0.75)
       const pullL = smoothStep((sinceWin - 0.38) / 0.75)
+      // (Natural round: only as far as the arms go. Aimed further out, the hands stood still at full
+      // stretch over the felt until the pull was half over, then jerked back.)
       const far: Vec3 = [
-        cards048[0] + (anchors.board[0] - cards048[0]) * 0.22,
+        cards048[0] + (anchors.board[0] - cards048[0]) * 0.07,
         cards048[1] + 0.055,
-        cards048[2] + (anchors.board[2] - cards048[2]) * 0.22,
+        cards048[2] + (anchors.board[2] - cards048[2]) * 0.07,
       ]
       const near = offset(cards048, 0, 0.045, 0.2)
       const sweep = (pull: number, x: number): Vec3 => [
@@ -3510,7 +3512,7 @@ export function computeAvatarTargetPose(
           const pull = smoothStep((e - 0.45) / 1.1)
           const pat = (pulse(e, 1.85, 0.08, 0.18) + 0.7 * pulse(e, 2.15, 0.08, 0.18)) * motion
           const reachX = 0.36 - 0.22 * pull
-          const towardBoard = 0.3 * (1 - pull)
+          const towardBoard = 0.08 * (1 - pull)
           const base: Vec3 = [
             cards048[0] + (anchors.board[0] - cards048[0]) * towardBoard,
             cards048[1] + 0.05 + 0.02 * Math.sin(pull * Math.PI) - 0.01 * pat,
@@ -3533,13 +3535,15 @@ export function computeAvatarTargetPose(
           break
         }
         default: {
-          // Huge pot: one weighted fist pump. The fist comes up to chest height out in front,
-          // one hard pull down past the rail with the whole torso, then the arm relaxes.
+          // Huge pot: one weighted fist pump. The fist comes up low in front of the ribs, the forearm
+          // rising off the rail, one hard pull back with the whole torso, then the arm relaxes.
+          // (Natural round, filmed: it was held up beside the shoulder with the arm folded in half, and
+          // hung there for over a second with hardly a pull in it.)
           const up = smoothStep(e / 0.32)
-          const pump = pulse(e, 0.62, 0.11, 0.5) * motion
+          const pump = pulse(e, 0.66, 0.2, 0.55) * motion
           const side: 1 | -1 = seed < 0.5 ? 1 : -1
           const fistHand = side === 1 ? pose.handR : pose.handL
-          blendTo(fistHand, offset(side === 1 ? anchors.shoulderR : anchors.shoulderL, -0.05 * side, -0.12 + 0.05 * up - 0.2 * pump, -0.32 + 0.1 * pump), g)
+          blendTo(fistHand, offset(side === 1 ? anchors.shoulderR : anchors.shoulderL, -0.12 * side, -0.3 + 0.03 * up - 0.13 * pump, -0.62 + 0.2 * pump), g)
           handShape(pose, side === 1 ? 'R' : 'L', 'fist', g)
           handFrame(pose, side === 1 ? 'R' : 'L', g, 0.15, 0.45, 0.85)
           if (side === 1) pose.fingerCurlR = pose.fingerCurlR * (1 - g) + g
@@ -5484,6 +5488,35 @@ function readChannels(values: readonly number[], state: AvatarAnimatorState): Av
 
 const scratchTarget: number[] = new Array(CHANNEL_COUNT).fill(0)
 
+/** Hand speeds (right then left) before this frame's spring step, and the hardest a hand sets off (seat units per second squared). */
+const handTakeoff = [0, 0, 0, 0, 0, 0]
+const HAND_TAKEOFF_MAX = 42
+
+/**
+ * An arm has weight: a spring whose goal jumps is at its hardest in the very first frame, which reads as
+ * a twitch at the start of every move. A hand gathers speed no faster than this; slowing down is left alone,
+ * so it still stops where it should.
+ */
+function easeHandTakeoff(springs: Spring[], values: number[], start: number, from: number, dt: number) {
+  const a = springs[start]!
+  const b = springs[start + 1]!
+  const c = springs[start + 2]!
+  const x = handTakeoff[from]!
+  const y = handTakeoff[from + 1]!
+  const z = handTakeoff[from + 2]!
+  if (Math.hypot(a.velocity, b.velocity, c.velocity) <= Math.hypot(x, y, z)) return
+  const gain = Math.hypot(a.velocity - x, b.velocity - y, c.velocity - z)
+  const most = HAND_TAKEOFF_MAX * dt
+  if (gain <= most) return
+  const keep = most / gain
+  for (const [spring, was, channel] of [[a, x, start], [b, y, start + 1], [c, z, start + 2]] as const) {
+    const lost = (spring.velocity - was) * (1 - keep)
+    spring.velocity -= lost
+    spring.value -= lost * dt
+    values[channel] = spring.value
+  }
+}
+
 /** Caps the speed of the 3 spring channels starting at `start` (seat units per second). */
 function limitHandSpeed(springs: Spring[], values: number[], start: number, max: number, dt: number) {
   const a = springs[start]!
@@ -5633,6 +5666,7 @@ function updateAvatarAnimatorInner(
   const h = dt / steps
   const values = state.smoothed
   const springs = state.springs
+  for (let axis = 0; axis < 6; axis += 1) handTakeoff[axis] = springs[HAND_R_CHANNEL + axis]!.velocity
   for (let index = 0; index < springs.length; index += 1) {
     const spring = springs[index]!
     const goal = scratchTarget[index]!
@@ -5657,6 +5691,10 @@ function updateAvatarAnimatorInner(
   // (a chin rest to the chips is a big move; the arm should swing there, not
   // whip). Gestures that really are quick (flick-off, chip flick, shot) get more.
   const handSpeedMax = input.punch ? 34 : input.flipOff || prankActive ? 9 : input.cueActive || slapping ? 5.5 : 4.2
+  if (!input.punch && !input.flipOff && !prankActive && !bonking) {
+    easeHandTakeoff(springs, values, HAND_R_CHANNEL, 0, dt)
+    easeHandTakeoff(springs, values, HAND_L_CHANNEL, 3, dt)
+  }
   limitHandSpeed(springs, values, HAND_R_CHANNEL, handSpeedMax, dt)
   limitHandSpeed(springs, values, HAND_L_CHANNEL, handSpeedMax, dt)
   // Walking (far-seat punch): the body and hands follow the path tightly, so the legs'

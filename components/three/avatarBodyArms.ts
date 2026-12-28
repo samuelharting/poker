@@ -62,6 +62,25 @@ interface ArmRig {
   chest: THREE.Bone | undefined
   torso: THREE.Bone | undefined
   head: THREE.Bone | undefined
+  /** The bones between the torso and the hands and head, parents first: all a lean has to refresh before the arms are solved. */
+  leaning: THREE.Object3D[]
+}
+
+/** Everything from `torso` down to each of `ends`, parents first (empty when one does not hang off it). */
+function pathsFrom(torso: THREE.Object3D | undefined, ends: ReadonlyArray<THREE.Object3D | undefined>): THREE.Object3D[] {
+  if (!torso) return []
+  const found: THREE.Object3D[] = [torso]
+  for (const end of ends) {
+    const path: THREE.Object3D[] = []
+    let bone: THREE.Object3D | null | undefined = end
+    while (bone && !found.includes(bone)) {
+      path.push(bone)
+      bone = bone.parent
+    }
+    if (!bone) return []
+    found.push(...path.reverse())
+  }
+  return found
 }
 
 interface SideState {
@@ -90,10 +109,19 @@ interface SideState {
   raiseV: number
   /** How far the hand is held up so that no finger goes through the table (seat units). */
   clear: number
+  /** Which way the elbow pointed off the shoulder-wrist line last frame (unit, seat space). */
+  bend: THREE.Vector3
+  bendValid: boolean
+  /** Last frame's wrist target (seat space), for the body to set off with the hand. */
+  aim: THREE.Vector3
 }
 
 interface ArmState {
   rig: ArmRig
+  /** The lean in for a far reach (rad), and how fast it is changing. */
+  lean: number
+  leanVel: number
+  leanValid: boolean
   R: SideState
   L: SideState
 }
@@ -101,7 +129,7 @@ interface ArmState {
 const armStates = new WeakMap<object, ArmState>()
 
 function createSideState(): SideState {
-  return { push: new THREE.Vector3(), lift: 0, liftVel: 0, reach: 0, reachVel: 0, length: 0, lengthScale: 0, twistRaw: 0, twist: 0, twistVel: 0, blendQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], blendValid: [false, false, false, false], limitQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], limitRate: [0, 0, 0], limitValid: false, raiseW: 0, raiseV: 0, clear: 0 }
+  return { push: new THREE.Vector3(), lift: 0, liftVel: 0, reach: 0, reachVel: 0, length: 0, lengthScale: 0, twistRaw: 0, twist: 0, twistVel: 0, blendQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], blendValid: [false, false, false, false], limitQ: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], limitRate: [0, 0, 0], limitValid: false, raiseW: 0, raiseV: 0, clear: 0, bend: new THREE.Vector3(), bendValid: false, aim: new THREE.Vector3() }
 }
 
 function buildSideRig(bones: ReadonlyMap<string, THREE.Bone>, side: 'R' | 'L'): SideRig | null {
@@ -125,7 +153,11 @@ function getArmState(bones: ReadonlyMap<string, THREE.Bone>): ArmState {
         chest: bones.get('Chest'),
         torso: bones.get('Torso'),
         head: bones.get('Head'),
+        leaning: pathsFrom(bones.get('Torso'), [bones.get('Chest'), bones.get('Head'), bones.get('WristR'), bones.get('WristL')]),
       },
+      lean: 0,
+      leanVel: 0,
+      leanValid: false,
       R: createSideState(),
       L: createSideState(),
     }
@@ -296,6 +328,13 @@ function profileAdd(name: string, since: number) {
   if (profile) profile[name] = (profile[name] ?? 0) + performance.now() - since
 }
 
+/** The reach lean eases in this far (seat units) before the arm runs out, and how quickly the body follows (rad/s). */
+const LEAN_KNEE = 0.18
+const LEAN_OMEGA = 13
+/** How far ahead of the hand the lean looks (seconds, and at most this far in seat units). */
+const LEAN_AHEAD = 0.1
+const LEAN_AHEAD_MAX = 0.3
+const LEAN_REST = 0.006
 /** The most a standing puncher's body slides after the fist (seat units). */
 const PUNCH_LUNGE_MAX = 0.4
 const lungeDir = new THREE.Vector3()
@@ -333,7 +372,7 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
 
   // Lean in for far reaches (pushing chips, shoving all-in) before solving.
   mark = profileNow()
-  let overshoot = 0
+  let overshoot = -LEAN_KNEE
   let leanNet = 0
   for (let i = 0; i < 2; i += 1) {
     const sideRig = i === 0 ? rig.R : rig.L
@@ -341,7 +380,12 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     const hand = i === 0 ? pose.handR : pose.handL
     if (!sideRig) continue
     measureArmLength(sideRig.chain, st, root.scale.x)
-    ikTarget.set(hand[0], hand[1], hand[2]).applyMatrix4(root.matrixWorld)
+    // (Where the hand will be in a moment: the body follows with weight, so it has to set off in time.)
+    tmpA.set(hand[0], hand[1], hand[2])
+    tmpB.subVectors(tmpA, st.aim).multiplyScalar(state.leanValid && !pose.instant ? LEAN_AHEAD / dt : 0)
+    if (tmpB.lengthSq() > LEAN_AHEAD_MAX * LEAN_AHEAD_MAX) tmpB.setLength(LEAN_AHEAD_MAX)
+    st.aim.copy(tmpA)
+    ikTarget.copy(tmpA).add(tmpB).applyMatrix4(root.matrixWorld)
     shoulderWorld.setFromMatrixPosition(sideRig.chain.upper.matrixWorld)
     // How far past a comfortable reach the target is (soft elbow: 90% extension).
     overshoot = Math.max(overshoot, shoulderWorld.distanceTo(ikTarget) - st.length * ARM_MAX_EXTENSION)
@@ -362,19 +406,38 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
       ctx.body.position.x += lungeTo.x - lungeFrom.x
       ctx.body.position.z += lungeTo.z - lungeFrom.z
       ctx.body.updateMatrixWorld(true)
-      overshoot = 0
+      overshoot = -LEAN_KNEE
     }
   }
   const standDamp = 1 - clamp(pose.stand, 0, 1)
-  if (overshoot > 0.001 && standDamp > 0.001) {
+  // (Natural round, measured: the lean used to start and stop dead at full reach, so on every win, fold
+  // and shove the arms went first and then the whole upper body was thrown after them within a tenth of
+  // a second, and back again. It now begins a little before the arm runs out, and has weight.)
+  const reachPast = clamp(overshoot / Math.max(0.2, root.scale.x) + LEAN_KNEE, 0, 2 * LEAN_KNEE)
+  const past = Math.max(overshoot / Math.max(0.2, root.scale.x), 0)
+  const eased = past > LEAN_KNEE ? past : (reachPast * reachPast) / (4 * LEAN_KNEE)
+  const leanGoal = Math.min(0.55, eased * 0.9) * standDamp
+  if (pose.instant || !state.leanValid) {
+    state.lean = leanGoal
+    state.leanVel = 0
+    state.leanValid = true
+  } else {
+    smoothScalar(state.lean, state.leanVel, leanGoal, LEAN_OMEGA, dt)
+    state.lean = scalarOut.v
+    state.leanVel = scalarOut.vel
+  }
+  // (Under LEAN_REST nothing moves, so players sitting still do not pay for a lean nobody can see.)
+  if (state.lean > LEAN_REST) {
     // Lean over the (wide) rail to reach the felt, keeping the eyes up so the
     // face stays readable from across the table.
-    const lean = Math.min(0.55, (overshoot / Math.max(0.2, root.scale.x)) * 0.9) * standDamp
+    const lean = state.lean - LEAN_REST
     ctx.applyOffset(rig.chest, lean * 0.62, 0, 0)
     ctx.applyOffset(rig.torso, lean * 0.38, 0, 0)
     ctx.applyOffset(rig.head, -lean * 0.65, 0, 0)
     leanNet = lean * 0.35
-    ctx.model.updateMatrixWorld(true)
+    // (Only the bones the arms are solved from: the renderer refreshes the rest of the body.)
+    if (rig.leaning.length > 0) for (const bone of rig.leaning) updateWorldOf(bone, bone.parent!)
+    else ctx.model.updateMatrixWorld(true)
   }
   // Keep the face up: the spine's pitch, summed down to the head (the animator's
   // own leans and their spring overshoot, plus the reach lean above), is capped
@@ -554,7 +617,11 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     const poleS = Math.sin(bodyYaw)
     poleLocal.set(shX + out * poleOut * poleC + poleBack * poleS, shY - poleDown, shZ - out * poleOut * poleS + poleBack * poleC)
     // Keep the elbow out of the body, rail and chair: a smoothed push on the pole.
-    ikPole.copy(poleLocal).add(st.push).applyMatrix4(root.matrixWorld)
+    ikPole.copy(poleLocal).add(st.push)
+    // (A hanging arm, swinging on a walk or bringing a cigarette up, already has its own elbow path.)
+    const free = pose.instant || pose.stand > 0.01 || hang > 0.02 || flipTarget !== null
+    steadyElbow(chain, st, dt, free)
+    ikPole.applyMatrix4(root.matrixWorld)
     // The idle clip rolls the forearm about its own axis (about 50 degrees,
     // once a second) with the hand held still by the alignment: pure churn
     // that saturates the rotation limiter. The forearm's roll is owned by the
@@ -562,13 +629,15 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     if (!(process.env.NODE_ENV !== 'production' && (globalThis as { __noStrip?: boolean }).__noStrip)) stripTwist(chain.lower, chain.hand)
     // (People round: a punch lands on a long arm, the elbow only a little bent.)
     const extension = ARM_MAX_EXTENSION + (out > 0 ? 0.075 * clamp(pose.lunge, 0, 1) : 0) + 0.065 * hang
+    const soft = 0.025 * (1 - clamp(pose.stand, 0, 1)) * (1 - hang)
     mark = profileNow()
-    solveArmIK(chain, ikTarget, ikPole, 1, true, extension)
+    solveArmIK(chain, ikTarget, ikPole, 1, true, extension, soft)
     profileAdd('a.ik', mark)
     mark = profileNow()
-    if (updateElbowClearance(ctx, rig, chain, out, st, dt, pose.stand)) {
+    // (The push is eased, so in motion it is simply picked up on the next frame: no second solve.)
+    if (updateElbowClearance(ctx, rig, chain, out, st, dt, pose.stand) && free) {
       ikPole.copy(poleLocal).add(st.push).applyMatrix4(root.matrixWorld)
-      solveArmIK(chain, ikTarget, ikPole, 1, true, extension)
+      solveArmIK(chain, ikTarget, ikPole, 1, true, extension, soft)
     }
     profileAdd('a.clear', mark)
     // Rotation limits (see limitBoneRotation); quick gestures (flick-off, chip
@@ -589,6 +658,43 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
       if (diag) diag[out > 0 ? 'R' : 'L'] = { raise, handHigh, push: st.push.length(), twist: st.twist, twistRaw: st.twistRaw, target: [ikTarget.x, ikTarget.y, ikTarget.z], g: frame[0], rate: st.limitRate.slice() }
     }
   }
+}
+
+/** The fastest an elbow swings round its own arm (rad/s), and how soon it follows (1/s). */
+const ELBOW_SWING_MAX = 2.4
+const ELBOW_SWING_FOLLOW = 16
+const swingShoulder = new THREE.Vector3()
+const swingLine = new THREE.Vector3()
+const swingGoal = new THREE.Vector3()
+const swingCross = new THREE.Vector3()
+
+/**
+ * Turns `ikPole` (seat space) so the elbow carries on from where it pointed last frame. The elbow's
+ * direction is worked out afresh every frame from where the hand is, and as a hand came in from a long reach
+ * it swung a quarter turn round the arm in a few frames: a chicken-wing flick at the end of a shove.
+ */
+function steadyElbow(chain: ArmChain, st: SideState, dt: number, free: boolean) {
+  swingShoulder.setFromMatrixPosition(chain.upper.matrixWorld).applyMatrix4(rootInverse)
+  swingLine.copy(ikTarget).applyMatrix4(rootInverse).sub(swingShoulder)
+  if (swingLine.lengthSq() < 1e-8) return
+  swingLine.normalize()
+  swingGoal.copy(ikPole).sub(swingShoulder)
+  swingGoal.addScaledVector(swingLine, -swingGoal.dot(swingLine))
+  if (swingGoal.lengthSq() < 1e-8) return
+  swingGoal.normalize()
+  const last = st.bend.addScaledVector(swingLine, -st.bend.dot(swingLine))
+  if (free || !st.bendValid || last.lengthSq() < 1e-4) {
+    st.bend.copy(swingGoal)
+    st.bendValid = true
+    return
+  }
+  last.normalize()
+  // (Already there: an arm at rest stops here.)
+  if (last.dot(swingGoal) > 0.99999) return
+  const angle = Math.atan2(swingCross.crossVectors(last, swingGoal).dot(swingLine), last.dot(swingGoal))
+  const most = ELBOW_SWING_MAX * dt
+  rotateAbout(last, swingLine, clamp(angle * (1 - Math.exp(-dt * ELBOW_SWING_FOLLOW)), -most, most))
+  ikPole.copy(swingShoulder).add(last)
 }
 
 /** The felt lies this far under the card backs, the finger pads this far under the last joint, and the table's cloth starts this far in from the rail's crown line. */
