@@ -14,9 +14,6 @@ const SCOOT_SECONDS = 0.65
 /** Walking pace (seat units a second: an unhurried 1.5 m/s for these bodies) and the length of a step. */
 const WALK_SPEED = 3.3
 const STEP_LENGTH = 1.45
-/** How far each leg swings (radians), and how much the step is evened out: a planted foot goes back at a steady pace, as the floor does. */
-const LEG_SWING = 0.48
-const STEP_EVEN = 0.12
 /** How much higher the body rides on its feet than on the seat (the animator's own figure for a walk). */
 const STAND_RISE = 0.4
 /** In from the door side they reach a point behind the chair, go round it, and stop in front of it (x: on the side they come from). */
@@ -157,10 +154,9 @@ export function sampleSeatMove(elapsed: number, leaving: boolean, start: SeatMov
   const face = smooth(1 - (length - distance) / 1.3)
   out.yaw = (leaving ? heading - Math.PI * side : heading) * (1 - face)
   out.walk = smooth(left / 0.3)
-  const step = (Math.PI * distance) / STEP_LENGTH
-  out.phase = (step - STEP_EVEN * Math.sin(2 * step)) * (leaving ? -1 : 1)
+  out.phase = ((Math.PI * distance) / STEP_LENGTH) * (leaving ? -1 : 1)
   out.stand = 1 - sit
-  const swing = LEG_SWING * Math.sin(out.phase) * out.walk
+  const swing = 0.42 * Math.sin(out.phase) * out.walk
   out.y = STAND_RISE * (1 - sit) - 0.75 * (1 - Math.cos(swing))
   // Down onto the seat with the chest forward, then upright.
   out.lean = Math.sin(clamp01((t - walkEnd + 0.05) / (SIT_SECONDS + 0.2)) * Math.PI)
@@ -223,7 +219,7 @@ export function applySeatMove(pose: AvatarPose, frame: SeatMoveFrame, shoulder: 
   pose.bones.Chest[0] += 0.05 * frame.walk
   pose.stand = Math.max(pose.stand, up)
   pose.strideAngle = frame.phase
-  pose.strideSwing = Math.max(pose.strideSwing, LEG_SWING * frame.walk)
+  pose.strideSwing = Math.max(pose.strideSwing, 0.42 * frame.walk)
   // Hands: hanging and swinging on their feet, on the chair when it is theirs to move, on the table again once they are at it.
   const off = Math.max(up, smooth(frame.z / 0.3))
   const chairCos = Math.cos(frame.chairYaw)
