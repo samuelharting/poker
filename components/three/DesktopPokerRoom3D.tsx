@@ -5519,7 +5519,7 @@ function animateSeat(
           const dealerSeat = runtimeSeats.get(dealer.seatId)
           if (dealerSeat && getDealerReleaseWorld(dealer, dealerSeat, findHoleCardIndex(dealer, seat.dealOrder ?? 0, index), dealReleaseWorld)) {
             seat.root.updateWorldMatrix(true, false)
-            planDealBow(seat, index, dealReleaseWorld, runtimeSeats, dealer.seatId)
+            planDealBow(seat, index, dealReleaseWorld, runtimeSeats)
             seat.root.worldToLocal(dealReleaseWorld)
             origin = origins[index] = [dealReleaseWorld.x, dealReleaseWorld.y, dealReleaseWorld.z]
           }
@@ -5550,18 +5550,18 @@ function animateSeat(
 }
 
 /** A dealt card goes round the stacks between the dealer and its player, on the side of the middle. */
-function planDealBow(seat: SeatRuntime, index: number, from: THREE.Vector3, seats: ReadonlyMap<string, SeatRuntime>, dealerId: string) {
+function planDealBow(seat: SeatRuntime, index: number, from: THREE.Vector3, seats: ReadonlyMap<string, SeatRuntime>) {
   const bows = seat.dealBows
   if (!bows) return
   seat.cards.getWorldPosition(dealBowTo)
-  // (The dealer's own stack is by the hand that pitches; half a card's length of room round the rest.)
-  planFeltRoute(from.x, from.z, dealBowTo.x, dealBowTo.z, null, getFeltThings(seats, dealerId, dealerId, HOLE_CARD_LENGTH / 2), DEAL_MAX_BOW, dealBowRoute)
+  // (Half a card's length of room round each. The button is flat: the cards fly over it.)
+  planFeltRoute(from.x, from.z, dealBowTo.x, dealBowTo.z, null, getFeltThings(seats, undefined, '', HOLE_CARD_LENGTH / 2), DEAL_MAX_BOW, dealBowRoute)
   const cos = Math.cos(seat.root.rotation.y)
   const sin = Math.sin(seat.root.rotation.y)
   bows[index * 2] = dealBowRoute[0]! * cos - dealBowRoute[1]! * sin
   bows[index * 2 + 1] = dealBowRoute[0]! * sin + dealBowRoute[1]! * cos
 }
-const DEAL_MAX_BOW = 2
+const DEAL_MAX_BOW = 2.8
 const dealBowTo = new THREE.Vector3()
 const dealBowRoute = [0, 0, 1, 0]
 
