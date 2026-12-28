@@ -3,13 +3,13 @@
 import { useSyncExternalStore } from 'react'
 
 /**
- * 3D room: which Lady Luck you see. New is how she looks now; Old is her first face and her light blonde bob.
- * Yours alone, and never saved (owner, 2026-12-21: New is the default every game, no matter what): a reload, another
- * room or a new game brings New back.
+ * 3D room: which Lady Luck you see. 'old' is Sugar (the light blonde bob), 'new' is Evelyn.
+ * Yours alone, and never saved (owner, 2026-12-28: Sugar is the default, Evelyn only from the settings): a reload,
+ * another room or a new game brings Sugar back.
  */
-export const LADY_LUCK_LOOKS = ['new', 'old'] as const
+export const LADY_LUCK_LOOKS = ['old', 'new'] as const
 export type LadyLuckLook = typeof LADY_LUCK_LOOKS[number]
-export const DEFAULT_LADY_LUCK_LOOK: LadyLuckLook = 'new'
+export const DEFAULT_LADY_LUCK_LOOK: LadyLuckLook = 'old'
 
 let current: LadyLuckLook = DEFAULT_LADY_LUCK_LOOK
 let game: { room: string; hand: number } | null = null

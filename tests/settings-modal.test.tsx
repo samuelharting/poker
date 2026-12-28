@@ -289,22 +289,22 @@ describe('SettingsModal', () => {
     for (const style of ['Thumb lift', 'Sideways', 'Pick up', 'Quick glance', 'Cupped hands']) findButton(view.root, style)
   })
 
-  it("Lady Luck's look: New or Old, at the 3D table only", () => {
-    setLadyLuckLook('new')
+  it('Lady Luck: Sugar or Evelyn, at the 3D table only', () => {
+    setLadyLuckLook('old')
     const props = makeProps({ isHost: false })
     const view = renderModal(props)
-    expect(nodeText(view.root)).not.toContain("Lady Luck's look")
+    expect(nodeText(view.root)).not.toContain('Lady Luck')
     act(() => { view.update(<SettingsModal {...props} showThreePeekStyle />) })
     // Easy to find: right under the 3D / 2D choice.
     const page = nodeText(view.root)
-    expect(page.indexOf("Lady Luck's look")).toBeGreaterThan(page.indexOf('3D'))
-    expect(page.indexOf("Lady Luck's look")).toBeLessThan(page.indexOf('Suit colors'))
-    expect(findButton(view.root, 'New').props['aria-pressed']).toBe(true)
-    act(() => findButton(view.root, 'Old').props.onClick())
-    expect(readLadyLuckLook()).toBe('old')
-    expect(findButton(view.root, 'Old').props['aria-pressed']).toBe(true)
-    act(() => setLadyLuckLook('new'))
-    expect(findButton(view.root, 'New').props['aria-pressed']).toBe(true)
+    expect(page.indexOf('Lady Luck')).toBeGreaterThan(page.indexOf('3D'))
+    expect(page.indexOf('Lady Luck')).toBeLessThan(page.indexOf('Suit colors'))
+    expect(findButton(view.root, 'Sugar').props['aria-pressed']).toBe(true)
+    act(() => findButton(view.root, 'Evelyn').props.onClick())
+    expect(readLadyLuckLook()).toBe('new')
+    expect(findButton(view.root, 'Evelyn').props['aria-pressed']).toBe(true)
+    act(() => setLadyLuckLook('old'))
+    expect(findButton(view.root, 'Sugar').props['aria-pressed']).toBe(true)
   })
 
   it('sound: a switch, and a volume slider only while it is on', () => {

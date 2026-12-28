@@ -186,11 +186,11 @@ function YourSettings({
       )}
       {/* The 3D table only. Anyone may pick; never saved (lib/ladyLuckLook.ts). */}
       {showThreePeekStyle && (
-        <SettingRow label="Lady Luck's look" help="Only you see it. Goes back to New next game.">
+        <SettingRow label="Lady Luck" help="Only you see it. Goes back to Sugar next game.">
           <SettingChoice
-            label="Lady Luck's look"
+            label="Lady Luck"
             value={ladyLuckLook}
-            options={[{ value: 'new', label: 'New' }, { value: 'old', label: 'Old' }]}
+            options={[{ value: 'old', label: 'Sugar' }, { value: 'new', label: 'Evelyn' }]}
             onChange={setLadyLuckLook}
           />
         </SettingRow>

@@ -1884,6 +1884,21 @@ export function requestCompanionBody(runtime: CompanionRuntime): void {
   startRealisticBody(runtime, url)
 }
 
+/** The picked look, fetched along with her body and ready to wear: she never shows up as one girl and turns into the other. */
+async function dressBeforeAttach(runtime: CompanionRuntime, loading: Promise<CompanionLook> | null, body: CompanionBody) {
+  const { look } = runtime.body
+  if (!look || !loading) return
+  try {
+    const old = await loading
+    await prepareCompanionBodyPicture(old, body)
+    const { prepare } = look.source
+    if (prepare) await new Promise<void>(resolve => prepare(getCompanionLookTextures(old, body), resolve))
+    look.old = old
+  } catch {
+    // (attachRealisticBody asks for it once more, and says so if it still fails.)
+  }
+}
+
 /** She wears the picked look from now on, and changes on the spot when the pick changes. */
 export function followCompanionLook(runtime: CompanionRuntime, source: CompanionLookSource): void {
   runtime.body.look?.stop()
@@ -1913,7 +1928,8 @@ function syncCompanionLook(runtime: CompanionRuntime) {
     }
     return
   }
-  if (look.loading) return
+  // Her body is not here yet: the look comes with it (dressBeforeAttach), not while the room is still loading.
+  if (look.loading || slot.pendingUrl || slot.status === 'loading') return
   look.loading = true
   // She stays as she is until all of it is here and on the GPU.
   ;(look.source.load ?? loadCompanionLook)()
@@ -1992,10 +2008,14 @@ function liveBody(runtime: CompanionRuntime): CompanionBody | null {
 function startRealisticBody(runtime: CompanionRuntime, url: string) {
   const slot = runtime.body
   slot.status = 'loading'
+  const source = slot.look?.source
+  const look = source?.read() === 'old' ? (source.load ?? loadCompanionLook)() : null
+  look?.catch(() => {})
   loadCompanionBodyTemplate(url)
-    .then(template => {
+    .then(async template => {
       if (slot.disposed) return
       const body = createCompanionBody(template)
+      await dressBeforeAttach(runtime, look, body)
       const attach = () => {
         if (slot.disposed || slot.body) {
           // Disposed (or another body went live) while the links ran: this one is never shown.
@@ -2028,10 +2048,10 @@ function attachRealisticBody(runtime: CompanionRuntime, body: CompanionBody) {
   try {
     group.add(body.root)
     slot.body = body
+    slot.status = 'live'
     syncCompanionLook(runtime)
     slot.hidden = rig.model.children.filter(child => child.visible)
     slot.hidden.forEach(child => { child.visible = false })
-    slot.status = 'live'
   } catch (error) {
     detachRealisticBody(runtime, error)
   }

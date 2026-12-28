@@ -15,12 +15,10 @@ import {
   getHeroHandsBusy,
   getHeroHandSite,
   getHeroHandSiteFrame,
-  placeOnHeroRail,
   type FirstPersonHands,
   type HandOverride,
 } from './firstPersonHands'
 import type { HandPose } from './firstPersonHandPose'
-import { RAIL_PEAK_Y } from './tableArt'
 
 /**
  * The local player's own win smoke, seen first-person.
@@ -30,8 +28,8 @@ import { RAIL_PEAK_Y } from './tableArt'
  * in round the small flame. The lighter goes away and the cigarette goes down to the mouth (just
  * under the view, off to the left) in an arc for a drag; it comes away, and a beat later the smoke is
  * let out slowly, past the left of the board. Then it is simply held, its thin line of smoke going up,
- * the ash is tapped off in the ashtray on the rail, there is a second drag, and it is stubbed out.
- * It burns down all the while.
+ * there is a second drag, and the hand takes it away below the view. It burns down all the while.
+ * (No ashtray: the owner had it taken off the rail.)
  *
  * It is never in the way: the hand keeps to the left of the hole cards, and the moment it is the
  * player's turn (or the game needs that hand) both hands go down with their props. The same timing as
@@ -39,8 +37,7 @@ import { RAIL_PEAK_Y } from './tableArt'
  * filter leaves the lips.
  *
  * The camera never moves: only the hands (through FirstPersonHands.override), the props and the shared
- * smoke do. Cigarette and lighter appear and vanish only while their hand is below the view, or as a
- * butt left in the tray. Reduced motion: nothing happens at all.
+ * smoke do. Cigarette and lighter appear and vanish only while their hand is below the view. Reduced motion: nothing happens at all.
  */
 
 /** Live-tunable (dev: window.__fpSmokeTune). Poses are HandPose fields: x, y NDC, depth, angles rad. */
@@ -53,10 +50,6 @@ export const FP_SMOKE_TUNE = {
   mouthL: { x: -0.42, y: -1.13, depth: 0.43, pitch: 0.72, yaw: 0.5, roll: -1.9, tilt: 0.12 },
   /** Held away casually after the drag, relaxed to the left. */
   awayL: { x: -0.44, y: -0.68, depth: 0.62, pitch: 0.5, yaw: 0.3, roll: -1.0, tilt: 0.06 },
-  /** Over the ashtray, the lit end turned down into it (the last centimetres are measured: see `fixL`). */
-  trayL: { x: -0.5, y: -0.6, depth: 0.7, pitch: 0.62, yaw: 0.3, roll: -1.95, tilt: 0.1 },
-  /** The ashtray: where on the rail (m right of the hole cards, m forward). */
-  tray: { right: -0.36, forward: 0.055 },
   downR: { x: 0.2, y: -1.75, depth: 0.56, pitch: 0.35, yaw: 0.28, roll: -1.15, tilt: 0.06 },
   /** Lighter in a natural thumb-up fist from bottom-right, clear of the left hand (fine-aligned by `fix`). */
   flameR: { x: -0.1, y: -0.8, depth: 0.6, pitch: 0.32, yaw: 0.5, roll: -1.28, tilt: 0.12 },
@@ -85,25 +78,19 @@ export const FP_SMOKE_TUNE = {
 }
 
 /** Whole sequence, seconds. */
-export const FP_SMOKE_SECONDS = 14
+export const FP_SMOKE_SECONDS = 11.4
 /** The hero's win reaction owns the hands this long first. */
 export const FP_SMOKE_AFTER_WIN = 4
-const L_LEAVE = 13.2
+const L_LEAVE = 10.6
 const R_LEAVE = 2.05
-/** The two drags (the hand sets off, s), the taps on the ashtray, and the stubbing out. */
-const DRAGS = [2.2, 8.5] as const
+/** The two drags (the hand sets off, s). */
+const DRAGS = [2.2, 7] as const
 const DRAG_REACH = 0.8
 const DRAG_HOLD = 0.95
 const DRAG_BACK = 0.65
 /** The filter leaves the lips about here in the way back; the breath comes this long after. */
 const EXHALE_BEAT = 0.35 + 0.12
 const EXHALE_SECONDS = 1.15
-const TAP_AT = 6.1
-const TAPS = [6.78, 7.02] as const
-const STUB_AT = 11.7
-/** The end is pressed out here, and let go of. */
-const STUB_DOWN = 12.35
-const STUBBED = 13.05
 
 export interface FirstPersonSmokeFrame {
   /** Override weights for the left (cigarette) and right (lighter) hand. */
@@ -114,14 +101,8 @@ export interface FirstPersonSmokeFrame {
   toMouth: number
   toAway: number
   leaveL: number
-  /** Over the ashtray (tapping or stubbing), a tap's dip (0..1), and the press and twist of stubbing it out. */
-  toTray: number
-  tap: number
-  stub: number
   /** On the way to or from the mouth (0..1..0): the hand goes round in an arc. */
   arc: number
-  /** It has been put out and left in the tray. */
-  stubbed: boolean
   /** How far down it has burnt (0..1). */
   burn: number
   /** Right hand: down -> flame -> down. */
@@ -174,22 +155,17 @@ export function firstPersonSmokeFrame(t: number, abortAt: number, out: FirstPers
   }
   out.arc = 4 * out.toMouth * (1 - out.toMouth)
   out.toAway = seg(t, DRAGS[0] + 0.2, DRAGS[0] + DRAG_REACH)
-  out.toTray = Math.max(seg(t, TAP_AT, TAP_AT + 0.6) * (1 - seg(t, TAPS[1] + 0.22, TAPS[1] + 0.85)), seg(t, STUB_AT, STUB_AT + 0.6))
-  out.tap = 0
-  for (const at of TAPS) out.tap = Math.max(out.tap, seg(t, at - 0.07, at) * (1 - seg(t, at, at + 0.14)))
-  out.stub = seg(t, STUB_DOWN, STUB_DOWN + 0.16) * (1 - seg(t, STUBBED, STUBBED + 0.12))
   out.leaveL = seg(t, leaveL, leaveL + 0.45)
   out.toFlame = seg(t, 0.6, 1.05)
   out.leaveR = seg(t, leaveR, leaveR + 0.45)
-  out.stubbed = t >= STUBBED && abortAt > STUBBED
-  out.cig = t >= 0.4 && t < leaveL + 0.45 && !out.stubbed
+  out.cig = t >= 0.4 && t < leaveL + 0.45
   out.lighter = t >= 0.55 && t < leaveR + 0.45
   out.flame = seg(t, 1.25, 1.33) * (1 - seg(t, 1.95, 2.05)) * (1 - seg(t, leaveR, leaveR + 0.1))
-  out.lit = t >= 1.45 && t < STUB_DOWN + 0.25
+  out.lit = t >= 1.45
   const lighting = seg(t, 1.45, 1.65) * (1 - seg(t, 1.9, 2.2))
   out.glow = out.lit ? Math.max(lighting, drag) * (1 - out.leaveL) : 0
   // A little by itself, a good bit on each drag.
-  out.burn = t < 1.45 ? 0 : Math.min(0.75, 0.02 * (Math.min(t, STUB_DOWN) - 1.45) + 0.24 * (seg(t, DRAGS[0] + DRAG_REACH, DRAGS[0] + DRAG_REACH + DRAG_HOLD) + seg(t, DRAGS[1] + DRAG_REACH, DRAGS[1] + DRAG_REACH + DRAG_HOLD)))
+  out.burn = t < 1.45 ? 0 : Math.min(0.75, 0.02 * (Math.min(t, L_LEAVE) - 1.45) + 0.24 * (seg(t, DRAGS[0] + DRAG_REACH, DRAGS[0] + DRAG_REACH + DRAG_HOLD) + seg(t, DRAGS[1] + DRAG_REACH, DRAGS[1] + DRAG_REACH + DRAG_HOLD)))
   out.done = t >= leaveL + 0.8
   return out
 }
@@ -217,9 +193,6 @@ export interface FirstPersonSmoke {
   poseR: Key
   /** Measured correction of the lighter hand (x, y NDC; depth) so the flame meets the tip. */
   fix: [number, number, number]
-  /** The same for the cigarette's end over the ashtray (left hand). */
-  fixL: [number, number, number]
-  buttAt: number
   /** World units per cigarette-model unit (from the size of the drawn hand). */
   scale: number
   puffOwed: number
@@ -232,7 +205,7 @@ function zeroKey(): Key {
 
 export function createFirstPersonSmoke(table: SmokeTable, hands: FirstPersonHands): FirstPersonSmoke {
   const rig = createSeatSmokeRig(table)
-  // The cigarette, the lighter, and an ashtray that stands on the rail beyond the left hand; no pack.
+  // The cigarette and the lighter; no ashtray and no pack.
   rig.tray.visible = false
   rig.pack.visible = false
   rig.cig.visible = false
@@ -262,8 +235,6 @@ export function createFirstPersonSmoke(table: SmokeTable, hands: FirstPersonHand
     poseL: zeroKey(),
     poseR: zeroKey(),
     fix: [0, 0, 0],
-    fixL: [0, 0, 0],
-    buttAt: -1,
     scale: 0,
     puffOwed: 0,
     random,
@@ -315,7 +286,6 @@ export function stepFirstPersonSmoke(smoke: FirstPersonSmoke, hands: FirstPerson
       smoke.startedAt = time
       smoke.abortAt = Number.POSITIVE_INFINITY
       smoke.dueAt = Number.POSITIVE_INFINITY
-      smoke.buttAt = -1
       smoke.rig.thread.on = false
       smoke.puffOwed = 0
     }
@@ -340,23 +310,13 @@ export function stepFirstPersonSmoke(smoke: FirstPersonSmoke, hands: FirstPerson
   }
   mixPose(smoke.poseL, T.downL, T.lightL, frame.toLight)
   mixPose(smoke.poseL, smoke.poseL, T.awayL, frame.toAway)
-  if (frame.toTray > 0) {
-    mixPose(keyA, T.trayL, T.trayL, 0)
-    keyA.x += smoke.fixL[0]
-    keyA.y += smoke.fixL[1] - 0.012 * frame.tap - 0.014 * frame.stub
-    keyA.depth += smoke.fixL[2]
-    // A flick of the wrist for the tap, a slow twist to grind it out.
-    keyA.pitch -= 0.09 * frame.tap
-    keyA.roll += 0.13 * frame.stub * Math.sin((t - STUB_DOWN) * 13)
-    mixPose(smoke.poseL, smoke.poseL, keyA, frame.toTray)
-  }
   mixPose(smoke.poseL, smoke.poseL, T.mouthL, frame.toMouth)
   // Round and up on the way to the mouth and back, the wrist turning ahead of the arm.
   smoke.poseL.x -= 0.045 * frame.arc
   smoke.poseL.y += 0.05 * frame.arc
   smoke.poseL.pitch += 0.1 * frame.arc
   // Held, it is never quite still.
-  const idle = frame.toAway * (1 - frame.toMouth) * (1 - frame.toTray) * (1 - frame.leaveL)
+  const idle = frame.toAway * (1 - frame.toMouth) * (1 - frame.leaveL)
   smoke.poseL.y += idle * (0.007 * Math.sin(time * 1.15) + 0.004 * Math.sin(time * 0.47 + 1))
   smoke.poseL.x += idle * 0.005 * Math.sin(time * 0.39)
   smoke.poseL.roll += idle * (0.05 * Math.sin(time * 0.61 + 2) + 0.03 * Math.sin(time * 1.3))
@@ -384,7 +344,6 @@ const vB = new THREE.Vector3()
 const vC = new THREE.Vector3()
 const vTip = new THREE.Vector3()
 const vWick = new THREE.Vector3()
-const vTray = new THREE.Vector3()
 const qA = new THREE.Quaternion()
 const UP = new THREE.Vector3(0, 1, 0)
 
@@ -392,9 +351,8 @@ const UP = new THREE.Vector3(0, 1, 0)
 export function updateFirstPersonSmoke(smoke: FirstPersonSmoke, hands: FirstPersonHands, table: SmokeTable, input: FirstPersonSmokeInput) {
   const { rig, frame } = smoke
   const running = smoke.startedAt >= 0 && !frame.done
-  // (The ashtray and what lies in it stay on the rail as long as the hands are there.)
-  rig.group.visible = hands.root.visible && !input.reducedMotion
-  if (!rig.group.visible) return
+  rig.group.visible = running && hands.root.visible && !input.reducedMotion
+  if (!hands.root.visible || input.reducedMotion) return
   const T = FP_SMOKE_TUNE
   const root = hands.root
   root.updateWorldMatrix(true, false)
@@ -411,18 +369,6 @@ export function updateFirstPersonSmoke(smoke: FirstPersonSmoke, hands: FirstPers
   const liveLength = getCigaretteLength(frame.burn) * scale
   rig.group.scale.setScalar(scale)
 
-  // The ashtray, standing on the rail.
-  placeOnHeroRail(T.tray.right, T.tray.forward, 0.001, vTray, qA)
-  rig.tray.visible = smoke.scale > 0
-  // (The hands are drawn small and near, over everything. A thing left standing on the rail has to be out
-  // where the rail really is, so whoever stands in front of it hides it: the same picture, further off.)
-  vB.copy(vTray).applyMatrix4(root.matrixWorld)
-  vC.setFromMatrixPosition(root.matrixWorld)
-  const out = 0.985 * THREE.MathUtils.clamp((vC.y - RAIL_PEAK_Y) / Math.max(0.05, vC.y - vB.y), 1, 8)
-  rig.tray.position.copy(vTray).multiplyScalar(out / scale)
-  rig.tray.scale.setScalar(out)
-  rig.tray.quaternion.copy(qA)
-  vTray.addScaledVector(vB.set(0, 1, 0).applyQuaternion(qA), 0.03 * scale)
   if (!running) {
     rig.cig.visible = false
     rig.lighter.visible = false
@@ -446,34 +392,11 @@ export function updateFirstPersonSmoke(smoke: FirstPersonSmoke, hands: FirstPers
     vTip.copy(vPos).addScaledVector(vAxis, liveLength)
     haveCig = true
   }
-  // Put out: it stays behind as a butt, exactly where it was pressed down.
-  if (frame.stubbed && smoke.buttAt < 0) {
-    smoke.buttAt = input.time
-    const butt = rig.butts[rig.buttCursor]!
-    rig.buttCursor = (rig.buttCursor + 1) % rig.butts.length
-    butt.position.copy(rig.cig.position).multiplyScalar(out)
-    butt.scale.setScalar(out)
-    butt.quaternion.copy(rig.cig.quaternion)
-    butt.visible = true
-  }
   rig.cig.visible = haveCig
-  dressCigarette(rig, frame.burn, frame.lit, frame.glow, input.time, 0.37, input.delta, frame.tap > 0.5 || frame.stub > 0.3)
+  dressCigarette(rig, frame.burn, frame.lit, frame.glow, input.time, 0.37, input.delta, false)
   rig.emberGlow.visible = frame.lit
   rig.emberGlow.material.opacity = frame.lit ? Math.min(1, 0.05 + 0.5 * frame.glow) : 0
   rig.emberGlow.scale.setScalar(0.035 + 0.055 * frame.glow)
-  // Over the tray: nudge the hand until the burning end is in it, as the lighter is brought to the tip.
-  if (haveCig && frame.toTray > 0.9 && frame.leaveL <= 0) {
-    const camera = root.parent as THREE.PerspectiveCamera | null
-    const tanHalf = camera?.isPerspectiveCamera ? Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) : 0.58
-    const aspect = camera?.isPerspectiveCamera ? camera.aspect : 1.6
-    const depth = Math.max(0.2, smoke.poseL.depth)
-    const gain = 1 - Math.exp(-11 * Math.min(0.05, input.delta))
-    const above = 0.05 * scale * (1 - frame.tap) * (1 - frame.stub)
-    smoke.fixL[0] = THREE.MathUtils.clamp(smoke.fixL[0] + (gain * (vTray.x - vTip.x)) / (depth * tanHalf * aspect), -0.5, 0.5)
-    smoke.fixL[1] = THREE.MathUtils.clamp(smoke.fixL[1] + (gain * (vTray.y + above - vTip.y)) / (depth * tanHalf), -0.5, 0.5)
-    smoke.fixL[2] = THREE.MathUtils.clamp(smoke.fixL[2] - gain * (vTray.z - vTip.z), -0.25, 0.25)
-  }
-
   // Lighter: upright in the right fist.
   let haveLighter = false
   if (frame.lighter && getHeroHandSiteFrame(hands, 1, 'palm', siteM)) {

@@ -54,30 +54,32 @@ function dressed(source: Partial<CompanionLookSource> = {}) {
 }
 
 describe("Lady Luck's look: the pick", () => {
-  it('is New by itself and is written down nowhere', () => {
+  it('is Sugar by itself, and a pick is written down nowhere', async () => {
     const setItem = vi.fn()
-    vi.stubGlobal('localStorage', { setItem, getItem: () => 'old' })
-    expect(readLadyLuckLook()).toBe('new')
-    setLadyLuckLook('old')
-    expect(readLadyLuckLook()).toBe('old')
+    vi.stubGlobal('localStorage', { setItem, getItem: () => 'new' })
+    vi.resetModules()
+    const page = await import('@/lib/ladyLuckLook')
+    expect(page.readLadyLuckLook()).toBe('old')
+    page.setLadyLuckLook('new')
+    expect(page.readLadyLuckLook()).toBe('new')
     expect(setItem).not.toHaveBeenCalled()
   })
 
-  it('goes back to New when a new game starts, and only then', () => {
+  it('goes back to Sugar when a new game starts, and only then', () => {
     noteLadyLuckGame('abcd', 0)
-    setLadyLuckLook('old')
+    setLadyLuckLook('new')
     noteLadyLuckGame('abcd', 1) // The first hand: the game starts.
-    expect(readLadyLuckLook()).toBe('new')
-    setLadyLuckLook('old')
+    expect(readLadyLuckLook()).toBe('old')
+    setLadyLuckLook('new')
     noteLadyLuckGame('abcd', 1)
     noteLadyLuckGame('abcd', 2)
     noteLadyLuckGame('abcd', 3)
-    expect(readLadyLuckLook()).toBe('old')
+    expect(readLadyLuckLook()).toBe('new')
     noteLadyLuckGame('abcd', 0) // The table starts over.
-    expect(readLadyLuckLook()).toBe('new')
-    setLadyLuckLook('old')
+    expect(readLadyLuckLook()).toBe('old')
+    setLadyLuckLook('new')
     noteLadyLuckGame('wxyz', 0) // Another room.
-    expect(readLadyLuckLook()).toBe('new')
+    expect(readLadyLuckLook()).toBe('old')
   })
 })
 
