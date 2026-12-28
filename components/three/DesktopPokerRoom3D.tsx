@@ -2408,7 +2408,7 @@ function animateTableDeck(
   if (over && !view.runItTwice && deck.hand !== view.handNumber && view.handNumber !== undefined && !reducedMotion &&
     time >= deck.dueAt - lead && time >= deck.earliestAt && time < deck.dueAt &&
     !view.communityCards.some(card => card.rabbit)) {
-    startGather(deck, view.handNumber, time, runtime.seats.values(), next, runtime.firstPersonHands.root.visible ? runtime.firstPersonHands.cards : [])
+    startGather(deck, view.handNumber, time, runtime.seats.values(), next, runtime.firstPersonHands.root.visible ? runtime.firstPersonHands.cards : [], getFeltThings(runtime.seats, undefined, '', HOLE_CARD_LENGTH / 2))
     syncBoardFromView(runtime, view, highlighted)
     if (next && !next.isHero && next.avatar && !next.move && !next.passedOut && !view.players.find(player => player.id === next.playerId)?.awayLabel) {
       runtime.dealer = createShuffle(next, time, GATHER_SECONDS, SHUFFLE_SECONDS)
@@ -3763,9 +3763,9 @@ const NOTHING_IN_THE_WAY: readonly number[] = []
 const STRAIGHT_ROUTE = [0, 0, 1, 0]
 /** Clearance kept around the board cards by chips sliding past. */
 const BOARD_KEEP_OUT_MARGIN = 0.16
-/** At the cards' near edge (which lies on the felt) and beside them a passing chip needs far less room. */
-const BOARD_KEEP_OUT_FOOT = 0.1
-const BOARD_KEEP_OUT_SIDE = 0.12
+/** At the cards' near edge (which lies on the felt) and beside them: a chip's radius and a little over. */
+const BOARD_KEEP_OUT_FOOT = 0.16
+const BOARD_KEEP_OUT_SIDE = 0.16
 
 /**
  * How messy a bet rests (0 = hand-squared, 1 = chips everywhere): its size, how

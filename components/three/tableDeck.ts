@@ -4,6 +4,7 @@ import { expApproach, getTurnBend } from './dealerDeal'
 import { DEAL_DECK_POINT, getTurnedCardLift, setCardBend, type CardMesh, type LooseCards } from './cardMeshes'
 import { HOLE_CARD_WIDTH } from './avatarCardHold'
 import { FELT_TOP_Y } from './tableArt'
+import { getFeltBow, planFeltRoute } from './tableWagerLayout'
 
 /**
  * The deck. It lies face down on the felt in front of whoever has the button, gets thinner as
@@ -103,7 +104,12 @@ interface Taken {
   faceUp: boolean
   delay: number
   own: boolean
+  /** Its way round the stacks (planFeltRoute). */
+  route: number[]
 }
+
+/** The widest bow a gathered card takes round what is in its way. */
+const GATHER_MAX_BOW = 2.8
 
 interface Stray { from: THREE.Vector3; quaternion: THREE.Quaternion; scale: number; at: number }
 
@@ -226,7 +232,7 @@ export interface DeckFrame {
 }
 
 /** Starts taking the cards in: everything on the table now slides home. `heroCards` are drawn on the camera. */
-export function startGather(deck: TableDeck, hand: number, time: number, seats: Iterable<DeckSeat>, nextDealer: DeckSeat | null, heroCards: readonly CardMesh[]) {
+export function startGather(deck: TableDeck, hand: number, time: number, seats: Iterable<DeckSeat>, nextDealer: DeckSeat | null, heroCards: readonly CardMesh[], stacks: ArrayLike<number> = []) {
   deck.hand = hand
   deck.startedAt = time
   deck.shuffleAt = time + GATHER_SECONDS + 0.04
@@ -234,6 +240,7 @@ export function startGather(deck: TableDeck, hand: number, time: number, seats: 
   deck.heroShuffles = false
   deck.taken.length = 0
   const first = nextDealer?.visualSeat ?? 0
+  const home = nextDealer ? getDeckSpot(nextDealer, 'front', new THREE.Vector3()) : deck.position
   const take = (card: CardMesh, delay: number, own: boolean) => {
     if (!card.group.visible) return
     card.group.updateWorldMatrix(true, false)
@@ -241,7 +248,9 @@ export function startGather(deck: TableDeck, hand: number, time: number, seats: 
     const quaternion = new THREE.Quaternion()
     card.group.matrixWorld.decompose(from, quaternion, worldScale)
     if (from.y < FELT_TOP_Y - 0.5) return
-    deck.taken.push({ card, from, quaternion, scale: worldScale.x, faceUp: point.set(0, 1, 0).applyQuaternion(quaternion).y > 0, delay, own })
+    const route = [0, 0, 1, 0]
+    planFeltRoute(from.x, from.z, home.x, home.z, null, stacks, GATHER_MAX_BOW, route)
+    deck.taken.push({ card, from, quaternion, scale: worldScale.x, faceUp: point.set(0, 1, 0).applyQuaternion(quaternion).y > 0, delay, own, route })
   }
   for (const seat of seats) {
     if (seat.isHero || !seat.cards.visible || !seat.root.visible) continue
@@ -287,6 +296,9 @@ function placeTaken(deck: TableDeck, taken: Taken, t: number, deckScale: number,
   const bend = taken.faceUp ? -getTurnBend(turn) : 0
   const scale = taken.scale + (deckScale - taken.scale) * smooth(slide)
   point.lerpVectors(from, deck.position, slide)
+  const bow = getFeltBow(slide)
+  point.x += taken.route[0]! * bow
+  point.z += taken.route[1]! * bow
   // Along the felt; it only climbs onto the deck at the very end. (The hero's come down off the rail first.)
   const drop = taken.own ? smooth(slide / 0.35) : smooth(slide / 0.15)
   point.y = THREE.MathUtils.lerp(from.y, FELT_TOP_Y + 0.012, drop) + smooth((slide - 0.86) / 0.14) * top
