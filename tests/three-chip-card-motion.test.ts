@@ -8,7 +8,10 @@ import {
   createChipPose,
   getFeltHopLift,
   getPotPileLayout,
+  FELT_ROUTE_STRIDE,
+  getFeltBow,
   getSegmentRectSpan,
+  planFeltRoute,
   getTableWagerAnchor,
   getTableWagerStartPoint,
   getWagerChipCount,
@@ -308,6 +311,73 @@ describe('sliding chips and the board', () => {
     expect(getSegmentRectSpan(0, -3, 0, 3, board, span)).toBe(true)
     expect(span[0]).toBeGreaterThan(0)
     expect(span[1]).toBeLessThan(1)
+  })
+})
+
+describe('the way across the felt', () => {
+  const card = (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT)
+  const board = { minX: -1.7, maxX: 1.7, minZ: -card - 0.16, maxZ: card + 0.1 }
+  const walk = (a: readonly [number, number], b: readonly [number, number], route: number[]) => Array.from({ length: 201 }, (_, step) => {
+    const t = step / 200
+    return [a[0] + (b[0] - a[0]) * t + route[0]! * getFeltBow(t), a[1] + (b[1] - a[1]) * t + route[1]! * getFeltBow(t)] as const
+  })
+
+  it('goes straight, without a hop, over an empty board', () => {
+    const route = new Array<number>(FELT_ROUTE_STRIDE).fill(9)
+    planFeltRoute(0, -1.63, 0, 0.86, null, [], 2, route)
+    expect(route).toEqual([0, 0, 1, 0])
+  })
+
+  it('takes a side seat\'s pot round the end of the board, flat on the felt, from anywhere in the pile', () => {
+    for (const seat of [-1, 1]) for (const x of [-1.1, -0.4, 0, 0.5, 1.1]) {
+      const from = [x, TABLE_POT_POSITION[2]] as const
+      const to = [seat * 3.2, -1.5] as const
+      const route: number[] = []
+      planFeltRoute(from[0], from[1], to[0], to[1], board, [], 2.8, route)
+      expect(route[2]).toBeGreaterThan(route[3]!)
+      for (const [px, pz] of walk(from, to, route)) {
+        expect(px > board.minX + 0.03 && px < board.maxX - 0.03 && pz > board.minZ + 0.03 && pz < board.maxZ - 0.03).toBe(false)
+      }
+    }
+  })
+
+  it('hops the cards when no bow goes round them', () => {
+    const route: number[] = []
+    planFeltRoute(0, 0.86, 0, -2.5, board, [], 1, route)
+    expect(route[0]).toBeCloseTo(0, 9)
+    expect(route[3]).toBeGreaterThan(route[2]!)
+  })
+
+  it('bends round a stack in between and never out over the rail', () => {
+    const stack = [-3.6, -1.6, 0.45]
+    const from = [-4, -1.0] as const
+    const to = [-2.9, -2.1] as const
+    const route: number[] = []
+    planFeltRoute(from[0], from[1], to[0], to[1], null, stack, 2, route)
+    expect(Math.hypot(route[0]!, route[1]!)).toBeGreaterThan(0)
+    for (const [x, z] of walk(from, to, route)) expect(Math.hypot(x - stack[0]!, z - stack[1]!)).toBeGreaterThan(0.42)
+    // Toward the middle of the table.
+    expect(route[0]! + route[1]!).toBeGreaterThan(0)
+  })
+
+  it('keeps a pile on one side of the board when told which', () => {
+    const board = { minX: -1.7, maxX: 0.4, minZ: -0.5, maxZ: 0.4 }
+    const route: number[] = []
+    const side = planFeltRoute(-1.8, -1.2, -0.5, 0.86, board, [], 3.4, route)
+    expect(Math.abs(side)).toBe(1)
+    for (let x = -1; x <= 1; x += 0.1) {
+      const went = planFeltRoute(-1.8, -1.2, x, 0.86, board, [], 3.4, route, 0, side)
+      expect([0, side]).toContain(went)
+    }
+  })
+
+  it('asks for no more room beside a thing than it has where it ends, but still never goes through it', () => {
+    const route: number[] = []
+    planFeltRoute(-3, 0, 3, 0, null, [3, 0.1, 0.5], 2, route)
+    expect(route).toEqual([0, 0, 1, 0])
+    // From close beside a stack to the far side of it.
+    planFeltRoute(-3.9, -1.3, -2.98, -2.07, null, [-3.5, -1.65, 0.6], 2, route)
+    expect(Math.hypot(route[0]!, route[1]!)).toBeGreaterThan(0.4)
   })
 })
 

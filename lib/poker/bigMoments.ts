@@ -404,10 +404,11 @@ export function getPayoutStream(potAmount: number, bigBlind: number, big: boolea
     }
   }
   const blinds = bigBlind > 0 && Number.isFinite(potAmount) ? potAmount / bigBlind : 50
-  // 50 big blinds streams over a second; a monster pot over a second and a half.
+  // 50 big blinds sets off over 0.9 s; a monster pot over 1.3 s.
   const size = Math.min(1, Math.max(0, (blinds - 50) / 150))
-  const staggerSeconds = 1.05 + 0.45 * size
-  const flightSeconds = 0.52
+  // (Close together and not too fast, so it reads as one pile being pushed, not chips thrown one by one.)
+  const staggerSeconds = 0.88 + 0.4 * size
+  const flightSeconds = 0.75
   return {
     staggerSeconds,
     flightSeconds,

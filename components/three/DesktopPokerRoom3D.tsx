@@ -173,16 +173,12 @@ import {
 import {
   animateConfetti,
   animateLightCone,
-  animateShockwave,
   burstConfetti,
   createConfetti,
   createLightCone,
-  createShockwave,
   disposeConfetti,
   fadeOutConfetti,
   disposeLightCone,
-  disposeShockwave,
-  triggerShockwave,
   applyBulbSway,
   createBasementAir,
   disposeBasementAir,
@@ -193,7 +189,6 @@ import {
   type BulbRig,
   type Confetti,
   type LightCone,
-  type Shockwave,
 } from './sceneEffects'
 import { BulbSway } from './roomLifeMotion'
 import { createRoomDog, disposeRoomDog, exposeRoomDogDev, updateRoomDog } from './roomDog'
@@ -358,7 +353,9 @@ import {
   createChipPose,
   getFeltHopLift,
   getPotPileLayout,
-  getSegmentRectSpan,
+  FELT_ROUTE_STRIDE,
+  getFeltBow,
+  planFeltRoute,
   getSplitCut,
   getSplitPile,
   getTableWagerAnchor,
@@ -539,6 +536,8 @@ interface SeatRuntime {
   dealCount?: number
   /** Where each hole card left the dealer's hand (seat-local), once it has launched. */
   dealOrigins?: [Vec3 | null, Vec3 | null]
+  /** Per dealt card: its bow round the stacks in its way (seat space x, z), planned as it leaves the hand. */
+  dealBows?: [number, number, number, number]
   /** The dealer's own pose scratch while they deal (allocated on first use). */
   dealPose?: DealerPose
   /** Showdown flip per card: when it started and which way it is heading. */
@@ -632,9 +631,8 @@ interface WagerRuntime {
   slump: boolean
   /** Chips on the felt after the last sync (0 once they have been swept). */
   shownCount: number
-  /** The sweep's straight line crosses the board between these fractions of its way (when collectHops). */
-  collectHop: [number, number]
-  collectHops: boolean
+  /** Per chip: its way across the felt to the pot (planFeltRoute), planned as the rake reaches the pile. */
+  sweepRoute: Float32Array
   collectSeed: number
 }
 
@@ -690,8 +688,11 @@ interface PotRuntime {
   /** Per chip: where it lands on its winner's stack (world), and when after the payout set off. */
   payoutLand: Float32Array
   payoutLandAt: Float32Array
-  /** Per payout target: where its straight line crosses the board (in, out); in > out when it does not. */
-  payoutHops: number[]
+  /** Per chip: its way across the felt to the stack (planFeltRoute), planned as it sets off (NaN until then). */
+  payoutRoute: Float32Array
+  /** What the paid-out chips go round: the board, and the other players' stacks and the button. */
+  payoutBoard: FeltRect | null
+  payoutThings: number[][]
   payoutSeed: number
   /** Per payout target: the hero's own hands rake these chips in (they move with the hands, see HERO_RAKE). */
   payoutRaked: boolean[]
@@ -746,7 +747,7 @@ interface SceneRuntime {
   firstPersonHands: FirstPersonHands
   /** Shots, chip flicks and house-rule icon pops. */
   pranks: PrankRuntime
-  /** Chill room: no confetti or shockwaves, softer bloom. */
+  /** Chill room: no confetti, softer bloom. */
   chill: boolean
   /** Table theme layer (themeApply.ts): null while the original lounge is untouched. */
   theme: ThemeState | null
@@ -754,7 +755,7 @@ interface SceneRuntime {
   themePending: boolean
   /** Parks the pill-trip effect around a theme switch so its saved baselines stay current. */
   retheme?: (apply: () => void) => void
-  effects: { cone: LightCone; confetti: Confetti; shockwave: Shockwave; winnerKey: string; allInKey: string }
+  effects: { cone: LightCone; confetti: Confetti; winnerKey: string }
   /** Scene time when community cards last landed. */
   boardRevealAt: number
   /** The deck on the felt, and the cards on their way back into it (tableDeck.ts). */
@@ -1265,10 +1266,10 @@ function setSeatPosition(seat: SeatRuntime, visualSeat: number) {
   seat.anchors.drinkRest = [-0.66 / scale, stackSpot[1] + 0.02, stackSpot[2] + 0.08]
   // Dealer puck lies on open felt just in front (and a touch right) of the
   // dealer's hole cards: clear of the rail, the drink spot, every stack (side
-  // seats sit only ~1.35 apart, so beside the cards is taken) and the betting
-  // line. Folded cards land front-left, away from it.
+  // seats sit only ~1.35 apart, so beside the cards is taken), the betting
+  // line and wherever the dealer's own folded cards come to rest.
   // (The hero's own lies between the cards and the stack: their bets go out through the middle.)
-  seat.root.localToWorld(seat.dealerSpot.set(seat.isHero ? 0.62 : 0.34, cardSpot[1] + DEALER_PUCK_HEIGHT / 2 - 0.008, cardSpot[2] - (seat.isHero ? 0.3 : 0.6)))
+  seat.root.localToWorld(seat.dealerSpot.set(seat.isHero ? 0.62 : 0.4, cardSpot[1] + DEALER_PUCK_HEIGHT / 2 - 0.008, cardSpot[2] - (seat.isHero ? 0.3 : 0.78)))
   // Selection ring sits on the carpet under the chair.
   seat.ring.position.set(0, (-2 - position[1]) / scale + 0.03, 0.25)
   seat.cards.position.set(0, cardSpot[1], cardSpot[2])
@@ -2083,6 +2084,7 @@ function syncSeat(seat: SeatRuntime, player: ThreePlayerView, now: number, deal:
     seat.dealOrder = deal.order
     seat.dealCount = deal.count
     seat.dealOrigins = [null, null]
+    seat.dealBows = [0, 0, 0, 0]
     // Which way (and how much) each card spins as it is pitched: the same on every client.
     seat.cards.userData.dealSeed = hashMotionSeed(`${seat.playerId}:${deal.handNumber ?? 0}`)
     seat.dealFlight = deal.dealer
@@ -2413,7 +2415,7 @@ function animateTableDeck(
   if (over && !view.runItTwice && deck.hand !== view.handNumber && view.handNumber !== undefined && !reducedMotion &&
     time >= deck.dueAt - lead && time >= deck.earliestAt && time < deck.dueAt) {
     deck.rabbitsTaken = view.communityCards.filter(card => card.rabbit).length
-    startGather(deck, view.handNumber, time, runtime.seats.values(), next, runtime.firstPersonHands.root.visible ? runtime.firstPersonHands.cards : [])
+    startGather(deck, view.handNumber, time, runtime.seats.values(), next, runtime.firstPersonHands.root.visible ? runtime.firstPersonHands.cards : [], getFeltThings(runtime.seats, undefined, '', HOLE_CARD_LENGTH / 2))
     syncBoardFromView(runtime, view, highlighted)
     if (deck.shuffles && next && !next.isHero && next.avatar && !next.move && !next.passedOut && !view.players.find(player => player.id === next.playerId)?.awayLabel) {
       runtime.dealer = createShuffle(next, time, GATHER_SECONDS, SHUFFLE_SECONDS)
@@ -2446,10 +2448,10 @@ function animateTableDeck(
   board.deckTop.copy(deck.position)
   board.deckTop.y += 0.015 + 0.3 * deck.size
   if (dealer && board.burnCount === 0 && !deckBurnsOut(board)) {
-    // Beside the deck, toward the middle.
+    // In front of the dealer's own cards, where they muck. (Beside the deck it was half under the next player's chips.)
     dealer.root.updateWorldMatrix(true, false)
     if (dealer.isHero) board.burnPile.position.set(-1.25, 0, dealer.anchors.tap[2] - 0.45)
-    else board.burnPile.position.set(-0.4, 0, dealer.cardLocalZ - 0.52)
+    else board.burnPile.position.set(-0.12, 0, dealer.cardLocalZ - 0.5)
     dealer.root.localToWorld(board.burnPile.position)
     board.burnPile.yaw = dealer.root.rotation.y + 0.2
   }
@@ -3322,8 +3324,7 @@ function createWagerRuntime(
     slump: false,
     shoveCount: 0,
     shownCount: 0,
-    collectHop: [0, 0],
-    collectHops: false,
+    sweepRoute: new Float32Array(chips.chipMeshes.length * FELT_ROUTE_STRIDE),
     collectSeed: 0,
     motionProfile: getPokerActionMotionProfile(player.actionCue, {
       actionKey: player.actionKey,
@@ -3440,9 +3441,7 @@ function syncWagers(runtime: SceneRuntime, view: ThreeTableViewModel) {
       wager.collectCaptured = false
       wager.collectCount = Math.max(wager.shoveCount, getWagerChipCount(outAmount || wager.amount, view.bigBlind, wager.chipMeshes.length))
       emitSweepSound(wager.target.x, wager.target.z, wager.collectCount, WAGER_COLLECT_SECONDS, wager.collectStartedAt - now)
-      // Raked along the felt; only a line that crosses the propped board has to hop it.
-      const sweepTo = runtime.pot.group.position
-      wager.collectHops = getSegmentRectSpan(wager.target.x, wager.target.z, sweepTo.x, sweepTo.z, BOARD_KEEP_OUT, wager.collectHop)
+      wager.sweepRoute.fill(Number.NaN)
       // An uncalled bet goes back to its owner: that share of the pile returns to their stack.
       const committedNow = player.committed ?? 0
       const uncalled = committedNow > 0 ? Math.max(0, committedBefore - committedNow) : 0
@@ -3762,13 +3761,18 @@ function planBetCarry(wager: WagerRuntime, seat: SeatRuntime, player: ThreePlaye
 
 /** Share of the sweep over which the chips set off one after another (the rest is each chip's own slide). */
 const WAGER_SWEEP_TRAIL = 0.32
-/** How high swept and paid-out chips hop where their line crosses the propped board. */
-const WAGER_SWEEP_HOP = 0.55
+/** How high swept and paid-out chips hop the propped board where there is no way round it (just over the cards' tops). */
+const BOARD_HOP = 0.47
+/** The widest bow a chip's way round the board may take: from the bets to the pot, and from the pot to a winner. */
+const SWEEP_MAX_BOW = 3.4
+const PAYOUT_MAX_BOW = 2.8
+const NOTHING_IN_THE_WAY: readonly number[] = []
+const STRAIGHT_ROUTE = [0, 0, 1, 0]
 /** Clearance kept around the board cards by chips sliding past. */
 const BOARD_KEEP_OUT_MARGIN = 0.16
-/** At the cards' near edge (which lies on the felt) and beside them a passing chip needs far less room. */
-const BOARD_KEEP_OUT_FOOT = 0.02
-const BOARD_KEEP_OUT_SIDE = 0.08
+/** At the cards' near edge (which lies on the felt) and beside them: a chip's radius and a little over. */
+const BOARD_KEEP_OUT_FOOT = 0.16
+const BOARD_KEEP_OUT_SIDE = 0.16
 
 /**
  * How messy a bet rests (0 = hand-squared, 1 = chips everywhere): its size, how
@@ -3802,14 +3806,45 @@ const WAGER_NUDGE_SECONDS = 0.3
 
 /**
  * The propped board (from the cards' feet back to under their leaning tops)
- * plus room for a chip: nothing slides through here, it hops over.
+ * plus room for a chip: nothing slides through here, it goes round. By how many cards lie there.
  */
-const BOARD_KEEP_OUT: FeltRect = {
+const BOARD_KEEP_OUTS: readonly FeltRect[] = BOARD_XS.map(x => ({
   minX: BOARD_XS[0]! - BOARD_CARD_WIDTH / 2 - BOARD_KEEP_OUT_SIDE,
-  maxX: BOARD_XS[4]! + BOARD_CARD_WIDTH / 2 + BOARD_KEEP_OUT_SIDE,
+  maxX: x + BOARD_CARD_WIDTH / 2 + BOARD_KEEP_OUT_SIDE,
   minZ: BOARD_Z - (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT) - BOARD_KEEP_OUT_MARGIN,
   maxZ: BOARD_Z + (BOARD_CARD_DEPTH / 2) * Math.cos(BOARD_CARD_TILT) + BOARD_KEEP_OUT_FOOT,
+}))
+/** (Null on an empty board: there is nothing to go round.) */
+const getBoardKeepOut = (cards: number) => BOARD_KEEP_OUTS[Math.min(cards, BOARD_KEEP_OUTS.length) - 1] ?? null
+
+/** Community cards on the felt, or on their way there. */
+function countBoardCards(runtime: SceneRuntime, time: number) {
+  let cards = 0
+  for (const slot of runtime.board.slots) if (slot.card.group.visible && time >= slot.dealtAt) cards += 1
+  return cards
 }
+
+/**
+ * What stands on the felt for something sliding past, as planFeltRoute's circles: every stack but
+ * the owner's (`except`) and the dealer button, each with `room` left round it. Shared: read it before the next call.
+ */
+function getFeltThings(seats: ReadonlyMap<string, SeatRuntime>, dealerId: string | undefined, except: string, room: number) {
+  feltThings.length = 0
+  for (const [id, seat] of seats) {
+    if (id === dealerId) feltThings.push(seat.dealerSpot.x, seat.dealerSpot.z, DEALER_PUCK_RADIUS + room)
+    if (id === except || !seat.stack.group.visible) continue
+    seat.stack.group.updateWorldMatrix(true, false)
+    feltThing.set(STACK_MIDDLE_X, 0, STACK_MIDDLE_Z).applyMatrix4(seat.stack.group.matrixWorld)
+    feltThings.push(feltThing.x, feltThing.z, STACK_REACH + room)
+  }
+  return feltThings
+}
+const feltThings: number[] = []
+const feltThing = new THREE.Vector3()
+/** The middle of a stack's block of towers (personalChipStack.ts), and how far its chips reach from there. */
+const STACK_MIDDLE_X = 0.14
+const STACK_MIDDLE_Z = -0.17
+const STACK_REACH = 0.3
 
 /** When the chips currently being raked into the pot land (-inf if none). */
 function getWagerCollectEndsAt(runtime: SceneRuntime, now: number) {
@@ -3931,11 +3966,12 @@ function applyChipPose(chip: THREE.Object3D, pose: ChipPose) {
  * sliding on the felt, each to its own place in the pile (getPotPileLayout), where it lies as the pile's
  * own chip will. An uncalled bet's chips go back to the stack they came from.
  */
-function animateWagerSweep(wager: WagerRuntime, pot: PotRuntime, elapsed: number) {
+function animateWagerSweep(wager: WagerRuntime, pot: PotRuntime, elapsed: number, boardCards: number) {
   const cos = Math.cos(wager.yaw)
   const sin = Math.sin(wager.yaw)
   const count = Math.min(wager.collectCount, wager.chipMeshes.length)
   const slide = WAGER_COLLECT_SECONDS * (1 - WAGER_SWEEP_TRAIL)
+  let side: number | undefined
   for (let index = 0; index < count; index += 1) {
     const chip = wager.chipMeshes[index]!
     // From wherever it was when the rake reached it (at rest, or still settling).
@@ -3963,6 +3999,20 @@ function animateWagerSweep(wager: WagerRuntime, pot: PotRuntime, elapsed: number
       worldX = pot.group.position.x + (motionUnit(seed, 2) - 0.5) * POT_PILE_RADIUS_X
       worldZ = pot.group.position.z
     }
+    // Along the felt, round the end of the board; only where there is no way round does it hop the cards.
+    const route = index * FELT_ROUTE_STRIDE
+    if (Number.isNaN(wager.sweepRoute[route])) {
+      if (slot === POT_SLOT_RETURNED) wager.sweepRoute.set(STRAIGHT_ROUTE, route)
+      else {
+        const board = getBoardKeepOut(boardCards)
+        // (The pile stays together: every chip takes the way round that suits its middle.)
+        side ??= planFeltRoute(wager.target.x, wager.target.z, pot.group.position.x, pot.group.position.z, board, NOTHING_IN_THE_WAY, SWEEP_MAX_BOW, sweepMiddle)
+        planFeltRoute(wager.target.x, wager.target.z, worldX, worldZ, board, NOTHING_IN_THE_WAY, SWEEP_MAX_BOW, wager.sweepRoute, route, side)
+      }
+    }
+    const bow = getFeltBow(eased)
+    const bowX = wager.sweepRoute[route]! * bow
+    const bowZ = wager.sweepRoute[route + 1]! * bow
     const dx = worldX - wager.target.x
     const dz = worldZ - wager.target.z
     const toX = dx * cos - dz * sin
@@ -3971,14 +4021,15 @@ function animateWagerSweep(wager: WagerRuntime, pot: PotRuntime, elapsed: number
     const toRx = rest ? Number(rest.userData.restTiltX ?? 0) : 0
     const toRz = rest ? Number(rest.userData.restTiltZ ?? 0) : 0
     const turn = rest ? Number(rest.userData.baseYaw ?? 0) - wager.yaw - wager.motion[from + 4]! : (motionUnit(seed, 4) - 0.5) * 5
-    const hop = wager.collectHops && slot !== POT_SLOT_RETURNED ? getFeltHopLift(eased, wager.collectHop[0], wager.collectHop[1], WAGER_SWEEP_HOP) : 0
+    const hopOut = wager.sweepRoute[route + 3]!
+    const hop = hopOut > wager.sweepRoute[route + 2]! ? getFeltHopLift(eased, wager.sweepRoute[route + 2]!, hopOut, BOARD_HOP) : 0
     // Flat along the felt, and up onto the chips already there only as it reaches them.
     const climb = THREE.MathUtils.smoothstep(eased, 0.72, 0.97)
-    const low = Math.min(fromY, CHIP_HEIGHT / 2 + (fromY - CHIP_HEIGHT / 2) * (1 - eased))
+    const low = Math.min(fromY, CHIP_HEIGHT / 2 + (fromY - CHIP_HEIGHT / 2) * Math.max(0, 1 - eased * 3))
     chip.position.set(
-      fromX + (toX - fromX) * eased,
+      fromX + (toX - fromX) * eased + bowX * cos - bowZ * sin,
       low + (toY - low) * climb + hop + Math.sin(progress * Math.PI) * 0.018,
-      fromZ + (toZ - fromZ) * eased
+      fromZ + (toZ - fromZ) * eased + bowX * sin + bowZ * cos
     )
     chip.rotation.set(
       wager.motion[from + 3]! * (1 - eased) + toRx * climb,
@@ -3988,6 +4039,7 @@ function animateWagerSweep(wager: WagerRuntime, pot: PotRuntime, elapsed: number
   }
   wager.group.visible = true
 }
+const sweepMiddle = [0, 0, 1, 0]
 
 /** How far along the betting line an opponent's pushed pile is: carried by the hand for its reach (to 0.6 of the push), then let go to slide on and slow down. */
 // (Round 12, measured in real play: the pile is carried for the hand's whole push (about 0.52 s)
@@ -4019,7 +4071,7 @@ function animateWagers(runtime: SceneRuntime, time: number, reducedMotion: boole
         captureWagerPoses(wager, wager.collectCount)
         for (let index = 0; index < wager.chipMeshes.length; index += 1) wager.chipMeshes[index]!.visible = index < wager.collectCount
       }
-      animateWagerSweep(wager, runtime.pot, collectElapsed)
+      animateWagerSweep(wager, runtime.pot, collectElapsed, countBoardCards(runtime, time))
       continue
     }
     if (collectElapsed >= WAGER_COLLECT_SECONDS) deliverToPot(runtime.pot, wager, time)
@@ -4236,7 +4288,9 @@ function createPotRuntime(scene: THREE.Scene): PotRuntime {
     lastPotAmount: 0,
     payoutLand: new Float32Array(pot.chipMeshes.length * 3),
     payoutLandAt: new Float32Array(pot.chipMeshes.length),
-    payoutHops: [],
+    payoutRoute: new Float32Array(pot.chipMeshes.length * FELT_ROUTE_STRIDE),
+    payoutBoard: null,
+    payoutThings: [],
     payoutSeed: 0,
     payoutRaked: [],
     divideStartedAt: Number.NEGATIVE_INFINITY,
@@ -4256,8 +4310,6 @@ const getPayoutStagger = (chips: number) => THREE.MathUtils.clamp(0.08 + chips *
 const getRakeHopWindow = (chips: number) => THREE.MathUtils.clamp(chips * 0.014, 0.1, 0.46)
 const RAKE_HOP_SECONDS = 0.17
 const RAKE_HOME_AT = HERO_RAKE.pullFrom + HERO_RAKE.pullSeconds
-/** Payout chips slide along the felt; where their line crosses the board they hop this high to clear the cards. */
-const PAYOUT_ARC_PEAK = 0.6
 /** They stop this far short of the winner's stack (on the pot's side of it), spread over this radius. */
 const PAYOUT_STOP_SHORT = 0.24
 /** The hero's raked heap stops this far short of the top of his stack (its own reach and a column's). */
@@ -4377,7 +4429,6 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
       target.y = FELT_TOP_Y + CHIP_HEIGHT / 2
       return target
     })
-    pot.payoutHops = []
     pot.payoutRaked = winners.map(winner => winner.isHero && runtime.firstPersonHands.root.visible && !runtime.reducedMotion)
     if (pot.payoutRaked.some(Boolean)) {
       // The heap the hero's hands sweep his share into, and how wide the pot lies before they do.
@@ -4392,11 +4443,11 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
       pot.rakeHalfW = CHIP_RADIUS
       for (let index = 0; index < pot.payoutCount; index += 1) pot.rakeHalfW = Math.max(pot.rakeHalfW, Math.abs(pot.chipBasePositions[index]!.x) + CHIP_RADIUS * 0.6)
     }
-    for (const target of pot.payoutTargets) {
-      const span: [number, number] = [1, 0]
-      getSegmentRectSpan(pot.group.position.x, pot.group.position.z, target.x, target.z, BOARD_KEEP_OUT, span)
-      pot.payoutHops.push(span[0], span[1])
-    }
+    // (Cards still to be turned after a fold win count: they land while the pot is on its way.)
+    pot.payoutRoute.fill(Number.NaN)
+    pot.payoutBoard = getBoardKeepOut(view.communityCards.length)
+    const dealerId = view.players.find(player => player.isDealer)?.id
+    pot.payoutThings = winners.map(winner => [...getFeltThings(runtime.seats, dealerId, winner.id, CHIP_RADIUS)])
     // A chopped pot is cut into one pile per winner, and the piles sit a beat before
     // they go (not when the hero's own hands rake theirs in: that gesture keeps its clock).
     pot.divideStartedAt = Number.NEGATIVE_INFINITY
@@ -4410,7 +4461,7 @@ function syncPot(runtime: SceneRuntime, view: ThreeTableViewModel) {
         const local = pot.group.worldToLocal(target.clone())
         directions.push(local.x, local.z)
       }
-      getSplitPileOffsets(directions, pot.dividePiles)
+      getSplitPileOffsets(directions, pot.dividePiles, SPLIT_PILE_MIN_Z)
       // Each pile is a smaller heap of its own (chips find the low ground, as in the pot).
       pot.divideLayout = getPotPileLayout(Math.ceil(pot.payoutCount / pot.payoutTargets.length), {
         chipRadius: CHIP_RADIUS,
@@ -4472,6 +4523,8 @@ const splitPile = { pile: 0, rank: 0 }
 const splitHome = new THREE.Vector3()
 /** Footprint radius of each cut pile (the whole pot's is POT_PILE_RADIUS_X x _Z). */
 const SPLIT_PILE_RADIUS = 0.3
+/** No pile is cut back onto the feet of the board cards. */
+const SPLIT_PILE_MIN_Z = -0.06
 
 /**
  * Where chip `index` of a chopped pot sits once the pot is cut (pot space, into `out`):
@@ -4552,8 +4605,6 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
         )
         return
       }
-      // Top of the mound leaves first so the pile visibly shrinks.
-      const order = count - 1 - index
       const raked = pot.payoutRaked[index % pot.payoutTargets.length] === true
       const landAt = pot.payoutLandAt[index]!
       if (elapsed >= landAt) {
@@ -4574,7 +4625,6 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
         chip.rotation.set(restRx, restRy, restRz)
         return
       }
-      const targetIndex = index % pot.payoutTargets.length
       const seed = (pot.payoutSeed + Math.imul(index + 1, 977)) >>> 0
       payoutStart.copy(base)
       pot.group.localToWorld(payoutStart)
@@ -4606,10 +4656,19 @@ function animatePot(runtime: SceneRuntime, time: number, reducedMotion: boolean,
         const low = payoutStart.y + (target.y - payoutStart.y) * Math.min(1, eased * 1.6)
         payoutPoint.y = low + (payoutLanding.y - low) * THREE.MathUtils.smoothstep(climb, 0, 0.85) + Math.sin(climb * Math.PI) * 0.07
       }
-      // Flat on the felt all the way, except over the propped board cards.
-      const hopIn = pot.payoutHops[targetIndex * 2] ?? 1
-      const hopOut = pot.payoutHops[targetIndex * 2 + 1] ?? 0
-      if (hopOut > hopIn) payoutPoint.y += getFeltHopLift(eased, hopIn, hopOut, PAYOUT_ARC_PEAK + (order % 4) * 0.03)
+      // Flat on the felt all the way, round the board and the other stacks; only a pot going straight
+      // across behind the board hops its cards.
+      if (!raked) {
+        const route = index * FELT_ROUTE_STRIDE
+        if (Number.isNaN(pot.payoutRoute[route])) {
+          planFeltRoute(payoutStart.x, payoutStart.z, payoutLanding.x, payoutLanding.z, pot.payoutBoard, pot.payoutThings[index % pot.payoutTargets.length] ?? NOTHING_IN_THE_WAY, PAYOUT_MAX_BOW, pot.payoutRoute, route)
+        }
+        const bow = getFeltBow(eased)
+        payoutPoint.x += pot.payoutRoute[route]! * bow
+        payoutPoint.z += pot.payoutRoute[route + 1]! * bow
+        const hopOut = pot.payoutRoute[route + 3]!
+        if (hopOut > pot.payoutRoute[route + 2]!) payoutPoint.y += getFeltHopLift(eased, pot.payoutRoute[route + 2]!, hopOut, BOARD_HOP)
+      }
       if (!raked) payoutPoint.y += Math.sin(progress * Math.PI) * 0.016
       pot.group.worldToLocal(payoutPoint)
       chip.position.copy(payoutPoint)
@@ -5370,12 +5429,14 @@ function animateSeat(
       : mucked ? seat.muckPose ?? getFoldTossPose(seat, 1, restY) : null
     if (foldToss) seat.muckPose = keepMuckPose(foldToss, folding ? undefined : seat.muckPose)
     if (folding && seat.cards.userData.foldHeardKey !== seat.actionKey) {
-      // Heard as this fold is seen: when its own style lets go, for as long as its cards slide.
+      // Heard as this fold is seen: when its own style lets go, for as long as its cards slide. (Pushed
+      // cards slide on the felt from the moment the hand moves them, well before it lets go.)
       seat.cards.userData.foldHeardKey = seat.actionKey
       const timing = getFoldStyleTiming(Math.max(0, seat.animator.foldStyle))
       const pace = seat.isHero ? 1 : getActionPace(seat.playerId, 'fold')
       const cue = (ACTION_ANIMATION_DURATION_MS / 1000) * pace
-      emitFoldSound(seat.root.position.x, seat.root.position.z, timing.release * cue - (playback.elapsedMs / 1000) * pace, (timing.stop - timing.release) * cue)
+      const from = timing.airborne ? timing.release : timing.contact + PUSHED_FOLD_HEARD_AFTER
+      emitFoldSound(seat.root.position.x, seat.root.position.z, from * cue - (playback.elapsedMs / 1000) * pace, (timing.stop - from) * cue)
     }
     if (foldToss) {
       seat.cards.position.set(...foldToss.position)
@@ -5465,6 +5526,7 @@ function animateSeat(
           const dealerSeat = runtimeSeats.get(dealer.seatId)
           if (dealerSeat && getDealerReleaseWorld(dealer, dealerSeat, findHoleCardIndex(dealer, seat.dealOrder ?? 0, index), dealReleaseWorld)) {
             seat.root.updateWorldMatrix(true, false)
+            planDealBow(seat, index, dealReleaseWorld, runtimeSeats)
             seat.root.worldToLocal(dealReleaseWorld)
             origin = origins[index] = [dealReleaseWorld.x, dealReleaseWorld.y, dealReleaseWorld.z]
           }
@@ -5476,10 +5538,11 @@ function animateSeat(
         }
       }
       const side = index === 0 ? -1 : 1
+      const bow = getFeltBow(cardEase)
       card.position.set(
-        baseX * cardEase + fromX * travel + side * (foldSpread * FOLD_CARD_DRIFT + apart),
+        baseX * cardEase + fromX * travel + (seat.dealBows?.[index * 2] ?? 0) * bow + side * (foldSpread * FOLD_CARD_DRIFT + apart),
         index * HOLE_CARD_STACK_GAP + flipArc + fromY * dealt.height + dealt.lift + HOLE_CARD_WIDTH * bendLift,
-        fromZ * travel + Number(card.userData.baseZ ?? 0) * (1 - square) * cardEase
+        fromZ * travel + (seat.dealBows?.[index * 2 + 1] ?? 0) * bow + Number(card.userData.baseZ ?? 0) * (1 - square) * cardEase
       )
       // Spinning in flight, unwinding through the slide, flat and square at rest.
       card.rotation.set(dealt.tiltX, baseYaw + dealt.spin + side * foldSpread * FOLD_CARD_TWIST, flip + dealt.tiltZ)
@@ -5492,6 +5555,22 @@ function animateSeat(
     seat.cards.visible = false
   }
 }
+
+/** A dealt card goes round the stacks between the dealer and its player, on the side of the middle. */
+function planDealBow(seat: SeatRuntime, index: number, from: THREE.Vector3, seats: ReadonlyMap<string, SeatRuntime>) {
+  const bows = seat.dealBows
+  if (!bows) return
+  seat.cards.getWorldPosition(dealBowTo)
+  // (Half a card's length of room round each. The button is flat: the cards fly over it.)
+  planFeltRoute(from.x, from.z, dealBowTo.x, dealBowTo.z, null, getFeltThings(seats, undefined, '', HOLE_CARD_LENGTH / 2), DEAL_MAX_BOW, dealBowRoute)
+  const cos = Math.cos(seat.root.rotation.y)
+  const sin = Math.sin(seat.root.rotation.y)
+  bows[index * 2] = dealBowRoute[0]! * cos - dealBowRoute[1]! * sin
+  bows[index * 2 + 1] = dealBowRoute[0]! * sin + dealBowRoute[1]! * cos
+}
+const DEAL_MAX_BOW = 2.8
+const dealBowTo = new THREE.Vector3()
+const dealBowRoute = [0, 0, 1, 0]
 
 const feltCorner = new THREE.Vector3()
 /** Lifts any of the seat's hole cards whose lowest corner is under the felt until it rests on it. */
@@ -5556,6 +5635,8 @@ const DEFAULT_DEAL_FROM: Vec3 = [0, 0.3, -1.5]
 
 /** (Mucked cards: where they land and stop, per style, are in avatarFoldStyles.ts.) */
 const FOLD_CARD_DRIFT = 0.07
+/** A pushed fold is heard this much of its cue after the hand is on the cards: they start slowly. */
+const PUSHED_FOLD_HEARD_AFTER = 0.06
 const FOLD_CARD_TWIST = 0.4
 
 interface FoldTossPose {
@@ -6075,7 +6156,7 @@ function unobservePlateBox(seatElement: HTMLElement) {
 
 const effectPoint = new THREE.Vector3()
 
-/** Light cone breathing, winner confetti and all-in shockwaves. */
+/** Light cone breathing and winner confetti. */
 function animateEffects(runtime: SceneRuntime, time: number, delta: number, reducedMotion: boolean) {
   const effects = runtime.effects
   const winners = [...runtime.seats.values()].filter(seat => seat.winner)
@@ -6097,22 +6178,13 @@ function animateEffects(runtime: SceneRuntime, time: number, delta: number, redu
   if (!winnerKey && effects.winnerKey) fadeOutConfetti(effects.confetti)
   effects.winnerKey = winnerKey
 
-  for (const seat of runtime.seats.values()) {
-    if (seat.actionCue !== 'all_in' || !seat.actionKey || seat.actionKey === effects.allInKey) continue
-    effects.allInKey = seat.actionKey
-    const anchor = getTableWagerAnchor(toVisualSeat(seat.visualSeat))
-    effectPoint.set(anchor[0], FELT_TOP_Y + 0.01, anchor[2])
-    if (!reducedMotion && !runtime.chill) triggerShockwave(effects.shockwave, effectPoint, time)
-  }
-
   animateLightCone(effects.cone, time, reducedMotion, winners.length > 0 ? 1 : 0)
   animateConfetti(effects.confetti, delta)
-  animateShockwave(effects.shockwave, time)
 }
 
 /**
  * Compiles every shader in the scene up front — including hidden things like
- * confetti, the all-in shockwave, winner halos and Lady Luck — so the first
+ * confetti, winner halos and Lady Luck — so the first
  * showdown doesn't stall for seconds compiling programs mid-animation.
  */
 /** Meshes under this many vertices never earn a place in the shadow pass. */
@@ -6556,7 +6628,6 @@ function* createSceneRuntime(
   const effects = {
     cone: createLightCone(scene, new THREE.Vector3(0, 7.2, -0.35), FELT_TOP_Y, 3.6),
     confetti: createConfetti(scene),
-    shockwave: createShockwave(scene),
     winnerKey: '',
     allInKey: '',
   }
@@ -7352,24 +7423,24 @@ function* createSceneRuntime(
       runtime.effects.cone.mesh.traverse(object => { object.layers.set(airOn ? 31 : 0) })
     }
 
-    // Stage lighting reacts to the table: an ember swell on all-ins, a gold
-    // pool over the winner, and a slow neon flicker in the background.
+    // Stage lighting reacts to the table: an ember swell on all-ins, a little
+    // light over the winner, and a slow neon flicker in the background.
     const allInImpact = getAllInCameraImpact(runtime.seats.values(), time, reducedMotion)
     const accent = runtime.lights.accent
     if (winnerSeat) {
-      // Pool of gold over and slightly behind the winner (pushed away from the
-      // board) so it rims the player instead of flooding the felt and cards.
+      // A little warm light over and slightly behind the winner (pushed away from the
+      // board). (Owner: calm wins, no gold glow. It was three times this and lit the things on the rail white.)
       winnerSeat.root.getWorldPosition(accentTarget)
       accentTarget.x *= 1.18
       accentTarget.z *= 1.18
       accentTarget.y += 2.9
-      accent.color.set('#ffcf73')
+      accent.color.set('#ffe0b8')
     } else {
       accentTarget.set(0, 4.6, -0.4)
       accent.color.set('#ff7a3d')
     }
     accent.position.lerp(accentTarget, 1 - Math.exp(-delta * 4))
-    const accentGoal = winnerSeat ? 8 : allInImpact.strength * 5
+    const accentGoal = winnerSeat ? 2.4 : allInImpact.strength * 5
     accent.intensity += (accentGoal - accent.intensity) * (1 - Math.exp(-delta * 5))
     // The sign hums, one letter flickers now and then (roomLife.ts); the sconce shades flicker like flames (roomLifeMotion.ts).
     roomLife.applyNeon(runtime.neonMaterials, time, reducedMotion, basementRoom)
@@ -7787,7 +7858,6 @@ function* createSceneRuntime(
     disposeLightCone(runtime.effects.cone)
     disposeBasementAir(basementAir)
     disposeConfetti(runtime.effects.confetti)
-    disposeShockwave(runtime.effects.shockwave)
     runtime.postFx?.dispose()
     environment.dispose()
     clearBakedJewelryEnv(jewelryEnv.target.texture)
@@ -7809,7 +7879,7 @@ function* createSceneRuntime(
   const lateRoots: THREE.Object3D[] = [
     // (The low tiers draw the plain light cone instead of the basement's own air.)
     ...(quality < 2 ? [runtime.effects.cone.mesh] : []),
-    runtime.effects.confetti.mesh, runtime.effects.shockwave.mesh, fadeWarmCard.group,
+    runtime.effects.confetti.mesh, fadeWarmCard.group,
     runtime.rit.row2.group, ...(companion ? [companion.group] : []),
   ]
   if (deferLinks) {
