@@ -334,6 +334,7 @@ const LEAN_OMEGA = 13
 /** How far ahead of the hand the lean looks (seconds, and at most this far in seat units). */
 const LEAN_AHEAD = 0.1
 const LEAN_AHEAD_MAX = 0.3
+const LEAN_REST = 0.006
 /** The most a standing puncher's body slides after the fist (seat units). */
 const PUNCH_LUNGE_MAX = 0.4
 const lungeDir = new THREE.Vector3()
@@ -425,10 +426,11 @@ function solveAvatarArmsInner(ctx: ArmSolveContext, pose: AvatarPose, options: A
     state.lean = scalarOut.v
     state.leanVel = scalarOut.vel
   }
-  if (state.lean > 0.002) {
+  // (Under LEAN_REST nothing moves, so players sitting still do not pay for a lean nobody can see.)
+  if (state.lean > LEAN_REST) {
     // Lean over the (wide) rail to reach the felt, keeping the eyes up so the
     // face stays readable from across the table.
-    const lean = state.lean
+    const lean = state.lean - LEAN_REST
     ctx.applyOffset(rig.chest, lean * 0.62, 0, 0)
     ctx.applyOffset(rig.torso, lean * 0.38, 0, 0)
     ctx.applyOffset(rig.head, -lean * 0.65, 0, 0)
@@ -687,6 +689,8 @@ function steadyElbow(chain: ArmChain, st: SideState, dt: number, free: boolean) 
     return
   }
   last.normalize()
+  // (Already there: an arm at rest stops here.)
+  if (last.dot(swingGoal) > 0.99999) return
   const angle = Math.atan2(swingCross.crossVectors(last, swingGoal).dot(swingLine), last.dot(swingGoal))
   const most = ELBOW_SWING_MAX * dt
   rotateAbout(last, swingLine, clamp(angle * (1 - Math.exp(-dt * ELBOW_SWING_FOLLOW)), -most, most))
