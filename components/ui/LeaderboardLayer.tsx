@@ -168,7 +168,7 @@ export function LeaderboardLayer({ tableState, yourId }: { tableState: TableStat
           <LeaderboardTable rows={rows} sortBy={sortBy} showMoney={showMoney} youKey={youKey} />
           <p className="ledger-note leaderboard-note">
             Every night at this table. Players still seated include tonight so far.
-            {' Buy-ins up or down: what you Venmo.'}
+            {' Buy-ins: how far up or down each player is, to settle on Venmo.'}
           </p>
         </div>
       </div>

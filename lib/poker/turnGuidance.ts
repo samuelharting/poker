@@ -99,7 +99,7 @@ export function getBlindTip(input: TurnPromptInput): string | null {
 
   // Facing a raise the prompt's context line already says it all.
   if (input.isBB && toCall <= 0) {
-    return `You are the big blind. Nobody raised, so check is free.`
+    return `You are the big blind. Checking is free.`
   }
 
   return null

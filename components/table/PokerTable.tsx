@@ -51,6 +51,7 @@ import { getShownRabbitCards } from '@/lib/poker/rabbitCards'
 import { getShowdownRevealMode, isTrueShowdown } from '@/lib/poker/showdown'
 import { getHandOddsView, type SeatOddsView } from '@/lib/poker/handOddsView'
 import { HandOddsPanel, OddsPill } from '@/components/table/HandOdds'
+import { getShowCardsWindowMs, useShowCardsWindow } from './useShowCardsWindow'
 import { useBigMoments, type BigMomentView } from './useBigMoments'
 import { BigMomentCallout } from './BigMomentCallout'
 import { getPayoutStream } from '@/lib/poker/bigMoments'
@@ -1566,7 +1567,15 @@ function PokerTableView({
   const isCompletedHandReveal = state.phase === 'between_hands' && Boolean(state.winners?.length)
   const isFoldedViewer = me?.status === 'folded' && (isInHand || isCompletedHandReveal)
   const canShowRevealedCards = isSpectator || hasCompletedHandWinner || isTabledRunout
-  const canAdjustShownCards = Boolean(me?.holeCards?.length) && hasCompletedHandWinner
+  // Auto-deal needs two funded seats.
+  const fundedSeatCount = state.players.filter(player => (
+    player.stack > 0 && player.status !== 'disconnected' && player.status !== 'sitting_out'
+  )).length
+  const canAdjustShownCards = useShowCardsWindow(
+    Boolean(me?.holeCards?.length) && hasCompletedHandWinner,
+    showWinnerResults,
+    getShowCardsWindowMs(fundedSeatCount >= 2, state.autoStartDelay)
+  )
   const cardRevealRequests = state.cardRevealRequests ?? []
   const pendingIncomingCardRequest = cardRevealRequests.find(request => (
     request.targetId === yourId && request.status === 'pending'
@@ -2209,11 +2218,8 @@ function PokerTableView({
         return acc
       }, [])
   }, [betweenHands, state.winners, state.players, winnerSeatMap, winnerSeatTargets])
-  // Auto-deal needs two funded seats. When a hand leaves fewer (e.g. a heads-up
+  // When a hand leaves fewer than two funded seats (e.g. a heads-up
   // bust), keep the lobby controls reachable once the showdown has played out.
-  const fundedSeatCount = state.players.filter(player => (
-    player.stack > 0 && player.status !== 'disconnected' && player.status !== 'sitting_out'
-  )).length
   const showLobbyControls = betweenHands && (
     winnerDisplays.length === 0 ||
     (fundedSeatCount < 2 && (!showdownPresentation.isShowdown || showdownPresentation.complete))
