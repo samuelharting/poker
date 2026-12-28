@@ -5,7 +5,7 @@ import { buildRealisticHandGeometry, buildRiggedHandGeometry, realisticFlipShape
 import { getHandShapePoses } from '@/components/three/firstPersonHandMesh'
 import { createHeroRig, loadHandSource, stubLoaders, type HeroRig } from './support/heroHandsRig'
 import { getRailClearance, getRailFrame, getRailTop } from '@/components/three/firstPersonHands'
-import { CHECK_RAPS, FOLD_GRIP_AT, FOLD_RELEASE_AT, getHeroGestureSeconds, getHeroPileHeight, getHeroRakePull, getPilePush, getWagerTravelSeconds, HERO_RAKE, WAGER_DEPART_SECONDS } from '@/components/three/firstPersonHandPose'
+import { CHECK_RAPS, FOLD_GRIP_AT, FOLD_RELEASE_AT, getHeroGestureSeconds, getHeroPileHeight, getHeroRakePull, getPilePush, getWagerTravelSeconds, HERO_RAKE, SHOVE_MEET, WAGER_DEPART_SECONDS } from '@/components/three/firstPersonHandPose'
 import { getPokerActionMotionProfile } from '@/components/three/pokerActionPose'
 import type { ThreeActionCue } from '@/components/three/tableViewModel'
 
@@ -83,7 +83,7 @@ describe('hero bet: the chips move only under the fingers', () => {
         if (distance < own) reached = Math.min(reached, e)
         if (push > 0.001 && push < 0.999) {
           worstGap = Math.max(worstGap, distance / own)
-          if (both && e > WAGER_DEPART_SECONDS + 0.12) worstGap = Math.max(worstGap, gap(rig, screen(rig, threeTips(rig, -1)), pile) / own)
+          if (both && push > SHOVE_MEET + 0.08) worstGap = Math.max(worstGap, gap(rig, screen(rig, threeTips(rig, -1)), pile) / own)
         }
       })
       // The fingers are there before the chips leave, and never off them while they move.
@@ -140,9 +140,9 @@ describe('hero check: the knuckles knock on the rail', () => {
 describe('hero fold: the cards ride in the fingers', () => {
   it('the hand comes to the cards; from there they stay at the pinch until the release', async () => {
     const rig = await createHeroRig()
-    const tempos = { snap: 1.25, toss: 1.05, slide: 0.9 }
+    const tempos = { snap: 1.12, toss: 0.95, slide: 0.82 }
     const profile = getPokerActionMotionProfile('fold', { playerId: 'me', actionKey: '', wagerIntensity: 0.3 })
-    const tempo = tempos[profile.foldStyle as keyof typeof tempos] ?? 0.9
+    const tempo = tempos[profile.foldStyle as keyof typeof tempos] ?? 0.82
     const rest = rig.hands.cards[0]!.group.getWorldPosition(new THREE.Vector3())
     let held: number | null = null
     let drift = 0

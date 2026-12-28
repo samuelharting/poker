@@ -3,8 +3,12 @@ import {
   firstPersonSmokeFrame,
   FP_SMOKE_SECONDS,
   FP_SMOKE_TUNE,
+  type FirstPersonSmoke,
   type FirstPersonSmokeFrame,
+  stepFirstPersonSmoke,
 } from '@/components/three/firstPersonSmoke'
+import { isHeroActing, type FirstPersonHands } from '@/components/three/firstPersonHands'
+import { getHeroGestureSeconds } from '@/components/three/firstPersonHandPose'
 
 // The hero's own win smoke: a pure timeline. Props only appear and vanish while their hand is
 // below the view, every channel is smooth frame to frame, and an abort sends both hands down.
@@ -129,5 +133,29 @@ describe('first-person win smoke timeline', () => {
       expect(Math.abs(pose.x)).toBeLessThan(0.5)
       expect(pose.depth).toBeGreaterThan(0.25)
     }
+  })
+})
+
+describe('the cigarette waits for the player\'s own action', () => {
+  it('counts the hands as taken from the first frame of a press to the end of the gesture', () => {
+    for (const cue of ['check', 'call', 'raise', 'all_in', 'fold'] as const) {
+      const whole = getHeroGestureSeconds(cue, { wagerStyle: 'slide', wagerIntensity: 0.4 })
+      expect(isHeroActing({ cue, elapsedMs: 0 }, whole)).toBe(true)
+      expect(isHeroActing({ cue, elapsedMs: 40 }, whole)).toBe(true)
+      expect(isHeroActing({ cue, elapsedMs: whole * 1000 - 20 }, whole)).toBe(true)
+      expect(isHeroActing({ cue, elapsedMs: whole * 1000 + 20 }, whole)).toBe(false)
+    }
+    expect(isHeroActing({ cue: 'ready', elapsedMs: 0 }, 1)).toBe(false)
+  })
+
+  it('does not light up while they are, though the turn has ended and it is overdue', () => {
+    const smoke = { startedAt: -1, abortAt: NONE, dueAt: 9, seenWin: -1, buttAt: -1, puffOwed: 0, rig: { thread: { on: false } }, frame: {}, left: {}, right: {} } as unknown as FirstPersonSmoke
+    const hands = { root: { visible: true }, busy: { right: true, left: true }, winnerSince: -1, override: { left: null, right: null } } as unknown as FirstPersonHands
+    const input = { time: 10, delta: 1 / 60, reducedMotion: false, turn: false }
+    stepFirstPersonSmoke(smoke, hands, input)
+    expect(smoke.startedAt).toBe(-1)
+    const free = { root: { visible: true }, busy: { right: false, left: false }, winnerSince: -1, override: { left: null, right: null } } as unknown as FirstPersonHands
+    try { stepFirstPersonSmoke(smoke, free, { ...input, time: 11 }) } catch { /* (No real rig here: only the start matters.) */ }
+    expect(smoke.startedAt).toBe(11)
   })
 })

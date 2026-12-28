@@ -21,8 +21,32 @@ export const GATHER_SECONDS = 1.15
 export const SHUFFLE_SECONDS = 0.95
 /** The gather starts this long before the next hand is due. */
 export const GATHER_LEAD_SECONDS = GATHER_SECONDS + SHUFFLE_SECONDS + 0.15
+/** The same with no shuffle after it. */
+export const GATHER_ONLY_SECONDS = GATHER_SECONDS + 0.1
 /** The result of a hand is never cleared away sooner than this after it ends. */
 export const GATHER_EARLIEST_SECONDS = 3.2
+/** Won by folds: the server deals this soon, and a little later per rabbit card on show (ms; partykit/room.ts FOLD_WIN_DELAY_MS, FOLD_WIN_RABBIT_CARD_MS). */
+export const FOLD_WIN_PAUSE_MS = 4_000
+export const FOLD_WIN_PAUSE_RABBIT_MS = 400
+
+/** Seconds from the end of a hand to the next deal: the server's own rule (partykit/room.ts getAutoStartDelayMs). `showdownMs`: how long a showdown needs (0: won by folds). */
+export function getNextHandPause(autoStartDelay: number, showdownMs: number, rabbitCards: number): number {
+  const pause = showdownMs > 0 ? Math.max(autoStartDelay, showdownMs) : Math.min(autoStartDelay, FOLD_WIN_PAUSE_MS + rabbitCards * FOLD_WIN_PAUSE_RABBIT_MS)
+  return pause / 1000
+}
+
+/**
+ * When the cards are taken in, and whether there is time to shuffle after it: only when the whole
+ * shuffle fits before the next deal. With too little time (a hand won by folds) the cards just come
+ * together in the deck, a little sooner, and are in it when the deal starts. `needs`: how long the
+ * gather and the next dealer's shuffle take.
+ */
+export function planGather(endedAt: number, dueAt: number, needs = GATHER_LEAD_SECONDS): { earliestAt: number; shuffles: boolean } {
+  const earliest = endedAt + GATHER_EARLIEST_SECONDS
+  if (dueAt - earliest >= needs) return { earliestAt: earliest, shuffles: true }
+  return { earliestAt: Math.max(endedAt + 1.5, Math.min(earliest, dueAt - GATHER_ONLY_SECONDS)), shuffles: false }
+}
+
 /** One seat's cards: turned face down, then slid in. */
 const SEAT_TURN_SECONDS = 0.34
 const SEAT_SLIDE_SECONDS = 0.52
@@ -119,6 +143,10 @@ export interface TableDeck {
   /** When the next hand is due (scene time), once the last one is over. */
   dueAt: number
   dueHand: number | null
+  /** Is there time to shuffle before the next hand (planGather)? */
+  shuffles: boolean
+  /** Rabbit cards that were on the board when it was taken in (ones asked for later are still dealt). */
+  rabbitsTaken: number
   earliestAt: number
   taken: Taken[]
   strays: Stray[]
@@ -144,6 +172,8 @@ export function createTableDeck(): TableDeck {
     startedAt: Number.NEGATIVE_INFINITY,
     dueAt: Number.POSITIVE_INFINITY,
     dueHand: null,
+    shuffles: true,
+    rabbitsTaken: 0,
     earliestAt: Number.POSITIVE_INFINITY,
     taken: [],
     strays: [],
@@ -230,7 +260,7 @@ export function startGather(deck: TableDeck, hand: number, time: number, seats: 
   deck.hand = hand
   deck.startedAt = time
   deck.shuffleAt = time + GATHER_SECONDS + 0.04
-  deck.shuffleSeconds = SHUFFLE_SECONDS
+  deck.shuffleSeconds = deck.shuffles ? SHUFFLE_SECONDS : 0
   deck.heroShuffles = false
   deck.taken.length = 0
   const first = nextDealer?.visualSeat ?? 0
@@ -287,9 +317,10 @@ function placeTaken(deck: TableDeck, taken: Taken, t: number, deckScale: number,
   const bend = taken.faceUp ? -getTurnBend(turn) : 0
   const scale = taken.scale + (deckScale - taken.scale) * smooth(slide)
   point.lerpVectors(from, deck.position, slide)
-  // Along the felt; it only climbs onto the deck at the very end. (The hero's come down off the rail first.)
-  const drop = taken.own ? smooth(slide / 0.35) : smooth(slide / 0.15)
-  point.y = THREE.MathUtils.lerp(from.y, FELT_TOP_Y + 0.012, drop) + smooth((slide - 0.86) / 0.14) * top
+  // Along the felt; it only climbs onto the deck at the very end. (The hero's start close to the lens, over the rail: straight
+  // to the deck, a little up over the rail's lip. Brought down to the felt first they dived under the rail.)
+  const drop = taken.own ? slide : smooth(slide / 0.15)
+  point.y = THREE.MathUtils.lerp(from.y, FELT_TOP_Y + 0.012, drop) + smooth((slide - 0.86) / 0.14) * top + (taken.own ? 0.16 * Math.sin(Math.PI * slide) : 0)
   if (taken.faceUp) point.y += scale * getTurnedCardLift(flip, bend)
   euler.set(0, yaw, taken.faceUp ? flip : Math.PI, 'YXZ')
   worldQuaternion.setFromEuler(euler)
@@ -365,7 +396,7 @@ export function updateTableDeck(deck: TableDeck, frame: DeckFrame) {
   const wanted = Math.max(6, DECK_LAYERS - Math.ceil(Math.max(0, out) / 2))
   deck.layers = wanted
   // (Only in somebody's hands: in front of the hero it just comes together.)
-  const shuffle = gathering && !reducedMotion && !owner?.isHero ? time - deck.shuffleAt : -1
+  const shuffle = gathering && deck.shuffles && !reducedMotion && !owner?.isHero ? time - deck.shuffleAt : -1
   if (frame.inHands) {
     // (The strays below still come home to where it lay.)
     loose.shadowOpacity = 0
